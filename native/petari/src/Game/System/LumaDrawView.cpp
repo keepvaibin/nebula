@@ -5,6 +5,7 @@
 #include "Game/Player/MarioActor.hpp"
 #include "Game/Util/SceneUtil.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
+#include <nebula_game_api.h>
 #include <nebula_module.h>
 
 #include "Game/Camera/CameraContext.hpp"
@@ -434,6 +435,19 @@ namespace luma {
                         nebula_snprintf(most, sizeof(most), "%u", own >= LUMA_DRAW_VIEWS_MOST ? LUMA_DRAW_VIEWS_MOST : kMost);
                         report(pMod, pWhere, 104u, most, nullptr);
                         return LUMA_E_LIMIT;
+                    }
+                    // Past what 1.3 allowed, the card is asked first (colour, depth and their resolve: 16 bytes a pixel).
+                    if (w > 1024u || h > 1024u || own >= 2u) {
+                        const NebulaHostServices* const pHost = nebula_host();
+                        const bool asks = pHost->size >= offsetof(NebulaHostServices, video_free_bytes) + sizeof(pHost->video_free_bytes) &&
+                                          pHost->video_free_bytes != nullptr;
+                        const u64 need = static_cast< u64 >(w) * h * 16u;
+                        if (asks && pHost->video_free_bytes(pHost->user) < need) {
+                            char text[24];
+                            nebula_snprintf(text, sizeof(text), "%llu bytes", static_cast< unsigned long long >(need));
+                            report(pMod, pWhere, 104u, text, nullptr);
+                            return LUMA_E_MEMORY;
+                        }
                     }
                     LumaHandle texture = 0;
                     GameTexture* const pTarget = GameTexture::createPixelTarget(w, h);

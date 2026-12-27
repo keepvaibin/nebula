@@ -1358,6 +1358,11 @@ typedef struct NebulaHostServices {
        "MouseMiddle", "Minus+Plus"). Written with its 0 into `text`; returns its length, 0 when the mod has no such
        action, it has nothing on that controller, or it does not fit in `capacity` bytes. Game thread. */
     uint32_t (*mod_action_keys)(void* user, const char* mod_id, const char* action, char* text, uint32_t capacity);
+
+    /* ---- draw.view 1.4 ---- */
+    /* The graphics card's memory still free of what the system gives this process (the test's budget where one is set),
+       in bytes; UINT64_MAX where the renderer cannot say. Game thread. Read only when size reaches past it. */
+    uint64_t (*video_free_bytes)(void* user);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

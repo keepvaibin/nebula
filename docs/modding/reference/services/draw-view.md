@@ -13,21 +13,54 @@ A view shows the scene's models (map, objects, the player, enemies and the sky) 
 
 The main camera calls (`main_eye`, and `main_rig` from 1.1) set the picture's own camera. The game's camera still works out its own pose each frame, then your camera replaces it before anything reads it, so the stick directions, culling, the pointer and sound all follow your camera. Nothing blends across a cut, neither the picture between two frames nor the player's animation. Taking over the view, another mod taking it, a new scene and giving the view back are cuts; a turn or a move of the camera never is, however fast. Call `main_cut` (1.2) for a jump of your own, such as a cutscene's next shot.
 
+A mod has up to four views at once, each up to 2048 by 2048 pixels (1.4). A view's pixels count in your mod's 64 MiB of textures, so four views of 2048 by 2048 fill it. A view that does not fit in the graphics memory is refused with `LUMA_E_LIMIT`. Each view draws the scene once more, so use the smallest size and count that look right.
+
 A staged view (`stage`, 1.3) shows one model alone, not the scene: a model preview. The model is drawn in the middle of the picture in white light, with the camera fitted to its size.
 
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
-| `draw.view` | 1.3 | None | `LUMA_SERVICE(slot, "draw.view", "1.3")` | `use svc.draw.view` |
+| `draw.view` | 1.4 | None | `LUMA_SERVICE(slot, "draw.view", "1.4")` | `use svc.draw.view` |
 
 The header is `native/include/luma_draw_view.h`. In LumaScript, a service is called by the last part of its name, such as `view.` for `draw.view`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
+
+### Example
+
+A wide view from above the player, shown in the top right corner.
+
+```lumascript
+// A wide picture from above the player, in the top right corner.
+use svc.draw
+use svc.draw.view
+
+var sky: view.Region? = none
+
+on frame {
+    guard holds("player"), let who = MR::getPlayerDemoActor() else {
+        return
+    }
+    if sky == none {
+        sky = view.create(1024, 512, #000000)
+        if let v = sky {
+            view.follow(v, who, draw.Vec3 { x: 0.0, y: 1500.0, z: -800.0 }, 45.0)
+        }
+    }
+}
+
+on draw draw.Point.HudAfter {
+    if let v = sky {
+        let s = draw.screen()
+        draw.image(view.texture(v), draw.Rect { x: s.w - 248.0, y: 8.0, w: 240.0, h: 120.0 }, none, #FFFFFF)
+    }
+}
+```
 
 ## Limits and constants
 
 | Name | Value | Description |
 |---|---|---|
-| `LUMA_DRAW_VIEWS_MOST` | `2` | Views one mod has at once, and all mods together. |
+| `LUMA_DRAW_VIEWS_MOST` | `4` | Views one mod has at once, and all mods together. |
 | `LUMA_DRAW_VIEWS_ALL_MOST` | `8` | Views all mods have at once, together. |
-| `LUMA_DRAW_VIEW_SIDE_MOST` | `1024` | A view's texture: at most this wide and high (pixels). |
+| `LUMA_DRAW_VIEW_SIDE_MOST` | `2048` | 1024 before 1.4. |
 | `LUMA_DRAW_VIEW_AHEAD_MOST` | `1000.0f` | The farthest main_rig moves the eye along its look (`LumaDrawViewLook`.ahead), game units. |
 | `LUMA_DRAW_VIEW_FOV_LEAST` | `1.0f` | A camera's vertical field of view: above 1 degree, under 179. |
 | `LUMA_DRAW_VIEW_FOV_MOST` | `179.0f` | A camera's vertical field of view: under this, in degrees. |
@@ -115,14 +148,14 @@ In C, each function takes your mod (`const LumaMod* mod`) first. LumaScript pass
 ### `create`
 
 ```lumascript
-view.create(w: u32, h: u32, clear: color) -> view.Region
+view.create(w: u32, h: u32, clear: color) -> view.Region?
 ```
 
 ```c
 int32_t create(const LumaMod* mod, uint32_t w, uint32_t h, LumaColor clear, LumaDrawViewRegion* out);
 ```
 
-Call it on the game thread. A view of w x h pixels (1 to `LUMA_DRAW_VIEW_SIDE_MOST`) with no camera yet, cleared to `clear` (0xRRGGBBAA). Its texture is one of the mod's draw textures (counted in `LUMA_DRAW_TEXTURES_MOST` and w x h x 4 in its bytes). It returns `LUMA_OK` and sets `*out`. A size out of range, a null out: `LUMA_E_ARGUMENT` (reported); `LUMA_DRAW_VIEWS_MOST` of the mod's or ALL_MOST of all, or no texture room: `LUMA_E_LIMIT` (reported). Off the game thread: `LUMA_E_THREAD`; while the game takes the mod out: `LUMA_E_CANCELLED`.
+Call it on the game thread. A view of w x h pixels (1 to `LUMA_DRAW_VIEW_SIDE_MOST`) with no camera yet, cleared to `clear` (0xRRGGBBAA). Its texture is one of the mod's draw textures (counted in `LUMA_DRAW_TEXTURES_MOST` and w x h x 4 in its bytes). It returns `LUMA_OK` and sets `*out`. A size out of range, a null out: `LUMA_E_ARGUMENT` (reported); `LUMA_DRAW_VIEWS_MOST` of the mod's or ALL_MOST of all, or no texture room: `LUMA_E_LIMIT` (reported). 1.4: a view wider or higher than 1024, or a mod's third or fourth, where the graphics card has not the memory left (16 bytes a pixel): `LUMA_E_MEMORY` (reported); nothing is made. Off the game thread: `LUMA_E_THREAD`; while the game takes the mod out: `LUMA_E_CANCELLED`.
 
 ### `camera`
 
