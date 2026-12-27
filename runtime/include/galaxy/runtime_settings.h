@@ -113,6 +113,9 @@ enum class FocusLoss : std::uint8_t { KeepRunning = 0, Pause = 1, Mute = 2 };
 // long each picture took.
 enum class ShowFps : std::uint8_t { Off = 0, Rate = 1, RateAndTime = 2 };
 
+// Android: whether the device's sensors move a controller that has no gyroscope. Auto: only one built into the device.
+enum class DeviceMotionUse : std::uint8_t { Auto = 0, On = 1, Off = 2 };
+
 // How wide the corner displays (stars, coins, lives, the meters) and the menus' corner buttons spread on a picture wider
 // than 16:9: to its edges, or as far as a 16:9 or 21:9 picture's.
 enum class HudShape : std::uint8_t { Match = 0, Wide16x9 = 1, Wide21x9 = 2 };
@@ -168,6 +171,14 @@ struct RuntimeSettings {
     ButtonIcons button_icons = ButtonIcons::Auto;
     // Co-star mode: with two controllers attached, the second plays player 2.
     bool co_star = false;
+    // Android: while the controller has no gyroscope of its own, the device's sensors move it (input/device_motion.h).
+    DeviceMotionUse device_motion = DeviceMotionUse::Auto;
+    // Android, playing by touch: the device's sensors point, and shaking it spins.
+    bool phone_gyro_pointer = false;
+    float phone_gyro_sensitivity = 1.0f;  // as SchemeTuning::gyro_sensitivity
+    bool phone_invert_pointer_y = false;
+    bool phone_shake = true;
+    unsigned phone_shake_sensitivity = 3u;  // 1 (strong shake) .. 5 (light)
     // The menus' text and everything around it, in percent; 0: as large as the screen's size calls for.
     unsigned menu_text_size = 0u;
     // What the game does when its window loses focus (runtime_settings.ini: focus_loss=keep|pause|mute).

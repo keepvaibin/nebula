@@ -12,6 +12,7 @@
 
 #include "galaxy/content_viewport.h"
 #include "galaxy/input/co_star.h"
+#include "galaxy/input/device_motion.h"
 #include "galaxy/input/extension_devices.h"
 #include "galaxy/input/host_input.h"
 #include "galaxy/input/live_controls_engine.h"
@@ -69,11 +70,19 @@ constexpr float kTouchTargetPadDp = 24.0f;
 constexpr std::int32_t kStarPointerModeTitle = 4;
 
 const in::ControlsConfig& live_controls() {
-    static in::ControlsConfig config = in::get_controls_config();
+#if defined(__ANDROID__)
+    // With the device lending its sensors, the borrower's family plays by them (device_motion.h).
+    const int lent = in::g_lent_scheme.load(std::memory_order_relaxed);
+#else
+    constexpr int lent = -1;
+#endif
+    static int was_lent = lent;
+    static in::ControlsConfig config = in::device_motion_controls(lent, in::get_controls_config());
     static std::uint64_t generation = in::controls_config_generation();
-    if (const std::uint64_t now = in::controls_config_generation(); now != generation) {
-        config = in::get_controls_config();
+    if (const std::uint64_t now = in::controls_config_generation(); now != generation || lent != was_lent) {
+        config = in::device_motion_controls(lent, in::get_controls_config());
         generation = now;
+        was_lent = lent;
     }
     return config;
 }
@@ -280,6 +289,12 @@ bool present_gyro(float& x, float& y) noexcept {
     bool any = false;
     x = 0.0f;
     y = 0.0f;
+    // The phone's own gyroscope pointing (it moves only while that setting is on).
+    if (state.device_motion.imu_live) {
+        x += state.device_motion.gyro_x;
+        y += state.device_motion.gyro_y;
+        any = state.device_motion.gyro_x != 0.0f || state.device_motion.gyro_y != 0.0f;
+    }
     for (const sdl::PadMotion& motion : state.motion) {
         if (motion.imu_live) {
             x += motion.gyro_x;
@@ -596,6 +611,8 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
         live.touch_dy = motion.touch_dy;
         live.gravity_valid = motion.imu_live && motion.gravity_valid;
         live.gravity = motion.gravity;
+        // The device's accelerometer alone (it has no gyroscope): tilt and shake, the stick keeps the pointer.
+        live.gyro_missing = motion.imu_live && !motion.has_gyro;
         const bool shaking = motion.shake_until_us != 0u && now_us < motion.shake_until_us;
         live.shake_remote = shaking && tuning.motion_shake == in::MotionShake::Remote;
         live.shake_nunchuk = shaking && tuning.motion_shake == in::MotionShake::Nunchuk;
@@ -639,6 +656,17 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     controls_frame.extra = touch_logic(state);
     // No controller in hand: the device's own sensors are the remote's.
     if (pad_count == 0u) {
+#if defined(__ANDROID__)
+        if (galaxy::get_runtime_settings().phone_gyro_pointer && state.device_motion.imu_live && state.device_motion.has_gyro) {
+            controls_frame.device_pointing = true;
+            controls_frame.device_gyro_x = state.device_motion.gyro_x;
+            controls_frame.device_gyro_y = state.device_motion.gyro_y;
+            controls_frame.device_finger_down = state.finger_down;
+        }
+        if (now_us < state.recentre_until_us) {
+            controls_frame.extra.pressed |= in::game_input_bit(in::GameInput::PointerRecenter);
+        }
+#endif
         if (state.device_motion.gravity_valid) {
             controls_frame.device_up = &state.device_motion.gravity;
         }
@@ -669,13 +697,11 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     g_co_star_pad = co_star.on && co_star.device.slot < sdl::kMaxPads ? state.pad_ids[co_star.device.slot] : 0u;
     g_co_star_percent = co_star.strength;
 #if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
-    // The finger points: it moved the pointer last, or nothing else can point (no controller, no Wii Remote, the keys
-    // not pointing), so a touch-only device never shows "move the pointer" before the first finger on the picture or
-    // after a controller leaves. A mouse (or a trackpad) on an iPad points as a mouse does, the guidance with it.
+    // The finger points (input/device_motion.h finger_points), so a touch-only device never shows "move the pointer"
+    // before the first finger on the picture or after a controller leaves. A mouse (or a trackpad) on an iPad points as a mouse does, the guidance with it.
     const bool no_pad = std::none_of(state.pads.begin(), state.pads.end(), [](const in::PadSample& pad) { return pad.connected; });
-    const bool by_finger = !state.mouse_pointer &&
-                           (result.pointer_owner == in::PointerSource::Mouse ||
-                            (no_pad && result.pointer_owner != in::PointerSource::Keys && !galaxy::host::wii_remote_state().connected));
+    const bool by_finger =
+        in::finger_points(state.mouse_pointer, result.pointer_owner, !no_pad, galaxy::host::wii_remote_state().connected);
     const unsigned touch_state = !by_finger ? 1u : context == in::PlayContext::Menu ? 3u : 2u;
     if (g_touch_pointer_state.exchange(touch_state, std::memory_order_relaxed) != touch_state) {
         std::fprintf(stderr, "[input] touch pointer state %u\n", touch_state);

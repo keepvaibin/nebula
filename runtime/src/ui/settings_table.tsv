@@ -84,6 +84,12 @@ hud_output_resolution	config	-	old	0|1	-	-	-	-	-	-	-	nothing: the HUD is always 
 hud_internal_resolution	config	-	old	0|1	-	-	-	-	-	-	-	nothing: the HUD is always drawn at the output's size	-
 input_mode	runtime	input_mode	enum	auto|keyboard_mouse|controller|real_wiimote|phone|wiimote_motion	auto	Controls	InputMode	confirm	-	y	y	real_wiimote, wiimote_motion where a Wii Remote can connect; phone on Android	Input
 co_star	runtime	co_star	bool	0|1	0	Controls	CoStar	now	-	y	-	Windows' host and the SDL host (Linux, Android, macOS, iOS)	Co-Star
+device_motion_with_controller	runtime	device_motion	enum	auto|1|0	auto	Controls	DeviceMotion	now	-	y	-	Android; a controller	Use device motion with controller
+phone_gyro_pointer	runtime	phone_gyro_pointer	bool	0|1	0	Controls	PhonePointer	now	-	y	-	Android playing by touch; a gyroscope	Gyro pointer
+phone_gyro_sensitivity	runtime	phone_gyro_sensitivity	float	0.200000003..5/0.100000001	1	Controls	PhoneGyroSensitivity	now	-	y	-	Android playing by touch; the gyro pointer on	Gyro sensitivity
+phone_invert_pointer_y	runtime	phone_invert_pointer_y	bool	0|1	0	Controls	PhoneInvertY	now	-	y	-	Android playing by touch; the gyro pointer on	Invert pointer up/down
+phone_shake	runtime	phone_shake	bool	0|1	1	Controls	PhoneShake	now	-	y	-	Android playing by touch; an accelerometer	Motion shake
+phone_shake_sensitivity	runtime	phone_shake_sensitivity	int	1..5	3	Controls	PhoneShakeSensitivity	now	-	y	-	Android playing by touch; an accelerometer	Shake sensitivity
 audio_master_gain	runtime	audio.master	float	0..2/0.0500000007	1	Audio	AudioMaster	now	-	y	y	the engine accepts up to 4 in a file	Master
 audio_music_gain	runtime	audio.music	float	0..2/0.0500000007	1	Audio	AudioMusic	now	-	y	y	-	Music
 audio_sfx_gain	runtime	audio.sfx	float	0..2/0.0500000007	1	Audio	AudioSfx	now	-	y	y	-	Sound effects
@@ -132,7 +138,9 @@ tune.*.trigger_threshold	runtime	trigger_threshold	float	0.0500000007..0.9499999
 tune.*.pointer_speed	runtime	pointer_speed	float	0.200000003..6/0.200000003	scheme	Controls	PointerSpeed	now	-	y	y	-	Pointer speed
 tune.*.invert_pointer_y	runtime	invert_pointer_y	bool	0|1	scheme	Controls	InvertPointerY	now	-	y	y	-	Invert pointer Y
 tune.*.gyro_pointer	runtime	gyro_pointer	bool	0|1	scheme	Controls	Pointer	now	-	y	y	the pad has a gyroscope; one choice with touch_pointer	Gyro pointer (right stick: camera)
-tune.*.gyro_sensitivity	runtime	gyro_sensitivity	float	0.200000003..5/0.100000001	scheme	Controls	GyroSensitivity	now	-	y	y	the pad has a gyroscope	Gyro sensitivity
+tune.*.gyro_sensitivity	runtime	gyro_sensitivity	float	0.200000003..5/0.100000001	scheme	Controls	GyroSensitivity	now	-	y	y	the pad has a gyroscope, or the device lends its own	Gyro sensitivity
+tune.*.device_pointer	runtime	stand_in_pointer	bool	0|1	scheme	Controls	Pointer	now	-	y	-	Android; the device stands in for the pad's sensors	Gyro pointer by the device
+tune.*.device_motion	runtime	stand_in_shake	enum	off|remote|nunchuk	scheme	Controls	MotionShake	now	-	y	-	Android; the device stands in for the pad's sensors	Motion by the device
 tune.*.touch_pointer	runtime	touch_pointer	bool	0|1	scheme	Controls	Pointer	now	-	y	y	the pad has a touchpad; one choice with gyro_pointer	Touchpad pointer
 tune.*.touch_sensitivity	runtime	touch_sensitivity	float	0.200000003..5/0.100000001	scheme	Controls	TouchSensitivity	now	-	y	y	the pad has a touchpad	Touchpad sensitivity
 tune.*.pointer_hide_seconds	runtime	pointer_hide_seconds	float	0..30/1	scheme	Controls	PointerHide	now	-	y	y	a controller	Hide idle pointer (s)

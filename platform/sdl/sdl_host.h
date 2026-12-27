@@ -121,6 +121,7 @@ struct PadMotion {
     bool has_gyro = false;
     bool has_accel = false;
     bool has_touch = false;
+    bool own_gyro = false;  // has_gyro by the pad's own sensors, not the device's
     bool imu_live = false;
     bool touch_live = false;
     bool gravity_valid = false;
@@ -133,6 +134,7 @@ struct PadMotion {
 };
 
 struct InputState {
+    std::uint64_t recentre_until_us = 0u;  // the on-screen Recentre button was pressed
     // On-screen controls.
     std::uint32_t touch_buttons = 0;
     float touch_stick_x = 0.0f;  // -1..1

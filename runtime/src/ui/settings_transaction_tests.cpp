@@ -237,12 +237,15 @@ bool scheme_has(const Descriptor& setting, std::size_t of) {
     const auto scheme = static_cast<input::ControlScheme>(of);
     input::SchemeTuning pointing{};
     pointing.gyro_pointer = pointing.touch_pointer = true;
-    const ControlsSensors have{input::scheme_has_motion(scheme), input::scheme_has_motion(scheme), input::scheme_has_touch(scheme)};
+    const ControlsSensors have{input::scheme_has_motion(scheme), input::scheme_has_motion(scheme), input::scheme_has_touch(scheme), input::scheme_has_motion(scheme), true, true};
+    const ControlsSensors lent = with_device_motion(scheme, have);
     const std::string_view id = setting.id;
     if (id == "GyroPointer") return have.gyro;
+    if (id == "StandInPointer" || id == "StandInShake") return lent.stands_in;
+    if (id == "MotionShake") return input::scheme_has_motion(scheme);  // the others' is StandInShake, on the same row
     if (id == "TouchPointer") return have.touch;
     if (id == "PointerHideRadius") return input::scheme_is_gamepad(scheme);  // beside PointerHide, on no page
-    for (const ControlsRow row : controls_tail_rows(scheme, pointing, have)) {
+    for (const ControlsRow row : controls_tail_rows(scheme, pointing, lent)) {
         const char* const name = row == ControlsRow::PointerSpeed       ? "PointerSpeed"
                                  : row == ControlsRow::InvertPointerY    ? "InvertPointerY"
                                  : row == ControlsRow::StickDeadzone     ? "StickDeadzone"
@@ -1131,13 +1134,13 @@ void pages() {
         std::set<std::string> reached;
         for (std::size_t s = 0; s < input::kControlSchemeCount; ++s) {
             const auto scheme = static_cast<input::ControlScheme>(s);
-            const ControlsSensors have{input::scheme_has_motion(scheme), input::scheme_has_motion(scheme), input::scheme_has_touch(scheme)};
+            const ControlsSensors have = with_device_motion(scheme, {input::scheme_has_motion(scheme), input::scheme_has_motion(scheme), input::scheme_has_touch(scheme), input::scheme_has_motion(scheme), true, true});
             for (const bool pointers : {false, true}) {
                 SettingsValues start;
                 start.controls = input::default_controls_config();
                 start.controls.tuning[s].gyro_pointer = start.controls.tuning[s].touch_pointer = pointers;
                 for (const ControlsRow row : controls_tail_rows(scheme, start.controls.tuning[s], have)) {
-                    if (row == ControlsRow::Reset) continue;
+                    if (row == ControlsRow::Reset || row == ControlsRow::DeviceMotion) continue;
                     unsigned moved = 0u;
                     for (const int delta : {1, -1}) {
                         SettingsValues draft = start;
@@ -1157,7 +1160,24 @@ void pages() {
             expect(change_touch(row, draft.touch, 1), "a row of the phone's controls");
             for (const std::string& one : changed_rows(draft, start)) reached.insert(one);
         }
-        all_reached(Page::Controls, reached, {"InputMode", "CoStar"});  // the menu's own rows, below
+        // The phone's motion rows, with every one of them on the page.
+        for (const ControlsRow row : phone_motion_rows(
+                 [] { galaxy::RuntimeSettings on; on.phone_gyro_pointer = true; return on; }(), true, true)) {
+            unsigned moved = 0u;
+            for (const int delta : {1, -1}) {
+                SettingsValues start;
+                start.runtime.phone_gyro_pointer = true;
+                start.runtime.phone_gyro_sensitivity = 1.0f;
+                SettingsValues draft = start;
+                expect(change_phone_motion(row, draft.runtime, delta), "a row of the phone's motion");
+                const std::vector<std::string> changed = changed_rows(draft, start);
+                expect(changed.size() <= 1u, "one row of CONTROLS is one change: " + listed(changed));
+                for (const std::string& one : changed) reached.insert(one);
+                moved += changed.empty() ? 0u : 1u;
+            }
+            expect(moved != 0u, "a phone's motion row that changes nothing");
+        }
+        all_reached(Page::Controls, reached, {"InputMode", "CoStar", "DeviceMotion"});  // the menu's own rows, below
     }
 }
 
@@ -1166,6 +1186,11 @@ void the_menu(const fs::path& folder) {
     using render::NativeSettingsInput;
     const auto send = [](NativeSettingsInput in, int arg) { render::native_settings_input(in, arg); };
     const auto view = [] { return render::native_settings_view(); };
+    {
+        galaxy::RuntimeSettings lent = galaxy::get_runtime_settings();
+        lent.device_motion = galaxy::DeviceMotionUse::On;
+        galaxy::set_runtime_settings(lent);
+    }
     send(NativeSettingsInput::Open, 0);
     const render::NativeSettingsView opened = view();
     expect(opened.open, "the menu opens");
@@ -1201,6 +1226,19 @@ void the_menu(const fs::path& folder) {
     all_reached(Page::Audio, audio);
     expect(controls.contains("Controls/InputMode") && controls.contains("Controls/CoStar"), "CONTROLS: the input mode and Co-Star: " +
                                                                                                listed({controls.begin(), controls.end()}));
+    // A controller's "Reset to defaults" turns device motion off again, the one value of every controller's page.
+    send(NativeSettingsInput::SelectPage, page_of("CONTROLS"));
+    {
+        const auto rows = view().rows;
+        const auto reset = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row.value == "RESET"; });
+        expect(reset != rows.end(), "CONTROLS has a reset row");
+        if (reset != rows.end()) {
+            send(NativeSettingsInput::SelectRow, static_cast<int>(reset - rows.begin()));
+            send(NativeSettingsInput::Change, 1);
+            expect(menu_settings().draft().runtime.device_motion == galaxy::DeviceMotionUse::Auto, "the reset puts device motion back to Auto");
+            send(NativeSettingsInput::Revert, 0);
+        }
+    }
     // Apply: the key, the write on its thread, the files, what runs.
     send(NativeSettingsInput::SelectPage, page_of("AUDIO"));
     send(NativeSettingsInput::SelectRow, 1);

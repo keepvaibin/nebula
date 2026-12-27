@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
+#include "galaxy/input/device_motion.h"
 #include "galaxy/input/live_controls_engine.h"
 
 #if defined(_WINDOWS_) || defined(_INC_WINDOWS)
@@ -378,12 +379,57 @@ void gyro_shows_a_pointer_it_did_not_hide() {
     check(hold(menu, host, 0.02f, 30).input.pointer_on, "a menu opened then has its pointer");
 }
 
+// The device's sensors on a controller with none of its own (input/device_motion.h): its gyro turns aim the pointer as
+// a controller's own do; with the setting off, or a device with no gyroscope, the stick keeps the pointer.
+void device_motion_aims() {
+    const auto defaults = default_controls_config();
+    const auto aim = [&](bool lent, bool gyro_missing) {
+        const auto config = device_motion_controls(lent ? static_cast<int>(ControlScheme::Xbox) : -1, defaults);
+        LiveControlsEngine engine; Host host;
+        LivePad pad; pad.sample.connected = true; pad.sample.scheme = ControlScheme::Xbox; pad.device_slot = 0;
+        pad.imu_live = true; pad.gyro_missing = gyro_missing;
+        LiveControlsFrame frame{config}; frame.window_focused = true; frame.use_pads = true; frame.pads = std::span(&pad, 1);
+        frame.context = PlayContext::Play;
+        LiveControlsResult result;
+        for (int i = 0; i < 30; ++i) { pad.gyro_x = 0.02f; host.advance(); result = engine.sample(frame, host); }
+        return result.pointer_owner == PointerSource::Gyro;
+    };
+    check(aim(true, false), "the device's gyroscope aims for a controller without one");
+    check(!aim(false, false), "with the setting off it does not");
+    check(!aim(true, true), "a device with no gyroscope leaves the pointer to the stick");
+}
+
+// A phone played by touch with its gyro pointer on: no controller, the turn moves the pointer and shows it; a finger
+// held on the picture keeps it; lifted, the turn has it at once; Recentre brings it to the middle for the gyro.
+void phone_gyro_aims() {
+    const auto config = default_controls_config();
+    LiveControlsEngine engine; Host host;
+    LiveControlsFrame frame{config};
+    frame.window_focused = true; frame.context = PlayContext::Play;
+    frame.device_pointing = true; frame.device_gyro_x = 0.02f;
+    LiveControlsResult result;
+    for (int i = 0; i < 30; ++i) { host.advance(); result = engine.sample(frame, host); }
+    check(result.pointer_owner == PointerSource::Gyro && result.input.pointer_on && result.input.pointer_x > 0.3f,
+          "the phone's gyroscope aims with no controller");
+    frame.device_gyro_x = 0.0f;
+    frame.extra.pressed = galaxy::input::game_input_bit(GameInput::PointerRecenter);
+    host.advance(); result = engine.sample(frame, host);
+    check(result.input.pointer_on && near(result.input.pointer_x, 0) && result.pointer_owner == PointerSource::Gyro,
+          "Recentre: the middle, and the gyroscope's still");
+    frame.extra.pressed = 0u;
+    frame.device_pointing = false; frame.device_gyro_x = 0.02f;
+    LiveControlsEngine off;
+    for (int i = 0; i < 30; ++i) { host.advance(); result = off.sample(frame, host); }
+    check(result.pointer_owner != PointerSource::Gyro && !result.input.pointer_on, "with its setting off nothing moves");
+}
+
 int main() {
     try {
         gyro_shows_a_pointer_it_did_not_hide();
         resting_gyro_keeps_icons();
         gesture_pictures_by_device();
         families_and_keyboard(); mouse_samples(); motion_context_and_instances(); host_controls_and_device_motion();
+        device_motion_aims(); phone_gyro_aims();
         no_look_no_host_work(); resting_mouse_over_host_menu();
         std::cout << "live controls families, mouse, motion, context, host controls and independent state passed\n";
         return 0;

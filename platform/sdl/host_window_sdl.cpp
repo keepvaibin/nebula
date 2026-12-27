@@ -14,6 +14,7 @@
 #include "galaxy/host_text.h"
 #include "galaxy/host_wait.h"
 #include "galaxy/input/event_slices.h"
+#include "galaxy/input/device_motion.h"
 #include "galaxy/input/host_input.h"
 #include "galaxy/input/key_positions.h"
 #include "galaxy/input/window_keys.h"
@@ -38,6 +39,7 @@
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/variable_refresh.h"
 #if defined(NEBULA_GPU_METAL)
+#include <climits>
 #include <cstdint>
 #include <ctime>
 // The Metal development build: the calling thread's CPU time, which the Vulkan context gives the other builds.
@@ -221,6 +223,24 @@ struct PadMotionSource {
     std::uint64_t reported_gyro = 0u;  // android_gyro at the last report
 };
 std::array<PadMotionSource, kMaxPads> g_motion_source{};
+#if defined(__ANDROID__)
+// The device's own sensors standing in for a controller's (input/device_motion.h). SDL's thread under g_input_mutex,
+// but for the atomics.
+std::size_t g_borrower = kMaxPads;  // the pad they move, kMaxPads: none
+SDL_JoystickID g_borrower_id = 0;
+bool g_device_motion_on = false;                   // the setting, as this pump read it
+std::vector<std::uint32_t> g_built_in_pads;          // under g_android_pad_mutex
+std::atomic<bool> g_device_gyroscope{false};       // what this device has (GameActivity)
+std::atomic<bool> g_device_accelerometer{false};
+// What the activity is to read the sensors for (GameActivity.syncPhoneMotion): 1 a controller, 2 the phone's own gyro
+// pointer, 4 none: the settings are open.
+std::atomic<int> g_device_motion_wanted{0};
+// The phone's choices as the last pump read them (Java's thread feeds the samples).
+std::atomic<bool> g_phone_pointer{false}, g_phone_invert{false}, g_phone_shake{true};
+std::atomic<float> g_phone_gyro_sensitivity{1.0f};
+std::atomic<unsigned> g_phone_shake_sensitivity{3u};
+std::uint64_t g_device_samples = 0u;               // fed to the borrower since it took them
+#endif
 std::array<bool, kMaxPads> g_touch_down{};
 std::array<float, kMaxPads> g_touch_x{};
 std::array<float, kMaxPads> g_touch_y{};
@@ -770,7 +790,12 @@ void feed_pad_motion(std::size_t index, const float (&gyro)[3], const std::array
         s_controls = galaxy::input::get_controls_config();
         s_controls_generation = generation;
     }
-    const galaxy::input::SchemeTuning& tuning = s_controls.tune(scheme_of(g_gamepads[index]));
+    galaxy::input::SchemeTuning tuning = s_controls.tune(scheme_of(g_gamepads[index]));
+#if defined(__ANDROID__)
+    if (index == g_borrower) {
+        tuning = galaxy::input::device_motion_tuning(scheme_of(g_gamepads[index]), tuning);
+    }
+#endif
     sw::MotionSettings settings{};
     settings.shake = tuning.motion_shake != galaxy::input::MotionShake::Off;
     settings.shake_sensitivity = tuning.shake_sensitivity;
@@ -795,6 +820,21 @@ float steady_motion_dt(std::size_t index, std::uint64_t now_us) {
     return last != 0u && now_us > last ? std::min(0.1f, static_cast<float>(now_us - last) * 1e-6f) : 0.0f;
 }
 
+// Feeds pad `index` a sample that carries its sensor's own time: the step since the last one by that clock, the steady
+// clock's where it is no plausible step (0 to 0.1 s). Called with g_input_mutex held.
+void feed_timed_motion(std::size_t index, const float (&gyro)[3], std::uint64_t sensor_ns) {
+    const std::uint64_t now_us = galaxy::steady_us();
+    const std::uint64_t last_ns = g_motion_ns[index];
+    g_motion_ns[index] = sensor_ns;
+    float dt = 0.0f;
+    if (last_ns != 0u && sensor_ns > last_ns && sensor_ns - last_ns <= 100'000'000u) {
+        dt = static_cast<float>(sensor_ns - last_ns) * 1e-9f;
+    } else if (last_ns != 0u) {
+        dt = steady_motion_dt(index, now_us);
+    }
+    feed_pad_motion(index, gyro, g_accel[index], dt, now_us);
+}
+
 // One of a pad's sensor events, as it came: every gyro sample turns the pointer by its own time step (the sensor's
 // clock), with the latest accelerometer sample for gravity. A sensor clock that does not advance by a plausible step
 // (0 to 0.1 s) is replaced by the steady clock. Called with g_input_mutex held.
@@ -813,6 +853,11 @@ void pad_sensor_event(const SDL_GamepadSensorEvent& event) {
     if (source.android) {
         return;
     }
+#if defined(__ANDROID__)
+    if (index == g_borrower) {
+        return;  // the device's sensors move it: never both
+    }
+#endif
     if (event.sensor == SDL_SENSOR_ACCEL) {
         for (int axis_index = 0; axis_index < 3; ++axis_index) {
             g_accel[index][static_cast<std::size_t>(axis_index)] = event.data[axis_index] / SDL_STANDARD_GRAVITY;
@@ -837,18 +882,8 @@ void pad_sensor_event(const SDL_GamepadSensorEvent& event) {
             g_accel[index][static_cast<std::size_t>(axis_index)] = accel[axis_index] / SDL_STANDARD_GRAVITY;
         }
     }
-    const std::uint64_t now_us = galaxy::steady_us();
-    const std::uint64_t sensor_ns = event.sensor_timestamp != 0u ? event.sensor_timestamp : event.timestamp;
-    const std::uint64_t last_ns = g_motion_ns[index];
-    g_motion_ns[index] = sensor_ns;
-    float dt = 0.0f;
-    if (last_ns != 0u && sensor_ns > last_ns && sensor_ns - last_ns <= 100'000'000u) {
-        dt = static_cast<float>(sensor_ns - last_ns) * 1e-9f;
-    } else if (last_ns != 0u) {
-        dt = steady_motion_dt(index, now_us);
-    }
     const float gyro[3] = {event.data[0], event.data[1], event.data[2]};  // radians a second
-    feed_pad_motion(index, gyro, g_accel[index], dt, now_us);
+    feed_timed_motion(index, gyro, event.sensor_timestamp != 0u ? event.sensor_timestamp : event.timestamp);
 }
 
 // Pads whose driver posts no sensor events: their latest sensor values, held over the time since the last pump. Called
@@ -858,6 +893,11 @@ void poll_pad_motion(std::size_t index, SDL_Gamepad* gamepad) {
     if (source.by_events || !source.has_gyro || source.android) {
         return;
     }
+#if defined(__ANDROID__)
+    if (index == g_borrower) {
+        return;  // the device's sensors move it: never both
+    }
+#endif
     float gyro[3]{};
     if (!SDL_GetGamepadSensorData(gamepad, SDL_SENSOR_GYRO, gyro, 3)) {
         return;
@@ -903,6 +943,7 @@ struct AndroidPadSample {
 constexpr int kAndroidAccelerometer = 1;
 constexpr int kAndroidGyroscope = 4;
 constexpr std::size_t kAndroidSampleLimit = 4096u;
+constexpr int kDeviceSensorsId = INT_MIN;  // a sample of this device's own sensors, on the screen's axes (no InputDevice id)
 std::mutex g_android_pad_mutex;                   // after g_input_mutex when both are held
 std::vector<AndroidPadDevice> g_android_pads;     // guarded by g_android_pad_mutex
 std::vector<AndroidPadSample> g_android_samples;  // guarded by g_android_pad_mutex
@@ -977,19 +1018,149 @@ std::size_t android_pad_index(AndroidPadDevice& device) {
     return found;
 }
 
+// A controller reports a gyroscope of its own: SDL's reading of it, or Android's listing for a pad SDL reads there.
+bool pad_own_gyro(std::size_t index, SDL_Gamepad* gamepad) {
+    if (g_motion_source[index].has_gyro) {
+        return true;
+    }
+    if (sdl_hid_driver(gamepad)) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_android_pad_mutex);
+    const std::uint16_t vendor = SDL_GetGamepadVendor(gamepad);
+    const std::uint16_t product = SDL_GetGamepadProduct(gamepad);
+    return std::any_of(g_android_pads.begin(), g_android_pads.end(), [&](const AndroidPadDevice& device) {
+        return device.gyro && device.vendor == vendor && device.product == product;
+    });
+}
+
+// A controller that is part of the device (the activity's list, by vendor and product).
+bool built_in_pad(SDL_Gamepad* gamepad) {
+    std::lock_guard<std::mutex> lock(g_android_pad_mutex);
+    const std::uint32_t id = static_cast<std::uint32_t>(SDL_GetGamepadVendor(gamepad)) << 16u | SDL_GetGamepadProduct(gamepad);
+    return std::find(g_built_in_pads.begin(), g_built_in_pads.end(), id) != g_built_in_pads.end();
+}
+
+// Pad `index`'s motion from rest again: as its sensors change hands, the pointer makes no jump.
+void reset_pad_motion(std::size_t index) {
+    g_motion[index] = {};
+    g_motion_ns[index] = 0u;
+    g_accel_valid[index] = false;
+    g_motion_source[index].last_feed_us = 0u;
+    g_input.motion[index] = {};
+}
+
+// Which pad this device's sensors move now. Every pump, before the samples: the setting, the controllers and their
+// sensors all change during play. True: the activity has to be told (deviceMotionChanged). g_input_mutex held.
+bool choose_motion_borrower(const galaxy::RuntimeSettings& settings, bool wii_remote, bool settings_open) {
+    g_phone_pointer.store(settings.phone_gyro_pointer, std::memory_order_relaxed);
+    g_phone_invert.store(settings.phone_invert_pointer_y, std::memory_order_relaxed);
+    g_phone_shake.store(settings.phone_shake, std::memory_order_relaxed);
+    g_phone_gyro_sensitivity.store(settings.phone_gyro_sensitivity, std::memory_order_relaxed);
+    g_phone_shake_sensitivity.store(settings.phone_shake_sensitivity, std::memory_order_relaxed);
+    g_device_motion_on = settings.device_motion != galaxy::DeviceMotionUse::Off && !settings_open;
+    std::array<galaxy::input::MotionPad, kMaxPads> pads{};
+    std::size_t newest = kMaxPads;
+    unsigned connected = 0u;
+    bool any_built_in = false;
+    for (std::size_t i = 0; i < kMaxPads; ++i) {
+        SDL_Gamepad* const gamepad = g_gamepads[i];
+        if (gamepad == nullptr || !SDL_GamepadConnected(gamepad)) {
+            continue;
+        }
+        pads[i].connected = true;
+        pads[i].built_in = built_in_pad(gamepad);
+        any_built_in = any_built_in || pads[i].built_in;
+        pads[i].own_gyro = g_device_motion_on && pad_own_gyro(i, gamepad);
+        pads[i].scheme = scheme_of(gamepad);
+        ++connected;
+        if (newest == kMaxPads || SDL_GetGamepadID(gamepad) > SDL_GetGamepadID(g_gamepads[newest])) {
+            newest = i;
+        }
+    }
+    // Co-star: the controller attached last is player 2's (native_game_host_sdl.cpp).
+    if (settings.co_star && connected >= 2u) {
+        pads[newest].second_player = true;
+    }
+    const int chosen = galaxy::input::device_motion_pad(
+        g_device_motion_on ? settings.device_motion : galaxy::DeviceMotionUse::Off, pads, settings.input_mode, wii_remote,
+        g_device_accelerometer.load(std::memory_order_relaxed));
+    const std::size_t borrower = chosen < 0 ? kMaxPads : static_cast<std::size_t>(chosen);
+    const SDL_JoystickID id = borrower < kMaxPads ? SDL_GetGamepadID(g_gamepads[borrower]) : 0;
+    if (borrower != g_borrower || id != g_borrower_id) {
+        if (g_borrower < kMaxPads) {
+            std::fprintf(stderr, "[input-motion] pad %zu: this device's sensors let go after %llu samples\n", g_borrower,
+                         static_cast<unsigned long long>(g_device_samples));
+            // A pad that closed or opened in that place has started from rest already (open_gamepad).
+            if (g_gamepads[g_borrower] != nullptr && SDL_GetGamepadID(g_gamepads[g_borrower]) == g_borrower_id) {
+                reset_pad_motion(g_borrower);
+            }
+        }
+        g_borrower = borrower;
+        g_borrower_id = id;
+        g_device_samples = 0u;
+        if (borrower < kMaxPads) {
+            reset_pad_motion(borrower);
+            std::fprintf(stderr, "[input-motion] pad %zu: this device's own sensors (gyroscope %d)\n", borrower,
+                         g_device_gyroscope.load(std::memory_order_relaxed) ? 1 : 0);
+        }
+    }
+    galaxy::input::g_built_in_pad.store(any_built_in, std::memory_order_relaxed);
+    galaxy::input::g_lent_scheme.store(borrower < kMaxPads ? static_cast<int>(scheme_of(g_gamepads[borrower])) : -1,
+                                       std::memory_order_relaxed);
+    const bool touch_play = settings.input_mode == galaxy::RuntimeInputMode::Phone || settings.input_mode == galaxy::RuntimeInputMode::Auto;
+    const int wanted = settings_open ? 4
+                                     : (borrower < kMaxPads ? 1 : 0) |
+                                           (settings.phone_gyro_pointer && touch_play &&
+                                                    g_device_gyroscope.load(std::memory_order_relaxed)
+                                                ? 2
+                                                : 0);
+    return g_device_motion_wanted.exchange(wanted, std::memory_order_acq_rel) != wanted;
+}
+
+// A sample of this device's sensors into the borrower, as that pad's own. A device with no gyroscope tilts and shakes
+// by its accelerometer's samples alone. g_input_mutex held.
+void feed_device_sample(const AndroidPadSample& sample) {
+    const std::size_t index = g_borrower;
+    if (index >= kMaxPads) {
+        return;
+    }
+    const bool gyroscope = g_device_gyroscope.load(std::memory_order_relaxed);
+    float value[3]{};
+    galaxy::input::screen_to_pad_axes(sample.v, value);
+    if (sample.type == kAndroidAccelerometer) {
+        for (std::size_t axis_index = 0; axis_index < 3u; ++axis_index) {
+            g_accel[index][axis_index] = value[axis_index] / SDL_STANDARD_GRAVITY;
+        }
+        g_accel_valid[index] = true;
+        if (!gyroscope) {
+            const float still[3]{};
+            ++g_device_samples;
+            feed_timed_motion(index, still, sample.time_ns);
+        }
+    } else if (sample.type == kAndroidGyroscope && g_accel_valid[index]) {
+        ++g_device_samples;
+        feed_timed_motion(index, value, sample.time_ns);
+    }
+}
+
 // The samples Java's thread queued since the last pump. Called with g_input_mutex held.
 void drain_android_pad_sensors() {
     std::lock_guard<std::mutex> lock(g_android_pad_mutex);
     g_android_drained.swap(g_android_samples);
     for (const AndroidPadSample& sample : g_android_drained) {
+        if (sample.id == kDeviceSensorsId) {
+            feed_device_sample(sample);
+            continue;
+        }
         const auto device = std::find_if(g_android_pads.begin(), g_android_pads.end(),
                                          [&](const AndroidPadDevice& d) { return d.id == sample.id; });
         if (device == g_android_pads.end()) {
             continue;
         }
         const std::size_t index = android_pad_index(*device);
-        if (index == kMaxPads) {
-            continue;
+        if (index == kMaxPads || index == g_borrower) {
+            continue;  // the borrower's own accelerometer is not mixed into the device's sensors
         }
         PadMotionSource& source = g_motion_source[index];
         float value[3]{};
@@ -1009,16 +1180,7 @@ void drain_android_pad_sensors() {
         if (device->accel && !g_accel_valid[index]) {
             continue;  // gravity comes with the first accelerometer sample
         }
-        const std::uint64_t now_us = galaxy::steady_us();
-        const std::uint64_t last_ns = g_motion_ns[index];
-        g_motion_ns[index] = sample.time_ns;
-        float dt = 0.0f;
-        if (last_ns != 0u && sample.time_ns > last_ns && sample.time_ns - last_ns <= 100'000'000u) {
-            dt = static_cast<float>(sample.time_ns - last_ns) * 1e-9f;
-        } else if (last_ns != 0u) {
-            dt = steady_motion_dt(index, now_us);
-        }
-        feed_pad_motion(index, value, g_accel[index], dt, now_us);
+        feed_timed_motion(index, value, sample.time_ns);
     }
     g_android_drained.clear();
 }
@@ -1029,7 +1191,12 @@ void drain_android_pad_sensors() {
 void report_pad_motion(std::size_t index) {
     PadMotionSource& source = g_motion_source[index];
     const std::uint64_t now_us = galaxy::steady_us();
-    if (!source.has_gyro && !source.has_accel) {
+#if defined(__ANDROID__)
+    const bool borrowed = index == g_borrower;
+#else
+    constexpr bool borrowed = false;
+#endif
+    if (!source.has_gyro && !source.has_accel && !borrowed) {
         return;
     }
     if (source.reported_us != 0u && now_us - source.reported_us < 10'000'000u) {
@@ -1037,6 +1204,13 @@ void report_pad_motion(std::size_t index) {
     }
     const double seconds = source.reported_us != 0u ? static_cast<double>(now_us - source.reported_us) * 1e-6 : 0.0;
     source.reported_us = now_us;
+#if defined(__ANDROID__)
+    if (borrowed) {
+        std::fprintf(stderr, "[input-motion] pad %zu by this device's sensors: %llu samples, live %d\n", index,
+                     static_cast<unsigned long long>(g_device_samples), g_input.motion[index].imu_live ? 1 : 0);
+        return;
+    }
+#endif
     if (source.android) {
         std::fprintf(stderr, "[input-motion] pad %zu by the controller's sensors: gyro %llu (%.0f a second), accelerometer %llu, live %d\n",
                      index, static_cast<unsigned long long>(source.android_gyro),
@@ -1058,7 +1232,17 @@ void sample_pad_motion(std::size_t index, SDL_Gamepad* gamepad) {
     motion.has_gyro = source.has_gyro || motion.imu_live;
     motion.has_accel = source.has_accel || motion.imu_live;
 #if defined(__ANDROID__)
-    if (!motion.has_gyro && !sdl_hid_driver(gamepad)) {
+    const bool borrowed = index == g_borrower;
+#else
+    constexpr bool borrowed = false;
+#endif
+#if defined(__ANDROID__)
+    if (borrowed) {
+        // The pad has the device's sensors: its gyroscope or none, whether or not a sample has come.
+        motion.has_gyro = g_device_gyroscope.load(std::memory_order_relaxed);
+        motion.has_accel = true;
+    }
+    if (!borrowed && !motion.has_gyro && !sdl_hid_driver(gamepad)) {
         // The controller's own sensors as Android lists them, before their first sample.
         std::lock_guard<std::mutex> lock(g_android_pad_mutex);
         const std::uint16_t vendor = SDL_GetGamepadVendor(gamepad);
@@ -1071,6 +1255,7 @@ void sample_pad_motion(std::size_t index, SDL_Gamepad* gamepad) {
         }
     }
 #endif
+    motion.own_gyro = !borrowed && motion.has_gyro;
     motion.has_touch = SDL_GetNumGamepadTouchpads(gamepad) > 0;
     if (SDL_GetNumGamepadTouchpads(gamepad) > 0) {
         bool down = false;
@@ -2293,13 +2478,28 @@ void pump_events(int timeout_ms) noexcept {
             },
             apply);
     }
+#if defined(__ANDROID__)
+    bool device_motion_changed = false;
+#endif
+#if defined(__ANDROID__)
+    // Both take their own locks: read before the input's.
+    const galaxy::RuntimeSettings device_settings = galaxy::get_runtime_settings();
+    const bool wii_remote = device_settings.device_motion != galaxy::DeviceMotionUse::Off && galaxy::host::wii_remote_state().connected;
+    const bool settings_open = galaxy::render::native_settings_overlay_visible();
+#endif
     {
     const std::lock_guard<std::mutex> lock(g_input_mutex);
 #if defined(__ANDROID__)
+    device_motion_changed = choose_motion_borrower(device_settings, wii_remote, settings_open);
     drain_android_pad_sensors();
 #endif
     sample_gamepads();
     }
+#if defined(__ANDROID__)
+    if (device_motion_changed) {
+        call_activity("deviceMotionChanged");
+    }
+#endif
     if (luma_display) {
         galaxy::luma_system::sdl_window_changed(g_window);
     }
@@ -2436,6 +2636,7 @@ InputState take_input_state() noexcept {
         if (state.pads[i].connected) state.pads[i].buttons |= g_pad_pressed[i];
         g_pad_pressed[i] = 0u;
     }
+    g_input.device_motion.gyro_x = g_input.device_motion.gyro_y = 0.0f;
     for (PadMotion& motion : g_input.motion) {
         motion.gyro_x = motion.gyro_y = 0.0f;
         motion.touch_dx = motion.touch_dy = 0.0f;
@@ -2481,12 +2682,19 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativePhon
     imu.accel[1] = az / SDL_STANDARD_GRAVITY;
     imu.accel[2] = -ay / SDL_STANDARD_GRAVITY;
     sw::MotionSettings settings{};
-    settings.gyro_pointer = false;
+    settings.shake = galaxy::sdl::g_phone_shake.load(std::memory_order_relaxed);
+    settings.shake_sensitivity = static_cast<std::uint8_t>(galaxy::sdl::g_phone_shake_sensitivity.load(std::memory_order_relaxed));
+    settings.gyro_pointer = galaxy::sdl::g_phone_pointer.load(std::memory_order_relaxed);
+    settings.gyro_sensitivity = galaxy::sdl::g_phone_gyro_sensitivity.load(std::memory_order_relaxed);
     const std::uint64_t now_us = galaxy::steady_us();
     const sw::SwitchMotion::Output out = s_motion.feed(imu, dt, now_us, settings);
     std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
     galaxy::sdl::PadMotion& motion = galaxy::sdl::g_input.device_motion;
     motion.imu_live = true;
+    motion.has_gyro = galaxy::sdl::g_device_gyroscope.load(std::memory_order_relaxed);
+    const float up = galaxy::sdl::g_phone_invert.load(std::memory_order_relaxed) ? -out.pointer_y : out.pointer_y;
+    motion.gyro_x = std::clamp(motion.gyro_x + out.pointer_x, -4.0f, 4.0f);
+    motion.gyro_y = std::clamp(motion.gyro_y + up, -4.0f, 4.0f);
     motion.gravity = s_motion.gravity();
     motion.gravity_valid = s_motion.gravity_ready();
     if (out.shake_started) {
@@ -2539,6 +2747,42 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativePadS
         return;  // SDL's thread is not pumping (the game is out of sight): the newest are dropped
     }
     g_android_samples.push_back(AndroidPadSample{id, type, static_cast<std::uint64_t>(time_ns), {x, y, z}});
+}
+
+// This device's sensors standing in for a controller's (GameActivity.syncPhoneMotion): what the device has, whether they
+// are wanted, and each sample on the screen's axes, queued with the controllers' own.
+extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeDeviceSensors(JNIEnv*, jclass, jboolean gyro, jboolean accel) {
+    galaxy::sdl::g_device_gyroscope.store(gyro != JNI_FALSE, std::memory_order_relaxed);
+    galaxy::input::g_device_has_gyroscope.store(gyro != JNI_FALSE, std::memory_order_relaxed);
+    galaxy::sdl::g_device_accelerometer.store(accel != JNI_FALSE, std::memory_order_relaxed);
+    galaxy::input::g_device_has_accelerometer.store(accel != JNI_FALSE, std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_dev_nebula_galaxy_GameActivity_nativeDeviceMotionWanted(JNIEnv*, jclass) {
+    return galaxy::sdl::g_device_motion_wanted.load(std::memory_order_acquire);
+}
+
+// The controllers built into the device (DeviceMotion.builtIn), each as vendor << 16 | product.
+extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeBuiltInPads(JNIEnv* env, jclass, jintArray ids) {
+    std::vector<std::uint32_t> list(static_cast<std::size_t>(env->GetArrayLength(ids)));
+    env->GetIntArrayRegion(ids, 0, static_cast<jsize>(list.size()), reinterpret_cast<jint*>(list.data()));
+    std::lock_guard<std::mutex> lock(galaxy::sdl::g_android_pad_mutex);
+    galaxy::sdl::g_built_in_pads = std::move(list);
+}
+
+// The on-screen Recentre button: the pointer goes to the picture's middle and holds there a moment.
+extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeRecentre(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
+    galaxy::sdl::g_input.recentre_until_us = galaxy::steady_us() + 100'000u;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeDeviceMotion(JNIEnv*, jclass, jint type, jlong time_ns,
+                                                                                           jfloat x, jfloat y, jfloat z) {
+    using namespace galaxy::sdl;
+    std::lock_guard<std::mutex> lock(g_android_pad_mutex);
+    if (g_android_samples.size() < kAndroidSampleLimit) {
+        g_android_samples.push_back(AndroidPadSample{kDeviceSensorsId, type, static_cast<std::uint64_t>(time_ns), {x, y, z}});
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeTouchControls(
@@ -3534,6 +3778,7 @@ std::size_t connected_controllers(std::span<input::ControllerInfo> out) noexcept
                                                                                                       : "Game controller")
                              .data();
             info.gyro = state.motion[i].has_gyro;
+            info.own_gyro = state.motion[i].own_gyro;
             info.sensors = state.motion[i].has_gyro || state.motion[i].has_accel;
             info.touch = state.motion[i].has_touch;
             out[count++] = info;

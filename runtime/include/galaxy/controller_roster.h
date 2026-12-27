@@ -29,6 +29,7 @@ struct ControllerInfo {
     bool sensors = true;
     bool gyro = true;
     bool touch = true;
+    bool own_gyro = false;  // a gyroscope of its own, not the device's lent to it (input/device_motion.h)
     ButtonIconModel icons = ButtonIconModel::Standard;
     PadBattery battery{};
 };

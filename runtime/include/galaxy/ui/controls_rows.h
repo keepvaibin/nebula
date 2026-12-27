@@ -5,6 +5,8 @@
 // The CONTROLS page's rows that change a setting: which of them a controller has, and what a step of each does to the draft.
 // Every row here is one of galaxy/ui/settings_keys.inc by its name; settings_transaction_tests.cpp holds the two together.
 
+#include "galaxy/runtime_settings.h"
+#include "galaxy/input/device_motion.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/ui/settings_transaction.h"
 
@@ -34,6 +36,7 @@ enum class ControlsRow {
     MotionShake,
     ShakeSensitivity,
     Pointer,
+    DeviceMotion,  // runtime_settings device_motion (Android): one value, on every controller's page (input/device_motion.h)
     GyroSensitivity,
     TouchSensitivity,
     WiimoteStatus,  // the Wii Remote modes: what the remote has and how it points (shown, not changed)
@@ -45,6 +48,11 @@ enum class ControlsRow {
     TouchPlaces,
     ModAction,  // a mod's input action (services/input.md): its place in mod_actions::list
     Reset,
+    PhonePointer,  // the phone's own motion while it is played by touch (Android; runtime_settings phone_*)
+    PhoneGyroSensitivity,
+    PhoneInvertY,
+    PhoneShake,
+    PhoneShakeSensitivity,
 };
 
 // What the controller being set up has: its family's sensors, less what this one lacks.
@@ -52,7 +60,31 @@ struct ControlsSensors {
     bool sensors = false;
     bool gyro = false;
     bool touch = false;
+    bool own_gyro = false;   // this controller reports a gyroscope of its own (used only by input::game_uses_own_gyro)
+    bool device = false;     // this device can lend its own sensors to a controller (Android)
+    bool device_on = false;  // and the player has asked it to (RuntimeSettings::device_motion)
+    bool device_gyroscope = true;
+    bool stands_in = false;  // the rows set SchemeTuning's stand_in_ choices (with_device_motion)
 };
+
+// `have` with what the device lends: a controller whose own gyroscope the game does not use, while the setting is on, has the
+// device's sensors, and their rows.
+inline ControlsSensors with_device_motion(input::ControlScheme scheme, ControlsSensors have) {
+    if (have.device && have.device_on && input::scheme_is_gamepad(scheme) && !input::game_uses_own_gyro(scheme, have.own_gyro)) {
+        have.sensors = true;
+        have.gyro = have.device_gyroscope;
+        have.stands_in = !input::scheme_has_motion(scheme);
+    }
+    return have;
+}
+
+// The Pointer row's motion source and the Motion Shake row's choice, as the rows show and set them.
+inline bool pointer_by_gyro(const input::SchemeTuning& tuning, const ControlsSensors& have) {
+    return have.stands_in ? tuning.stand_in_pointer : tuning.gyro_pointer;
+}
+inline input::MotionShake shake_of(const input::SchemeTuning& tuning, const ControlsSensors& have) {
+    return have.stands_in ? tuning.stand_in_shake : tuning.motion_shake;
+}
 
 // BUTTON SIZE's steps, in percent; 0 (Auto): as large as the game makes them for this screen. Kept for the screen as it
 // is now: each size and turn of a screen has its own.
@@ -61,7 +93,8 @@ inline constexpr unsigned kTouchSizes[] = {0u,   40u,  50u,  60u,  70u,  80u,  9
 
 // The rows under a controller's bindings.
 inline std::vector<ControlsRow> controls_tail_rows(input::ControlScheme scheme, const input::SchemeTuning& tuning,
-                                                   const ControlsSensors& have) {
+                                                   const ControlsSensors& given) {
+    const ControlsSensors have = with_device_motion(scheme, given);
     std::vector<ControlsRow> rows{ControlsRow::PointerSpeed, ControlsRow::InvertPointerY};
     if (input::scheme_is_gamepad(scheme)) {
         rows.push_back(ControlsRow::StickDeadzone);
@@ -77,17 +110,70 @@ inline std::vector<ControlsRow> controls_tail_rows(input::ControlScheme scheme, 
         }
     }
     // The pointer's source where the controller has more than its stick, each source's sensitivity while it points.
-    if (have.gyro || have.touch) {
-        rows.push_back(ControlsRow::Pointer);
-        if (tuning.gyro_pointer && have.gyro) rows.push_back(ControlsRow::GyroSensitivity);
-        if (tuning.touch_pointer && have.touch) rows.push_back(ControlsRow::TouchSensitivity);
-    }
+    if (have.gyro || have.touch) rows.push_back(ControlsRow::Pointer);
+    if (have.device && input::scheme_is_gamepad(scheme)) rows.push_back(ControlsRow::DeviceMotion);
+    if (pointer_by_gyro(tuning, have) && have.gyro) rows.push_back(ControlsRow::GyroSensitivity);
+    if (tuning.touch_pointer && have.touch) rows.push_back(ControlsRow::TouchSensitivity);
     if (have.sensors) {
         rows.push_back(ControlsRow::MotionShake);
         rows.push_back(ControlsRow::ShakeSensitivity);
     }
     rows.push_back(ControlsRow::Reset);
     return rows;
+}
+
+// The phone page's motion rows, by what the device has.
+inline std::vector<ControlsRow> phone_motion_rows(const RuntimeSettings& settings, bool gyroscope, bool accelerometer) {
+    std::vector<ControlsRow> rows;
+    if (gyroscope && accelerometer) {
+        rows.push_back(ControlsRow::PhonePointer);
+        if (settings.phone_gyro_pointer) {
+            rows.push_back(ControlsRow::PhoneGyroSensitivity);
+            rows.push_back(ControlsRow::PhoneInvertY);
+        }
+    }
+    if (accelerometer) {
+        rows.push_back(ControlsRow::PhoneShake);
+        if (settings.phone_shake) rows.push_back(ControlsRow::PhoneShakeSensitivity);
+    }
+    return rows;
+}
+
+// `delta` steps of one of them. False: another kind of row.
+inline bool change_phone_motion(ControlsRow row, RuntimeSettings& settings, int delta) {
+    switch (row) {
+    case ControlsRow::PhonePointer: settings.phone_gyro_pointer = !settings.phone_gyro_pointer; return true;
+    case ControlsRow::PhoneGyroSensitivity: {
+        const float steps = settings.phone_gyro_sensitivity / 0.1f;
+        const float from = delta > 0 ? std::floor(steps + 1e-3f) : std::ceil(steps - 1e-3f);
+        settings.phone_gyro_sensitivity = std::clamp((from + static_cast<float>(delta)) * 0.1f, 0.2f, 5.0f);
+        return true;
+    }
+    case ControlsRow::PhoneInvertY: settings.phone_invert_pointer_y = !settings.phone_invert_pointer_y; return true;
+    case ControlsRow::PhoneShake: settings.phone_shake = !settings.phone_shake; return true;
+    case ControlsRow::PhoneShakeSensitivity:
+        settings.phone_shake_sensitivity = static_cast<unsigned>(std::clamp(
+            static_cast<int>(settings.phone_shake_sensitivity) + delta, 1, static_cast<int>(input::kShakeSensitivitySteps)));
+        return true;
+    default: return false;
+    }
+}
+
+// The motion rows taken out of a controller's tail, for the top of the page: only where the page has DEVICE MOTION
+// (a device with sensors to lend), else none and the tail as it is.
+inline std::vector<ControlsRow> lift_motion_rows(std::vector<ControlsRow>& tail) {
+    std::vector<ControlsRow> top;
+    if (std::find(tail.begin(), tail.end(), ControlsRow::DeviceMotion) == tail.end()) return top;
+    const auto motion = [](ControlsRow row) {
+        return row == ControlsRow::DeviceMotion || row == ControlsRow::Pointer || row == ControlsRow::GyroSensitivity ||
+               row == ControlsRow::InvertPointerY || row == ControlsRow::TouchSensitivity || row == ControlsRow::MotionShake ||
+               row == ControlsRow::ShakeSensitivity;
+    };
+    for (const ControlsRow row : tail) {
+        if (motion(row)) top.push_back(row);
+    }
+    std::erase_if(tail, motion);
+    return top;
 }
 
 // `delta` steps of a row that sets a controller's tuning. False: another kind of row.
@@ -125,7 +211,8 @@ inline bool change_tuning(ControlsRow row, input::SchemeTuning& tuning, const Co
         return true;
     }
     case ControlsRow::MotionShake:
-        tuning.motion_shake = static_cast<input::MotionShake>(step(static_cast<unsigned>(tuning.motion_shake), 3u));
+        (have.stands_in ? tuning.stand_in_shake : tuning.motion_shake) =
+            static_cast<input::MotionShake>(step(static_cast<unsigned>(shake_of(tuning, have)), 3u));
         return true;
     case ControlsRow::ShakeSensitivity:
         tuning.shake_sensitivity =
@@ -137,13 +224,13 @@ inline bool change_tuning(ControlsRow row, input::SchemeTuning& tuning, const Co
         if (have.gyro) choices.push_back(1u);
         if (have.touch) choices.push_back(2u);
         if (choices.size() == 3u) choices.push_back(3u);
-        const unsigned current = (tuning.gyro_pointer && have.gyro ? 1u : 0u) | (tuning.touch_pointer && have.touch ? 2u : 0u);
+        const unsigned current = (pointer_by_gyro(tuning, have) && have.gyro ? 1u : 0u) | (tuning.touch_pointer && have.touch ? 2u : 0u);
         unsigned index = 0u;
         for (unsigned i = 0; i < choices.size(); ++i) {
             if (choices[i] == current) index = i;
         }
         const unsigned next = choices[step(index, static_cast<unsigned>(choices.size()))];
-        tuning.gyro_pointer = (next & 1u) != 0u;
+        (have.stands_in ? tuning.stand_in_pointer : tuning.gyro_pointer) = (next & 1u) != 0u;
         tuning.touch_pointer = (next & 2u) != 0u;
         return true;
     }

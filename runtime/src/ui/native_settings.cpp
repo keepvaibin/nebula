@@ -3,6 +3,7 @@
 // The settings menu and HOME Menu on every platform: their state, keys and what they show. The window's own side is the
 // interface in host_window.h (host_window_win32.cpp, the SDL host).
 
+#include "galaxy/input/device_motion.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/content_viewport.h"
 #include "galaxy/desktop_window.h"
@@ -787,20 +788,31 @@ void close_joycon_pairing() {
 }
 
 using ui::ControlsSensors;
+// What the DEVICE MOTION setting does with the controllers connected now.
+bool device_motion_lends(galaxy::DeviceMotionUse use) {
+    return use == galaxy::DeviceMotionUse::On ||
+           (use == galaxy::DeviceMotionUse::Auto && galaxy::input::g_built_in_pad.load(std::memory_order_relaxed));
+}
 ControlsSensors controls_sensors() {
     ControlsSensors have;
     have.sensors = have.gyro = galaxy::input::scheme_has_motion(s_controls_scheme);
     have.touch = galaxy::input::scheme_has_touch(s_controls_scheme);
+#if defined(__ANDROID__)
+    have.device = true;
+#endif
+    have.device_on = device_motion_lends(s_runtime_draft.device_motion);
     std::array<galaxy::input::ControllerInfo, galaxy::input::kMaxControllers> connected{};
     const std::size_t count = galaxy::host::connected_controllers(connected);
     for (std::size_t i = 0; i < count; ++i) {
         if (connected[i].scheme == s_controls_device.scheme && connected[i].slot == s_controls_device.slot) {
             have.sensors = have.sensors && connected[i].sensors;
             have.gyro = have.gyro && connected[i].gyro;
+            have.own_gyro = connected[i].own_gyro;
             have.touch = have.touch && connected[i].touch;
         }
     }
-    return have;
+    have.device_gyroscope = galaxy::input::g_device_has_gyroscope.load(std::memory_order_relaxed);
+    return ui::with_device_motion(s_controls_scheme, have);
 }
 
 void refresh_controls_devices(bool force);
@@ -832,6 +844,13 @@ std::vector<ControlsRowInfo> controls_rows() {
     }
     // The phone's own controls are arranged and sized, not bound.
     if (galaxy::input::is_phone(s_controls_device)) {
+#if defined(__ANDROID__)
+        for (const ControlsRow kind : ui::phone_motion_rows(
+                 s_runtime_draft, galaxy::input::g_device_has_gyroscope.load(std::memory_order_relaxed),
+                 galaxy::input::g_device_has_accelerometer.load(std::memory_order_relaxed))) {
+            rows.push_back({kind});
+        }
+#endif
         rows.push_back({ControlsRow::ArrangeTouch});
         if (galaxy::host::touch_controls_present()) {
             for (const ControlsRow kind : {ControlsRow::TouchSize, ControlsRow::TouchOpacity, ControlsRow::TouchVibration,
@@ -841,6 +860,10 @@ std::vector<ControlsRowInfo> controls_rows() {
         }
         return rows;
     }
+    std::vector<ControlsRow> tail =
+        ui::controls_tail_rows(s_controls_scheme, s_controls_draft.tune(s_controls_scheme), controls_sensors());
+    // On a device that lends its sensors the motion rows come first, above the bindings.
+    for (const ControlsRow kind : ui::lift_motion_rows(tail)) rows.push_back({kind});
     for (unsigned index = 0; index < galaxy::input::kGameInputCount; ++index) {
         const GameInput target = index == 2u ? GameInput::JumpBack
                                  : index > 2u ? static_cast<GameInput>(index - 1u)
@@ -851,8 +874,7 @@ std::vector<ControlsRowInfo> controls_rows() {
     for (std::uint32_t action = 0; action < actions; ++action) {
         rows.push_back({ControlsRow::ModAction, GameInput::A, action});
     }
-    for (const ControlsRow kind :
-         ui::controls_tail_rows(s_controls_scheme, s_controls_draft.tune(s_controls_scheme), controls_sensors())) {
+    for (const ControlsRow kind : tail) {
         rows.push_back({kind});
     }
     return rows;
@@ -1498,6 +1520,20 @@ void adjust_native_setting_unlogged(int delta) {
             runtime.co_star = !runtime.co_star;
             return;
         }
+        case ControlsRow::PhonePointer:
+        case ControlsRow::PhoneGyroSensitivity:
+        case ControlsRow::PhoneInvertY:
+        case ControlsRow::PhoneShake:
+        case ControlsRow::PhoneShakeSensitivity: {
+            (void)ui::change_phone_motion(info.kind, s_runtime_draft, delta);
+            return;
+        }
+        case ControlsRow::DeviceMotion: {
+            RuntimeSettings& runtime = s_runtime_draft;
+            runtime.device_motion = static_cast<galaxy::DeviceMotionUse>(
+                (static_cast<int>(runtime.device_motion) + (delta > 0 ? 1 : 2)) % 3);
+            return;
+        }
         case ControlsRow::PairJoyCon:
             if (delta > 0) open_joycon_pairing();
             return;
@@ -1518,6 +1554,7 @@ void adjust_native_setting_unlogged(int delta) {
                 for (const auto& action : mod_action_list()) {
                     mod_binds_draft(s_controls_scheme)[mod_action_key(action)] = {};
                 }
+                s_runtime_draft.device_motion = galaxy::DeviceMotionUse::Auto;  // one value, a row of this page as of every controller's
             }
             return;
         default: return;  // the remote's status: shown only
@@ -6585,7 +6622,7 @@ std::string controls_row_text(const ControlsRowInfo& info, const std::vector<gal
         return text;
     case ControlsRow::MotionShake: {
         static constexpr const char* kMotion[] = {"OFF", "WII REMOTE", "NUNCHUK"};
-        return std::string("MOTION SHAKE: ") + kMotion[static_cast<unsigned>(tuning.motion_shake) % 3u];
+        return std::string("MOTION SHAKE: ") + kMotion[static_cast<unsigned>(ui::shake_of(tuning, controls_sensors())) % 3u];
     }
     case ControlsRow::ShakeSensitivity:
         std::snprintf(text, sizeof(text), "SHAKE SENSITIVITY: %u", static_cast<unsigned>(tuning.shake_sensitivity));
@@ -6594,12 +6631,30 @@ std::string controls_row_text(const ControlsRowInfo& info, const std::vector<gal
         static constexpr const char* kSources[] = {"STICK", "MOTION", "TOUCHPAD", "MOTION + TOUCHPAD"};
         const ControlsSensors have = controls_sensors();
         return std::string("POINTER: ") +
-               kSources[(tuning.gyro_pointer && have.gyro ? 1u : 0u) | (tuning.touch_pointer && have.touch ? 2u : 0u)];
+               kSources[(ui::pointer_by_gyro(tuning, have) && have.gyro ? 1u : 0u) | (tuning.touch_pointer && have.touch ? 2u : 0u)];
     }
     case ControlsRow::TouchSensitivity:
         std::snprintf(text, sizeof(text), "TOUCHPAD SENSITIVITY: %.1f",
                       static_cast<double>(tuning.touch_sensitivity));
         return text;
+    case ControlsRow::PhonePointer:
+        return std::string("GYRO POINTER: ") + on_off(s_runtime_draft.phone_gyro_pointer);
+    case ControlsRow::PhoneGyroSensitivity:
+        std::snprintf(text, sizeof(text), "GYRO SENSITIVITY: %.1f", static_cast<double>(s_runtime_draft.phone_gyro_sensitivity));
+        return text;
+    case ControlsRow::PhoneInvertY:
+        return std::string("INVERT POINTER Y: ") + on_off(s_runtime_draft.phone_invert_pointer_y);
+    case ControlsRow::PhoneShake:
+        return std::string("MOTION SHAKE: ") + (s_runtime_draft.phone_shake ? "SHAKE TO SPIN" : "OFF");
+    case ControlsRow::PhoneShakeSensitivity:
+        std::snprintf(text, sizeof(text), "SHAKE SENSITIVITY: %u", s_runtime_draft.phone_shake_sensitivity);
+        return text;
+    case ControlsRow::DeviceMotion:
+        return std::string("USE DEVICE MOTION WITH CONTROLLER: ") +
+               (s_runtime_draft.device_motion != galaxy::DeviceMotionUse::Auto
+                    ? on_off(s_runtime_draft.device_motion == galaxy::DeviceMotionUse::On)
+                : device_motion_lends(s_runtime_draft.device_motion) ? "AUTO (ON)"
+                                                                     : "AUTO (OFF)");
     case ControlsRow::GyroSensitivity:
         std::snprintf(text, sizeof(text), "GYRO SENSITIVITY: %.1f",
                       static_cast<double>(tuning.gyro_sensitivity));
@@ -8132,6 +8187,13 @@ NativeSettingsView build_native_settings_view() {
             if (row == view.selected) {
                 switch (info.kind) {
                 case ControlsRow::CoStar: view.help = "A SECOND PLAYER HELPS WITH A CONTROLLER OR A MOUSE"; break;
+                case ControlsRow::PhonePointer:
+                    view.help = "AIM THE STAR POINTER BY MOVING THE DEVICE. TOUCH STILL WORKS";
+                    break;
+                case ControlsRow::PhoneShake: view.help = "SHAKE THE DEVICE TO SPIN"; break;
+                case ControlsRow::DeviceMotion:
+                    view.help = "AIM, TILT AND SHAKE BY THIS DEVICE FOR A CONTROLLER WITH NO GYROSCOPE. AUTO: BUILT-IN CONTROLS ONLY";
+                    break;
                 case ControlsRow::TouchSize:
                     view.help = "SAVED FOR EACH SCREEN SIZE AND ORIENTATION. AUTO SIZES THE BUTTONS FOR THIS SCREEN";
                     break;

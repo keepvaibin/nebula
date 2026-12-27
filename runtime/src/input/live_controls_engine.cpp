@@ -288,6 +288,14 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
         }
     }
     std::erase_if(s_pad_history, [](const PadHistory& history) { return !history.seen; });
+    if (frame.device_pointing) {
+        pad_gyro_pointing = true;
+        pointer_hide_seconds = 0.0f;
+        if (!discard_accumulated_motion) {
+            gyro_x += frame.device_gyro_x;
+            gyro_y += frame.device_gyro_y;
+        }
+    }
     galaxy::input::LogicalInput keyboard_logic{};
     if (use_keyboard) {
         keyboard_logic = galaxy::input::evaluate_keyboard_bindings(keyboard_table, keyboard_levels);
@@ -478,7 +486,9 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
     // From the mouse (or the finger) the gyro takes the pointer only with a deliberate turn, about 20 degrees a
     // second: a controller held while the mouse aims never pulls the pointer away.
     constexpr float kGyroTakesMouseUnitsPerSecond = 1.0f;
-    const float gyro_threshold = s_pointer_owner.owner == galaxy::input::PointerSource::Mouse
+    // A finger lifted from a phone leaves the pointer to its gyroscope at once; one on the picture keeps it.
+    const float gyro_threshold = s_pointer_owner.owner == galaxy::input::PointerSource::Mouse &&
+                                         !(frame.device_pointing && !frame.device_finger_down)
         ? kGyroTakesMouseUnitsPerSecond
         : kGyroActiveUnitsPerSecond;
     // A mod's choice of what aims the pointer (input 1.2 pointer_source): only that source moves it; the gyro turns
@@ -559,7 +569,7 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
     const galaxy::input::RecenterHold::Output recenter = s_recenter.update(recenter_held);
     if (recenter.pressed) {
         const bool pad_recenter = pad_logic_all.held(GameInput::PointerRecenter);
-        s_pointer_owner.owner = pad_recenter
+        s_pointer_owner.owner = pad_recenter || frame.device_pointing
             ? (pad_gyro_pointing    ? galaxy::input::PointerSource::Gyro
                : pad_touch_pointing ? galaxy::input::PointerSource::Touch
                                     : galaxy::input::PointerSource::Stick)
@@ -621,7 +631,7 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
         pointer_active = true;
     }
     if (!use_pads && (owner == galaxy::input::PointerSource::Stick ||
-                     owner == galaxy::input::PointerSource::Gyro ||
+                     (owner == galaxy::input::PointerSource::Gyro && !frame.device_pointing) ||
                      owner == galaxy::input::PointerSource::Touch)) pointer_active = false;
     // A connected controller keeps the pointer on screen until the mouse
     // owns it.
