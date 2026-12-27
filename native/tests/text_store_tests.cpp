@@ -59,12 +59,6 @@ void released(const void*, const void*) {
 }
 }
 namespace luma {
-namespace mii {
-void released(const void*, const void*) {
-}
-}
-}
-namespace luma {
 namespace ui {
 void released(const void*, const void*) {
 }

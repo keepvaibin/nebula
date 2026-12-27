@@ -26,7 +26,7 @@ A Mii's ID is 16 lower-case hex digits and stays the same for as long as the Mii
 
 This script puts the first Mii's head over the player and makes it smile. A whole mod with a model, a life counter picture and a test is in `docs/modding/examples/mii-character`.
 
-```
+```lumascript
 use svc.mii
 
 var head: mii.Head? = none
@@ -51,24 +51,36 @@ A place's offset is in the game's units and its turn in degrees, in the model's 
 
 ## Height, build and the body
 
-The head and the picture take everything a Mii's face has from the Mii itself: skin tone, face shape and wrinkles or make-up, hair and its colour and flip, eyebrows, eyes and their colour, nose, mouth and its colour, mustache and beard, glasses, mole, and every size, place and turn of those. An expression or a face override changes only the parts it names; a part's lift, turn and size are changed from the Mii's own values, and stop at the end of their range.
+The head and the picture take everything a Mii's face has from the Mii itself: skin tone, face shape and wrinkles or make-up, hair and its color and flip, eyebrows, eyes and their color, nose, mouth and its color, mustache and beard, glasses, mole, and every size, place and turn of those. An expression or a face override changes only the parts it names; a part's lift, turn and size are changed from the Mii's own values, and stop at the end of their range.
 
 The game has no Mii body, so height and build show nowhere on their own. `mii.Info` gives both as numbers from 0 to 1 (`height`: 0 shortest, 1 tallest; `build`: 0 slightest, 1 heaviest), for a mod to size its own body:
 
 ```lumascript
-if let m = mii.at(0), let body = character.current_model() {
-    let tall = 0.8 + 0.4 * m.height
-    let wide = 0.8 + 0.4 * m.build
+use kit.player.character
+use svc.content.model as cm
+use svc.mii
+
+// The character's model in the height and build of `who`, and `head`, on the player's joint "Head", at its new height.
+fn size_body(player: MarioActor, who: mii.Info, head: mii.Head) {
+    guard let body = character.current_model() else { return } // the game's own Mario
+    let tall = 0.8 + 0.4 * who.height
+    let wide = 0.8 + 0.4 * who.build
     cm.set_place(body, cm.Pose { pos: vec3(0.0, 0.0, 0.0), rot: vec3(0.0, 0.0, 0.0), scale: vec3(wide, tall, wide) })
+    if let neck = cm.joint_pose(player, "Head") {
+        let up = (tall - 1.0) * length(neck.pos - player.mPosition)
+        mii.set_place(head, mii.Place { offset: vec3(0.0, up, 0.0), turn: vec3(0.0, 0.0, 0.0) })
+    }
 }
 ```
+
+`content.model`'s [`set_place`](content-model.md#set_place) sizes the model as a whole from the character's feet, on top of the animation it plays. The player's own joints stay where they were, so a head on one of them does not rise with the body: the last lines raise it by as much as the body grew. Call this once when the character or the Mii changes, with the player standing. Both places last until they are set again.
 
 ## Miis from newer consoles
 
 The library holds Wii Miis. A Mii imported from a 3DS, a Wii U, a Switch or a Mii maker is converted when it is imported, and a mod sees the converted Mii:
 
-* Parts the Wii has stay, with their colours, sizes, places and turns.
-* A hair, eye, eyebrow, nose, mouth or glasses the Wii lacks becomes the Wii's nearest one, and so does a colour outside the Wii's list.
+* Parts the Wii has stay, with their colors, sizes, places and turns.
+* A hair, eye, eyebrow, nose, mouth or glasses the Wii lacks becomes the Wii's nearest one, and so does a color outside the Wii's list.
 * The Wii has one facial feature where the newer consoles have wrinkles and make-up: the Mii keeps the wrinkles where the Wii has them, else the make-up, else the nearest.
 * A size past the Wii's largest becomes the Wii's largest.
 

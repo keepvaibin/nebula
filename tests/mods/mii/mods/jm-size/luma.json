@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "jm-size",
+  "name": "jm-size",
+  "version": "1.0.0",
+  "summary": "Test mod of content.model 1.2: set_place on a model that follows a skeleton.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

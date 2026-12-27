@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "mii-character",
-  "about": "The character shows with the first Mii's head, the life counter shows that Mii, the Luma sits higher, and back to Mario",
+  "about": "The character shows in the first Mii's height and build with its head, the life counter shows that Mii, the Luma sits higher, and back to Mario",
   "proves": [
     "mii.character"
   ],
@@ -23,8 +23,12 @@
       "frames": 4
     },
     {
-      "at": 230,
+      "at": 200,
       "picture": "mii"
+    },
+    {
+      "at": 220,
+      "picture": "hidden"
     },
     {
       "at": 330,
@@ -42,6 +46,16 @@
   "expect": [
     {
       "log": "mii-character: playing as Testa"
+    },
+    {
+      "fact": "model.place.1",
+      "has": {
+        "scale": [
+          0.8,
+          1.2,
+          0.8
+        ]
+      }
     },
     {
       "log": "mii-character: the life counter shows Testa"

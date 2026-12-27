@@ -144,7 +144,7 @@ If the requested model does not exist in your mod or the base game, nothing is a
 
 With [`content.model`](../reference/services/content-model.md) 1.2 a script can move an attached model, hide one of its materials, put a picture on it and tint it. Keep the handle that `attach` gives you. It ends with its actor, so attach again in the next scene.
 
-```
+```lumascript
 use svc.content.model as model
 use svc.draw
 
@@ -166,7 +166,7 @@ on frame {
             if let picture = draw.texture_from_pixels(2, 2, pixels, 0) {
                 model.set_texture(m, "paint", 0, picture)
             }
-            // A glTF material's own colours.
+            // A glTF material's own colors.
             model.set_param(m, "paint", "base_color", vec4(0.2, 1.0, 0.2, 1.0))
         }
     }

@@ -1,0 +1,56 @@
+// set_place on a model that follows the player's skeleton: sized, moved and turned as a whole, and back.
+use svc.content.model as cm
+
+var frames = -60 // the player lands first
+var going = false // the steps start when A is first pressed
+var body: cm.Model? = none
+
+fn pose(up: f32, turn: f32, wide: f32, tall: f32, deep: f32) -> cm.Pose {
+    return cm.Pose { pos: vec3(0.0, up, 0.0), rot: vec3(0.0, turn, 0.0), scale: vec3(wide, tall, deep) }
+}
+
+hook after MarioActor::init2(pos, rot, anim) {
+    frames = -60
+    going = false
+    body = none
+}
+
+hook after MarioActor::movement() {
+    guard let player = MarioAccess::getPlayerActor() else { return }
+    if MR::testSystemTriggerA() {
+        going = true
+    }
+    if not going {
+        return
+    }
+    frames += 1
+    if frames == 30 {
+        body = cm.attach(player, model "Luigi", cm.Follow.Skeleton, none, none)
+        log fact "attached" body != none
+    }
+    guard let b = body else { return }
+    if frames == 45 {
+        log fact "shot" "attached"
+    }
+    if frames == 50 {
+        cm.set_place(b, pose(0.0, 0.0, 1.2, 1.5, 0.8))
+    }
+    if frames == 70 {
+        log fact "shot" "sized"
+    }
+    if frames == 75 {
+        cm.set_place(b, pose(150.0, 90.0, 1.0, 1.0, 1.0))
+    }
+    if frames == 95 {
+        log fact "shot" "turned"
+    }
+    if frames == 100 {
+        cm.set_place(b, pose(0.0, 0.0, 1.0, 1.0, 1.0))
+    }
+    if frames == 120 {
+        log fact "shot" "back"
+    }
+    if frames == 170 {
+        log fact "done" true
+    }
+}

@@ -1,0 +1,117 @@
+{
+  "harness": 1,
+  "name": "3903-place-on-skeleton",
+  "about": "content.model 1.2's set_place on Luigi's model following the player's skeleton (what every character of LumaKit is): sized to 1.2, 1.5 and 0.8 of the player along its base's axes, then lifted and turned, then back; every joint where the player's pose and the place put it.",
+  "proves": [
+    "model.look"
+  ],
+  "mods": [
+    "../mods/jm-size"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 30,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "after": {
+        "fact": "mod.jm-size.shot",
+        "is": "attached"
+      },
+      "picture": "attached",
+      "timeout": 3600
+    },
+    {
+      "after": {
+        "fact": "mod.jm-size.shot",
+        "is": "sized"
+      },
+      "picture": "sized",
+      "timeout": 3600
+    },
+    {
+      "after": {
+        "fact": "mod.jm-size.shot",
+        "is": "turned"
+      },
+      "picture": "turned",
+      "timeout": 3600
+    },
+    {
+      "after": {
+        "fact": "mod.jm-size.shot",
+        "is": "back"
+      },
+      "picture": "back",
+      "timeout": 3600
+    },
+    {
+      "after": {
+        "fact": "mod.jm-size.done",
+        "is": true
+      },
+      "end": true,
+      "timeout": 3600
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-size.attached",
+      "is": true
+    },
+    {
+      "fact": "model.pose.1",
+      "field": "wide",
+      "more": 1.19,
+      "when": "any"
+    },
+    {
+      "fact": "model.pose.1",
+      "field": "tall",
+      "more": 1.49,
+      "when": "any"
+    },
+    {
+      "fact": "model.pose.1",
+      "field": "worst",
+      "at_most": 1.0,
+      "when": "all"
+    },
+    {
+      "fact": "model.pose.1",
+      "field": "wide",
+      "at_most": 1.01,
+      "when": "last"
+    },
+    {
+      "fact": "model.pose.1",
+      "field": "tall",
+      "at_most": 1.01,
+      "when": "last"
+    },
+    {
+      "fact": "model.pose.1",
+      "field": "tall",
+      "more": 0.99,
+      "when": "last"
+    },
+    {
+      "fact": "model.pose.1",
+      "field": "deep",
+      "more": 0.99,
+      "when": "last"
+    },
+    {
+      "fact": "mod.jm-size.done",
+      "is": true
+    }
+  ]
+}

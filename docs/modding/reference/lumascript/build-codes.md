@@ -9,7 +9,7 @@ contentType: reference
 
 When LumaLink builds a mod, each LumaScript diagnostic is printed with its severity, code, message, and source location:
 
-```
+```text
 error S0012: `&&` is written `and` (source/main.lum:2:10)
 ```
 

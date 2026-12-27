@@ -46,8 +46,8 @@ typedef struct LumaPlayerPart {
 } LumaPlayerPart;      /* 1.0: 24 bytes on 64-bit */
 
 /* A place with a size: a position, a turn in degrees (X, Y, Z, composed as the game composes a joint's) and a scale.
-   set_place takes one in the space the model follows (scale 1, 1, 1: the size it was attached at); joint_pose gives a
-   joint's in the world. */
+   set_place takes one in the space the model follows (the actor's base for a skeleton; scale 1, 1, 1: the size it was
+   attached at); joint_pose gives a joint's in the world. */
 typedef struct LumaContentModelPose {
     uint32_t size; /* sizeof(LumaContentModelPose) as the mod was built */
     float pos[3];
@@ -96,8 +96,10 @@ typedef struct LumaContentModelService {
                          const float* rgba);
     /* 1.2. Game thread. The model's place from now on in the space it follows (the joint's, or the actor's base):
        `place`'s position, turn and scale in place of attach's. It lasts until set again, through hide and show, and the
-       picture moves with it between the game's steps as with everything else. LUMA_OK; a model that follows a skeleton
-       takes no place: LUMA_E_STATE, not reported. An ended handle: LUMA_E_HANDLE, reported; a null place, one below
+       picture moves with it between the game's steps as with everything else. A model that follows a skeleton keeps the
+       actor's pose and is moved, turned and sized as a whole on top of it, about the actor's base (a character's feet);
+       the actor and its joints stay as they are, so what follows one of them (another model, a Mii's head) does not
+       move with it. LUMA_OK. An ended handle: LUMA_E_HANDLE, reported; a null place, one below
        1.2's size, or a value that is not a number: LUMA_E_ARGUMENT, reported. Off the game thread: LUMA_E_THREAD,
        reported; while the game takes the mod out: LUMA_E_CANCELLED. */
     int32_t (*set_place)(const LumaMod* mod, LumaContentModel model, const LumaContentModelPose* place);

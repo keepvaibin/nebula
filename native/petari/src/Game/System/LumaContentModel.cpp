@@ -90,6 +90,8 @@ namespace luma {
                     Part* low;              // the model's Low level, made with it; null: none
                     const LodCtrl* hostLod;  // the host's LodCtrl with its far model (with `low`)
                     f32 size[3];             // the actor's own scale: set_place's scale is times it
+                    bool carried;            // skeleton follow: set_place has moved, turned or sized it by `carry`
+                    Mtx carry;               // in the host's base space, on top of the host's pose
                     // set_texture: what the part holds, by material and map (null: a free entry).
                     struct Swapped {
                         const GameTexture* texture;
@@ -244,14 +246,21 @@ namespace luma {
 
                 // ---- Skeleton follow ----
 
-                // Model::calc's callback, after the model's own pose: each joint takes the host's joint of its name; one
-                // with none keeps its offset from its parent (own parent^-1 x own, under the parent's new matrix).
-                void followSkeleton(Model* pModel, u32 view) {
-                    (void)view;
-                    Part* const pPart = reinterpret_cast< Part* >(pModel->mUserArea);
-                    if (pPart == nullptr || pPart->map == nullptr) {
-                        return;
+                // What set_place does to a point of the world on a skeleton's model: base x carry x base^-1, the base being
+                // the host's (the part's own, FixedPosition::calc: no offset, no scale). False: nothing to do.
+                bool carriedBy(const Part* pPart, Model* pModel, Mtx out) {
+                    Mtx inverse;
+                    if (!pPart->carried || NebulaMtxInverse(pModel->getBaseTRMtx(), inverse) == 0) {
+                        return false;
                     }
+                    NebulaMtxConcat(pModel->getBaseTRMtx(), pPart->carry, out);
+                    NebulaMtxConcat(out, inverse, out);
+                    return true;
+                }
+
+                // Each joint takes the host's joint of its name; one with none keeps its offset from its parent (own
+                // parent^-1 x own, under the parent's new matrix).
+                void takeHostPose(Part* pPart, Model* pModel) {
                     const ModelManager* const pHostManager = pPart->host->mModelManager;
                     if (pHostManager == nullptr || MR::getModelData(pPart->host) != pPart->hostData) {
                         return;  // the host draws another model now (a form's): the part keeps its own pose
@@ -277,6 +286,25 @@ namespace luma {
                         }
                         NebulaMtxConcat(inverse, pPart->own[i], local);
                         NebulaMtxConcat(pModel->getAnmMtx(parent), local, moved);
+                        pModel->setAnmMtx(static_cast< int >(i), moved);
+                    }
+                }
+
+                // Model::calc's callback, after the model's own pose: the host's pose, then set_place's on the whole of it.
+                void followSkeleton(Model* pModel, u32 view) {
+                    (void)view;
+                    Part* const pPart = reinterpret_cast< Part* >(pModel->mUserArea);
+                    if (pPart == nullptr || pPart->map == nullptr) {
+                        return;
+                    }
+                    takeHostPose(pPart, pModel);
+                    Mtx carry;
+                    if (!carriedBy(pPart, pModel, carry)) {
+                        return;
+                    }
+                    for (u32 i = 0; i < pModel->getModelData()->getJointCount(); i++) {
+                        Mtx moved;
+                        NebulaMtxConcat(carry, pModel->getAnmMtx(static_cast< int >(i)), moved);
                         pModel->setAnmMtx(static_cast< int >(i), moved);
                     }
                 }
@@ -344,6 +372,7 @@ namespace luma {
                     pPart->size[0] = pActor->mScale.x;
                     pPart->size[1] = pActor->mScale.y;
                     pPart->size[2] = pActor->mScale.z;
+                    pPart->carried = false;
                     // The skeleton's callback before the part first appears: makeActorAppeared poses it at once
                     // (MR::resetPosition), and that pose is the one drawn the frame it is attached.
                     if (follow == LUMA_CONTENT_MODEL_SKELETON) {
@@ -405,6 +434,7 @@ namespace luma {
                 void freshPart(Part* pPart) {
                     PartsModel* const pActor = pPart->actor;
                     pActor->mScale.set(pPart->size[0], pPart->size[1], pPart->size[2]);
+                    pPart->carried = false;
                     freshColours(pActor);
                     if (Model* const pModel = MR::getModel(pActor); pModel != nullptr) {
                         const ModelData* const pData = pModel->getModelData();
@@ -553,15 +583,37 @@ namespace luma {
                         }
                     }
                     f32 worst = 0.0f;
+                    // How far the joints reach from the base along its axes, the model's over the host's: set_place's scale.
+                    f32 reach[3] = {};
+                    f32 hostReach[3] = {};
                     if (pPart->map != nullptr && MR::getModelData(pPart->host) == pPart->hostData) {
                         Model* const pHost = MR::getModel(pPart->host);
+                        Mtx carry;
+                        const bool carried = carriedBy(pPart, pModel, carry);
+                        const MtxPtr base = pModel->getBaseTRMtx();
                         for (u32 k = 0; k < pPart->joints; k++) {
                             const u32 i = pPart->order[k];
                             if (pPart->map[i] < 0) {
                                 continue;
                             }
                             const MtxPtr a = pModel->getAnmMtx(static_cast< int >(i));
-                            const MtxPtr b = pHost->getAnmMtx(pPart->map[i]);
+                            Mtx b;
+                            if (carried) {
+                                NebulaMtxConcat(carry, pHost->getAnmMtx(pPart->map[i]), b);
+                            } else {
+                                NebulaMtxCopy(pHost->getAnmMtx(pPart->map[i]), b);
+                            }
+                            const MtxPtr h = pHost->getAnmMtx(pPart->map[i]);
+                            for (u32 axis = 0; axis < 3; axis++) {
+                                f32 own = 0.0f;
+                                f32 its = 0.0f;
+                                for (u32 row = 0; row < 3; row++) {
+                                    own += (a[row][3] - base[row][3]) * base[row][axis];
+                                    its += (h[row][3] - base[row][3]) * base[row][axis];
+                                }
+                                reach[axis] = fabsf(own) > reach[axis] ? fabsf(own) : reach[axis];
+                                hostReach[axis] = fabsf(its) > hostReach[axis] ? fabsf(its) : hostReach[axis];
+                            }
                             const f32 dx = a[0][3] - b[0][3];
                             const f32 dy = a[1][3] - b[1][3];
                             const f32 dz = a[2][3] - b[2][3];
@@ -574,12 +626,18 @@ namespace luma {
                     const f32 gz = root[2][3] - hostAt.z;
                     const f32 gap = sqrtf(gx * gx + gy * gy + gz * gz);
                     const bool shown = !pPart->actor->mIsDead && !MR::isDead(pPart->actor) && !MR::isHiddenModel(pPart->actor);
-                    char json[352];
+                    f32 times[3];
+                    for (u32 axis = 0; axis < 3; axis++) {
+                        times[axis] = hostReach[axis] > 1.0f ? reach[axis] / hostReach[axis] : 0.0f;
+                    }
+                    char json[416];
                     nebula_snprintf(json, sizeof(json),
-                                    "{\"frame\":%u,\"at\":[%.3f,%.3f,%.3f],\"host_at\":[%.3f,%.3f,%.3f],\"gap\":%.4f,\"worst\":%.4f,\"shown\":%s}",
+                                    "{\"frame\":%u,\"at\":[%.3f,%.3f,%.3f],\"host_at\":[%.3f,%.3f,%.3f],\"gap\":%.4f,\"worst\":%.4f,"
+                                    "\"wide\":%.4f,\"tall\":%.4f,\"deep\":%.4f,\"shown\":%s}",
                                     rAttached.frame, static_cast< double >(root[0][3]), static_cast< double >(root[1][3]),
                                     static_cast< double >(root[2][3]), static_cast< double >(hostAt.x), static_cast< double >(hostAt.y),
-                                    static_cast< double >(hostAt.z), static_cast< double >(gap), static_cast< double >(worst), shown ? "true" : "false");
+                                    static_cast< double >(hostAt.z), static_cast< double >(gap), static_cast< double >(worst), static_cast< double >(times[0]),
+                                    static_cast< double >(times[1]), static_cast< double >(times[2]), shown ? "true" : "false");
                     char key[48];
                     nebula_snprintf(key, sizeof(key), "model.pose.%llu", static_cast< unsigned long long >(rAttached.handle));
                     luma::modlog::fact(key, json);
@@ -1090,10 +1148,26 @@ namespace luma {
                     if (pPart == nullptr) {
                         return LUMA_OK;  // a model that shows nothing has no place to show it at
                     }
-                    if (pPart->follow == LUMA_CONTENT_MODEL_SKELETON) {
-                        return LUMA_E_STATE;
-                    }
+                    // A skeleton's model has the host's pose, not a place of its own: the place goes on top of that pose, about
+                    // the host's base (followSkeleton). The place it was attached at changes no number of it.
+                    const bool still = place.pos[0] == 0.0f && place.pos[1] == 0.0f && place.pos[2] == 0.0f && place.rot[0] == 0.0f &&
+                                       place.rot[1] == 0.0f && place.rot[2] == 0.0f && place.scale[0] == 1.0f && place.scale[1] == 1.0f &&
+                                       place.scale[2] == 1.0f;
+                    Pos3f carry;  // composed as the other follows' places are (FixedPosition::calc)
+                    carry.identity();
+                    carry.setRotate(Vec3f(place.rot[0], place.rot[1], place.rot[2]) * PI_180);
+                    carry.setTrans(Vec3f(place.pos[0], place.pos[1], place.pos[2]));
                     for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                        if (p->follow == LUMA_CONTENT_MODEL_SKELETON) {
+                            NebulaMtxCopy(carry.toMtxPtr(), p->carry);
+                            for (u32 row = 0; row < 3; row++) {
+                                for (u32 axis = 0; axis < 3; axis++) {
+                                    p->carry[row][axis] *= place.scale[axis];
+                                }
+                            }
+                            p->carried = !still;
+                            continue;
+                        }
                         p->actor->mFixedPosition->mLocalTrans.set(place.pos[0], place.pos[1], place.pos[2]);
                         p->actor->mFixedPosition->mLocalRotate.set(place.rot[0], place.rot[1], place.rot[2]);
                         p->actor->mScale.set(p->size[0] * place.scale[0], p->size[1] * place.scale[1], p->size[2] * place.scale[2]);

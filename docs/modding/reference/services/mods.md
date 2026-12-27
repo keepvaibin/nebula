@@ -13,7 +13,7 @@ contentType: reference
 | Version | 1.3 | 1.0 | 1.0 |
 | Header | `luma_mods.h` | `luma_mods.h` | `luma_mods.h` |
 | Permission | None | None | None |
-| C import | `LUMA_SERVICE(slot, "mods", "1.2")` | `LUMA_SERVICE(slot, "mods.ids", "1.0")` | `LUMA_SERVICE(slot, "mods.install", "1.0")` |
+| C import | `LUMA_SERVICE(slot, "mods", "1.3")` | `LUMA_SERVICE(slot, "mods.ids", "1.0")` | `LUMA_SERVICE(slot, "mods.install", "1.0")` |
 | LumaScript | `use svc.mods` | `use svc.mods.ids`, then `ids.get(...)` | `use svc.mods.install`, then `install.request(...)` |
 
 `mods.install` needs no permission because nothing installs without the player's answer on the import screen.
@@ -146,7 +146,7 @@ int32_t (*set_option)(const LumaMod* mod, const char* key, const char* value);
 ```
 
 ```lumascript
-mods.set_option(key: text, value: text)
+mods.set_option(key: text, value: text) -> bool
 ```
 
 Game thread. `value` is written as `option` reads it: a choice's value or `off`, a number, `0` or `1`, a text, `#RRGGBB` (or `#RRGGBBAA`), a Mii's ID or an empty text. The value is the option's at once, is kept as the player's choice and shows on the **Mods** page. `on option KEY` runs once at the next frame's start. A value the option already has sends no event. `set_option` works whatever the option's `enabled_when` and `visible_when` say.

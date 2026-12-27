@@ -58,7 +58,7 @@ Its size in version 1.0 is 24 bytes.
 
 ### `LumaContentModelPose`
 
-A place with a size: a position, a turn in degrees (X, Y, Z, composed as the game composes a joint's) and a scale. set_place takes one in the space the model follows (scale 1, 1, 1: the size it was attached at); joint_pose gives a joint's in the world.
+A place with a size: a position, a turn in degrees (X, Y, Z, composed as the game composes a joint's) and a scale. set_place takes one in the space the model follows (the actor's base for a skeleton; scale 1, 1, 1: the size it was attached at); joint_pose gives a joint's in the world.
 
 Its size in version 1.2 is 40 bytes.
 
@@ -138,7 +138,7 @@ Call it on the game thread. A parameter of a material shader: the attached model
 ### `set_place`
 
 ```lumascript
-model.set_place(model: model.Model, place: model.Pose) -> bool
+model.set_place(model: model.Model, place: model.Pose)
 ```
 
 ```c
@@ -147,7 +147,7 @@ int32_t set_place(const LumaMod* mod, LumaContentModel model, const LumaContentM
 
 Needs `content.model` 1.2 or later.
 
-Call it on the game thread. The model's place from now on in the space it follows (the joint's, or the actor's base): `place`'s position, turn and scale in place of attach's. It lasts until set again, through hide and show, and the picture moves with it between the game's steps as with everything else. `LUMA_OK`; a model that follows a skeleton takes no place: `LUMA_E_STATE`, not reported. An ended handle: `LUMA_E_HANDLE` (reported); a null place, one below 1.2's size, or a value that is not a number: `LUMA_E_ARGUMENT` (reported). Off the game thread: `LUMA_E_THREAD` (reported); while the game takes the mod out: `LUMA_E_CANCELLED`.
+Call it on the game thread. The model's place from now on in the space it follows (the joint's, or the actor's base): `place`'s position, turn and scale in place of attach's. It lasts until set again, through hide and show, and the picture moves with it between the game's steps as with everything else. A model that follows a skeleton keeps the actor's pose and is moved, turned and sized as a whole on top of it, about the actor's base (a character's feet); the actor and its joints stay as they are, so what follows one of them (another model, a Mii's head) does not move with it. `LUMA_OK`. An ended handle: `LUMA_E_HANDLE` (reported); a null place, one below 1.2's size, or a value that is not a number: `LUMA_E_ARGUMENT` (reported). Off the game thread: `LUMA_E_THREAD` (reported); while the game takes the mod out: `LUMA_E_CANCELLED`.
 
 ### `set_material_visible`
 
