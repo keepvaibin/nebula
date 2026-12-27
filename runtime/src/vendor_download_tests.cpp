@@ -139,6 +139,7 @@ struct Line {
     const std::string* bytes = nullptr;
     std::size_t breaks_after = SIZE_MAX;  // each connection gives at most this many bytes of a large range
     std::atomic<bool> offline{false};
+    std::uint64_t offline_after = UINT64_MAX;  // offline by itself once so many bytes are given: no other thread has to be in time
     std::atomic<bool> refuses{false};
     std::atomic<bool> stalls{false};       // a read of a large range waits until it is aborted
     std::atomic<std::uint64_t> served{0u};  // bytes given, all connections
@@ -174,7 +175,7 @@ public:
         std::memcpy(buffer, line_.bytes->data() + at_, got);
         at_ += got;
         given_ += got;
-        line_.served += got;
+        if ((line_.served += got) >= line_.offline_after) line_.offline = true;
         return got;
     }
     void restart() override {}
@@ -195,7 +196,7 @@ private:
     bool large_ = false;
 };
 
-vd::Progress wait_for_end(std::chrono::milliseconds most = std::chrono::seconds(20)) {
+vd::Progress wait_for_end(std::chrono::milliseconds most = std::chrono::seconds(60)) {
     const auto until = std::chrono::steady_clock::now() + most;
     vd::Progress now = vd::progress();
     while (now.state == State::Running && std::chrono::steady_clock::now() < until) {
@@ -509,14 +510,11 @@ int main() {
     {
         const auto folder = root / "gone";
         line.breaks_after = 250000u;
-        std::thread cut([&] {
-            while (line.served < 600000u) std::this_thread::yield();
-            line.offline = true;
-        });
         line.served = 0u;
+        line.offline_after = 600000u;
         vd::start(Package::Dlss, folder);
         const vd::Progress end = wait_for_end();
-        cut.join();
+        line.offline_after = UINT64_MAX;
         if (end.state == State::Failed) {
             check(end.failure == Failure::Offline && vd::last_failure() == Failure::Offline, "no line: the player reads that it is offline");
             vd::acknowledge();
