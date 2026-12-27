@@ -88,9 +88,10 @@ class Image:
         return path.read_text(encoding="utf-8") if path.is_file() else ""
 
     def given(self):
-        # Git Bash writes the system's temporary folder, in $HOME, as /tmp.
-        there = pathlib.Path(tempfile.gettempdir()).resolve().as_posix() + "/" if os.name == "nt" else "/tmp/"
-        return [there + line[5:] if line.startswith("/tmp/") else line for line in self.read("given.txt").splitlines()]
+        # Git Bash writes the machine's temporary folder, in $HOME, as /tmp: the gate gives this test another below it.
+        there, mark = self.root.parent.resolve(), "/%s/" % self.root.parent.name
+        return [there.as_posix() + "/" + line.split(mark, 1)[1] if line.startswith("/tmp/") and mark in line else line
+                for line in self.read("given.txt").splitlines()]
 
     def imports(self):
         return self.read("imports.txt").count("import")

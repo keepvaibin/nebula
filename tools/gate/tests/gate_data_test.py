@@ -59,7 +59,7 @@ class Cases(unittest.TestCase):
             out.mkdir(parents=True)
             disc = next(d for d, p in gamedata.DISC_IMAGES.items() if str(p) == str(cmd[2]))
             (out / "game.pak").write_bytes(header(self.wrong or self.store, disc))
-            return self.exit
+            return self.exit, None      # and what it took, which gamedata_test.py is about
         self.wrong, self.exit = None, 0
         gamedata.GameData.run_program = staticmethod(importer)
         self.addCleanup(self.restore)

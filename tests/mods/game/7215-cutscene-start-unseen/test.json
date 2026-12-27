@@ -1,0 +1,238 @@
+{
+  "harness": 1,
+  "name": "7215-cutscene-start-unseen",
+  "about": "Two of Major Burrows' cutscenes, his first and his appearance (the state between them starts none). Each puts its figures in place and asks for its camera in one step (red in the corner), and the camera takes a view in the next (blue) that is of where he stood before: 65 degrees off in his appearance. Neither has a picture of its own: every picture taken from the asking step on is green. In 2.0.0 both showed for a 60th of a second.",
+  "proves": [
+    "kernel.hook.after",
+    "draw.point",
+    "draw.shapes"
+  ],
+  "mods": [
+    "../mods/cut-held"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "CosmosGardenGalaxy",
+    "scenario": 2
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 300,
+      "call": "MR::setPlayerPos",
+      "signature": "void(const Vec3f &)",
+      "args": [
+        "class:Dodoryu#0"
+      ]
+    },
+    {
+      "at": 301,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7650
+      ]
+    },
+    {
+      "at": 302,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7651
+      ]
+    },
+    {
+      "at": 303,
+      "picture": "f303"
+    },
+    {
+      "at": 304,
+      "picture": "f304"
+    },
+    {
+      "at": 305,
+      "picture": "f305"
+    },
+    {
+      "at": 306,
+      "picture": "f306"
+    },
+    {
+      "at": 420,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7651
+      ]
+    },
+    {
+      "at": 540,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7651
+      ]
+    },
+    {
+      "at": 541,
+      "picture": "f541"
+    },
+    {
+      "at": 542,
+      "picture": "f542"
+    },
+    {
+      "at": 543,
+      "picture": "f543"
+    },
+    {
+      "at": 544,
+      "picture": "f544"
+    },
+    {
+      "at": 600,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.cut-held.at",
+      "is": 0
+    },
+    {
+      "fact": "mod.cut-held.asked",
+      "is": 2,
+      "when": "last"
+    },
+    {
+      "picture": "f303",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        0,
+        224,
+        0
+      ],
+      "within": 12
+    },
+    {
+      "picture": "f304",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        0,
+        224,
+        0
+      ],
+      "within": 12
+    },
+    {
+      "picture": "f305",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        0,
+        224,
+        0
+      ],
+      "within": 12
+    },
+    {
+      "picture": "f306",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        0,
+        224,
+        0
+      ],
+      "within": 12
+    },
+    {
+      "picture": "f541",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        0,
+        224,
+        0
+      ],
+      "within": 12
+    },
+    {
+      "picture": "f542",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        0,
+        224,
+        0
+      ],
+      "within": 12
+    },
+    {
+      "picture": "f543",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        0,
+        224,
+        0
+      ],
+      "within": 12
+    },
+    {
+      "picture": "f544",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        0,
+        224,
+        0
+      ],
+      "within": 12
+    }
+  ]
+}

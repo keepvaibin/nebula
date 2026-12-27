@@ -47,6 +47,10 @@ namespace {
     static const char* sTalkCameraName = "共通会話カメラ";
     static const char* sStartAnimCameraName = "スタートアニメカメラ";
     static const char* sSubjectiveCameraName = "主観カメラ";
+
+    // The one director's step (CameraDirector::movedInStep, tookCutInStep); no fields of the class, whose layout mods read.
+    bool sMovedInStep;
+    bool sTookCutInStep;
 };  // namespace
 
 CameraDirector::CameraDirector(const char* pName) : NameObj(pName) {
@@ -104,6 +108,8 @@ void CameraDirector::movement() {
     mTargetHolder->movement();
     updateCameraMan();
     calcPose();
+    ::sMovedInStep = true;
+    ::sTookCutInStep = isForceCameraChange();
     createViewMtx();
     getCurrentCameraMan()->mMatrix.set(MR::getCameraInvViewMtx());
     mPoseParam2->copyFrom(*getCurrentCameraMan()->mPoseParam);
@@ -512,6 +518,20 @@ bool CameraDirector::isInterpolatingNearlyEnd() const {
     }
 
     return mViewInterpolator->isInterpolatingNearlyEnd();
+}
+
+bool CameraDirector::movedInStep() {
+    const bool moved = ::sMovedInStep;
+    ::sMovedInStep = false;
+    return moved;
+}
+
+bool CameraDirector::tookCutInStep() {
+    return ::sTookCutInStep;
+}
+
+bool CameraDirector::owesCut() const {
+    return isForceCameraChange() || (getCurrentCameraMan() == mCameraManEvent && mCameraManEvent->willStartUnblended());
 }
 
 bool CameraDirector::isForceCameraChange() const {

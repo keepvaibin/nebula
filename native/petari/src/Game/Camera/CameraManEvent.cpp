@@ -141,6 +141,22 @@ bool CameraManEvent::doesNextChunkHaveInterpolation() const {
     return false;
 }
 
+bool CameraManEvent::willStartUnblended() const {
+    // The slot takeRequests and applyChunk will take, and checkReset's blend for it.
+    for (u32 i = 0; i < cPriorityNum; i++) {
+        const Request& rRequested = mSlots[i].mRequested;
+        if (rRequested.mChunk != nullptr) {
+            return rRequested.mChunk != mChunk && getInterpolateFrame(rRequested.mChunk, rRequested.mFrame) == 0;
+        }
+
+        if (mSlots[i].mActive.mChunk != nullptr) {
+            return false;
+        }
+    }
+
+    return false;
+}
+
 bool CameraManEvent::isCorrectingErpPositionOff() const {
     return mCamera != nullptr && mCamera->isCorrectingErpPositionOff();
 }

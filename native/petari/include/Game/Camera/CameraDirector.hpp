@@ -98,6 +98,10 @@ public:
     void startStartPosCamera(bool);
     bool isInterpolatingNearlyEnd() const;
     bool isForceCameraChange() const;
+    // For the step's last movement (CameraCover): what the camera did in this step and owes the next (CutHold::Step).
+    static bool movedInStep();
+    static bool tookCutInStep();
+    bool owesCut() const;
     f32 getDefaultFovy() const;
     void startStartAnimCamera();
     bool isStartAnimCameraEnd() const;
