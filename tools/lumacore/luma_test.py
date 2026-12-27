@@ -3931,11 +3931,18 @@ def finish_pictures(run_folder):
     are the same bytes in any order of work."""
     def one(ppm):
         w, h, rgb = read_ppm(ppm)
+        # A phone draws for its panel, which can lie on its side: the picture as the player holds it is the run's own upright copy.
+        upright = ppm.with_name(ppm.name + ".display.ppm")
+        if w < h and upright.exists() and (turned := read_ppm(upright))[:2] == (h, w):
+            w, h, rgb = turned
         write_png(ppm.with_suffix(".png"), w, h, rgb)
-        ppm.unlink()
         return ppm.stem
+    taken = sorted((run_folder / "pictures").glob("*.ppm"))
     with concurrent.futures.ThreadPoolExecutor(min(16, os.cpu_count() or 4)) as pool:
-        return list(pool.map(one, sorted((run_folder / "pictures").glob("*.ppm"))))
+        names = list(pool.map(one, taken))
+    for ppm in taken:
+        ppm.unlink()
+    return names
 
 
 # "near": one renderer's pictures judged to within a bound of a stored picture, not bit for bit by the gate

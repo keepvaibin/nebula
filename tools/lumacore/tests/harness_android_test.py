@@ -609,6 +609,18 @@ def main():
           and '"java-crash.txt"' in body and '"logcat", "-b", "crash", "-c"' in body,
           "a run whose game crashed in Java ends there as a crash, seen or not by pidof, its stack kept")
 
+    # The picture of a phone whose panel lies on its side is the run's own upright copy; a picture taken upright stays its own.
+    with tempfile.TemporaryDirectory(prefix="harness-android-") as folder:
+        pictures = pathlib.Path(folder) / "pictures"
+        pictures.mkdir()
+        for name, w, h, value in (("side.ppm", 2, 3, 10), ("side.ppm.display.ppm", 3, 2, 20), ("up.ppm", 3, 2, 30),
+                                  ("up.ppm.display.ppm", 3, 2, 40), ("tall.ppm", 2, 3, 50), ("tall.ppm.display.ppm", 2, 3, 60)):
+            (pictures / name).write_bytes(b"P6 %d %d 255\n" % (w, h) + bytes([value]) * (w * h * 3))
+        luma_test.finish_pictures(pathlib.Path(folder))
+        kept = {name: luma_test.read_png(pictures / (name + ".png")) for name in ("side", "up", "tall")}
+        check({name: (w, h, rgb[0]) for name, (w, h, rgb) in kept.items()} == {"side": (3, 2, 20), "up": (3, 2, 30), "tall": (2, 3, 50)}
+              and not list(pictures.glob("*.ppm")), "a phone's picture stands upright")
+
     print("\n".join(failed) if failed else "harness android: every case holds")
     return 1 if failed else 0
 
