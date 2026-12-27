@@ -17,7 +17,7 @@ hook after MarioActor::movement() {
         }
         log fact "mission{at}" MR::getCurrentScenarioNo()
     }
-    if ticks == 70 {
+    if ticks == 70 and at > 0 or at == 0 and ticks == 1200 {
         at += 1
         if at == 1 { log fact "warp1" game.warp("AstroGalaxy", 1, 0) }
         if at == 2 { log fact "warp2" game.warp("AstroGalaxy", 1, 1) }
