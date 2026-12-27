@@ -70,7 +70,8 @@ public:
         }
     }
 
-    // Something changed in the system: a lost output is tried now, or, tried too often already, within `again` (OpenPace).
+    // Something changed in the system: a lost output is tried now, or, tried too often already (OpenPace), after `again` or the
+    // renewal's own pause.
     void try_now() {
         {
             const std::lock_guard<std::mutex> lock(mutex_);

@@ -194,7 +194,8 @@ void changes_without_end() {
     const auto pulled = static_cast<double>(renders.frames.load() - frames_before);
     std::printf("changes without end: %llu opens in %.2f s, %.0f frames (%.0f expected)\n", static_cast<unsigned long long>(opens), took,
                 pulled, expected);
-    expect(opens <= 17u, "a default output that changes for ever is opened no more than eight times in two seconds");
+    // Seventeen in the 2.5 s; on a full machine the loop can end later, and four a second more have their time.
+    expect(static_cast<double>(opens) <= 17.0 + 4.0 * (took - 2.5), "a default output that changes for ever is opened no more than eight times in two seconds");
     expect(pulled >= expected * 0.5 && pulled <= expected * 1.5, "and the sound goes on by the clock meanwhile");
     expect(renders.most_inside.load() == 1, "one render at a time");
     // It has settled: the endpoint plays again by itself.

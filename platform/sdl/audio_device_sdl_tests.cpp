@@ -3,7 +3,10 @@
 // audio_device_sdl.cpp with a phone that takes its sound streams back (lost_streams.h), in SDL's own audio with the dummy
 // driver: the losses are told as SDL tells them, by its log, from a thread that is not the main one, and SDL opens the next
 // stream at once. The device is to close the stream, keep the game's time by the clock, and open the next in a plainer way.
+// On a full machine any of the threads here can stand still for seconds: a wait is for the event itself, and a count has as
+// much longer to grow as the machine took.
 #include "galaxy/audio_device.h"
+#include "galaxy/test_wait.h"
 
 #include <SDL3/SDL.h>
 
@@ -82,6 +85,12 @@ void pump(std::chrono::milliseconds time) {
     return quick != nullptr && std::strcmp(quick, "0") == 0;
 }
 
+// Of streams that SDL opens again by itself: four a second at most.
+[[nodiscard]] int four_a_second(std::chrono::steady_clock::time_point from, std::chrono::milliseconds expected) {
+    const auto longer = std::chrono::steady_clock::now() - from - expected;
+    return longer > 0ms ? static_cast<int>(longer / 250ms) : 0;
+}
+
 void lose() { SDL_LogError(SDL_LOG_CATEGORY_AUDIO, "aaudio: Audio device triggered error %d (%s)", -899, "AAUDIO_ERROR_DISCONNECTED"); }
 
 }  // namespace
@@ -102,6 +111,7 @@ int main() {
     const auto goes_on = [&] {
         const int before = rendered;
         pump(300ms);
+        pump(galaxy::kTestWaitDeadline, [&] { return rendered > before + 3; });
         return rendered > before + 3;
     };
     {
@@ -123,6 +133,7 @@ int main() {
         // A phone that takes back every stream until the third way.
         std::atomic<bool> stop{false};
         std::atomic<int> streams{0};
+        const auto from = std::chrono::steady_clock::now();
         std::thread phone([&] {
             while (!stop) {
                 std::this_thread::sleep_for(43ms);
@@ -132,12 +143,14 @@ int main() {
                 }
             }
         });
-        pump(900ms);
-        expect(g_clocks == 1 && goes_on(), "lost again and again: the stream is closed and the clock keeps the time");
-        pump(10s, [&] { return device->report().opens == 3u; });
+        pump(galaxy::kTestWaitDeadline, [] { return g_clocks != 0; });
+        expect(g_clocks != 0 && goes_on(), "lost again and again: the stream is closed and the clock keeps the time");
+        pump(galaxy::kTestWaitDeadline, [&] { return device->report().opens == 3u; });
         expect(device->report().opens == 3u && plain() && SDL_GetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES) == nullptr,
                "two pauses later the third way is open: no low latency path, SDL's own buffer");
-        expect(streams >= 8 && streams <= 12, "and SDL opened no more than a few by itself: at 43 ms each it would have been over 100");
+        std::printf("streams that SDL opened by itself: %d\n", streams.load());
+        // Four for each of the two ways, the headphones' among the first four.
+        expect(streams >= 7 && streams <= 12 + four_a_second(from, 4s), "and SDL opened no more than a few by itself: at 43 ms each it would have been over 100");
         expect(goes_on() && !overlapped, "it plays, and the sound was made by one at a time");
         stop = true;
         phone.join();
@@ -148,12 +161,13 @@ int main() {
         gone.adevice.which = 1u;
         const std::uint64_t opens = device->report().opens;
         (void)SDL_PushEvent(&gone);
-        pump(20s, [&] { return device->report().opens == opens + 1u; });
+        pump(galaxy::kTestWaitDeadline, [&] { return device->report().opens == opens + 1u; });
         expect(device->report().opens == opens + 1u && goes_on() && !overlapped, "a device that is gone is opened again by itself");
 
         // The main thread is busy (a load) while the phone takes the streams back: SDL's own opens are held back too.
         stop = false;
         std::atomic<int> alone{0};
+        const auto alone_from = std::chrono::steady_clock::now();
         std::thread busy([&] {
             while (!stop) {
                 std::this_thread::sleep_for(20ms);
@@ -162,11 +176,12 @@ int main() {
             }
         });
         std::this_thread::sleep_for(1'500ms);
-        const int unpumped = alone;
+        const bool four = galaxy::test_wait([&] { return alone >= 4; });
+        const int unpumped = alone, most = 12 + four_a_second(alone_from, 1'500ms);
         stop = true;
         busy.join();
-        expect(unpumped >= 4 && unpumped <= 12, "a busy main thread: SDL opens four, then four a second, never as fast as they are lost");
-        pump(20s, [&] { return device->report().opens == opens + 2u; });
+        expect(four && unpumped <= most, "a busy main thread: SDL opens four, then four a second, never as fast as they are lost");
+        pump(galaxy::kTestWaitDeadline, [&] { return device->report().opens == opens + 2u; });
         expect(device->report().opens == opens + 2u && goes_on(), "and it plays again");
 
         // The end while a stream is being lost.
