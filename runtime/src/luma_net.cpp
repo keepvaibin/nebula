@@ -5977,7 +5977,7 @@ std::int32_t internet_request_host(const LumaMod* mod, const char* host, const c
     }
 }
 
-// Both services' (a mod importing both gets one state: the 16 sockets are the mod's, both services together).
+// Both services' (a mod importing both gets one state: the 64 sockets are the mod's, both services together).
 void mod_begin(void*, const LumaMod* mod) {
     if (state_of(mod) != nullptr) {
         return;

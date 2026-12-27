@@ -72,6 +72,8 @@ namespace detail {
 // Tests: the worker connects to `name` + 0..9 (Windows: a pipe name such as \\.\pipe\x-; elsewhere a folder holding
 // discord-ipc-0..9) in place of Discord's own. Empty: Discord's.
 void set_pipe_for_tests(std::string name);
+// The time in which Discord takes 5 changes (20 s).
+void set_updates_time_for_tests(std::int64_t milliseconds);
 }  // namespace detail
 
 // The protocol's pieces, for tests: a frame (opcode, length, both little-endian, then the JSON), the handshake and

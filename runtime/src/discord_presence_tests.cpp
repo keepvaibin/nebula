@@ -463,6 +463,51 @@ void presence_service() {
     expect(stop(std::chrono::milliseconds(2500)), "presence: the worker stops");
     detail::set_pipe_for_tests({});
 }
+
+// Discord takes 5 status changes in 20 s (here in 3): of twelve in a moment five go out, then the last one alone.
+void status_changes_are_counted() {
+    using namespace galaxy::discord;
+    FakeDiscord discord(test_base("rate"), false);
+    expect(discord.listening(), "rate: the stand-in listens");
+    detail::set_pipe_for_tests(test_base("rate"));
+    detail::set_updates_time_for_tests(3000);
+    const auto sent = [&discord] {
+        int n = 0;
+        for (const FakeDiscord::Frame& f : discord.frames()) n += f.json.find("SET_ACTIVITY") != std::string::npos;
+        return n;
+    };
+    set_activity(Activity{"Burst 0.", ""});
+    start("123");
+    expect(discord.wait_for("Burst 0.", std::chrono::seconds(5)), "rate: the first is shown");
+    for (int i = 1; i <= 12; ++i) {
+        set_activity(Activity{"Burst " + std::to_string(i) + ".", ""});
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    expect(sent() == 5, "rate: five changes and no more");
+    expect(discord.wait_for("Burst 12.", std::chrono::seconds(8)), "rate: the last one follows when it may");
+    expect(sent() == 6, "rate: and none of those between");
+    expect(stop(std::chrono::milliseconds(2500)), "rate: the worker stops");
+    detail::set_updates_time_for_tests(20000);
+    detail::set_pipe_for_tests({});
+}
+
+// A frame that says it is a megabyte long: the worker leaves at once instead of waiting for it.
+void a_frame_too_long_ends_the_connection() {
+    using namespace galaxy::discord;
+    const std::string header("\x01\0\0\0\0\0\x10\0", 8u);
+    FakeDiscord discord(test_base("long"), false, {{"Long frame", header + "{\"cmd\":"}});
+    expect(discord.listening(), "long: the stand-in listens");
+    detail::set_pipe_for_tests(test_base("long"));
+    set_activity(Activity{"Long frame", ""});
+    start("123");
+    expect(discord.wait_for("Long frame", std::chrono::seconds(5)), "long: the status is shown");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    while (!discord.ended() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    expect(discord.ended(), "long: the worker closes the pipe");
+    expect(stop(std::chrono::milliseconds(2500)), "long: the worker stops");
+    detail::set_pipe_for_tests({});
+}
 #endif
 #endif
 
@@ -502,6 +547,8 @@ int main() {
     stop_clears_and_joins();
     stop_during_handshake();
     presence_service();
+    status_changes_are_counted();
+    a_frame_too_long_ends_the_connection();
     events_of_the_wire();
 #endif
     // A stop with nothing started is done at once.

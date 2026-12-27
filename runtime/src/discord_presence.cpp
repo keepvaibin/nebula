@@ -59,7 +59,8 @@ constexpr std::uint32_t kOpPing = 3u;
 constexpr std::uint32_t kOpPong = 4u;
 // Discord takes 5 SET_ACTIVITY in 20 s.
 constexpr std::size_t kUpdatesMost = 5u;
-constexpr auto kUpdatesTime = std::chrono::seconds(20);
+constexpr std::int64_t kUpdatesTimeMs = 20000;
+std::atomic<std::int64_t> g_updates_time_ms{kUpdatesTimeMs};
 
 // RC9: never destroyed, so the worker never meets a destroyed mutex or activity while the process ends; it is joined
 // from the shutdown (stop) after it has cleared the status and closed the pipe.
@@ -567,7 +568,8 @@ void worker() {
         }
         pending = pending || dirty;
         const auto now = std::chrono::steady_clock::now();
-        while (!updates.empty() && now - updates.front() >= kUpdatesTime) updates.pop_front();
+        const std::chrono::milliseconds updates_time(g_updates_time_ms.load());
+        while (!updates.empty() && now - updates.front() >= updates_time) updates.pop_front();
         if (ok && pending && updates.size() < kUpdatesMost) {
             ok = pipe.write(frame(kOpFrame, set_activity_json(process_id(), activity, start, nonce++, false)));
             if (ok) {
@@ -719,6 +721,7 @@ void reply(std::string user_id, bool accept) {
 State state() noexcept { return static_cast<State>(shared().state.load()); }
 
 namespace detail {
+void set_updates_time_for_tests(std::int64_t milliseconds) { g_updates_time_ms.store(milliseconds); }
 void set_pipe_for_tests(std::string name) {
     std::lock_guard<std::mutex> lock(shared().mutex);
     shared().pipe_for_tests = std::move(name);
