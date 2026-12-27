@@ -287,6 +287,13 @@ the net services' TLS and the loader's mod signatures. Its tests, tools and buil
 `third_party/boringssl.cmake` builds it. License: `third_party/boringssl/LICENSE` (Apache-2.0, with the OpenSSL, SSLeay,
 ISC and MIT terms of the parts it names).
 
+## OpenXR-SDK 1.1.65 headers (Apache-2.0 OR MIT)
+
+`third_party/openxr/include/openxr` holds four headers of the Khronos Group's OpenXR SDK, release `release-1.1.65`, from
+<https://github.com/KhronosGroup/OpenXR-SDK>, unchanged: the xr service's interface to the player's OpenXR runtime.
+Nebula ships no OpenXR loader and no runtime. Copyright (c) 2017-2026 The Khronos Group Inc. Used under Apache-2.0, whose
+text is `third_party/boringssl/LICENSE`.
+
 ## Mozilla's root certificates (MPL-2.0)
 
 `third_party/mozilla-roots/cacert.pem` is Mozilla's list of root certificate authorities as of 2026-10-20, as curl
