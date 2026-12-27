@@ -12,6 +12,7 @@
 #include "Game/System/GameSystemSceneController.hpp"
 #include "Game/System/GalaxyStatusAccessor.hpp"
 #include "Game/System/LumaSave.hpp"
+#include "Game/System/LumaSaveSession.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Util/SingletonHolder.hpp"
@@ -24,14 +25,6 @@
 #include <nebula_format.h>
 #include <cstring>
 #include <new>
-
-// The save session's answer, until the save service declares it (ASKS.md: worker 2 gives it and this goes).
-namespace luma {
-    namespace save {
-        bool sessionOn();
-        bool sessionOn() { return false; }
-    }
-}
 
 namespace luma {
     namespace game {
