@@ -196,6 +196,8 @@ target_compile_definitions(native_display_shape_tests PRIVATE NATIVE_GAME_SRC="$
 # A camera's axes square, unit and roll-continuous; the twisted passage's rail coordinate; the subjective look's limits;
 # the picture's near plane inside the camera's wall ball (A1.6, Game/System/CameraFrame.hpp, header only).
 native_test(native_camera_frame_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/camera_frame_tests.cpp")
+# The steps of a camera cut have no picture of their own (Game/Camera/CutHold.hpp, header only).
+native_test(native_cut_hold_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/cut_hold_tests.cpp")
 # MR::blendMtxRotate and MR::blendMtx turn at an even rate on the sphere (A1.3, NebulaQuatSlerp).
 native_test(native_quat_blend_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/quat_blend_tests.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c" "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp"

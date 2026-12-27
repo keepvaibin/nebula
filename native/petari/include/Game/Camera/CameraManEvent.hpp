@@ -41,6 +41,8 @@ public:
     bool isEventActive(s32, const char*) const;
     bool isActive() const;
     bool doesNextChunkHaveInterpolation() const;
+    // A start asked for since the last calc whose camera takes the view without blending.
+    bool willStartUnblended() const;
     u32 getAnimCameraFrame(s32, const char*) const;
     void pauseOnAnimCamera(s32, const char*);
     void pauseOffAnimCamera(s32, const char*);

@@ -21,6 +21,7 @@ namespace {
     const f32 cPlayerTeleportDistance = 500.0f;
 
     u32 sCameraCuts;
+    bool sHoldsPicture;
 
     void bump(u32& rEpoch) {
         ++rEpoch;
@@ -142,5 +143,15 @@ namespace MotionSignal {
 
     u32 cameraCuts() {
         return sCameraCuts;
+    }
+
+    void holdPicture(bool hold) {
+        sHoldsPicture = hold;
+    }
+
+    bool takeHeldPicture() {
+        const bool holds = sHoldsPicture;
+        sHoldsPicture = false;
+        return holds;
     }
 };  // namespace MotionSignal

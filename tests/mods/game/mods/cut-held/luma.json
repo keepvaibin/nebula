@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "cut-held",
+  "name": "cut-held",
+  "version": "1.0.0",
+  "summary": "cut-held (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

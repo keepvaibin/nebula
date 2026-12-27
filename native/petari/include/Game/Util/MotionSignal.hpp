@@ -58,4 +58,9 @@ namespace MotionSignal {
     void cameraCut();
     // The cuts so far (what camera_epoch carries): read by GameLightSignal's record.
     u32 cameraCuts();
+    // Whether this step's list has no picture of its own and the one shown before it stays: a camera cut's steps
+    // (Game/Camera/CutHold.hpp), by CameraCover::movement, the step's last movement.
+    void holdPicture(bool hold);
+    // GameFrame::end: holdPicture's word for the list it ends, which it takes back.
+    bool takeHeldPicture();
 };  // namespace MotionSignal
