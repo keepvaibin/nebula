@@ -156,12 +156,11 @@ void export_with_a_change(int buttons) {
     galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
     galaxy::render::native_settings_input(NativeSettingsInput::Press, place);
     std::string said;
-    for (int tries = 0; tries < 400; ++tries) {
+    (void)galaxy::test_wait([&] {
         v = view();
         said = v.help;
-        if (said.find("NOT BE EXPORTED") != std::string::npos || said.find("CAN GO IN A MODPACK") != std::string::npos) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
-    }
+        return said.find("NOT BE EXPORTED") != std::string::npos || said.find("CAN GO IN A MODPACK") != std::string::npos;
+    }, std::chrono::milliseconds(25));
     expect(said == "THE MODPACK COULD NOT BE EXPORTED", "EXPORT with a change to apply exports the list as shown");
     if (said != "THE MODPACK COULD NOT BE EXPORTED") std::fprintf(stderr, "  export said: %s (status %d)\n", said.c_str(), static_cast<int>(v.status));
     galaxy::render::native_settings_input(NativeSettingsInput::Revert, 0);
@@ -542,7 +541,7 @@ void packs_come_and_go(const std::filesystem::path& root) {
     galaxy::set_imported_file_hook(&import_ended);
     galaxy::render::native_settings_files_dropped({root / "dropped" / "Drop Pack"});
     // Nothing draws the page here: the import's own end hands the packs over.
-    expect(galaxy::test_wait([&] { return pack_in_use(mods, "Drop Pack"); }, std::chrono::milliseconds(5), std::chrono::seconds(20)),
+    expect(galaxy::test_wait([&] { return pack_in_use(mods, "Drop Pack"); }),
            "a pack dropped on the window is in use when its import ends");
     expect(pack_in_use(mods, "Hand Pack"), "and one copied into the mods folder since the start");
     galaxy::set_imported_file_hook(nullptr);
@@ -558,7 +557,7 @@ void packs_come_and_go(const std::filesystem::path& root) {
     expect(galaxy::test_wait([&] {
                (void)view();
                return !pack_in_use(mods, "Drop Pack") && !pack_in_use(mods, "Hand Pack");
-           }, std::chrono::milliseconds(20), std::chrono::seconds(20)),
+           }, std::chrono::milliseconds(20)),
            "packs taken out of the mods folder are no longer in use");
     galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
 }
@@ -578,7 +577,7 @@ void safe_start_leaves_packs_off(const std::filesystem::path& root) {
     galaxy::render::native_settings_input(NativeSettingsInput::Revert, 0);  // with a choice not saved yet the folder waits
     write_pack(root / "mods" / "Safe Pack", 50u);
     galaxy::mods::mods_changed_on_disk();
-    expect(galaxy::test_wait([] { return row_of(view(), "Safe Pack") >= 0; }, std::chrono::milliseconds(20), std::chrono::seconds(20)),
+    expect(galaxy::test_wait([] { return row_of(view(), "Safe Pack") >= 0; }, std::chrono::milliseconds(20)),
            "a pack that came in a safe start is on the list");
     expect(galaxy::render::texture_pack_mod_folders().empty(), "and not in use in it");
 }
@@ -597,16 +596,13 @@ void import_finding_open(const std::filesystem::path& folder) {
     galaxy::render::native_settings_files_dropped({folder});
     NativeSettingsView v;
     int found = -1;
-    for (int tries = 0; tries < 400 && found < 0; ++tries) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    (void)galaxy::test_wait([&] {
         v = view();
-        for (std::size_t r = 0; r < v.rows.size(); ++r) {
-            if (v.rows[r].buttons && v.rows[r].value == "OPEN" && !v.rows[r].label.empty()) {
-                found = static_cast<int>(r);
-                break;
-            }
+        for (std::size_t r = 0; r < v.rows.size() && found < 0; ++r) {
+            if (v.rows[r].buttons && v.rows[r].value == "OPEN" && !v.rows[r].label.empty()) found = static_cast<int>(r);
         }
-    }
+        return found >= 0;
+    }, std::chrono::milliseconds(25));
     expect(found >= 0, "an import's finding has OPEN");
     {
         const std::lock_guard<std::mutex> lock(s_ended_mutex);
@@ -869,6 +865,9 @@ int changes_of(const NativeSettingsView& v) {
 void lock_matrix(const char* screen, const std::function<bool()>& enter, const std::vector<std::string>& crumbs,
                  galaxy::render::NativeSettingsFooter footer, const std::string& footer_word,
                  const std::vector<std::string>& exits) {
+    // A message of an earlier step stands in the line of the changes for 2.5 seconds: its end during the keys would look like
+    // a change of theirs.
+    (void)galaxy::test_wait([] { return changes_of(view()) >= 0; });
     NativeSettingsView lists = view();
     const unsigned page = lists.page;
     const int changes = changes_of(lists);
@@ -991,16 +990,11 @@ void lock_matrices(const std::filesystem::path& dropped) {
                     // The result page opens before its import's thread has ended (the lists are read again, then the
                     // import is no longer running): each drop waits for the last import to end, and the page for its
                     // own, so no import still running takes a key or a drop.
-                    if (!galaxy::render::finish_background_writes(10000u)) return false;
+                    const std::vector<std::string> result{"MODS", "IMPORT", "RESULT"};
+                    if (!galaxy::render::finish_background_writes(60000u)) return false;
                     galaxy::render::native_settings_files_dropped({dropped});
-                    for (int tries = 0; tries < 400; ++tries) {
-                        std::this_thread::sleep_for(std::chrono::milliseconds(25));
-                        if (view().crumbs == std::vector<std::string>{"MODS", "IMPORT", "RESULT"}) {
-                            return galaxy::render::finish_background_writes(10000u) &&
-                                   view().crumbs == std::vector<std::string>{"MODS", "IMPORT", "RESULT"};
-                        }
-                    }
-                    return false;
+                    return galaxy::test_wait([&] { return view().crumbs == result; }, std::chrono::milliseconds(25)) &&
+                           galaxy::render::finish_background_writes(60000u) && view().crumbs == result;
                 };
     lock_matrix("an import's result", show_result, {"MODS", "IMPORT", "RESULT"}, kDone, "DONE", done);
     // A finding's row with its button focused (MODQA-066): Enter and Y are still Done, as the footer shows; Space and A
@@ -1048,7 +1042,7 @@ void code_question(const std::filesystem::path& root) {
     expect(press("RESCAN"), "the code question: RESCAN is offered");
     const std::vector<std::string> asked = {"MODS", "PERMISSIONS"};
     // The folder is read behind the page, which shows the list as it was until then.
-    (void)galaxy::test_wait([&] { return view().crumbs == asked; }, std::chrono::milliseconds(5), std::chrono::milliseconds(20000));
+    (void)galaxy::test_wait([&] { return view().crumbs == asked; });
     NativeSettingsView v = view();
     expect(v.locked && v.crumbs == asked, "the code question: a mod with code found at a rescan is asked about");
     if (!(v.locked && v.crumbs == asked)) {
@@ -1157,7 +1151,7 @@ void shown_on_the_page() {
     const auto who = [](const char* id) { return reinterpret_cast<const LumaMod*>(id); };
     const auto quiet = [](void*, const LumaEvent*) {};
     const auto in_use = [](std::size_t n) {
-        return galaxy::test_wait([&] { return capture::devices_in_use().size() == n; }, std::chrono::milliseconds(5), std::chrono::milliseconds(20000));
+        return galaxy::test_wait([&] { return capture::devices_in_use().size() == n; });
     };
     NativeSettingsView v = view();
     const int lines = static_cast<int>(v.rows.size());

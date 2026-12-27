@@ -333,7 +333,7 @@ void test_last_choice_wins(const std::filesystem::path& root) {
             std::vector<std::pair<std::uint32_t, TexturePackPixels>> uploads;
             (void)packs.pump(uploads);
             return packs.stats().names == textures;
-        }, std::chrono::milliseconds(5), std::chrono::seconds(10));
+        });
     };
     for (int round = 0; round < 3; ++round) {
         settings.packs = {little};
