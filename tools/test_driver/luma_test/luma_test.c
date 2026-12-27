@@ -598,11 +598,16 @@ static int stage_ready(Out* why) {
     unsigned char opening = 1, starting = 1, demo = 1;
     call0(stage_name, &name);
     call0(scenario_no, &scenario);
-    call0(opening_camera, &opening);
-    call0(scenario_start, &starting);
-    /* The stage-start demo (the scenario starter's "Welcome" layout) holds the player's input: ready once no
-       demo runs. */
-    call0(demo_active, &demo);
+    /* The scene is asked only while one runs: between two there is none to answer. */
+    LumaTimeNow now = {.size = sizeof(now)};
+    const int runs = time_service == 0 || time_service->now(self, &now) != LUMA_OK || (now.state != LUMA_TIME_BOOT && now.state != LUMA_TIME_LOADING);
+    if (runs) {
+        call0(opening_camera, &opening);
+        call0(scenario_start, &starting);
+        /* The stage-start demo (the scenario starter's "Welcome" layout) holds the player's input: ready once no
+           demo runs. */
+        call0(demo_active, &demo);
+    }
     out_empty(why);
     if (name == 0 || !same(name, pending_stage)) {
         put(why, "ready: stage ");
@@ -616,6 +621,8 @@ static int stage_ready(Out* why) {
         put_int(why, scenario);
     } else if (pending_loaded) {
         return 1; /* a stage with no player: loaded is ready */
+    } else if (!runs) {
+        put(why, "ready: the stage is still loading");
     } else if (opening != 0) {
         put(why, "ready: MR::isStageStateScenarioOpeningCamera still true");
     } else if (starting != 0) {
