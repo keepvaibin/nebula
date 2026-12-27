@@ -25,6 +25,11 @@ namespace NebulaMiiIcons {
         char16_t name[cNameChars];
     };
 
+    // A Mii's height or build (0 to 127 as the Mii holds it) as 0 to 1: the number mii.at gives and a body is sized by.
+    inline f32 bodyShare(u32 value) {
+        return value >= 127 ? 1.0f : static_cast< f32 >(value) / 127.0f;
+    }
+
     // The library's places (Mii::libraryCount) and the Mii at one; false for a place with no Mii the game takes.
     u32 count();
     bool entry(u32 place, Entry* pOut);

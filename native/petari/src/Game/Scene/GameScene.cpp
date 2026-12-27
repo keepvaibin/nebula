@@ -1,3 +1,4 @@
+#include "Game/System/LumaMii.hpp"
 #include "Game/Scene/GameScene.hpp"
 #include "Game/Scene/ScenePools.hpp"
 #include "Game/NameObj/LoadSlice.hpp"
@@ -409,6 +410,7 @@ void GameScene::draw() const {
     Frame::startLights();
     CategoryList::execute(MR::DrawType_MiiFaceIcon);
     CategoryList::execute(MR::DrawType_MiiFaceNew);
+    luma::mii::prepare();  // the mods' Mii heads and faces that wait to be made
     drawMirror();
     draw3D();
     draw2D();

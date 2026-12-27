@@ -1,0 +1,111 @@
+{
+ "harness": 1,
+ "name": "3901-content-model-place",
+ "about": "content.model 1.2 on the mod's own glTF: set_place, set_material_visible, set_texture (kept past texture_free), set_param's glTF colours, refusals.",
+ "proves": [
+  "model.look"
+ ],
+ "mods": [
+  "../mods/jm-place"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "limit_seconds": 300,
+ "steps": [
+  {
+   "at": 30,
+   "hold": [
+    "A"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.jm-place.shot",
+    "is": "attached"
+   },
+   "picture": "attached",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-place.shot",
+    "is": "placed"
+   },
+   "picture": "placed",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-place.shot",
+    "is": "turned"
+   },
+   "picture": "turned",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-place.shot",
+    "is": "hidden"
+   },
+   "picture": "hidden",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-place.shot",
+    "is": "texture"
+   },
+   "picture": "texture",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-place.shot",
+    "is": "freed"
+   },
+   "picture": "freed",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-place.shot",
+    "is": "green"
+   },
+   "picture": "green",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-place.shot",
+    "is": "glow"
+   },
+   "picture": "glow",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-place.done",
+    "is": true
+   },
+   "end": true,
+   "timeout": 3600
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.jm-place.attached",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-place.picture",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-place.done",
+   "is": true
+  }
+ ]
+}

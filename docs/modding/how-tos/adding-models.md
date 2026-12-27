@@ -140,6 +140,51 @@ The attached model tracks the joint every frame and hides automatically whenever
 
 If the requested model does not exist in your mod or the base game, nothing is attached and Nebula logs a warning in the mod log.
 
+## Changing an attached model while the game runs
+
+With [`content.model`](../reference/services/content-model.md) 1.2 a script can move an attached model, hide one of its materials, put a picture on it and tint it. Keep the handle that `attach` gives you. It ends with its actor, so attach again in the next scene.
+
+```
+use svc.content.model as model
+use svc.draw
+
+var lamp: model.Model? = none
+
+on frame {
+    guard let player = MarioAccess::getPlayerActor() else { return }
+    if lamp == none {
+        lamp = model.attach(player, model "lamp", model.Follow.Actor, none, none)
+        if let m = lamp {
+            // Moved, turned and scaled, in the space the model follows.
+            model.set_place(m, model.Pose { pos: vec3(150.0, 0.0, 0.0), rot: vec3(0.0, 45.0, 0.0), scale: vec3(1.5, 1.5, 1.5) })
+            model.set_material_visible(m, "shade", false)
+            // A picture in place of the one in the material's first texture slot.
+            var pixels = b""
+            for v in [255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255] {
+                pixels.push(v as u8)
+            }
+            if let picture = draw.texture_from_pixels(2, 2, pixels, 0) {
+                model.set_texture(m, "paint", 0, picture)
+            }
+            // A glTF material's own colours.
+            model.set_param(m, "paint", "base_color", vec4(0.2, 1.0, 0.2, 1.0))
+        }
+    }
+}
+```
+
+For a glTF model, `set_param` takes these names:
+
+| Name | Values read | Needs |
+|---|---|---|
+| `base_color` | red, green, blue | Any glTF material |
+| `alpha` | the first value, 0 to 1 | A material with `alphaMode` `BLEND` or `MASK` |
+| `emissive` | red, green, blue | A material exported with an `emissiveFactor` above 0, or an emissive texture |
+
+To find where a joint of an actor is, ask `model.joint_pose(actor, "HandR")`. It gives the joint's position, turn and size in the world as the actor was last animated.
+
+A library that hands a model to another mod calls `model.share(m)`, so the other mod can change its look. Only the mod that attached it can detach it.
+
 ## Levels of detail
 
 The game swaps certain objects to simplified low-detail meshes when they are far from the camera. Low-detail models end with the exact uppercase suffix `Low`:

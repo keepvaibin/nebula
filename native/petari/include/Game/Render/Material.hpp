@@ -30,6 +30,8 @@ inline void setFrameSampler(NebulaFrameTexture& rOut, const NebulaModelSampler& 
 
 // A material: everything its draw reads, as plain values, starting as the file gave them. A model file's materials are
 // shared by its models; a model whose material moves (animation, a controller) draws its own copy (Model::ownMaterial).
+class GameTexture;
+
 class Material {
 public:
     void init(ModelData* pData, u32 index);
@@ -59,6 +61,18 @@ public:
     ModelData* getModelData() const {
         return mData;
     }
+
+    // Whether a row of one of its forms takes `source` (NEBULA_SOURCE_*) of `index`.
+    bool readsSource(u32 source, u32 index) const;
+
+    // Textures a mod shows in place of a map's (content.model set_texture); a model's own copy of a material alone has
+    // one. A map's is shown while the map still has the image it had when the texture was given: a clip that moves it
+    // wins.
+    struct TextureSwap {
+        const GameTexture* mTexture[8];
+        u32 mFileIndex[8];
+    };
+    TextureSwap* mSwap = nullptr;
 
     // Slots 0 to getSlotCount() - 1 hold every map, coordinate and matrix the material has (its sources, mSources).
     u32 getSlotCount() const {

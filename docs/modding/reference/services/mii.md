@@ -1,0 +1,116 @@
+---
+title: mii service
+shortTitle: mii
+intro: Read the player's Miis, put a Mii's head on an actor, change its face and draw its picture.
+contentType: reference
+---
+
+## About the mii service
+
+The `mii` service gives a mod the Miis the player imported into Nebula. A mod can list them, find one by its ID, put its head on any actor, change the head's expression or face parts, get its face as a picture, and learn when the library changes.
+
+A head follows the actor's base or one of its joints (moving and turning as the joint does), is lit and shadowed with the scene as the game's own Mii characters are, and blinks by itself. It is shown while its actor is, and ends with its actor, its scene or its mod.
+
+A Mii's ID is 16 lower-case hex digits and stays the same for as long as the Mii is in the library. `""` is no Mii. A head whose Mii is removed keeps its face until you detach it.
+
+| Service | Version | Permission | C import | LumaScript |
+|---|---|---|---|---|
+| `mii` | 1.0 | None | `LUMA_SERVICE(slot, "mii", "1.0")` | `use svc.mii` |
+
+## Example
+
+This script puts the first Mii's head over the player and makes it smile. A whole mod with a model, a life counter picture and a test is in `docs/modding/examples/mii-character`.
+
+```
+use svc.mii
+
+var head: mii.Head? = none
+
+on frame {
+    guard let player = MarioAccess::getPlayerActor() else { return }
+    guard let who = mii.at(0) else { return } // no Mii imported
+    if head == none {
+        head = mii.attach_head(player, who.id, "Head", mii.Place { offset: vec3(0.0, 120.0, 0.0), turn: vec3(0.0, 0.0, 0.0) })
+        if let h = head {
+            mii.set_expression(h, mii.Expression.Smile)
+        }
+    }
+}
+```
+
+A head handle ends with its scene. To put the head on again in the next scene, set your variable to `none` when the player is made anew, for example in a `hook after MarioActor::init2(pos, rot, anim)`.
+
+## Placing a head
+
+A place's offset is in the game's units and its turn in degrees, in the model's own axes as the model stands in its rest pose: +Y is up and +Z is the way the model faces, on every joint. A head with no turn on the joint `"Head"` is upright, faces the way the player does and nods as the joint nods. A turn of `vec3(0.0, 180.0, 0.0)` faces it the other way.
+
+## Height, build and the body
+
+The head and the picture take everything a Mii's face has from the Mii itself: skin tone, face shape and wrinkles or make-up, hair and its colour and flip, eyebrows, eyes and their colour, nose, mouth and its colour, mustache and beard, glasses, mole, and every size, place and turn of those. An expression or a face override changes only the parts it names; a part's lift, turn and size are changed from the Mii's own values, and stop at the end of their range.
+
+The game has no Mii body, so height and build show nowhere on their own. `mii.Info` gives both as numbers from 0 to 1 (`height`: 0 shortest, 1 tallest; `build`: 0 slightest, 1 heaviest), for a mod to size its own body:
+
+```lumascript
+if let m = mii.at(0), let body = character.current_model() {
+    let tall = 0.8 + 0.4 * m.height
+    let wide = 0.8 + 0.4 * m.build
+    cm.set_place(body, cm.Pose { pos: vec3(0.0, 0.0, 0.0), rot: vec3(0.0, 0.0, 0.0), scale: vec3(wide, tall, wide) })
+}
+```
+
+## Miis from newer consoles
+
+The library holds Wii Miis. A Mii imported from a 3DS, a Wii U, a Switch or a Mii maker is converted when it is imported, and a mod sees the converted Mii:
+
+* Parts the Wii has stay, with their colours, sizes, places and turns.
+* A hair, eye, eyebrow, nose, mouth or glasses the Wii lacks becomes the Wii's nearest one, and so does a colour outside the Wii's list.
+* The Wii has one facial feature where the newer consoles have wrinkles and make-up: the Mii keeps the wrinkles where the Wii has them, else the make-up, else the nearest.
+* A size past the Wii's largest becomes the Wii's largest.
+
+## Expressions
+
+| Name | Face |
+|---|---|
+| `Normal` | The Mii's own face. |
+| `Smile` (also `Happy`) | `^ ^` eyes. |
+| `Anger` (also `Angry`) | Angled brows and eyes, a cross mouth. |
+| `Sorrow` | Drooped brows and eyes, a turned-down mouth. |
+| `Surprise` (also `Surprised`) | Raised brows, wide eyes. |
+| `Blink` | Eyes shut. |
+| `OpenMouth` | An open O mouth. |
+| `Excited` | `^ ^` eyes and a big toothy smile. |
+| `Shocked` | Raised brows, wide eyes, an open O mouth. |
+| `Hurt` | Wincing eyes and a grimace. |
+| `Sleep` | Eyes shut and a gentle smile. |
+| `Determined` | Angled brows and a sure smirk. |
+
+Automatic blinking shuts the eyes of any expression for a tenth of a second, then gives the expression back. `Blink` and `Sleep` have them shut already.
+
+## Face parts
+
+`set_face_override` changes single parts over any expression. The part numbers are the Wii's own. These are the ones most often wanted:
+
+| `eye_type` | Eyes | `mouth_type` | Mouth |
+|---|---|---|---|
+| 48 | Happy `^ ^` | 14 | Big toothy grin |
+| 49 | Wide, surprised | 22 | Open cheering grin |
+| 26 | Shut, a line (blink) | 24 | Big open O |
+| 47 | Wince `> <` | 2 | Small o |
+| 23 | Shut, with lashes | 16 | Gritted teeth, a grimace |
+| 14 | Dashes | 8 | Wavy |
+| | | 10 | Angry |
+| | | 12 | Sorrow, a zigzag |
+| | | 19 | Gentle smile |
+| | | 15 | Sure smirk |
+| | | 23 | Flat |
+
+Eyes run from 0 to 49, eyebrows from 0 to 23 (23 is no eyebrow) and mouths from 0 to 24. A number outside its range is refused and the face stays as it was.
+
+Each head keeps up to 16 faces made, so changing back and forth shows in the same frame. Past 16, the face used longest ago is made again when you next show it.
+
+## `mii` functions
+
+## Further reading
+
+* [model service](content-model.md)
+* [draw service](draw.md)

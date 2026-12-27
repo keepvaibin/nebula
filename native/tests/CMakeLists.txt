@@ -300,6 +300,8 @@ native_test(native_menu_focus_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/menu_focu
 native_test(native_particle_motion_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/particle_motion_tests.cpp")
 # The places of a Mii face's levels (header only).
 native_test(native_mii_face_levels_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/mii_face_levels_tests.cpp")
+# A Mii's face arithmetic over every value: expressions and changes alter only what they name (header only).
+native_test(native_mii_face_math_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/mii_face_math_tests.cpp")
 # The benchmark run screen's part names (header only).
 native_test(native_run_parts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/run_parts_tests.cpp")
 # The pointer's touch ids from a counter, one a target (P-237, header only).

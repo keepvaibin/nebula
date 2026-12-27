@@ -5,6 +5,7 @@
 #include "Game/System/LumaHook.hpp"
 #include "Game/System/LumaContentFx.hpp"
 #include "Game/System/LumaContentModel.hpp"
+#include "Game/System/LumaMii.hpp"
 #include "Game/System/LumaAnim.hpp"
 #include "Game/System/LumaGame.hpp"
 #include "Game/System/LumaInspect.hpp"
@@ -60,10 +61,11 @@ namespace luma {
                 {"mods.ids", 1, 0, nullptr, "services-mods"},
                 {"mods.install", 1, 0, nullptr, "services-mods"},
                 {"content.fx", 1, 0, nullptr, "effects"},
-                {"content.model", 1, 1, nullptr, "models"},
+                {"content.model", 1, 2, nullptr, "models"},
+                {"mii", 1, 0, nullptr, "services-mii"},
                 {"ui", 1, 4, nullptr, "ui"},
                 {"draw.light", 1, 0, nullptr, "draw"},
-                {"draw", 1, 0, nullptr, "draw"},
+                {"draw", 1, 1, nullptr, "draw"},
                 {"movie", 1, 0, nullptr, "movies"},
                 {"draw.inst", 1, 0, nullptr, "draw"},
                 {"draw.view", 1, 3, nullptr, "draw"},
@@ -904,6 +906,7 @@ namespace luma {
             (void)provide(luma::events::provider());
             (void)provide(luma::content::fx::provider());
             (void)provide(luma::content::model::provider());
+            (void)provide(luma::mii::provider());
             (void)provide(luma::ui::provider());
             (void)provide(luma::draw::light::provider());
             (void)provide(luma::draw::provider());

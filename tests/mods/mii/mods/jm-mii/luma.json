@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "jm-mii",
+  "name": "jm-mii",
+  "version": "1.0.0",
+  "summary": "Test mod of svc.mii 1.0.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

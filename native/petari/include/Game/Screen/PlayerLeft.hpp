@@ -2,6 +2,7 @@
 
 #include "Game/Screen/LayoutActor.hpp"
 
+#include "Game/System/LumaDraw.hpp"
 class CountUpPaneRumbler;
 class CounterLayoutAppearer;
 
@@ -30,4 +31,5 @@ private:
     CounterLayoutAppearer* mLayoutAppearer;
     CountUpPaneRumbler* mPaneRumbler;
     bool mIsForceAppear;
+    luma::draw::LifeIconPane mLifeIcon;  // a mod's portrait in PicMario (draw.set_life_icon)
 };

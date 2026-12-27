@@ -1,0 +1,53 @@
+{
+  "harness": 1,
+  "name": "mii-character",
+  "about": "The character shows with the first Mii's head, the life counter shows that Mii, the Luma sits higher, and back to Mario",
+  "proves": [
+    "mii.character"
+  ],
+  "mods": [
+    "../.."
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "saves": "saves",
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 30,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 230,
+      "picture": "mii"
+    },
+    {
+      "at": 330,
+      "picture": "surprised"
+    },
+    {
+      "at": 450,
+      "picture": "mario"
+    },
+    {
+      "at": 520,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "mii-character: playing as Testa"
+    },
+    {
+      "log": "mii-character: the life counter shows Testa"
+    },
+    {
+      "log": "mii-character: Mario again"
+    }
+  ]
+}

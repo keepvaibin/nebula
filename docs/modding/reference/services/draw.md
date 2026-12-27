@@ -15,7 +15,7 @@ Everything your mod draws is drawn the frame it asks and never again: nothing st
 
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
-| `draw` | 1.0 | None | `LUMA_SERVICE(slot, "draw", "1.0")` | `use svc.draw` |
+| `draw` | 1.1 | None | `LUMA_SERVICE(slot, "draw", "1.1")` | `use svc.draw` |
 
 The header is `native/include/luma_draw.h`. In LumaScript, a service is called by the last part of its name, such as `draw.` for `draw`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
 
@@ -388,6 +388,34 @@ int32_t billboard(const LumaMod* mod, LumaDrawTexture texture, const LumaDrawVec
 ```
 
 `texture` on a w x h quad centered at `pos`, facing the camera, times `colour`. A texture freed: the placeholder, `LUMA_E_HANDLE` (reported).
+
+### `set_life_icon`
+
+```lumascript
+draw.set_life_icon(texture: draw.Texture) -> bool
+```
+
+```c
+int32_t set_life_icon(const LumaMod* mod, LumaDrawTexture texture);
+```
+
+Needs `draw` 1.1 or later.
+
+Call it on the game thread. The HUD's life counter shows `texture` as the player's portrait until clear_life_icon, in the pane's own box. `texture` may be another mod's (a library shows the icon its caller gave); it is kept alive while shown, also past texture_free. The newest call of all mods holds; a mod's end takes its own away. `LUMA_OK`; a handle that is no texture: `LUMA_E_HANDLE` (reported).
+
+### `clear_life_icon`
+
+```lumascript
+draw.clear_life_icon() -> bool
+```
+
+```c
+int32_t clear_life_icon(const LumaMod* mod);
+```
+
+Needs `draw` 1.1 or later.
+
+Call it on the game thread. This mod's portrait goes: the newest other mod's shows, or the game's own. `LUMA_OK`.
 
 ## Further reading
 

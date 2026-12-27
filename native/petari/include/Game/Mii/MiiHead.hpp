@@ -5,6 +5,7 @@
 // the Mii face material (runtime/src/render/materials/mii_face.hlsl).
 
 #include "Game/Mii/Mii.hpp"
+#include "Game/Mii/MiiFaceMath.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include <NebulaGpuTypes.h>
 #include <nebula_math.h>
@@ -39,18 +40,6 @@ namespace Mii {
         u32 alphaTest;  // 0 above 0, 1 not 255
         bool reverseCulling;
     };
-
-    // The faces past the Wii's seven (Mii::Expression), made of its parts: a face is an Expression or one of these.
-    enum { FaceExcited = ExpressionCount, FaceShocked, FaceHurt, FaceSleep, FaceDetermined, FaceCount };
-
-    // Parts in place of a face's own: a type of -1 keeps it, a delta of 0 changes nothing.
-    struct FaceChange {
-        s8 eyeType = -1, eyebrowType = -1, mouthType = -1;
-        s8 eyeRotate = 0, eyebrowY = 0, eyebrowRotate = 0, mouthScale = 0;
-    };
-
-    // `rMii` as the face `face` shows it, then `rChange`'s parts.
-    Character faceOf(const Character& rMii, u32 face, const FaceChange& rChange);
 
     class Head {
     public:

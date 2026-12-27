@@ -1,0 +1,7 @@
+{
+  "harness": 1,
+  "tests": [
+    "3900-mii-head",
+    "3901-content-model-place"
+  ]
+}

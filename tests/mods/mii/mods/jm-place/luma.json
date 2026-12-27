@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "jm-place",
+  "name": "jm-place",
+  "version": "1.0.0",
+  "summary": "Test mod of content.model 1.2.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}
