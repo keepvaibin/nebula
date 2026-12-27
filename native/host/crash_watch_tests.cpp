@@ -4,7 +4,8 @@
 // A dump request that gives up while the watcher still writes its dump, then a second request: the second gets its
 // own answer and file (P-045: the late answer of the first woke it, and it took that answer as its own). ST13: each dump's
 // name carries the millisecond and the process's count of dumps, a caller's path too short for the name gets no dump, and
-// a folder too long for the request's path starts no watcher (the game's own writer then writes the dump).
+// a folder too long for the request's path starts no watcher (the game's own writer then writes the dump). A watcher
+// that is still starting is waited for, one that ended is not, and the game's own dump never stops its threads.
 #include "crash_watch.h"
 
 #include <dbghelp.h>
@@ -63,12 +64,117 @@ std::size_t files_in(const std::filesystem::path& folder) {
     return count;
 }
 
+// This program started again with `mode` (and the folder): its exit code, or 98 when it still ran after a minute.
+DWORD run_again(const wchar_t* mode, const std::filesystem::path& folder) {
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    std::wstring command = L"\"" + std::wstring(self) + L"\" " + mode + L" \"" + folder.wstring() + L"\"";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) return 99;
+    DWORD code = 98;
+    if (WaitForSingleObject(process.hProcess, 60000) == WAIT_OBJECT_0) {
+        GetExitCodeProcess(process.hProcess, &code);
+    } else {
+        TerminateProcess(process.hProcess, 98);
+        WaitForSingleObject(process.hProcess, 10000);
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return code;
+}
+
+// The exception's code a dump file holds, 0 when it holds none (or is no dump).
+DWORD exception_in(const wchar_t* path) {
+    const HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    DWORD code = 0;
+    if (const HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr)) {
+        if (void* const view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0)) {
+            const HMODULE dbghelp = LoadLibraryW(L"dbghelp.dll");
+            const auto read = dbghelp != nullptr
+                                  ? reinterpret_cast<decltype(&MiniDumpReadDumpStream)>(GetProcAddress(dbghelp, "MiniDumpReadDumpStream"))
+                                  : nullptr;
+            void* stream = nullptr;
+            ULONG size = 0;
+            if (read != nullptr && read(view, ExceptionStream, nullptr, &stream, &size) && stream != nullptr) {
+                code = static_cast<const MINIDUMP_EXCEPTION_STREAM*>(stream)->ExceptionRecord.ExceptionCode;
+            }
+            UnmapViewOfFile(view);
+        }
+        CloseHandle(mapping);
+    }
+    CloseHandle(file);
+    return code;
+}
+
+constexpr const wchar_t* kWatcherStart = L"GALAXY_CRASH_WATCH_TEST_START";  // to the watcher: milliseconds late, or "gone"
+
 }  // namespace
 
 int main(int argc, char** argv) {
     namespace cw = galaxy::crash_watch;
-    if (argc >= 2 && std::strcmp(argv[1], cw::kSwitch) == 0) return cw::run(argc, argv);
+    if (argc >= 2 && std::strcmp(argv[1], cw::kSwitch) == 0) {
+        wchar_t how[16] = L"";
+        if (GetEnvironmentVariableW(kWatcherStart, how, 16) != 0) {
+            if (std::wcscmp(how, L"gone") == 0) return 9;
+            Sleep(std::wcstoul(how, nullptr, 10));
+        }
+        return cw::run(argc, argv);
+    }
     namespace fs = std::filesystem;
+    if (argc >= 3 && std::strcmp(argv[1], "--late-watcher") == 0) {
+        // A crash while the watcher is still starting (a mod's fault in the first second, a PC with no time to spare):
+        // it is waited for and writes the dump.
+        SetEnvironmentVariableW(kWatcherStart, L"3000");
+        cw::start(fs::path(argv[2]), std::chrono::steady_clock::now());
+        wchar_t path[1024];
+        DWORD error = 0, snapshot = 0;
+        const cw::Result result =
+            cw::write_dump(GetCurrentThreadId(), nullptr, MiniDumpNormal, path, 1024, &error, &snapshot, 30000, L"late");
+        return result == cw::Result::kWritten ? 0 : 1;
+    }
+    if (argc >= 3 && std::strcmp(argv[1], "--gone-watcher") == 0) {
+        // A watcher that ended at its start: said at once, not after the wait.
+        SetEnvironmentVariableW(kWatcherStart, L"gone");
+        const ULONGLONG began = GetTickCount64();
+        cw::start(fs::path(argv[2]), std::chrono::steady_clock::now());
+        wchar_t path[1024];
+        DWORD error = 0, snapshot = 0;
+        const cw::Result result =
+            cw::write_dump(GetCurrentThreadId(), nullptr, MiniDumpNormal, path, 1024, &error, &snapshot, 50000, L"gone");
+        return result == cw::Result::kNoWatcher && GetTickCount64() - began < 20000u ? 0 : 1;
+    }
+    if (argc >= 3 && std::strcmp(argv[1], "--own-dump") == 0) {
+        // The process writes its own dump while another thread holds the heap's lock nearly all the time: a dump that
+        // stopped that thread would wait for the lock for ever.
+        std::thread([] {
+            for (;;) {
+                HeapLock(GetProcessHeap());
+                Sleep(5);
+                HeapUnlock(GetProcessHeap());
+            }
+        }).detach();
+        Sleep(50);
+        CONTEXT context{};
+        RtlCaptureContext(&context);
+        EXCEPTION_RECORD record{};
+        record.ExceptionCode = 0xE0000042u;
+        EXCEPTION_POINTERS pointers{&record, &context};
+        const std::wstring path = (fs::path(argv[2]) / L"own.dmp").wstring();
+        DWORD error = 0;
+        cw::Result result = cw::Result::kFailed;
+        const DWORD crashed = GetCurrentThreadId();
+        std::thread([&] { result = cw::write_own_dump(crashed, &pointers, MiniDumpNormal, path.c_str(), &error); }).join();
+        if (result != cw::Result::kWritten) {
+            std::printf("the own dump failed: 0x%08lX\n", error);
+            return 1;
+        }
+        const DWORD code = exception_in(path.c_str());
+        if (code != 0xE0000042u) std::printf("the own dump's exception: 0x%08lX\n", code);
+        return code == 0xE0000042u ? 0 : 1;
+    }
     if (argc >= 2 && std::strcmp(argv[1], "--long-folder") == 0) {
         // ST13: a folder whose path does not fit the request's room (kCrashPathChars) starts no watcher.
         const fs::path folder = fs::temp_directory_path() / std::wstring(1100, L'f');
@@ -130,21 +236,13 @@ int main(int argc, char** argv) {
 
     // ST13: a folder too long for the request's path: no watcher (the test, started again, says so by its exit).
     {
-        wchar_t self[MAX_PATH];
-        GetModuleFileNameW(nullptr, self, MAX_PATH);
-        std::wstring command = L"\"" + std::wstring(self) + L"\" --long-folder";
-        STARTUPINFOW startup{};
-        startup.cb = sizeof(startup);
-        PROCESS_INFORMATION process{};
-        DWORD code = 99;
-        if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
-            WaitForSingleObject(process.hProcess, 60000);
-            GetExitCodeProcess(process.hProcess, &code);
-            CloseHandle(process.hThread);
-            CloseHandle(process.hProcess);
-        }
+        const DWORD code = run_again(L"--long-folder", folder);
         passed &= expect(code == 0u, "a folder too long for the request's path starts no watcher");
     }
+    passed &= expect(run_again(L"--late-watcher", folder) == 0u, "a watcher still starting is waited for and writes the dump");
+    passed &= expect(run_again(L"--gone-watcher", folder) == 0u, "a watcher that ended is not waited for");
+    passed &= expect(run_again(L"--own-dump", folder) == 0u,
+                     "without a watcher the process writes its own dump, its other threads running on");
 
     fs::remove_all(folder, ignored);
     if (!passed) return 1;
