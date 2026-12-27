@@ -62,6 +62,12 @@ hook after MarioActor::movement() {
             }
         }
     }
+    // The block hidden for a moment: what is shown of it is yours to say.
+    if frames == 180 or frames == 200 {
+        if let model = character.current_model() {
+            cm.show(model, frames == 200)
+        }
+    }
     if frames == 220 {
         if let h = head {
             mii.set_expression(h, mii.Expression.Excited)

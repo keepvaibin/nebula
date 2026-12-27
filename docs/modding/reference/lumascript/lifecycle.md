@@ -27,6 +27,10 @@ on draw draw.Point.HudAfter { }                 // a drawing point of the frame 
 on layers -> list<text> { return [] }           // which `when.code` layers are on; once a start, before content
 ```
 
+An `option`'s type follows its kind in `luma.json`: `bool` for a toggle; `int` for a number whose `default`, `min`, `max` and `step` are all whole, and `f32` otherwise; `text` for a choice, a text, a key, a color (`#RRGGBB`) and a Mii (its ID). A button has no value: handle it with `on option KEY { }`.
+
+A `uint8_t` field of a service's struct, such as `input.State.pressed`, is a number in LumaScript: write `if state.pressed != 0 { }`.
+
 - **Dynamic layer selection (`on layers`):** Returns the list of conditional layers marked `"when": {"code": true}` that should be enabled. It runs once per launch after all mods load and before any `on start` handler; it can read the mod's options and local assets, but no game systems or other mods have started yet. Unknown layer names are ignored and logged. Nebula prepares its virtual filesystem using the returned list; if the active layer set differs from the prepared cache (on first run or after an option change), Nebula automatically restarts once before rendering to apply the new layers. If the returned list changes again during that restart, the prepared layers remain active until the next launch and a note is logged. A fault in `on layers` disables the mod (just like `on start`). `on layers` does not re-run during live hot-reload. A mod without `on layers` enables none of its `when.code` layers. Each mod may define at most one `on layers` handler returning `list<text>`. C mods implement the same behavior via the `layers` callback in `luma_mod` (`luma.h`).
 
 - **Game state available during each event:**

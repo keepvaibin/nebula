@@ -1,0 +1,51 @@
+// Settings Showcase: every option kind of luma.json format 1.2, a rule that hides one, a button that uses set_option,
+// a key of its own, and the player's name taken from a text option.
+use svc.game
+use svc.input
+use svc.mods
+
+option rename: bool
+option who: text
+option style: text
+option speed: int
+option tint: text
+option friend: text
+
+var count: f32 = 0.0
+var pressed = false
+
+fn rename_player() {
+    if rename {
+        game.set_player_name_replacement(who)
+        log "showcase: the player is now {who}"
+    } else {
+        game.set_player_name_replacement(none)
+        log "showcase: the player has the game's own name"
+    }
+}
+
+on start {
+    rename_player()
+    log "showcase: style {style}, speed {speed}, tint {tint}"
+}
+
+on option rename { rename_player() }
+on option who { rename_player() }
+on option tint { log "showcase: tint is {tint}" }
+
+on option surprise {
+    mods.set_option("tint", "#C03030")
+}
+
+on frame {
+    count += speed as f32 / 100.0
+    guard let hello = input.action("hello") else { return }
+    if input.read(hello).pressed != 0 {
+        log "showcase: hello after {count} counts"
+    }
+    // Once, for the test: what the button does, from code.
+    if MR::testSystemTriggerA() and not pressed {
+        pressed = true
+        mods.set_option("tint", "#20C060")
+    }
+}

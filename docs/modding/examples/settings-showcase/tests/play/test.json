@@ -1,0 +1,25 @@
+{
+  "harness": 1,
+  "name": "settings-showcase",
+  "about": "The options are read, the name replaced, and set_option sends the change back to the mod",
+  "proves": [
+    "script.build"
+  ],
+  "mods": [
+    { "path": "../..", "options": { "style": "bold", "speed": 150 } }
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    { "at": 60, "hold": [ "A" ], "frames": 4 },
+    { "at": 120, "picture": "after" },
+    { "at": 130, "end": true }
+  ],
+  "expect": [
+    { "log": "showcase: the player is now Pico" },
+    { "log": "showcase: style bold, speed 150, tint #3060C0" },
+    { "log": "showcase: tint is #20C060" }
+  ]
+}
