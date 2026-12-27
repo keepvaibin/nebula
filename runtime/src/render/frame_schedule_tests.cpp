@@ -2631,8 +2631,14 @@ void test_detail_governor() {
     (void)run(measured, 40u, 11.0, true);
     (void)run(measured, 4u, 16.0, true);  // over: down a level, the level before measured at 16 ms
     check(measured.level() == 1u, "detail: one level down");
-    check(run(measured, 2000u, 9.0, true) == 1u, "detail: 9 ms with the level's 7 ms back is over 75 %: it stays out");
-    check(run(measured, 2000u, 3.0, true) == 0u, "detail: 3 ms with its 7 ms back fits: the level returns");
+    check(run(measured, 750u, 9.0, true) == 1u, "detail: 9 ms with the level's 7 ms back is over 75 %: it stays out");
+    check(run(measured, 50u, 3.0, true) == 1u, "detail: less than a second of 3 ms is no room yet");
+    check(run(measured, 100u, 3.0, true) == 0u, "detail: 3 ms with its 7 ms back fits: the level returns");
+    // For twelve seconds of calm, that is: past twenty its cost is doubted and the level tried.
+    DetailGovernor doubted;
+    (void)run(doubted, 40u, 11.0, true);
+    (void)run(doubted, 4u, 16.0, true);
+    check(run(doubted, 1300u, 9.0, true) == 0u, "detail: after 20 s with room but for the level's 7 ms it is tried");
 
     DetailGovernor reset;
     (void)run(reset, 2000u, 20.0, true);
@@ -2697,6 +2703,41 @@ void test_detail_governor() {
               !detail_allows_distance_models(true, static_cast<float>(kLast) - 0.5f) &&
               detail_allows_distance_models(true, static_cast<float>(kLast)),
           "far scenery: distance models only on Auto at the last level");
+}
+
+// A load that ends just as a level is measured (a door, a scene's first seconds) is not that level's saving: 2.0.0 took it for
+// one, and the far scenery stayed away for as long as the game ran, on a GPU at a tenth of its budget.
+void test_far_scenery_comes_back() {
+    unsigned stuck = 0u, thinned = 0u;
+    for (const double rate : {60.0, 120.0}) {
+        const double ms = 1000.0 / rate;
+        for (const double after : {0.1, 0.3, 0.5}) {
+            for (double load = 50.0; load <= 3000.0; load += 50.0) {
+                DetailGovernor governor;
+                double seen = after * ms;  // the game's running time: a tenth of the way a picture (FrameGpuTime)
+                unsigned most = 0u;
+                for (unsigned f = 0u; f < static_cast<unsigned>((load + 60000.0) / ms); ++f) {
+                    seen += ((f < static_cast<unsigned>(load / ms) ? 2.0 : after) * ms - seen) / 10.0;
+                    most = std::max(most, governor.update(seen, ms, ms, true));
+                }
+                stuck += governor.level() != 0u ? 1u : 0u;
+                thinned += most != 0u ? 1u : 0u;
+            }
+        }
+    }
+    char line[160];
+    std::snprintf(line, sizeof line, "far scenery: a minute after a load of up to three seconds all of it is back (%u of %u are not)", stuck, thinned);
+    check(stuck == 0u && thinned > 300u, line);
+    // A level that did save what was measured is tried ever more seldom: at 9 ms of 20, with 8 ms more a level up.
+    DetailGovernor governor;
+    unsigned changes = 0u, before = 0u;
+    for (unsigned f = 0u; f < 60000u; ++f) {  // twenty minutes at 50 a second
+        const unsigned level = governor.update(governor.level() == 0u ? 19.0 : 11.0, 20.0, 20.0, true);
+        changes += level != before ? 1u : 0u;
+        before = level;
+    }
+    std::snprintf(line, sizeof line, "far scenery: a level that is worth it goes and comes back for a try six times in twenty minutes at most (%u changes)", changes);
+    check(changes >= 3u && changes <= 13u, line);
 }
 
 
@@ -2979,6 +3020,7 @@ int main() {
     test_game_mode_ceiling();
     test_capped_frames_keep_their_refresh();
     test_detail_governor();
+    test_far_scenery_comes_back();
     test_governors_sustained_load();
     test_fade_stencil();
     if (failures != 0) {
