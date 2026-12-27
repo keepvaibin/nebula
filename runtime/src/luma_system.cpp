@@ -1207,6 +1207,9 @@ std::int32_t system_watch_settings(const LumaMod* mod, LumaEventFn fn, void* use
     const std::lock_guard<std::mutex> lock(g_lock);
     g_watches.push_back({mod, handle, fn, user, seen});
     g_watch_count.store(static_cast<std::uint32_t>(g_watches.size()), std::memory_order_release);
+    if (g_has_hooks.load(std::memory_order_acquire) && g_hooks.watched != nullptr) {
+        g_hooks.watched();
+    }
     return LUMA_OK;
 }
 
@@ -1684,6 +1687,10 @@ LumaSystemDisplay current_display() noexcept {
 void set_host_hooks(const HostHooks& hooks) noexcept {
     g_hooks = hooks;
     g_has_hooks.store(true, std::memory_order_release);
+}
+
+bool watching_settings() noexcept {
+    return g_watch_count.load(std::memory_order_acquire) != 0u;
 }
 
 void poll_settings() noexcept {
