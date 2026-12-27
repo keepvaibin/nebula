@@ -280,7 +280,7 @@ Validation rules for permissions:
 
 #### hosts
 
-`hosts` is required on `net.internet` (`L211` `Perm.NetHosts`) and forbidden on all other permissions (`L211` `Perm.HostsOnlyNet`). Provide 1–32 entries (`L211` `Perm.HostCount`), each matching one of:
+`hosts` is required on `net.internet` (`L211` `Perm.NetHosts`) and forbidden on all other permissions (`L211` `Perm.HostsOnlyNet`). Provide at most 32 entries (`L211` `Perm.HostCount`). An empty list names no server: the mod then asks for each one in play with `request_host` (net 1.5). Each entry matches one of:
 
 * `*` (wildcard matching any host)
 * A hostname such as `api.example.org`

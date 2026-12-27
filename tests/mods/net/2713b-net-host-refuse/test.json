@@ -1,0 +1,92 @@
+{
+  "harness": 1,
+  "name": "2713b-net-host-refuse",
+  "about": "request_host (net 1.5): a local name is DENIED with nothing asked; a server luma.json does not name asks the player (PENDING), a second question meanwhile is BUSY; the confirm key on the question as it opens presses NOT NOW (its focus): the HOST event's status; the same server again is not asked again",
+  "proves": [
+    "services.net.host"
+  ],
+  "mods": [
+    "../mods/net-host"
+  ],
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4501
+      ]
+    },
+    {
+      "wait": {
+        "screen": "mod_install"
+      }
+    },
+    {
+      "wait": {
+        "button": "S.ALLOW"
+      }
+    },
+    {
+      "at": 120,
+      "picture": "host"
+    },
+    {
+      "at": 140,
+      "key": "space"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
+    },
+    {
+      "at": 300,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4502
+      ]
+    },
+    {
+      "at": 340,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.net-host.local_name",
+      "is": -5
+    },
+    {
+      "fact": "mod.net-host.ask",
+      "is": 1
+    },
+    {
+      "fact": "mod.net-host.ask_twice",
+      "is": -14
+    },
+    {
+      "fact": "mod.net-host.host_status",
+      "is": -5
+    },
+    {
+      "fact": "mod.net-host.host_first",
+      "is": 114
+    },
+    {
+      "fact": "mod.net-host.events",
+      "is": 1
+    },
+    {
+      "fact": "mod.net-host.again",
+      "is": -5
+    }
+  ]
+}

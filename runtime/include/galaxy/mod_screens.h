@@ -51,6 +51,13 @@ struct OfferFacts {
 [[nodiscard]] std::int32_t ask_offer(const OfferFacts& facts, std::string_view asker,
                                      std::function<void(std::int32_t status, std::uint32_t file)> done);
 
+// request_host's question (services/net.md): "{asker} asks to connect to this server:", `host` as it will be contacted,
+// `why` marked as the mod's words, and ALLOW / NOT NOW. ALLOW is remembered per mod and host in mods.ini, taken back
+// on the mod's page. `done(status)`: LUMA_OK allowed, LUMA_E_DENIED for NOT NOW, Escape, B or the menu closed. Returns
+// as ask_install does. Game thread.
+[[nodiscard]] std::int32_t ask_host(std::string_view asker, std::string_view host, std::string_view why,
+                                    std::function<void(std::int32_t status)> done);
+
 // The service's cancel, or its mod stopped: `asker`'s open screen closes with no answer (an install whose import
 // already runs finishes, and still answers). Game thread.
 void close_asks(std::string_view asker);
@@ -68,6 +75,8 @@ struct ScreenHooks {
     std::int32_t (*ask_offer)(const OfferFacts& facts, std::string_view asker,
                               std::function<void(std::int32_t, std::uint32_t)> done);
     void (*close_asks)(std::string_view asker);
+    std::int32_t (*ask_host)(std::string_view asker, std::string_view host, std::string_view why,
+                             std::function<void(std::int32_t)> done);
 };
 // The Mods page's screens (static; set once, before any mod starts).
 void set_screen_hooks(const ScreenHooks* hooks);

@@ -46,6 +46,7 @@ Each page lists a service's limits, types, events and functions as its C header 
 | `content.fx` | [content.fx](content-fx.md) | Particle effects. |
 | `content.model` | [content.model](content-model.md) | Models on actors, materials and parts. |
 | `mii` | [mii](mii.md) | The player's Miis: heads on actors, expressions and face pictures. |
+| `presence` | [presence](presence.md) | A mod's status on Discord: two lines, pictures, a party and join requests. |
 | `movie` | [movie](movie.md) | Video files. |
 | `player` | [player](player.md) | The player character. |
 | `inspect` | [inspect](inspect.md) | The stage list, the scene's actors, collision and gravity near a point, for tools. |

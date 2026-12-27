@@ -3636,6 +3636,15 @@ struct OfferAsk {
     std::uint32_t picked = 0;  // 1-6: the file the confirm asks about; 0: the files to pick from
 };
 std::optional<OfferAsk> s_offer_ask;
+struct HostAsk {  // net.internet's request_host
+    std::string asker;
+    std::string host;
+    std::string why;
+    std::function<void(std::int32_t)> done;
+    bool focus = false;  // set once the screen is open: the focus goes to NOT NOW, so a press meant for the game allows nothing
+};
+std::optional<HostAsk> s_host_ask;
+constexpr const char* kHostAnswer = "net.host:";  // ModInfo::permission_answers' name of an allowed server
 
 // With s_ask_mutex held: the install request's answer, its screen closed.
 void answer_install_locked(std::int32_t status) {
@@ -3655,10 +3664,19 @@ void answer_offer_locked(std::int32_t status, std::uint32_t file) {
     s_offer_ask.reset();
 }
 
+// With s_ask_mutex held: request_host's answer, its screen closed.
+void answer_host_locked(std::int32_t status) {
+    if (!s_host_ask) return;
+    galaxy::mods::post_screen_answer([done = std::move(s_host_ask->done), status] {
+        if (done) done(status);
+    });
+    s_host_ask.reset();
+}
+
 // A request's screen showing (an install whose import runs shows the lists, then the import's result).
 bool request_screen_up() {
     const std::lock_guard<std::mutex> lock(s_ask_mutex);
-    return s_offer_ask.has_value() || (s_install_ask && !s_install_ask->importing);
+    return s_offer_ask.has_value() || s_host_ask.has_value() || (s_install_ask && !s_install_ask->importing);
 }
 
 // Escape, B, NO or the menu closed: an unanswered request is the player's no. An import already running answers by
@@ -3667,6 +3685,7 @@ void deny_asks() {
     const std::lock_guard<std::mutex> lock(s_ask_mutex);
     if (s_install_ask && !s_install_ask->importing) answer_install_locked(LUMA_E_DENIED);
     answer_offer_locked(LUMA_E_DENIED, 0u);
+    answer_host_locked(LUMA_E_DENIED);
 }
 
 // The import thread's end: an install request's import answers it by its outcome (J-SM2: it starts at the next start).
@@ -3878,6 +3897,42 @@ private:
         }
     }
     std::string id_;
+};
+
+// The player's ALLOW for a server a mod asked for during play: a transaction of its own with that one answer, as
+// InstallAnswerPart. The mod's page takes it back.
+class HostAnswerPart final : public ui::SettingsPart {
+public:
+    HostAnswerPart(std::string id, const std::string& host) : id_(std::move(id)), name_(kHostAnswer + host) {}
+    unsigned changes() const override {
+        const std::lock_guard<std::mutex> lock(s_mods_mutex);
+        (void)mods_list();
+        return std::any_of(s_mods_saved.begin(), s_mods_saved.end(), [&](const galaxy::mods::ModInfo& m) {
+                   const auto found = m.permission_answers.find(name_);
+                   return m.id == id_ && (found == m.permission_answers.end() || !found->second.granted);
+               }) ? 1u : 0u;
+    }
+    void revert() override {}
+    bool stage(std::vector<galaxy::settings::StagedFile>& files) const override {
+        const std::lock_guard<std::mutex> lock(s_mods_mutex);
+        galaxy::mods::ModSettings next = s_mods_base;
+        answer(next.list);
+        return galaxy::mods::mod_settings_files(next, s_mods_base, files);
+    }
+    void publish(const ui::CommitToken&) override {
+        const std::lock_guard<std::mutex> lock(s_mods_mutex);
+        answer(s_mods);
+        answer(s_mods_saved);
+    }
+
+private:
+    void answer(std::vector<galaxy::mods::ModInfo>& mods) const {
+        for (galaxy::mods::ModInfo& mod : mods) {
+            if (mod.id == id_) mod.permission_answers[name_] = {true, "1"};
+        }
+    }
+    std::string id_;
+    std::string name_;
 };
 
 const char* import_outcome_word(const galaxy::mods::ImportResult& result) {
@@ -4466,7 +4521,9 @@ std::vector<SettingsRow> consent_page(const std::vector<galaxy::mods::ModInfo*>&
             if (label.empty()) label = permission.name;
             // The aside as the language writes one (full-width brackets in Japanese and Chinese; F-C27-3).
             if (fresh) label = words("SettingsJoinAside", {{"0", label}, {"1", words("Consent.New")}});
-            const std::string hosts = permission.hosts == "*" ? words("Permission.net.internet.Any") : permission.hosts;
+            const std::string hosts = permission.hosts == "*" ? words("Permission.net.internet.Any")
+                                      : permission.hosts.empty() ? words("Permission.net.internet.Asked")
+                                                                 : permission.hosts;
             std::string help = words(permission.text_row.c_str(), {{"hosts", hosts}});
             if (!permission.roots.empty()) help += ' ' + words("Consent.Roots", {{"roots", permission.roots}});
             if (!permission.why.empty()) {
@@ -5323,7 +5380,9 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
             if (name.empty()) name = permission.name;
             if (!granted) declined += (declined.empty() ? "" : ", ") + name;
             const std::string hosts = permission.hosts == "*" ? galaxy::modlog::row_words("Permission.net.internet.Any", id, {})
-                                                              : permission.hosts;
+                                      : permission.hosts.empty()
+                                          ? galaxy::modlog::row_words("Permission.net.internet.Asked", id, {})
+                                          : permission.hosts;
             std::string help = galaxy::modlog::row_words(permission.text_row.c_str(), id, {{"hosts", hosts}});
             if (!permission.roots.empty()) {
                 help += ' ' + galaxy::modlog::row_words("Consent.Roots", id, {{"roots", permission.roots}});
@@ -5350,6 +5409,23 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
             not_allowed.names = 1u;
             rows.push_back(std::move(not_allowed));
         }
+    }
+    // The servers the player allowed it through request_host, each turned off (and on again) like a permission.
+    for (const auto& [name, answer] : mod.permission_answers) {
+        if (!name.starts_with(kHostAnswer)) continue;
+        const std::string host = name.substr(std::strlen(kHostAnswer));
+        const bool granted = answer.granted;
+        SettingsRow row{galaxy::modlog::row_words("Permission.net.host", id, {{"host", host}}),
+                        galaxy::modlog::row_words(granted ? "Consent.Allowed" : "Consent.Denied", id, {}),
+                        [id, name, granted](RenderConfig&, int delta) {
+                            if (delta == 0) return;
+                            const std::lock_guard<std::mutex> change_lock(s_mods_mutex);
+                            galaxy::mods::ModInfo* const found = mod_by_id_locked(id);
+                            if (found != nullptr) found->permission_answers[name].granted = !granted;
+                        },
+                        galaxy::modlog::row_words("Permission.net.host.Text", id, {})};
+        row.names = 1u | 2u | 4u;
+        rows.push_back(std::move(row));
     }
     const std::string kinds = galaxy::mods::change_kinds(mod);
     rows.push_back({"CHANGES", kinds.empty() ? std::string("NOTHING THIS GAME USES") : kinds, nullptr, mod_details(mod)});
@@ -5969,6 +6045,53 @@ std::vector<SettingsRow> offer_page_locked() {
     return rows;
 }
 
+// request_host's screen (services/net.md): who asks, the server as it will be contacted, the mod's reason marked as
+// the mod's words, then ALLOW / NOT NOW. With s_ask_mutex held.
+std::vector<SettingsRow> host_page_locked() {
+    const HostAsk& ask = *s_host_ask;
+    std::vector<SettingsRow> rows;
+    SettingsRow who{galaxy::modlog::row_words("Mods.HostAsks", ask.asker, {}), {}, nullptr, {}, true};
+    who.names = 1u;
+    rows.push_back(std::move(who));
+    SettingsRow server{"SERVER", ask.host, nullptr, {}};
+    server.names = 2u;
+    rows.push_back(std::move(server));
+    SettingsRow why{galaxy::modlog::row_words("Consent.Why", ask.asker, {}) + " \u201C" + mods_ui_text(ask.why, 200u) +
+                        "\u201D",
+                    {}, nullptr, {}, true};
+    why.names = 1u;
+    rows.push_back(std::move(why));
+    SettingsRow buttons = button_row(
+        {}, {"ALLOW", "NOT NOW"},
+        [](RenderConfig&, unsigned button) {
+            std::string asker;
+            std::string host;
+            {
+                const std::lock_guard<std::mutex> lock(s_ask_mutex);
+                if (!s_host_ask) return;
+                asker = s_host_ask->asker;
+                host = s_host_ask->host;
+            }
+            if (button == 0u) {
+                settle_settings_apply(true);  // an Apply being written has the same file
+                HostAnswerPart allow(asker, host);
+                if (!ui::SettingsTransaction::apply_alone(allow, render_config_file().parent_path())) {
+                    show_controls_message("COULD NOT SAVE THE SETTINGS. YOUR PREVIOUS SETTINGS WERE KEPT");
+                }
+            }
+            const std::lock_guard<std::mutex> lock(s_ask_mutex);
+            answer_host_locked(button == 0u ? LUMA_OK : LUMA_E_DENIED);
+        },
+        galaxy::modlog::row_words("Mods.HostAsksSeen", ask.asker, {}));
+    buttons.names |= 4u;
+    rows.push_back(std::move(buttons));
+    if (std::exchange(s_host_ask->focus, false)) {  // as the consent question
+        s_native_settings_row.store(static_cast<unsigned>(rows.size() - 1u), std::memory_order_relaxed);
+        select_settings_button(1u);
+    }
+    return rows;
+}
+
 // ---- The hooks the services call (galaxy/mod_screens.h) ----
 
 bool screens_screen_up() {
@@ -5978,7 +6101,7 @@ bool screens_screen_up() {
     }
     {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
-        if (s_install_ask || s_offer_ask) return true;
+        if (s_install_ask || s_offer_ask || s_host_ask) return true;
     }
     const std::lock_guard<std::mutex> lock(s_mods_mutex);
     const bool on_mods = s_native_settings_visible.load(std::memory_order_relaxed) &&
@@ -5992,6 +6115,7 @@ ui::SettingsScreen mods_screen() {
     {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
         if (s_offer_ask) return Screen::ModOffer;
+        if (s_host_ask) return Screen::ModInstall;  // the same kind of question: ALLOW or NOT NOW
         if (s_install_ask && !s_install_ask->importing) return Screen::ModInstall;
     }
     if (s_import_page_open.load(std::memory_order_acquire)) return Screen::ModImportResult;
@@ -6099,6 +6223,7 @@ void fill_screen_view(NativeSettingsView& view) {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
         if (flow.screen == ui::SettingsScreen::ModOffer && s_offer_ask) id = s_offer_ask->asker;
         if (flow.screen == ui::SettingsScreen::ModInstall && s_install_ask) id = s_install_ask->asker;
+        if (flow.screen == ui::SettingsScreen::ModInstall && s_host_ask) id = s_host_ask->asker;
     }
     std::string name;
     {
@@ -6173,10 +6298,26 @@ void screens_close_asks(std::string_view asker) {
     const std::lock_guard<std::mutex> lock(s_ask_mutex);
     if (s_install_ask && !s_install_ask->importing && s_install_ask->asker == asker) s_install_ask.reset();
     if (s_offer_ask && s_offer_ask->asker == asker) s_offer_ask.reset();
+    if (s_host_ask && s_host_ask->asker == asker) s_host_ask.reset();
+}
+
+std::int32_t screens_ask_host(std::string_view asker, std::string_view host, std::string_view why,
+                              std::function<void(std::int32_t)> done) {
+    if (screens_screen_up()) return LUMA_E_BUSY;
+    {
+        const std::lock_guard<std::mutex> lock(s_ask_mutex);
+        s_host_ask = HostAsk{std::string(asker), std::string(host), std::string(why), std::move(done)};
+    }
+    open_request_screen(3u);  // the buttons (who, server, why, buttons)
+    {
+        const std::lock_guard<std::mutex> lock(s_ask_mutex);
+        if (s_host_ask) s_host_ask->focus = true;  // after the screen's own reset of the selected button
+    }
+    return LUMA_PENDING;
 }
 
 const galaxy::mods::ScreenHooks kScreenHooks = {screens_screen_up, screens_ask_install, screens_install_ask_allowed,
-                                                screens_ask_offer, screens_close_asks};
+                                                screens_ask_offer, screens_close_asks, screens_ask_host};
 // Given before main: the services ask only once mods start.
 [[maybe_unused]] const bool s_screen_hooks_given = (galaxy::mods::set_screen_hooks(&kScreenHooks), true);
 
@@ -6379,6 +6520,11 @@ std::vector<SettingsRow> mods_page_rows(const RenderConfig&) {
         if (s_offer_ask) {
             rows = offer_page_locked();
             modscreen_facts_locked(s_offer_ask->asker, "offer", rows.data(), rows.size());
+            return rows;
+        }
+        if (s_host_ask) {
+            rows = host_page_locked();
+            modscreen_facts_locked(s_host_ask->asker, "host", rows.data(), rows.size());
             return rows;
         }
         if (s_install_ask && !s_install_ask->importing) {

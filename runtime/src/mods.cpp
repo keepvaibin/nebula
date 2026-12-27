@@ -2957,6 +2957,10 @@ void write_answers(std::ostream& out, const ModInfo& mod) {
             if (answer == mod.permission_answers.end()) continue;
             write_answer(permission.name, answer->second);
         }
+        // And the servers the player allowed it (net.internet's request_host), which no manifest declares.
+        for (const auto& [name, answer] : mod.permission_answers) {
+            if (name.starts_with("net.host:")) write_answer(name, answer);
+        }
     } else {
         for (const auto& [name, answer] : mod.permission_answers) {
             write_answer(name, answer);

@@ -1,0 +1,55 @@
+{
+  "harness": 1,
+  "name": "2716-net-host-asks-again",
+  "about": "The start after the player took the server back (2715): request_host asks again; the confirm key presses NOT NOW",
+  "proves": [
+    "services.net.host"
+  ],
+  "continue_from": "2715-net-host-kept",
+  "mods": [
+    "../mods/net-host"
+  ],
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4503
+      ]
+    },
+    {
+      "wait": {
+        "screen": "mod_install"
+      }
+    },
+    {
+      "at": 140,
+      "key": "space"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
+    },
+    {
+      "at": 300,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.net-host.kept",
+      "is": 1
+    },
+    {
+      "fact": "mod.net-host.host_status",
+      "is": -5
+    }
+  ]
+}
