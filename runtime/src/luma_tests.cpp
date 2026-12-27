@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string>
 
@@ -83,6 +84,95 @@ constexpr const char* kGood = R"({
   },
   "future_field": { "anything": [1, 2, { "x": null }] }
 })";
+
+// A JSON string's text (the table's: no \u escapes).
+std::string unquoted(const std::string& json) {
+    std::string out;
+    for (std::size_t i = 1; i + 1u < json.size(); ++i) {
+        char c = json[i];
+        if (c == '\\') {
+            c = json[++i];
+            if (c == 't') c = '\t';
+        }
+        out += c;
+    }
+    return out;
+}
+
+// The game reads every value of the validator's table (crates/luma-validate/tests/data/option-values.tsv) as it does.
+void check_option_values() {
+    using namespace galaxy::luma;
+    const std::filesystem::path table = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() /
+                                        "crates" / "luma-validate" / "tests" / "data" / "option-values.tsv";
+    std::ifstream in(table, std::ios::binary);
+    std::string line;
+    unsigned rows = 0;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        const std::size_t first = line.find('\t');
+        const std::size_t second = line.find('\t', first + 1u);
+        const std::string option = line.substr(0, first);
+        const std::string value = unquoted(line.substr(first + 1u, second - first - 1u));
+        const std::string stored = line.substr(second + 1u);
+        const std::optional<Manifest> read = parse_manifest(one_form("abc", R"(,"layers":[],"options":[)" + option + "]"));
+        check(read && read->options.size() == 1u, line.c_str());
+        if (!read || read->options.size() != 1u) continue;
+        const std::optional<std::string> got = option_value(read->options[0], value);
+        check(stored == "refused" ? !got : got && *got == unquoted(stored), line.c_str());
+        ++rows;
+    }
+    check(rows > 40u, "the table of option values read");
+}
+
+// Format 1.2: what an option gains, and the rules.
+void check_format_1_2() {
+    using namespace galaxy::luma;
+    const std::optional<Manifest> read = parse_manifest(one_form("abc", R"(,"layers":[],"options":[
+        {"key":"who","kind":"mii","name":"Mii","default":"","section":"Character","help":"Whose face."},
+        {"key":"body","kind":"choice","name":"Body","default":"tall","values":["small","tall"],"value_names":{"small":"S","tall":"T"},
+         "value_images":{"small":"media/s.png"},"preview":{"kind":"mii_body","mii_option":"who"}},
+        {"key":"match","kind":"button","name":"Match","enabled_when":{"option":"who","not_empty":true},"disabled_reason":"Choose a Mii."},
+        {"key":"glow","kind":"color","name":"Glow","default":"#aabbcc80","alpha":true,
+         "visible_when":{"all":[{"option":"body","in":["tall"]},{"any":[{"option":"big","equals":true},{"option":"shirt","not_equals":"#ffffff"}]}]}},
+        {"key":"size","kind":"number","name":"Size","default":1,"min":0,"max":2,"step":0.5,"display":"slider","unit":"x"},
+        {"key":"big","kind":"toggle","name":"Big","default":false},
+        {"key":"shirt","kind":"color","name":"Shirt","default":"#FFFFFF"}],
+        "text":{"EuFrench":{"sections":{"Character":"Personnage"},"options":{"who":{"help":"Le visage."},"match":{"disabled_reason":"Un Mii."}}}})"));
+    check(read && read->options.size() == 7u, "1.2: every option read, a button and a mii too");
+    if (!read || read->options.size() != 7u) return;
+    const std::vector<Option>& o = read->options;
+    check(o[0].kind == "mii" && o[0].fallback.empty() && o[0].section.fallback == "Character" && o[0].section.in("fr") == "Personnage" &&
+              o[0].help.fallback == "Whose face." && o[0].help.in("fr") == "Le visage.",
+          "1.2: a mii option with its section and help, translated");
+    check(o[1].preview_mii == "who" && o[1].value_images.size() == 1u && o[1].value_images[0].first == "small" &&
+              o[1].value_images[0].second == "media/s.png",
+          "1.2: a choice's pictures and preview");
+    check(o[2].kind == "button" && o[2].enabled_when && o[2].disabled_reason.fallback == "Choose a Mii." &&
+              o[2].disabled_reason.in("fr") == "Un Mii.",
+          "1.2: a button's rule and reason");
+    check(o[3].alpha && o[3].fallback == "#AABBCC80" && !o[6].alpha && o[6].fallback == "#FFFFFF", "1.2: colours in capitals");
+    check(o[4].slider && o[4].unit == "x" && !o[0].slider, "1.2: a slider and its unit");
+    if (!o[2].enabled_when || !o[3].visible_when) return;
+    std::map<std::string, std::string, std::less<>> now{{"who", ""}, {"body", "tall"}, {"big", "0"}, {"shirt", "#FFFFFF"}};
+    const auto value = [&now](std::string_view key) -> std::optional<std::string> {
+        const auto found = now.find(key);
+        return found == now.end() ? std::nullopt : std::optional<std::string>(found->second);
+    };
+    check(!rule_holds(*o[2].enabled_when, value), "1.2: not_empty with no Mii");
+    now["who"] = "0123456789abcdef";
+    check(rule_holds(*o[2].enabled_when, value), "1.2: not_empty with a Mii");
+    check(!rule_holds(*o[3].visible_when, value), "1.2: neither of any");
+    now["big"] = "1";
+    check(rule_holds(*o[3].visible_when, value), "1.2: equals true is a toggle's 1");
+    now["big"] = "0";
+    now["shirt"] = "#000000";
+    check(rule_holds(*o[3].visible_when, value), "1.2: not_equals, the colour written in small letters");
+    now["body"] = "small";
+    check(!rule_holds(*o[3].visible_when, value), "1.2: all needs each");
+    now.erase("who");
+    check(!rule_holds(*o[2].enabled_when, value), "1.2: an option that is not there holds nothing");
+}
 
 }  // namespace
 
@@ -668,6 +758,9 @@ int main() {
             }
         }
     }
+
+    check_option_values();
+    check_format_1_2();
 
     if (failed == 0) std::puts("luma: all passed");
     return failed == 0 ? 0 : 1;

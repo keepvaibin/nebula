@@ -744,10 +744,11 @@ luma::Situation situation_of(const ModInfo& mod, const std::string& game_id, con
                          return plugin.binaries.count(std::string(luma::plugin_target())) != 0u;
                      });
     for (const ModOption& option : mod.options) {
-        if (option.kind == "number") {
+        if (option.kind == "number" || option.kind == "color" || option.kind == "mii") {
             situation.options[option.key] = option.text;  // number_text's, as a layer's `when` writes a number
             continue;
         }
+        if (option.kind == "button") continue;  // it has no value
         situation.options[option.key] =
             option.selected != 0u && option.selected <= option.choice_ids.size() ? option.choice_ids[option.selected - 1u] : std::string("off");
     }
@@ -947,7 +948,11 @@ std::string mods_signature(std::span<const ModInfo> mods) {
     for (const ModInfo* m : sorted) {
         if (!m->enabled || !changes_game_files(*m)) continue;
         out += m->id + (m->own_text ? "" : " text=game") + (m->code_allowed ? " code" : "") + '\n';
-        for (const ModOption& o : m->options) out += o.key + '=' + (o.kind == "number" ? o.text : std::to_string(o.selected)) + '\n';
+        for (const ModOption& o : m->options) {
+            // A color, mii or button option chooses no layer: the mod reads it, and it applies at once.
+            if (o.kind == "color" || o.kind == "mii" || o.kind == "button") continue;
+            out += o.key + '=' + (o.kind == "number" ? o.text : std::to_string(o.selected)) + '\n';
+        }
     }
     return out;
 }
@@ -1969,6 +1974,20 @@ std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles
                         mod.options.push_back(std::move(option));
                         continue;
                     }
+                    if (entry.kind == "color" || entry.kind == "mii" || entry.kind == "button") {
+                        // Picked in their own screens, or pressed: the value in .text (mods.ini choice.<key>), a button's
+                        // none. A kept value the option no longer takes starts on the default.
+                        option.name = entry.name.in(words);
+                        option.section = entry.description.in(words);
+                        option.text = entry.fallback;
+                        if (s != nullptr && entry.kind != "button") {
+                            if (const auto it_id = s->choice_ids.find(entry.id); it_id != s->choice_ids.end()) {
+                                option.text = luma::option_value(entry, it_id->second).value_or(entry.fallback);
+                            }
+                        }
+                        mod.options.push_back(std::move(option));
+                        continue;
+                    }
                     if (entry.kind == "number") {
                         // A range, stepped on the Mods page: its value in .text (mods.ini choice.<key>), no choices.
                         option.name = entry.name.in(words);
@@ -2886,8 +2905,9 @@ void write_choices(std::ostream& out, const ModInfo& mod) {
             if (o.kind == "text" && !o.text.empty()) out << "text." << escape_key(o.key) << '=' << escape_key(o.text) << '\n';
             continue;
         }
-        if (o.kind == "number") {
-            // The value itself (a range has no choice to number).
+        if (o.kind == "button") continue;
+        if (o.kind == "number" || o.kind == "color" || o.kind == "mii") {
+            // The value itself (a range has no choice to number); no Mii is the default's.
             if (!o.text.empty()) out << "choice." << escape_key(o.key) << '=' << o.text << '\n';
             continue;
         }

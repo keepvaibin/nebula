@@ -45,6 +45,7 @@ constexpr std::uint64_t kSpan = std::uint64_t{kHigh} - kLow + 1u;
 constexpr std::size_t kNameMost = 64u;        // a name: 1 to 64 of a-z 0-9 _ - . (item 5)
 constexpr std::size_t kModIdMost = galaxy::luma::kSessionModIdMost;  // a mod's id this session (luma.h)
 constexpr std::size_t kOptionKeyMost = 64u;   // an option's key (the manifest's key rule)
+constexpr std::size_t kOptionValueMost = 1024u;  // bytes of a value: a text option's 256 code points
 constexpr std::size_t kInstallPathMost = 255u;  // bytes of a path (fs's path rule)
 constexpr std::uint64_t kRecordMost = 16u << 20u;  // a record bigger than this is not ours
 constexpr std::uint32_t kInfoLeast = static_cast<std::uint32_t>(sizeof(LumaModsInfo));  // 1.0's whole struct
@@ -862,6 +863,7 @@ struct WatchNode {
 // One mod of the session's list that has options: their texts now, in luma.json order, and its watcher.
 struct ModOptions {
     std::vector<std::pair<std::string, std::string>> values;  // key, text
+    std::vector<galaxy::luma::Option> schema;                 // each value's option, in the same place
     const LumaMod* watcher = nullptr;  // the running mod watching (watch_options with a fn)
     LumaEventFn fn = nullptr;
     void* user = nullptr;
@@ -923,6 +925,13 @@ std::string option_text(const galaxy::luma::Option& entry, const galaxy::mods::M
     if (entry.kind == "key") {
         return entry.fallback;  // the control it follows; the player's keys and buttons for it are input's (M-094)
     }
+    if (entry.kind == "button") {
+        return {};  // no value; its place counts for its events
+    }
+    if (entry.kind == "color" || entry.kind == "mii") {
+        const std::optional<std::string> value = chosen != nullptr ? galaxy::luma::option_value(entry, chosen->text) : std::nullopt;
+        return value ? *value : entry.fallback;
+    }
     if (entry.kind == "number") {
         // The Mods page keeps only values of the range (scan_mods put a kept value outside it back to the default).
         const std::optional<std::string> value = chosen != nullptr ? galaxy::luma::number_value(entry, chosen->text) : std::nullopt;
@@ -967,6 +976,7 @@ void make_options_locked() {
     for (const galaxy::mods::ModInfo& mod : galaxy::mods::session_mods().started_with) {
         if (mod.luma && !mod.luma->options.empty()) {
             g_options[mod.id].values = texts_of(mod);
+            g_options[mod.id].schema = mod.luma->options;
         }
     }
 }
@@ -1002,6 +1012,109 @@ void deliver_options(LumaEventNode* node) {
 
 void drop_options(LumaEventNode*) {}  // the node is the ModOptions'; nothing was taken for it
 
+std::vector<OptionWrite> g_option_writes;  // set_option's since the Mods page last took them; g_options_lock
+std::atomic<bool> g_option_writes_waiting{false};
+
+// With g_options_lock: the option at `place` is told to the watcher, at the next frame's start.
+void tell_locked(ModOptions& options, std::size_t place) {
+    const std::uint32_t at = static_cast<std::uint32_t>(place);
+    if (options.fn == nullptr || std::find(options.changed.begin(), options.changed.end(), at) != options.changed.end()) {
+        return;
+    }
+    options.changed.push_back(at);
+    std::sort(options.changed.begin(), options.changed.end());  // luma.json order (header)
+    if (!options.node) {
+        options.node = std::make_unique<WatchNode>();
+        options.node->owner = &options;
+        options.node->event.deliver = deliver_options;
+        options.node->event.drop = drop_options;
+    }
+    options.node->event.mod = options.watcher;
+    if (const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire)) {
+        (void)kernel->post(&options.node->event);  // queued already: this one goes with it; CANCELLED: the mod is going
+    }
+}
+
+std::int32_t mods_set_option(const LumaMod* mod, const char* key_given, const char* value_given) {
+    static constexpr const char* where = "mods.set_option";
+    if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
+        return status;
+    }
+    try {
+        std::string key;
+        if (key_given == nullptr) {
+            return argument(mod, where, "key");
+        }
+        if (const std::int32_t read = galaxy::mod_memory::text(mod_kernel(), mod, key_given, kOptionKeyMost, &key);
+            read == LUMA_E_TOO_LARGE) {
+            report(mod, where, 165u, key.c_str());  // Mods.OptionUnknown
+            return LUMA_E_NOT_FOUND;
+        } else if (read != LUMA_OK) {
+            return argument(mod, where, "key");
+        }
+        std::string given;
+        if (value_given == nullptr) {
+            return argument(mod, where, "value");
+        }
+        const std::int32_t value_read = galaxy::mod_memory::text(mod_kernel(), mod, value_given, kOptionValueMost, &given);
+        if (value_read != LUMA_OK && value_read != LUMA_E_TOO_LARGE) {
+            return argument(mod, where, "value");
+        }
+        if (key.find('/') != std::string::npos) {
+            report(mod, where, 166u, key.c_str());  // Mods.OptionNotOwn
+            return LUMA_E_DENIED;
+        }
+        const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire);
+        const std::string id = kernel->mod_id(mod);
+        std::uint32_t code = 165u;  // Mods.OptionUnknown
+        std::int32_t status = LUMA_E_NOT_FOUND;
+        {
+            const std::lock_guard<std::mutex> lock(g_options_lock);
+            make_options_locked();
+            const auto it = g_options.find(std::string_view(id));
+            for (std::size_t place = 0; it != g_options.end() && place < it->second.values.size(); place++) {
+                ModOptions& options = it->second;
+                if (options.values[place].first != key || place >= options.schema.size()) {
+                    continue;
+                }
+                const galaxy::luma::Option& entry = options.schema[place];
+                if (entry.kind == "button" || entry.kind == "key") {
+                    code = 171u;  // Mods.OptionNotSettable
+                    status = LUMA_E_DENIED;
+                    break;
+                }
+                const std::optional<std::string> value =
+                    value_read == LUMA_OK && code_points(given) >= 0 ? galaxy::luma::option_value(entry, given) : std::nullopt;
+                if (!value) {
+                    code = 172u;  // Mods.OptionValueRefused
+                    status = LUMA_E_ARGUMENT;
+                    break;
+                }
+                // An empty text is the default's, as the page keeps it.
+                const std::string now = entry.kind == "text" && value->empty() ? entry.fallback : *value;
+                if (options.values[place].second == now) {
+                    return LUMA_OK;  // nothing changes: no event, so a handler setting what it was told of ends there
+                }
+                options.values[place].second = now;
+                tell_locked(options, place);
+                const auto waiting = std::find_if(g_option_writes.begin(), g_option_writes.end(),
+                                                  [&](const OptionWrite& w) { return w.mod == id && w.key == key; });
+                if (waiting != g_option_writes.end()) {
+                    waiting->value = *value;
+                } else {
+                    g_option_writes.push_back({id, key, *value});
+                }
+                g_option_writes_waiting.store(true, std::memory_order_release);
+                return LUMA_OK;
+            }
+        }
+        report(mod, where, code, key.c_str());
+        return status;
+    } catch (...) {
+        return LUMA_E_LIMIT;  // memory
+    }
+}
+
 std::int64_t mods_option(const LumaMod* mod, const char* key_given, char* buf, std::uint64_t size) {
     static constexpr const char* where = "mods.option";
     if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
@@ -1035,18 +1148,25 @@ std::int64_t mods_option(const LumaMod* mod, const char* key_given, char* buf, s
     const char* const id = kernel->mod_id(mod);
     std::string text;
     bool found = false;
+    bool button = false;
     {
         const std::lock_guard<std::mutex> lock(g_options_lock);
         make_options_locked();
         if (const auto it = g_options.find(std::string_view(id)); it != g_options.end()) {
-            for (const auto& [option, value] : it->second.values) {
-                if (option == key) {
-                    text = value;
+            const ModOptions& options = it->second;
+            for (std::size_t place = 0; place < options.values.size(); place++) {
+                if (options.values[place].first == key) {
+                    text = options.values[place].second;
+                    button = place < options.schema.size() && options.schema[place].kind == "button";
                     found = true;
                     break;
                 }
             }
         }
+    }
+    if (button) {
+        report(mod, where, 170u, key);  // Mods.OptionNoValue
+        return LUMA_E_NOT_FOUND;
     }
     if (!found) {
         report(mod, where, 165u, key);  // Mods.OptionUnknown
@@ -1799,6 +1919,7 @@ const LumaModsService kMods = {
     mods_stats,
     mods_session_hash,
     mods_watch_reload,
+    mods_set_option,
 };
 
 // mods' report rows (section 5): {where} first, then the row's own.
@@ -1808,6 +1929,9 @@ const LumaServiceRow kModsRows[] = {
     {167u, "Mods.OptionBufferShort", {"where", "size", "key", "needed"}},
     {168u, "Mods.KitNotNeeded", {"where", "other", nullptr, nullptr}},
     {169u, "Mods.KitTooLarge", {"where", "file", "size", nullptr}},
+    {170u, "Mods.OptionNoValue", {"where", "key", nullptr, nullptr}},
+    {171u, "Mods.OptionNotSettable", {"where", "key", nullptr, nullptr}},
+    {172u, "Mods.OptionValueRefused", {"where", "key", nullptr, nullptr}},
 };
 
 const LumaModsIdsService kIds = {
@@ -1888,36 +2012,46 @@ void options_applied(const galaxy::mods::ModInfo& mod) {
             return;  // not in this session's list (or no options): it reads them at its next start
         }
         ModOptions& options = it->second;
-        bool any = false;
         for (std::size_t place = 0; place < options.values.size() && place < now.size(); place++) {
             if (options.values[place].first != now[place].first || options.values[place].second == now[place].second) {
                 continue;  // the same key in the same place; an update that moved options waits for the next start
             }
             options.values[place].second = std::move(now[place].second);
-            const std::uint32_t at = static_cast<std::uint32_t>(place);
-            if (options.fn != nullptr &&
-                std::find(options.changed.begin(), options.changed.end(), at) == options.changed.end()) {
-                options.changed.push_back(at);
-                any = true;
-            }
-        }
-        if (!any) {
-            return;
-        }
-        std::sort(options.changed.begin(), options.changed.end());  // luma.json order (header)
-        if (!options.node) {
-            options.node = std::make_unique<WatchNode>();
-            options.node->owner = &options;
-            options.node->event.deliver = deliver_options;
-            options.node->event.drop = drop_options;
-        }
-        options.node->event.mod = options.watcher;
-        if (const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire)) {
-            (void)kernel->post(&options.node->event);  // CANCELLED: the mod is going; mod_gone clears it
+            tell_locked(options, place);
         }
     } catch (...) {
         // Memory: the values stay as they were; the next Apply compares again.
     }
+}
+
+void option_pressed(std::string_view mod_id, std::string_view key) {
+    try {
+        const std::lock_guard<std::mutex> lock(g_options_lock);
+        make_options_locked();
+        const auto it = g_options.find(mod_id);
+        if (it == g_options.end()) {
+            return;
+        }
+        for (std::size_t place = 0; place < it->second.values.size(); place++) {
+            if (it->second.values[place].first == key) {
+                tell_locked(it->second, place);
+                return;
+            }
+        }
+    } catch (...) {
+        // Memory: the press is lost; the player presses again.
+    }
+}
+
+bool option_writes_waiting() noexcept {
+    return g_option_writes_waiting.load(std::memory_order_acquire);
+}
+
+void take_option_writes(std::vector<OptionWrite>& out) {
+    const std::lock_guard<std::mutex> lock(g_options_lock);
+    out.clear();
+    out.swap(g_option_writes);
+    g_option_writes_waiting.store(false, std::memory_order_release);
 }
 
 void kept(std::vector<KeptMod>& out) {
