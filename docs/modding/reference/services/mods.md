@@ -603,7 +603,7 @@ Game thread. The import screen opens and shows the mod. It has three choices: **
 | Returns | LumaScript | When |
 |---|---|---|
 | `LUMA_PENDING` | The request | The screen opens. A `DONE` event follows, never inside this call. The request is closed after it. |
-| `LUMA_E_BUSY` | `none` | A request of your mod is open; less than 60 seconds have passed since the player last said no; any screen waiting on the player is up; or the game is held by a mod or in a cutscene the game marks unskippable. |
+| `LUMA_E_BUSY` | `none` | A request of your mod is open, any screen waiting on the player is up, or the game is held by a mod or in a cutscene the game marks unskippable. A **Not now** starts no waiting time: the next request shows the screen again, until the player chooses **Don't ask again**. |
 | `LUMA_E_NOT_FOUND` | `none` | No file at `path`. |
 | `LUMA_E_DENIED` | `none` | The player chose **Don't ask again** for your mod before. No screen opens. The player can change this on your mod's page, under "May ask to install mods". |
 | `LUMA_E_ABSENT` | `none` | This game has no install screen. |
