@@ -73,6 +73,7 @@ void InformationMessage::setMessage(const TextRuns& rMessage) {
 
 void InformationMessage::setReplaceString(const TextRuns& rString, s32 argIndex) {
     MR::setTextBoxArgStringRecursive(this, nullptr, rString, argIndex);
+    MR::fitReplacedTextRecursive(this, nullptr);
 }
 
 void InformationMessage::exeAppear() {

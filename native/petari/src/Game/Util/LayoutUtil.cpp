@@ -232,6 +232,7 @@ void MR::setTextBoxArgStringRecursive(LayoutActor* pActor, const char* pPaneName
 
 void MR::setTextBoxArgGameMessageRecursive(LayoutActor* pActor, const char* pPaneName, const char* pMessageId, s32 argIndex) {
     setTextBoxArgStringRecursive(pActor, pPaneName, getGameMessageDirect(pMessageId), argIndex);
+    fitReplacedTextRecursive(pActor, pPaneName);
 }
 
 void setTextBoxVerticalPositionRecursive(LayoutActor* pActor, const char* pPaneName, u8 position) {
