@@ -643,6 +643,8 @@ public:
     SiteMeshData& operator=(const SiteMeshData&) = delete;
     // Hands the geometry written over and frees the writing room.
     void send();
+    // The same, for a shape of VertexPNT the tracer keeps (NEBULA_MESH_STANDING).
+    void sendStanding();
 
 protected:
     void initData(u32 stride, u32 maxVertices);
@@ -653,6 +655,8 @@ protected:
                   u32 firstIndex = 0) const;
 
 private:
+    void sendAs(u32 kind);
+
     u32 mId;
     u32 mIndexCount;
     u32 mStride;

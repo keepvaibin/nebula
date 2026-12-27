@@ -304,6 +304,7 @@ namespace luma {
                 const NebulaArena::CurrentScope scope(NebulaArena::findFromRoot(rEntry.host));
                 if (rEntry.head == nullptr) {
                     rEntry.head = new ::Mii::Head();
+                    rEntry.head->placeInWorld();
                 }
                 for (Face& rFace : rEntry.faces) {
                     dropPicture(rFace.texture);
@@ -1087,9 +1088,7 @@ namespace luma {
                 const Entry& rEntry = sHeads[i];
                 if (rEntry.handle != 0 && drawable(rEntry)) {
                     headMatrix(rEntry, world);
-                    Mtx view;
-                    MR::multMtx(view, world, ModelSys::mViewMtx);
-                    rEntry.head->setMatrix(view);
+                    rEntry.head->setMatrix(world);
                 }
             }
             // As MiiFacePartsHolder::draw.

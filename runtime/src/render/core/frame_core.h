@@ -194,6 +194,9 @@ struct GpuMesh {
     // micro-triangle); 0 where the form has none. A ray on a back end whose structures take no micromap (Metal, Shader
     // Model 6.6) reads them before the alpha map (rt_common.hlsli cutout_there): E2E P1-4.
     gpu::Address cutout_states = 0u, refined_cutout_states = 0u;
+    // A code-drawn mesh that never changes (NEBULA_MESH_STANDING): the tracer's streams of it, beside its one stream
+    // (rt_mii.h standing_streams); 0 for any other.
+    gpu::Address standing_positions = 0u, standing_attributes = 0u;
     std::uint32_t vertex_count = 0u, refined_vertex_count = 0u;
     std::uint32_t index_count = 0u, refined_index_count = 0u;
     float refined_bow = 0.0f;  // NebulaModelMesh.refined_bow: 0 unknown, the refined triangles wherever curved surfaces are on
@@ -667,6 +670,7 @@ private:
     struct LiveMesh {
         std::unique_ptr<std::byte[]> bytes;
         std::uint32_t vertex_bytes = 0u, stride = 0u, index_count = 0u;
+        std::uint32_t standing_bytes = 0u;  // the tracer's streams, after the indices (GpuMesh::standing_positions)
     };
     Placed place(std::size_t bytes);
     // `bytes` from `source` into the placed range: one sequential write.

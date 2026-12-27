@@ -61,8 +61,11 @@ namespace Mii {
         // it while the head draws it.
         void setFaceTexture(const GameTexture* pFace) { mOwnFace = pFace; }
 
-        // The head's place in eye space.
+        // The head's place in eye space; of a head placed in the world, in the world.
         void setMatrix(const Mtx viewMtx);
+        // A head that stands in the game's world (svc.mii's), told before it is built: drawn from the scene's camera, its
+        // parts kept as the tracer's meshes, each with its finished picture, so rays meet it as they meet a model.
+        void placeInWorld() { mInWorld = true; }
         void drawOpa(const Style& rStyle) const;
         void drawXlu(const Style& rStyle) const;
 
@@ -91,6 +94,10 @@ namespace Mii {
         u32 mExpressions;
         Expression mExpression;
         bool mBuilt;
+        bool mInWorld = false;
+        // Of a head in the world: the pictures of the face, the nose line and the glasses in their finished colours, by
+        // PartFace, PartNoseLine and PartGlasses.
+        GameTexture* mFinished[PartCount] = {};
     };
 
     // `rMii`'s face of `expression`, laid out `size` units square, with its levels in one picture (MiiFaceLevels.hpp): the
@@ -99,6 +106,9 @@ namespace Mii {
 
     // An icon of `rMii` drawn into the target pass named by `pKey`: the head lit from the front over `background`
     // (alpha 0), or over its favourite colour when `pBackground` is null.
+    // The finished picture of a part whose colour is mixed from its texture and `color` (mii_face.hlsl's `form` 2, 4 or 5),
+    // over two whole coordinates each way: what a ray reads. Freed as a face's texture is.
+    GameTexture* makePartPicture(const GameTexture& rTexture, u32 form, const NebulaColor8& rColor);
     // `face`: an Expression or one of the faces past them.
     // Frees a face's texture and forgets its target: the next image at the same address is not taken for it. The
     // renderer keeps the target until the list after the next is walked, so a list that names it may still be in flight.

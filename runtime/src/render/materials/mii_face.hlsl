@@ -25,7 +25,8 @@ struct MaterialConstants {
     float4 params;     // x form, y chain, z the alpha test, w the substance
     float4 mat_color;  // the lit channel's material colour
     float4 amb_color;  // and its ambient colour
-    float4 lights;     // x the colour channel's light mask, y its diffuse function, z its attenuation form
+    float4 lights;     // x the colour channel's light mask, y its diffuse function, z its attenuation form, w 1: a head the
+                       // tracer's scene holds (svc.mii)
 };
 
 #define NATIVE_COORDS 1
@@ -203,6 +204,13 @@ float4 material_color(NativeVaryings i) {
         c = k * t.rgb;
         a = t.a;
     }
+#if NATIVE_VIS
+    // The tracer's form of a part drawn by its picture (RenderCore::rt_solid_pipeline): cut where its rays cut it
+    // (rt_mii.h kRtMiiCut), so no pixel past the picture's edge is named.
+    if (material.lights.w != 0.0 && form >= 3u && a < 0.5) {
+        discard;
+    }
+#endif
     const uint chain = uint(material.params.y);
     if (chain != 0u) {
         const float3 eye = i.color.xyz;

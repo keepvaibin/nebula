@@ -26,6 +26,7 @@
 #include "render/core/rt_particles.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_mends.h"
+#include "render/core/rt_mii.h"
 #include "render/core/rt_records.h"
 #include "render/core/rt_room.h"
 #include "render/core/rt_stages.h"
@@ -58,7 +59,7 @@ constexpr std::uint32_t kRtClassGlass = 3u, kRtClassTranslucent = 8u, kRtClassWa
 // the plain form's flat facets lie inside the curved surface the depth shows, and a pixel there would name nothing.
 rt::TriangleInput rt_form(const core::GpuMesh& mesh, bool curved) noexcept {
     rt::TriangleInput input;
-    input.positions = mesh.positions;
+    input.positions = mesh.standing_positions != 0u ? mesh.standing_positions : mesh.positions;
     input.position_stride = 12u;
     input.vertex_count = curved ? mesh.refined_vertex_count : mesh.vertex_count;
     input.indices = curved ? mesh.refined_indices : mesh.indices;
@@ -1366,6 +1367,21 @@ void RenderCore::rt_stop(bool device_lost) noexcept {
 // matrices (rt_skin.hlsl).
 namespace {
 
+// Whether draw `item` is a part of a mod's Mii head the tracer takes as a mesh of its scene (`shader` its program's): a
+// standing mesh placed in the world by its draw's one row. A part drawn by its picture needs that picture: the face's, or
+// the finished one its head made (the second map).
+bool rt_mii_draw(const core::Registries& registries, const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t shader) {
+    if (shader != NEBULA_SHADER_MII_FACE || item.part < NEBULA_PART_MOD_MII || (item.flags & (NEBULA_ITEM_RING | NEBULA_ITEM_INSTANCES)) != 0u ||
+        item.mesh >= registries.mesh_count() || registries.mesh(item.mesh).standing_positions == 0u || item.block >= list.block_count ||
+        list.blocks == nullptr || list.blocks[item.block].calc_mode != 0u || item.constants >= list.constants_count || list.constants == nullptr) {
+        return false;
+    }
+    const NebulaFrameConstants& constants = list.constants[item.constants];
+    const core::RtMiiPart part = core::rt_mii_part(constants.rows, constants.vertex_rows + constants.pixel_rows);
+    const std::uint32_t maps = item.textures != 0u ? registries.table(item.textures).count : 0u;
+    return part.known && (!part.cut() || maps > (part.finished() ? 1u : 0u));
+}
+
 // The visibility buffer's name of frame list item `list_item`: the tracer's item `id` from 1 (what its draw writes as its
 // item, vis_buffer.hlsl g_vis_item), and, for a water or glass draw of the clear layer, its slot (g_vis_water_slot). A
 // frame with more such items than the slots hold leaves the rest unnamed in the first interface (counted).
@@ -1401,7 +1417,7 @@ void rt_pose_joints(const NebulaFrameList& list, const NebulaFrameItem& item, st
 }  // namespace
 
 void RenderCore::rt_want(std::uint32_t id, const core::GpuMesh& mesh) {
-    if (rt_ == nullptr || mesh.site_stride != 0u || mesh.matrices != 0u || mesh.positions == 0u || mesh.indices == 0u ||
+    if (rt_ == nullptr || (mesh.site_stride != 0u && mesh.standing_positions == 0u) || mesh.matrices != 0u || mesh.positions == 0u || mesh.indices == 0u ||
         mesh.vertex_count == 0u) {
         return;
     }
@@ -1639,6 +1655,10 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         const auto items_from = std::chrono::steady_clock::now();
         rt_scene_items(pass, in);
         const auto items_to = std::chrono::steady_clock::now();
+        std::erase_if(rt_->frame_target_reads, [this](std::uint64_t key) {
+            rt::TextureView view{};
+            return !renderer_.rt_target_read_begin(key, view);
+        });
         // The clear layer's first interface, now that the frame's clear draws are named (frame_clear_draws).
         rt_water_vis();
         // Matter Splatter's blurred edge picture, as the game drew it this frame, for the glow rt_apply lays.
@@ -2325,6 +2345,10 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
     if (edge_read) {
         renderer_.rt_target_read_end(edge_key);
     }
+    for (const std::uint64_t key : rt_->frame_target_reads) {
+        renderer_.rt_target_read_end(key);
+    }
+    rt_->frame_target_reads.clear();
     renderer_.rt_depth_end();
     if (report.factor) {
         renderer_.rt_apply(report.factor_texture, width, height);
@@ -2758,7 +2782,11 @@ void RenderCore::rt_review_hidden() {
                 // surface: its raster strip is a solid's as the normal-mapped object's is.
                 const bool prop_lit = draws.layer == NEBULA_LAYER_SCENE && draws.target == 0u && (state & kRtBlendBits) != 0u &&
                                       core::rt_site_prop(shader, (state & kRtDepthWrite) != 0u, p < tracer_at) == core::RtSiteProp::Lit;
-                if (normal_blended || prop_lit) {
+                // A mod's Mii head's drawn face, nose line and glasses: cutouts of the traced scene (rt_scene_items), so
+                // their raster strips are a solid's, cut where the rays cut them (mii_face.hlsl).
+                const bool mii_cut = draws.layer == NEBULA_LAYER_SCENE && draws.target == 0u && (state & kRtBlendBits) != 0u &&
+                                     (state & kRtDepthWrite) != 0u && p < tracer_at && rt_mii_draw(registries_, list, list.items[i], shader);
+                if (normal_blended || prop_lit || mii_cut) {
                     rt_->frame_solid_site.push_back(i);
                 } else if ((clear_traced && shader == NEBULA_SHADER_OCEAN_SPHERE_ENV) ||
                     (clear_traced && (shader == NEBULA_SHADER_WATER_CAMERA || shader == NEBULA_SHADER_OCEAN_BOWL_BLOOM ||
@@ -2914,10 +2942,12 @@ void RenderCore::rt_review_hidden() {
             const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
             const std::uint64_t vertex = registries_.pipeline(item.pipeline).desc.vertex;
             const std::uint32_t site = program_written(vertex) ? rt_site_shader(vertex) : 0u;
-            // A mod's Mii head (svc.mii; not the game's own characters): its matrices are in the eye's space, so it is not
-            // of the traced scene, and without this the traced picture behind it covered it. Drawn over, at its depth.
+            // A mod's Mii head (svc.mii; not the game's own characters) is of the traced scene (rt_scene_items). One the
+            // tracer cannot take (rt_mii_draw) is drawn over the traced picture, at its depth, or that covered it.
             if (site == NEBULA_SHADER_MII_FACE && item.part >= NEBULA_PART_MOD_MII) {
-                held.push_back(i);
+                if (!rt_mii_draw(registries_, list, item, site)) {
+                    held.push_back(i);
+                }
                 continue;
             }
             // The rim of light round the player where a surface hides him (PlayerModel's behind pass in the enhanced and
@@ -4244,6 +4274,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     rt_->frame_clip_active = false;
     rt_->frame_clip_words.clear();
     rt_->frame_clip_edge_key = 0u;
+    rt_->frame_target_reads.clear();
     {
         Affine34 world_from_eye{};
         for (unsigned r = 0; r < 3u; ++r) {
@@ -4802,6 +4833,100 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // A normal-mapped object (NormalMapBase: Snow Cap's island, a shape the game lights through a gradient of
             // its own) is a solid of the world whatever its blend: traced as one, its raster draw a solid's (rt_solid_site).
             const bool site_normal = second && site_shader == NEBULA_SHADER_NORMAL_MAP;
+            if (rt_mii_draw(registries_, list, item, site_shader)) {
+                const auto id = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);
+                if (id >= rt::kItemsMost) {
+                    break;
+                }
+                const NebulaFrameConstants& values = list.constants[item.constants];
+                walk_material_settle(item.constants);
+                const core::RtMiiPart part = core::rt_mii_part(reinterpret_cast<const float(*)[4]>(walk_material_rows(item.constants)), values.vertex_rows + values.pixel_rows);
+                // Its picture and how its coordinate finds a place in it: the drawn face's at the level that fits its size
+                // here, a finished part's, or the parts file's own (the cap's, whose colour its record mixes).
+                const core::TextureTable* const maps = item.textures != 0u ? &registries_.table(item.textures) : nullptr;
+                const std::uint32_t entry = part.finished() ? 1u : 0u;
+                std::uint32_t picture = kRtNoMap, wraps = 0u;
+                core::RtMiiRows rows{};
+                bool moved = false;
+                if (maps != nullptr && entry < maps->count && entry < maps->list.size() && part.form != core::RtMiiPart::Colour) {
+                    const NebulaFrameTexture& read = maps->list[entry];
+                    wraps = std::uint32_t{read.wrap_s & 3u} << 23u | std::uint32_t{read.wrap_t & 3u} << 25u;
+                    if (TextureStore::is_target(read.texture)) {
+                        const std::uint64_t key = walk_.between && generated_written(read.texture) ? (kGeneratedPicture | read.texture) : read.texture;
+                        if (TextureHandle handle; renderer_.target_picture(key, handle)) {
+                            picture = renderer_.texture_slot(handle);
+                            if (std::find(rt_->frame_target_reads.begin(), rt_->frame_target_reads.end(), key) == rt_->frame_target_reads.end()) {
+                                rt_->frame_target_reads.push_back(key);
+                            }
+                            moved = true;
+                            rows = core::kRtMiiFinishedRows;
+                            if (part.form == core::RtMiiPart::Mask) {
+                                // A pixel's size on the head: its angle by the head's way, over the head's scale.
+                                const Affine34& eye = walk_cameras_[pass.scene_camera];
+                                const float(*place)[4] = block.joints + std::size_t{3u} * item.matrix;
+                                const float away = -(eye[8] * place[0][3] + eye[9] * place[1][3] + eye[10] * place[2][3] + eye[11]);
+                                const float scale = std::sqrt(place[0][0] * place[0][0] + place[1][0] * place[1][0] + place[2][0] * place[2][0]);
+                                const float pixel = scale > 0.0f ? std::max(away, 0.0f) * std::fabs(in.ray[0]) / scale : 0.0f;
+                                rows = core::rt_mii_face_rows(handle.width, core::rt_mii_face_level(handle.width, pixel, in.texture_level));
+                            }
+                        }
+                    } else if (const std::size_t at = std::size_t{entry} * 2u; at < maps->list_pairs.size()) {
+                        picture = maps->list_pairs[at];
+                    }
+                }
+                gpu::Address arena = 0u;
+                const std::uint32_t slot = slot_of(mesh.arena, arena);
+                if (slot == kRtMeshNone || (part.cut() && picture == kRtNoMap)) {
+                    ++rt_->frame_left[3];
+                    tell_left(item, slot == kRtMeshNone ? "no structure: a mod's Mii head, every mesh arena taken" : "a mod's Mii head's part without its picture");
+                    continue;
+                }
+                const NebulaPipelineDesc& program = registries_.pipeline(item.pipeline).desc;
+                const std::uint32_t row = base + walk_block_rows_[item.block];
+                std::uint32_t words[core::kRtItemWords]{};
+                words[0] = numbers[item.block];
+                words[1] = kRtItemSurface | kRtItemLit | kRtItemDynamic | (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
+                           ((program.state >> 15u & 3u) == NEBULA_CULL_NONE ? kRtItemThin : 0u) |
+                           (item.light_set != NEBULA_NONE32 && item.light_set < kRtLightSetsMost ? (item.light_set + 1u) << 8u : 0u) |
+                           item_set_kind(item) | (part.cut() ? kRtItemAlphaTested : 0u);
+                words[2] = slot;
+                words[3] = static_cast<std::uint32_t>(mesh.standing_attributes - arena);
+                words[4] = static_cast<std::uint32_t>(mesh.indices - arena) + item.first * 4u;
+                words[5] = 4u;
+                words[6] = static_cast<std::uint32_t>(mesh.standing_positions - arena);
+                words[7] = row;
+                words[8] = words[20] = picture;
+                std::memcpy(&words[9], &core::kRtMiiCut, sizeof(float));
+                words[12] = 0x00FFFFFFu;  // white, no painted reflection
+                words[13] = walk_previous_[item.block];
+                const pbr::SurfaceRecord surface = core::rt_mii_record(part, (picture & pbr::kNoTexture) | wraps);
+                words[11] = core::rt_look_of_record(core::RtLook{}.look, surface);
+                words[18] = kRtRecordFlag | rt_->frame_records.add(surface);
+                if (moved) {
+                    std::uint32_t coordinates[kRtEnvironmentWords]{};
+                    coordinates[3] = kRtCoordBase;
+                    std::memcpy(&coordinates[kRtMovedRowsAt], rows.data(), sizeof(rows));
+                    environments.insert(environments.end(), std::begin(coordinates), std::end(coordinates));
+                    words[21] = static_cast<std::uint32_t>(environments.size() / kRtEnvironmentWords);
+                }
+                words[23] = 255u;  // all passes, the class's own body and shine; no painted reflection
+                items.insert(items.end(), std::begin(words), std::end(words));
+                rt_vis_name(*rt_, i, id, false);
+                if (census) {
+                    rt_->frame_item_names.emplace_back("a mod's Mii head, part " + std::to_string(item.part - NEBULA_PART_MOD_MII) + " (form " +
+                                                       std::to_string(part.form) + (moved ? ", a drawn picture)" : ")"));
+                }
+                core::RtInstanceIn instance;
+                instance.rows_at = row * 16u;
+                instance.key = item.mesh;
+                instance.id = id;
+                instance.faces = rt::faces_of_cull(program.state >> 15u & 3u, false);
+                instance.mask = rt::kMaskOpaque | (part.cut() ? rt::kMaskCutout : rt::kMaskSolid);
+                instance.kind = part.cut() ? rt::kKindCutout : 0u;
+                rt_->frame_cutouts += part.cut() ? 1u : 0u;
+                instances.push_back(instance);
+                continue;
+            }
             if (mesh.site_stride != 0u && (site_clear || site_prop || site_normal || !second)) {
                 // Its corners as the tracer's mesh (the frame's site arena, sent after the loop), posed by the skin pass.
                 const core::PipelineEntry& site = registries_.pipeline(item.pipeline);

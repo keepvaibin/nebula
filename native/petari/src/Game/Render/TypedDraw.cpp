@@ -571,6 +571,7 @@ namespace {
             mesh.stride = 0;
             mesh.indices = pIndices;
             mesh.index_count = indices;
+            mesh.kind = NEBULA_MESH_PLAIN;
             const u32 id = NebulaState::meshRegister(&mesh);
             delete[] pIndices;
             if (id == 0) {
@@ -694,12 +695,21 @@ void* SiteMeshData::stripData(u32 count) {
 }
 
 void SiteMeshData::send() {
+    sendAs(NEBULA_MESH_PLAIN);
+}
+
+void SiteMeshData::sendStanding() {
+    sendAs(NEBULA_MESH_STANDING);
+}
+
+void SiteMeshData::sendAs(u32 kind) {
     NebulaFrameMesh mesh;
     mesh.vertices = mVertices;
     mesh.vertex_bytes = mVertexCount * mStride;
     mesh.stride = mStride;
     mesh.indices = mIndices;
     mesh.index_count = mWritten;
+    mesh.kind = kind;
     mId = NebulaState::meshRegister(&mesh);
     mIndexCount = mWritten;
     delete[] mVertices;
@@ -802,6 +812,7 @@ void SiteStateData::send() {
     mesh.stride = mStride;
     mesh.indices = mIndices;
     mesh.index_count = mIndexCount;
+    mesh.kind = NEBULA_MESH_PLAIN;
     mId = NebulaState::meshRegister(&mesh);
     if (bytes > mSentVertexRoom) {
         delete[] mSentVertices;

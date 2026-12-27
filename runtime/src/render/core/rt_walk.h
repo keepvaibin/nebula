@@ -1996,6 +1996,9 @@ public:
     // The clip areas' edge glow (rt_scene_items): the target its blurred edge picture is (0: none this frame) and the
     // colour the game lays it in (rgba, 0 to 1).
     std::uint64_t frame_clip_edge_key = 0u;
+    // The targets the frame's items read as their maps (a Mii head's drawn face), each once: held as the tracer reads a
+    // target from the scene's items to its last pass (Renderer::rt_target_read_begin).
+    std::vector<std::uint64_t> frame_target_reads;
     float frame_clip_edge[4]{};
     std::uint32_t frame_area_lights = 0u;  // glowing draws made area lights (kRtItemArea)
     float hot_white = 100.0f;              // the white a hot body's luminance is shown at, cd/m2 (the frame before's)

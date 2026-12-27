@@ -39,8 +39,8 @@ namespace {
         SubstanceGlasses = 4
     };
 
-    // A shape placed for one Mii: scaled, mirrored across x when `flip`, then moved to `place`.
-    SiteMesh< VertexPNT >* placeShape(const Mii::Shape* pShape, f32 scale, const f32* place, bool flip) {
+    // A shape placed for one Mii: scaled, mirrored across x when `flip`, then moved to `place`; `standing`: kept by the tracer.
+    SiteMesh< VertexPNT >* placeShape(const Mii::Shape* pShape, f32 scale, const f32* place, bool flip, bool standing) {
         if (pShape == nullptr) {
             return nullptr;
         }
@@ -56,7 +56,11 @@ namespace {
                             side * v.nx, v.ny, v.nz, v.s, v.t};
         }
         memcpy(pIndices, pShape->indices(), pShape->indexCount * sizeof(u32));
-        pMesh->send();
+        if (standing) {
+            pMesh->sendStanding();
+        } else {
+            pMesh->send();
+        }
         return pMesh;
     }
 
@@ -90,6 +94,8 @@ namespace Mii {
             delete mParts[i].mesh;
             mParts[i].mesh = nullptr;
             mParts[i].present = false;
+            freeFaceTexture(mFinished[i]);
+            mFinished[i] = nullptr;
         }
         for (u32 e = 0; e < ExpressionCount; e++) {
             freeFaceTexture(mFaceTextures[e]);
@@ -151,7 +157,7 @@ namespace Mii {
         for (u32 i = 0; i < PartCount; i++) {
             Part& rPart = mParts[i];
             const Plan& rPlan = plans[i];
-            rPart.mesh = placeShape(pParts->shape(rPlan.kind, rPlan.file), rPlan.scale, rPlan.place, rPlan.flip);
+            rPart.mesh = placeShape(pParts->shape(rPlan.kind, rPlan.file), rPlan.scale, rPlan.place, rPlan.flip, mInWorld);
             rPart.present = rPart.mesh != nullptr;
             rPart.form = rPlan.form;
             rPart.cull = rPlan.cull;
@@ -178,6 +184,9 @@ namespace Mii {
                 rPart.texture = pTexture;
             } else if (skins[i].part == PartCap || skins[i].part == PartNoseLine) {
                 rPart.present = rPart.present && pTexture != nullptr;
+            }
+            if (mInWorld && rPart.present && pTexture != nullptr && skins[i].part != PartCap) {
+                mFinished[skins[i].part] = makePartPicture(*pTexture, rPart.form, rPart.color);
             }
         }
 
@@ -233,11 +242,15 @@ namespace Mii {
         material.constants[16] = static_cast< f32 >(rStyle.lightMask);
         material.constants[17] = static_cast< f32 >(diffuse);
         material.constants[18] = static_cast< f32 >(atten);
+        material.constants[19] = mInWorld ? 1.0f : 0.0f;  // the tracer's scene has it
         if (pTexture != nullptr) {
             material.setTexture(0, pTexture);
         }
+        if (const GameTexture* const pFinished = mFinished[&rPart - mParts]) {
+            material.setTexture(1, pFinished);
+        }
 
-        TypedDraw site = TypedDraw::eyeSpace(material, mPosMtx);
+        TypedDraw site = mInWorld ? TypedDraw(material, mPosMtx) : TypedDraw::eyeSpace(material, mPosMtx);
         site.setNormalsScaled();
         rPart.mesh->draw(site);
     }

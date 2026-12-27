@@ -129,6 +129,14 @@ typedef struct NebulaFrameBlock {
     uint32_t normals_from;     /* the earlier block whose normal rows it reads, or NEBULA_NONE32 */
 } NebulaFrameBlock;
 
+/* What a mesh is to the tracer. */
+enum {
+    NEBULA_MESH_PLAIN = 0,    /* its corners are gathered anew for each picture that traces it */
+    NEBULA_MESH_STANDING = 1  /* a shape that never changes, its vertices a place, a normal and a coordinate (eight floats),
+                                 drawn by its indices: the tracer builds it once, as a model's mesh, and places it by its
+                                 draw's matrix */
+};
+
 /* Vertices and indices built once (mesh_register): one interleaved stream. */
 typedef struct NebulaFrameMesh {
     const void* vertices;
@@ -136,6 +144,7 @@ typedef struct NebulaFrameMesh {
     uint32_t stride;
     const uint32_t* indices;
     uint32_t index_count;
+    uint32_t kind; /* NEBULA_MESH_* */
 } NebulaFrameMesh;
 
 /* A source written (FRAME-MODEL 2.11): a value a material's rows are made from, by what NebulaModelRowSource names
@@ -460,8 +469,8 @@ typedef enum NebulaPassKind {
 #define NEBULA_ITEM_FAR_NEAR_STEPS 12u
 #define NEBULA_ITEM_FADE_STEPS 16u
 
-/* NebulaFrameItem::part of a mod's Mii head (svc.mii), from this number up: the tracer does not take the head, so the
-   game's draw of it is laid over the traced picture. The game's own Mii characters keep their numbers below. */
+/* NebulaFrameItem::part of a mod's Mii head (svc.mii), from this number up: placed in the world, its meshes standing
+   ones, so the tracer takes it as it takes a model. The game's own Mii characters keep their numbers below. */
 #define NEBULA_PART_MOD_MII 64u
 
 /* draw.native (services/draw.md): what a native call is given, valid only during it (one struct with the mods'). */

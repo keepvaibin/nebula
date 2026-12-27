@@ -8,6 +8,7 @@
 #include "render/core/frame_core.h"
 #include "render/core/made_normals.h"
 #include "render/core/rt_mends.h"
+#include "render/core/rt_mii.h"
 #if defined(NEBULA_RT_HOST)
 #include "render/core/rt_records.h"
 #include "render/core/rt_spine.h"
@@ -1218,7 +1219,8 @@ void Registries::model_free(std::uint32_t model) {
 }
 
 void Registries::place_mesh(std::uint32_t id, const LiveMesh& live) {
-    const std::size_t bytes = std::size_t{live.vertex_bytes} + std::size_t{live.index_count} * 4u;
+    const std::size_t standing_at = std::size_t{live.vertex_bytes} + std::size_t{live.index_count} * 4u;
+    const std::size_t bytes = standing_at + live.standing_bytes;
     const Placed placed = place(bytes);
     fill(placed, live.bytes.get(), bytes);
     GpuMesh gpu_mesh;
@@ -1227,6 +1229,10 @@ void Registries::place_mesh(std::uint32_t id, const LiveMesh& live) {
     gpu_mesh.vertex_count = live.stride != 0u ? live.vertex_bytes / live.stride : 0u;
     gpu_mesh.index_count = live.index_count;
     gpu_mesh.site_stride = live.stride;
+    if (live.standing_bytes != 0u) {
+        gpu_mesh.standing_positions = placed.gpu + standing_at;
+        gpu_mesh.standing_attributes = gpu_mesh.standing_positions + std::size_t{gpu_mesh.vertex_count} * kStandingPlaceBytes;
+    }
     gpu_mesh.arena = placed.arena;
     gpu_mesh.arena_offset = placed.offset;
     gpu_mesh.arena_size = placed.size;
@@ -1237,10 +1243,17 @@ std::uint32_t Registries::mesh_register(const NebulaFrameMesh& mesh) {
     return gate_->use([&] {
         const std::size_t index_bytes = std::size_t{mesh.index_count} * 4u;
         LiveMesh live;
-        live.bytes = std::make_unique<std::byte[]>(std::size_t{mesh.vertex_bytes} + index_bytes);
+        const std::uint32_t vertices = mesh.stride != 0u ? mesh.vertex_bytes / mesh.stride : 0u;
+        if (mesh.kind == NEBULA_MESH_STANDING && mesh.stride == kStandingStride && vertices != 0u && mesh.index_count >= 3u) {
+            live.standing_bytes = vertices * (kStandingPlaceBytes + kStandingAttributeBytes);
+        }
+        live.bytes = std::make_unique<std::byte[]>(std::size_t{mesh.vertex_bytes} + index_bytes + live.standing_bytes);
         std::memcpy(live.bytes.get(), mesh.vertices, mesh.vertex_bytes);
         if (mesh.index_count != 0u) {
             std::memcpy(live.bytes.get() + mesh.vertex_bytes, mesh.indices, index_bytes);
+        }
+        if (live.standing_bytes != 0u) {
+            standing_streams(static_cast<const std::byte*>(mesh.vertices), vertices, live.bytes.get() + mesh.vertex_bytes + index_bytes);
         }
         live.vertex_bytes = mesh.vertex_bytes;
         live.stride = mesh.stride;

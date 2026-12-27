@@ -340,6 +340,7 @@ namespace luma {
                     made.stride = sizeof(VertexPNC);
                     made.indices = pIndices;
                     made.index_count = mesh.index_count;
+                    made.kind = NEBULA_MESH_PLAIN;
                     const NebulaHostServices* pHost = nebula_host();
                     Traced& rTraced = *pFree;
                     rTraced = Traced();

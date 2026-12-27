@@ -133,7 +133,7 @@ namespace {
         Frame::useView(layoutView);
     }
 
-    const u32 cFormLevel = 3;  // mii_texture.hlsl params.x
+    const u32 cFormLevel = 3, cFormPart = 4;  // mii_texture.hlsl params.x
 
     // The face drawn into `pFace` as its levels into the open target (mii_levels.hlsli).
     void drawLevels(const GameTexture* pFace, u32 side) {
@@ -203,6 +203,33 @@ namespace Mii {
 
         Frame::useViewId(before);
         return pLevels;
+    }
+
+    GameTexture* makePartPicture(const GameTexture& rTexture, u32 form, const NebulaColor8& rColor) {
+        // Two texels for one of the texture's, which is read between its texels: the picture's edges stay round.
+        const u32 width = rTexture.getWidth() * 4u, height = rTexture.getHeight() * 4u;
+        const u32 before = Frame::viewId();
+        GameTexture* const pPicture = GameTexture::createPixelTarget(width, height);
+        made(pPicture);
+        // How a ray goes on past it: over and over, or its edge, as the texture goes on.
+        const SiteTexture& rSite = rTexture.site();
+        pPicture->setSampling(rSite.mWrapS == NEBULA_WRAP_CLAMP ? NEBULA_WRAP_CLAMP : NEBULA_WRAP_REPEAT,
+                              rSite.mWrapT == NEBULA_WRAP_CLAMP ? NEBULA_WRAP_CLAMP : NEBULA_WRAP_REPEAT, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
+        beginLayout(pPicture->image(), width, height, 1.0f, 1.0f);
+        SiteMaterial material;
+        material.init(NEBULA_SHADER_MII_TEXTURE, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
+        material.takeState(PassStates::use(NEBULA_FACTOR_ONE, NEBULA_FACTOR_ZERO, 0, NEBULA_COMPARE_ALWAYS, 0, NEBULA_CULL_NONE, 1, 1));
+        material.setColor(0, rColor.r, rColor.g, rColor.b, rColor.a);
+        material.constants[8] = static_cast< f32 >(cFormPart);
+        material.constants[9] = static_cast< f32 >(form);
+        material.setTexture(0, &rTexture);
+        Mtx place;
+        ScreenQuads::place(place, nullptr, 0.0f, 0.0f, 1.0f, 1.0f);
+        TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
+        ScreenQuads::drawPCT(site, 0xFFFFFFFFu, false, place);
+        Frame::targetEnd(pPicture->image());
+        Frame::useViewId(before);
+        return pPicture;
     }
 
     u32 faceTexturesAlive() {
