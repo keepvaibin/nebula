@@ -1876,7 +1876,6 @@ unsigned dump_type_for(bool foreign) {
 // Crash reports. A fatal exception in the game module or the host, or the game's own fatal call, writes a minidump and
 // the report (report_crash_facts) to the crash folder from a thread kept for it (the failing thread's stack may be what
 // failed), logs where it happened and the game's threads, and ends the process.
-using MiniDumpWriteDumpFn = decltype(&MiniDumpWriteDump);  // loaded at the crash: dbghelp.dll is not linked
 
 HANDLE gCrashRequest;
 HANDLE gCrashDone;
@@ -1940,8 +1939,8 @@ void crash_writer() {
             log_line("crash:", text);
             finish_crash_report(watch == galaxy::crash_watch::Result::kWritten ? watched : nullptr);
         }
-        // No watcher (it could not start): written here, which can stop on a lock a suspended thread holds. The path in
-        // fixed buffers: the folder, then the kind, the time to the millisecond, the process and a count.
+        // No watcher (it could not start, or ended): written here, from a snapshot of this process (write_own_dump).
+        // The path in fixed buffers: the folder, then the kind, the time to the millisecond, the process and a count.
         static wchar_t path[galaxy::crash::kCrashPathChars];
         const wchar_t* folder = crash_folder_fixed();
         make_folders(folder);
@@ -1959,23 +1958,16 @@ void crash_writer() {
             log_line("crash:", "no minidump: the crash folder's path is longer than the dump's room");
             finish_crash_report(nullptr);
         }
-        const HMODULE dbghelp = LoadLibraryW(L"dbghelp.dll");
-        const auto write = dbghelp != nullptr
-                               ? reinterpret_cast<MiniDumpWriteDumpFn>(GetProcAddress(dbghelp, "MiniDumpWriteDump"))
-                               : nullptr;
-        const HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        BOOL ok = FALSE;
-        if (write != nullptr && file != INVALID_HANDLE_VALUE) {
-            MINIDUMP_EXCEPTION_INFORMATION exception{gCrashThread, gCrashInfo, FALSE};
-            ok = write(GetCurrentProcess(), GetCurrentProcessId(), file, static_cast<MINIDUMP_TYPE>(dump_type),
-                       gCrashInfo != nullptr ? &exception : nullptr, nullptr, nullptr);
-            (void)galaxy::crash::utf8_of_wide(dump_name, name, sizeof(name));
-            std::snprintf(text, sizeof(text), "%s %s", ok ? "minidump" : "minidump failed:", name);
-            log_line("crash:", text);
+        DWORD own_error = 0;
+        const bool ok = galaxy::crash_watch::write_own_dump(gCrashThread, gCrashInfo, dump_type, path, &own_error) ==
+                        galaxy::crash_watch::Result::kWritten;
+        (void)galaxy::crash::utf8_of_wide(dump_name, name, sizeof(name));
+        if (ok) {
+            std::snprintf(text, sizeof(text), "minidump %s", name);
+        } else {
+            std::snprintf(text, sizeof(text), "minidump failed (0x%08lX), and no crash watcher ran: %s", own_error, name);
         }
-        if (file != INVALID_HANDLE_VALUE) {
-            CloseHandle(file);
-        }
+        log_line("crash:", text);
         finish_crash_report(ok ? path : nullptr);
     }
 }
