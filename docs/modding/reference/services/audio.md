@@ -17,16 +17,40 @@ Your sounds go into the game's own mixer on four buses, and each follows one of 
 
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
-| `audio` | 1.1 | None | `LUMA_SERVICE(slot, "audio", "1.1")` | `use svc.audio` |
+| `audio` | 1.2 | None | `LUMA_SERVICE(slot, "audio", "1.2")` | `use svc.audio` |
 
 The header is `native/include/luma_audio.h`. In LumaScript, a service is called by the last part of its name, such as `audio.` for `audio`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
+
+### Example
+
+This script plays two layers of music that stay together, and puts the mod's own sound in place of the game's jump sound. It uses the cooked sounds `boing`, `drums` and `strings` of the mod.
+
+```lumascript
+use svc.audio
+
+var started: bool = false
+
+on frame {
+    if not started {
+        started = true
+        audio.replace_sound("SE_PM_JUMP_M", "boing")
+        audio.music_layer(0, "drums", 1.0, 500)
+        audio.music_layer(1, "strings", 0.0, 0)
+    }
+}
+
+// Brings the strings in over two seconds: the same name in the same slot changes only the volume.
+pub fn danger() {
+    audio.music_layer(1, "strings", 1.0, 2000)
+}
+```
 
 ## Limits and constants
 
 | Name | Value | Description |
 |---|---|---|
 | `LUMA_AUDIO_VOICES_MOST` | `32` | Voices a mod plays at once. |
-| `LUMA_AUDIO_STREAMS_MOST` | `4` | Streams a mod holds at once. |
+| `LUMA_AUDIO_STREAMS_MOST` | `16` | Streams a mod holds at once (4 before 1.2). |
 | `LUMA_AUDIO_NAME_MOST` | `255` | Bytes of a sound's name. |
 | `LUMA_AUDIO_RATE_LEAST` | `8000` | A stream's rate, Hz. |
 | `LUMA_AUDIO_RATE_MOST` | `192000` | A stream's rate, Hz: at most this. |
@@ -38,6 +62,8 @@ The header is `native/include/luma_audio.h`. In LumaScript, a service is called 
 | `LUMA_AUDIO_TAP_FRAMES` | `1024` | Frames in a SAMPLES block (stereo, float). |
 | `LUMA_AUDIO_GAME_SOUNDS_MOST` | `16` | The game's own sounds a mod holds at once (game_play). |
 | `LUMA_AUDIO_PLACE_MOST` | `1.0e7f` | A place's coordinates, game units, either way. |
+| `LUMA_AUDIO_LAYERS_MOST` | `8` | 1.2. music layers (music_layer's slots). |
+| `LUMA_AUDIO_REPLACEMENTS_MOST` | `64` | 1.2. game sounds a mod replaces at once (replace_sound). |
 
 ## Enumerations
 
@@ -51,6 +77,7 @@ The buses a voice or stream plays on (an NSFX names its own; `LUMA_AUDIO_BUS_SOU
 | `LUMA_AUDIO_BUS_UI = 1` | Sound effects too; kept apart for the mod's own bus_volume. |
 | `LUMA_AUDIO_BUS_VOICE = 2` | Voices. |
 | `LUMA_AUDIO_BUS_MUSIC = 3` | Music. |
+| `LUMA_AUDIO_BUS_WIIMOTE_SPEAKER = 4` | 1.2. The Wii Remote's speaker, at the player's volume for it (off: silent). Mono, 6 kHz; not heard in the mods' tap. |
 | `LUMA_AUDIO_BUS_SOUND = 255` | Play: the sound's own bus. |
 
 ### `LumaAudioEvent`
@@ -173,7 +200,7 @@ audio.bus_volume(bus: u32, volume: f32)
 int32_t bus_volume(const LumaMod* mod, uint32_t bus, float volume);
 ```
 
-The mod's own share of a bus (0 to 1; 1 at its start), on top of the player's setting for it: every voice and stream of the mod on that bus, ramped over 10 ms. `LUMA_OK`; a bus past `LUMA_AUDIO_BUS_MUSIC`, a volume not a number or outside 0 to 1: `LUMA_E_ARGUMENT` (reported).
+The mod's own share of a bus (0 to 1; 1 at its start), on top of the player's setting for it: every voice and stream of the mod on that bus, ramped over 10 ms. `LUMA_OK`; a bus past `LUMA_AUDIO_BUS_WIIMOTE_SPEAKER`, a volume not a number or outside 0 to 1: `LUMA_E_ARGUMENT` (reported).
 
 ### `stream_open`
 
@@ -185,7 +212,7 @@ audio.stream_open(desc: audio.StreamDesc, fn(e: audio.Event)) -> audio.Request?
 int32_t stream_open(const LumaMod* mod, const LumaAudioStreamDesc* desc, LumaEventFn fn, void* user, LumaHandle* out);
 ```
 
-A stream the mod fills with stream_push. It returns `LUMA_OK` and sets `*out`; NEED follows at once (it is empty). A 5th stream: `LUMA_E_LIMIT` (reported); a desc of the wrong size or out of range, a null desc or out: `LUMA_E_ARGUMENT` (reported).
+A stream the mod fills with stream_push. It returns `LUMA_OK` and sets `*out`; NEED follows at once (it is empty). A 17th stream: `LUMA_E_LIMIT` (reported); a desc of the wrong size or out of range, a null desc or out: `LUMA_E_ARGUMENT` (reported).
 
 Events: `NEED(socket, value)`.
 
@@ -338,6 +365,62 @@ int32_t stream_channels(const LumaMod* mod, LumaHandle stream, uint32_t* out);
 Needs `audio` 1.1 or later.
 
 A stream's channels as its desc gave them (1 or 2): stream_push reads `frames` x that many floats. It returns `LUMA_OK` and sets `*out`. A handle not the mod's stream: `LUMA_E_HANDLE` (reported); a null out: `LUMA_E_ARGUMENT` (reported).
+
+### `stream_place`
+
+```lumascript
+audio.stream_place(stream: audio.Request, at: audio.Place)
+```
+
+```c
+int32_t stream_place(const LumaMod* mod, LumaHandle stream, const LumaAudioPlace* at);
+```
+
+Needs `audio` 1.2 or later.
+
+A stream heard from a place, as voice_place a voice (null: everywhere again): a placed stream is one point (its channels together), full within 300 units of the camera, silent beyond 3000, linear between, panned by its side. `LUMA_OK`; a handle not the mod's stream: `LUMA_E_HANDLE` (reported); a bad place: `LUMA_E_ARGUMENT` (reported).
+
+### `stream_set`
+
+```lumascript
+audio.stream_set(stream: audio.Request, volume: f32, pitch: f32)
+```
+
+```c
+int32_t stream_set(const LumaMod* mod, LumaHandle stream, float volume, float pitch);
+```
+
+Needs `audio` 1.2 or later.
+
+A stream's volume (0 to `LUMA_AUDIO_VOLUME_MOST`) and pitch (0.25 to 4: pushed frames are used that much faster or slower), from the next audio block. `LUMA_OK`; a handle not the mod's stream: `LUMA_E_HANDLE` (reported); out of range: `LUMA_E_ARGUMENT` (reported).
+
+### `replace_sound`
+
+```lumascript
+audio.replace_sound(game_name: text, mod_name: text) -> bool
+```
+
+```c
+int32_t replace_sound(const LumaMod* mod, const char* game_name, const char* mod_name);
+```
+
+Needs `audio` 1.2 or later.
+
+While the mod runs, the game's sound `game_name` (of its sound table, as game_play's) plays the mod's cooked sound `mod_name` (as play's) instead; `mod_name` null or "": the game's own again. A sound already playing is not changed. The mod highest in the Mods list wins; a mod's call wins over its own files' "replace". `LUMA_OK`; no cooked sound of that name: `LUMA_E_NOT_FOUND`; a file that is not a cooked sound: `LUMA_E_FORMAT` (reported); a 65th game sound: `LUMA_E_LIMIT` (reported); a null or too long game_name: `LUMA_E_ARGUMENT` (reported); a game without the replacer: `LUMA_E_ABSENT`. A game_name the game never plays changes nothing.
+
+### `music_layer`
+
+```lumascript
+audio.music_layer(slot: u32, name: text, volume: f32, fade_ms: u32)
+```
+
+```c
+int32_t music_layer(const LumaMod* mod, uint32_t slot, const char* name, float volume, uint32_t fade_ms);
+```
+
+Needs `audio` 1.2 or later.
+
+Music in layers (stems) that stay together: slot 0 to `LUMA_AUDIO_LAYERS_MOST` - 1 plays the cooked sound or stream `name` (as music's), looped, at `volume` (0 to `LUMA_AUDIO_VOLUME_MOST`; 0: silent and still running), reached over `fade_ms` (0: 10 ms). A layer started while others play starts at their place in the music, so stems of one length and loop stay in step. The same name in the same slot again changes its volume only; another name replaces the slot; a null or "" name ends it. Layers are the game's music while any is there: the game's own fades out, and comes back when the last ends. One music for every mod: a layer takes over another mod's music and the mod's own `music`; `music` ends the layers; music_restore ends them too. Answers as music does; a slot or volume out of range: `LUMA_E_ARGUMENT` (reported).
 
 ## Further reading
 

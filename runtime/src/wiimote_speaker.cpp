@@ -89,6 +89,11 @@ Speaker& game_speaker() noexcept {
     return speaker;
 }
 
+Speaker& mod_speaker() noexcept {
+    static Speaker speaker;
+    return speaker;
+}
+
 void Speaker::mix(std::span<float> stereo, std::uint32_t output_rate, float gain) noexcept {
     if (!(gain > 0.0f)) {
         if (listening_.load(std::memory_order_relaxed)) listening_.store(false, std::memory_order_relaxed);

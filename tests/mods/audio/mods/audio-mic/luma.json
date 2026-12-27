@@ -1,0 +1,19 @@
+{
+  "format": "1.0",
+  "id": "audio-mic",
+  "name": "audio-mic",
+  "summary": "audio-mic (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  },
+  "permissions": [
+    {
+      "name": "audio.microphone",
+      "why": "The microphone list test asks for it."
+    }
+  ]
+}

@@ -17,6 +17,7 @@
 #include "galaxy/asset_store.h"
 #include "galaxy/mod_log.h"
 #include "galaxy/mods.h"
+#include "galaxy/wiimote_speaker.h"
 
 #include <luma_audio.h>
 
@@ -77,7 +78,7 @@ struct Item;
 
 struct ModState {
     const LumaMod* mod = nullptr;
-    float bus[4] = {1.0f, 1.0f, 1.0f, 1.0f};  // g_lock: the mod's own share of each bus (bus_volume)
+    float bus[5] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f};  // g_lock: the mod's own share of each bus (bus_volume)
     Item* placer = nullptr;                    // g_lock: its placer, made when it first places a sound
 };
 
@@ -95,6 +96,7 @@ struct Item {
     void* user = nullptr;
     bool stream = false;
     bool music = false;   // a voice that is the game's music (music): one at a time, not among the 32
+    std::uint32_t layer = 0;  // music_layer's slot + 1; 0: music's own
     bool tap = false;     // a tap (tap_open): not mixed, fed
     bool placer = false;  // the mod's placer (one a mod, never mixed): its node comes back each frame while needed
     bool posted = false;  // the node is queued with the kernel
@@ -455,8 +457,15 @@ bool mix_voice(Item* item, float* stereo, std::size_t frames, std::uint32_t rate
 
 bool mix_stream(Item* item, float* stereo, std::size_t frames, std::uint32_t rate, float target) noexcept {
     const Ramp ramp = ramp_for(item, target, rate);
-    const double step = static_cast<double>(item->rate) / static_cast<double>(rate);
+    const double step = static_cast<double>(item->rate) / static_cast<double>(rate) * static_cast<double>(item->pitch);
     const std::size_t channels = item->channels;
+    // The place's gains, as a placed voice's (stream_place).
+    const float pan_l = item->pan[0];
+    const float pan_r = item->pan[1];
+    const float step_l = (item->pan_target[0] - pan_l) / static_cast<float>(frames);
+    const float step_r = (item->pan_target[1] - pan_r) / static_cast<float>(frames);
+    item->pan[0] = item->pan_target[0];
+    item->pan[1] = item->pan_target[1];
     const std::size_t right = channels == 2u ? 1u : 0u;
     const galaxy::audio::InterpolationKernel& kernel = galaxy::audio::voice_kernel(step);
     constexpr std::size_t kBehind = galaxy::audio::kVoiceKernelTaps / 2u;  // frames in `taken`
@@ -490,9 +499,15 @@ bool mix_stream(Item* item, float* stereo, std::size_t frames, std::uint32_t rat
             const float* frame = item->ring.data() + ((item->read + ahead) % item->capacity) * channels;
             return frame[side == 0u ? 0u : right];
         };
-        stereo[i * 2u] += galaxy::audio::kernel_read(kernel, item->fraction, [&tap](std::int64_t j) { return tap(j, 0u); }) * gain;
-        stereo[i * 2u + 1u] +=
-            galaxy::audio::kernel_read(kernel, item->fraction, [&tap](std::int64_t j) { return tap(j, 1u); }) * gain;
+        float left = galaxy::audio::kernel_read(kernel, item->fraction, [&tap](std::int64_t j) { return tap(j, 0u); });
+        float right_sample = galaxy::audio::kernel_read(kernel, item->fraction, [&tap](std::int64_t j) { return tap(j, 1u); });
+        if (item->placed) {  // one point: its channels together, then aimed
+            left = (left + right_sample) * 0.5f;
+            right_sample = left;
+        }
+        const float moved = static_cast<float>(i + 1u);
+        stereo[i * 2u] += left * gain * (pan_l + step_l * moved);
+        stereo[i * 2u + 1u] += right_sample * gain * (pan_r + step_r * moved);
         item->fraction += step;
         while (item->fraction >= 1.0 && item->count > 0u) {
             const float* gone = item->ring.data() + item->read * channels;
@@ -839,6 +854,15 @@ bool name_of(const LumaMod* mod, const char* given, std::string* out) noexcept {
     }
 }
 
+// A name that may be "": it means what a null one does.
+bool text_or_empty(const LumaMod* mod, const char* given, std::string* out) noexcept {
+    try {
+        return galaxy::mod_memory::text(mod_kernel(), mod, given, LUMA_AUDIO_NAME_MOST, out) == LUMA_OK;
+    } catch (...) {
+        return false;
+    }
+}
+
 // The mod's place through the kernel (M-029): *at the copy, or null when it gave none. False: unreadable.
 bool place_of(const LumaMod* mod, const LumaAudioPlace* given, LumaAudioPlace* copy, const LumaAudioPlace** at) noexcept {
     *at = nullptr;
@@ -1000,7 +1024,7 @@ std::int32_t play_sound(const LumaMod* mod, const char* where, const char* name_
         if (!finite_in(play.pitch, kPitchLeast, kPitchMost)) {
             return argument(mod, where, "how.pitch");
         }
-        if (play.bus > LUMA_AUDIO_BUS_MUSIC && play.bus != LUMA_AUDIO_BUS_SOUND) {
+        if (play.bus > LUMA_AUDIO_BUS_WIIMOTE_SPEAKER && play.bus != LUMA_AUDIO_BUS_SOUND) {
             return argument(mod, where, "how.bus");
         }
         if (play.loop < -1 || play.loop > 1) {
@@ -1132,8 +1156,8 @@ std::int32_t audio_play_at(const LumaMod* mod, const char* name, const LumaAudio
     return play_sound(mod, "audio.play_at", name, how, at, fn, user, out);
 }
 
-std::int32_t audio_voice_place(const LumaMod* mod, LumaHandle voice, const LumaAudioPlace* at_given) noexcept {
-    static constexpr const char* where = "audio.voice_place";
+std::int32_t place_handle(const LumaMod* mod, const char* where, LumaHandle handle, bool stream,
+                          const LumaAudioPlace* at_given) noexcept {
     ModState* state = nullptr;
     if (const std::int32_t status = begin(mod, where, &state); status != LUMA_OK) {
         return status;
@@ -1150,7 +1174,7 @@ std::int32_t audio_voice_place(const LumaMod* mod, LumaHandle voice, const LumaA
     }
     const Listener heard = at != nullptr ? listen() : Listener{};
     const std::lock_guard<std::mutex> lock(g_lock);
-    Item* item = find_locked(state, voice, false);
+    Item* item = find_locked(state, handle, stream);
     if (item == nullptr) {
         return bad_handle(mod, where);
     }
@@ -1160,6 +1184,9 @@ std::int32_t audio_voice_place(const LumaMod* mod, LumaHandle voice, const LumaA
         std::copy(at->pos, at->pos + 3, item->offset);
     }
     aim_locked(item, heard);
+    if (stream && item->count == 0u) {
+        std::copy(item->pan_target, item->pan_target + 2, item->pan);  // nothing sounding: no ramp from the old place
+    }
     if (at != nullptr) {
         try {
             need_placer_locked(state, mod);
@@ -1167,6 +1194,36 @@ std::int32_t audio_voice_place(const LumaMod* mod, LumaHandle voice, const LumaA
             return LUMA_E_MEMORY;
         }
     }
+    return LUMA_OK;
+}
+
+std::int32_t audio_voice_place(const LumaMod* mod, LumaHandle voice, const LumaAudioPlace* at) noexcept {
+    return place_handle(mod, "audio.voice_place", voice, false, at);
+}
+
+std::int32_t audio_stream_place(const LumaMod* mod, LumaHandle stream, const LumaAudioPlace* at) noexcept {
+    return place_handle(mod, "audio.stream_place", stream, true, at);
+}
+
+std::int32_t audio_stream_set(const LumaMod* mod, LumaHandle stream, float volume, float pitch) noexcept {
+    static constexpr const char* where = "audio.stream_set";
+    ModState* state = nullptr;
+    if (const std::int32_t status = begin(mod, where, &state); status != LUMA_OK) {
+        return status;
+    }
+    if (!finite_in(volume, 0.0f, LUMA_AUDIO_VOLUME_MOST)) {
+        return argument(mod, where, "volume");
+    }
+    if (!finite_in(pitch, kPitchLeast, kPitchMost)) {
+        return argument(mod, where, "pitch");
+    }
+    const std::lock_guard<std::mutex> lock(g_lock);
+    Item* item = find_locked(state, stream, true);
+    if (item == nullptr) {
+        return bad_handle(mod, where);
+    }
+    item->volume = volume;
+    item->pitch = pitch;
     return LUMA_OK;
 }
 
@@ -1325,7 +1382,7 @@ std::int32_t audio_bus_volume(const LumaMod* mod, std::uint32_t bus, float volum
     if (const std::int32_t status = begin(mod, where, &state); status != LUMA_OK) {
         return status;
     }
-    if (bus > LUMA_AUDIO_BUS_MUSIC) {
+    if (bus > LUMA_AUDIO_BUS_WIIMOTE_SPEAKER) {
         return argument(mod, where, "bus");
     }
     if (!finite_in(volume, 0.0f, 1.0f)) {
@@ -1361,7 +1418,7 @@ std::int32_t audio_stream_open(const LumaMod* mod, const LumaAudioStreamDesc* de
     if (desc->channels != 1u && desc->channels != 2u) {
         return argument(mod, where, "desc.channels");
     }
-    if (desc->bus > LUMA_AUDIO_BUS_MUSIC) {
+    if (desc->bus > LUMA_AUDIO_BUS_WIIMOTE_SPEAKER) {
         return argument(mod, where, "desc.bus");
     }
     if (!finite_in(desc->volume, 0.0f, LUMA_AUDIO_VOLUME_MOST)) {
@@ -1380,7 +1437,7 @@ std::int32_t audio_stream_open(const LumaMod* mod, const LumaAudioStreamDesc* de
                 }
             }
             if (open >= LUMA_AUDIO_STREAMS_MOST) {
-                report(mod, where, 104u, "4");  // Service.Limit
+                report(mod, where, 104u, "16");  // Service.Limit
                 return LUMA_E_LIMIT;
             }
         }
@@ -1528,6 +1585,16 @@ std::int32_t audio_stream_close(const LumaMod* mod, LumaHandle stream, std::uint
     return LUMA_OK;
 }
 
+// Game thread, with g_lock: one music item fades out over fade_ms and ends.
+void end_item_locked(Item* item, std::uint32_t fade_ms) noexcept {
+    item->closed = true;
+    if (!item->fading) {
+        item->fading = true;
+        item->fade_ms = fade_ms;
+        item->fade_total = 0;
+    }
+}
+
 // Game thread, with g_lock: the music playing (any mod's) fades out over fade_ms and ends.
 void end_music_locked(std::uint32_t fade_ms) noexcept {
     for (Item* item : g_items) {
@@ -1542,6 +1609,84 @@ void end_music_locked(std::uint32_t fade_ms) noexcept {
     }
 }
 
+// Game thread: a music item of the cooked sound or stream `name`, not yet among the items.
+std::int32_t make_music(const LumaMod* mod, const char* where, const std::string& name_text,
+                        std::unique_ptr<Item>* out) {
+    const char* const name = name_text.c_str();
+    const std::size_t length = name_text.size();
+    const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire);
+    const assets::AssetStore* store = g_store.load(std::memory_order_acquire);
+    std::string path;
+    if (!store_path(kernel->mod_id(mod), std::string_view(name, length), path)) {
+        return argument(mod, where, "name");
+    }
+    std::optional<assets::Entry> found = store != nullptr ? store->find(path) : std::nullopt;
+    // No cooked sound of the name: a cooked stream of it (sound.md 8; up to 20 minutes), its pages read from the
+    // store as it plays.
+    bool streamed = false;
+    if (!found && store != nullptr) {
+        path.replace(path.size() - 5u, 5u, ".ast");  // ".nsfx"
+        found = store->find(path);
+        streamed = found.has_value();
+    }
+    // A name no file has: the placeholder chime plays as the music, once (looped, it would ring on).
+    const bool placeholder = !found;
+    if (!found) {
+        found = placeholder_sound(store, kernel->mod_id(mod), std::string_view(name, length));
+    }
+    if (!found) {
+        return LUMA_E_NOT_FOUND;
+    }
+    Sound sound;
+    const std::uint8_t* bytes = nullptr;
+    if (!found->folder && found->length >= (streamed ? kNstrHeader : kNsfxHeader)) {
+        bytes = store->map(found->position, static_cast<std::size_t>(found->length));
+        if (bytes == nullptr) {
+            return LUMA_E_IO;
+        }
+    }
+    const bool read = bytes != nullptr && (streamed ? read_stream(bytes, found->length, sound)
+                                                    : read_sound(bytes, found->length, sound));
+    if (!read || sound.frames == 0u) {
+        report(mod, where, kRowNotASound, name);  // Audio.NotASound
+        return LUMA_E_FORMAT;
+    }
+    auto item = std::make_unique<Item>();
+    item->node.event.mod = mod;
+    item->node.event.deliver = deliver;
+    item->node.event.drop = drop;
+    item->node.item = item.get();
+    item->music = true;
+    item->name.assign(name, length);
+    item->samples = sound.samples;
+    item->channels = std::min(sound.channels, 2u);
+    item->rate = sound.rate;
+    item->planar_frames = sound.planar_frames;
+    item->frames = sound.frames;
+    item->bus = LUMA_AUDIO_BUS_MUSIC;
+    item->sound_volume = sound.volume;
+    item->volume = sound.volume;
+    item->pitch_pick = 1.0f;
+    item->pitch = 1.0f;
+    // A cooked sound loops (its loop points, or whole); a stream as it was cooked (its "loop": false plays once,
+    // then the game's music comes back).
+    item->looping = !placeholder && (!streamed || sound.loop_start != kNoLoop);
+    item->loop_start = sound.loop_start != kNoLoop ? sound.loop_start : 0u;
+    item->loop_end = sound.loop_start != kNoLoop ? sound.loop_end : sound.frames;
+    if (modlog::facts_wanted()) {  // a harness run: what plays as the music
+        std::string json = "{\"mod\": ";
+        modlog::append_json_text(json, kernel->mod_id(mod));
+        json += ", \"name\": ";
+        modlog::append_json_text(json, std::string_view(name, length));
+        json += placeholder ? ", \"kind\": \"placeholder\"" : streamed ? ", \"kind\": \"stream\"" : ", \"kind\": \"sound\"";
+        json += ", \"channels\": " + std::to_string(sound.channels) + ", \"rate\": " + std::to_string(sound.rate) +
+                ", \"frames\": " + std::to_string(sound.frames) + ", \"looping\": " + (item->looping ? "1}" : "0}");
+        modlog::fact("audio.music", json);
+    }
+    *out = std::move(item);
+    return LUMA_OK;
+}
+
 std::int32_t audio_music(const LumaMod* mod, const char* name_given, std::uint32_t fade_ms) noexcept {
     static constexpr const char* where = "audio.music";
     ModState* state = nullptr;
@@ -1553,84 +1698,17 @@ std::int32_t audio_music(const LumaMod* mod, const char* name_given, std::uint32
     if (!name_of(mod, name_given, &name_text)) {
         return argument(mod, where, "name");
     }
-    const char* const name = name_text.c_str();
-    const std::size_t length = name_text.size();
     if (fade_ms > LUMA_AUDIO_FADE_MOST_MS) {
         return argument(mod, where, "fade_ms");
     }
     const std::uint32_t fade = fade_ms == 0u ? kRampMs : fade_ms;
-    const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire);
-    const assets::AssetStore* store = g_store.load(std::memory_order_acquire);
     try {
-        std::string path;
-        if (!store_path(kernel->mod_id(mod), std::string_view(name, length), path)) {
-            return argument(mod, where, "name");
+        std::unique_ptr<Item> item;
+        if (const std::int32_t status = make_music(mod, where, name_text, &item); status != LUMA_OK) {
+            return status;
         }
-        std::optional<assets::Entry> found = store != nullptr ? store->find(path) : std::nullopt;
-        // No cooked sound of the name: a cooked stream of it (sound.md 8; up to 20 minutes), its pages read from the
-        // store as it plays.
-        bool streamed = false;
-        if (!found && store != nullptr) {
-            path.replace(path.size() - 5u, 5u, ".ast");  // ".nsfx"
-            found = store->find(path);
-            streamed = found.has_value();
-        }
-        // A name no file has: the placeholder chime plays as the music, once (looped, it would ring on).
-        const bool placeholder = !found;
-        if (!found) {
-            found = placeholder_sound(store, kernel->mod_id(mod), std::string_view(name, length));
-        }
-        if (!found) {
-            return LUMA_E_NOT_FOUND;
-        }
-        Sound sound;
-        const std::uint8_t* bytes = nullptr;
-        if (!found->folder && found->length >= (streamed ? kNstrHeader : kNsfxHeader)) {
-            bytes = store->map(found->position, static_cast<std::size_t>(found->length));
-            if (bytes == nullptr) {
-                return LUMA_E_IO;
-            }
-        }
-        const bool read = bytes != nullptr && (streamed ? read_stream(bytes, found->length, sound)
-                                                        : read_sound(bytes, found->length, sound));
-        if (!read || sound.frames == 0u) {
-            report(mod, where, kRowNotASound, name);  // Audio.NotASound
-            return LUMA_E_FORMAT;
-        }
-        auto item = std::make_unique<Item>();
-        item->node.event.mod = mod;
-        item->node.event.deliver = deliver;
-        item->node.event.drop = drop;
-        item->node.item = item.get();
         item->owner = state;
-        item->music = true;
-        item->name.assign(name, length);
-        item->samples = sound.samples;
-        item->channels = std::min(sound.channels, 2u);
-        item->rate = sound.rate;
-        item->planar_frames = sound.planar_frames;
-        item->frames = sound.frames;
-        item->bus = LUMA_AUDIO_BUS_MUSIC;
-        item->sound_volume = sound.volume;
-        item->volume = sound.volume;
-        item->pitch_pick = 1.0f;
-        item->pitch = 1.0f;
         item->ramp_ms = fade;
-        // A cooked sound loops (its loop points, or whole); a stream as it was cooked (its "loop": false plays once,
-        // then the game's music comes back).
-        item->looping = !placeholder && (!streamed || sound.loop_start != kNoLoop);
-        item->loop_start = sound.loop_start != kNoLoop ? sound.loop_start : 0u;
-        item->loop_end = sound.loop_start != kNoLoop ? sound.loop_end : sound.frames;
-        if (modlog::facts_wanted()) {  // a harness run: what plays as the music
-            std::string json = "{\"mod\": ";
-            modlog::append_json_text(json, kernel->mod_id(mod));
-            json += ", \"name\": ";
-            modlog::append_json_text(json, std::string_view(name, length));
-            json += placeholder ? ", \"kind\": \"placeholder\"" : streamed ? ", \"kind\": \"stream\"" : ", \"kind\": \"sound\"";
-            json += ", \"channels\": " + std::to_string(sound.channels) + ", \"rate\": " + std::to_string(sound.rate) +
-                    ", \"frames\": " + std::to_string(sound.frames) + ", \"looping\": " + (item->looping ? "1}" : "0}");
-            modlog::fact("audio.music", json);
-        }
         const std::lock_guard<std::mutex> lock(g_lock);
         end_music_locked(fade);
         g_items.reserve(g_items.size() + 1u);
@@ -1755,6 +1833,15 @@ struct Replacement {
     unsigned order = 0;
 };
 std::unordered_map<std::string, Replacement> g_replacements;
+// replace_sound's (1.2): game sound to each mod's replacing sound. g_lock (the game's start of a sound reads it).
+struct RuntimeReplacement {
+    Replacement with;
+    ModState* owner = nullptr;
+};
+std::unordered_map<std::string, std::vector<RuntimeReplacement>> g_runtime_replacements;
+using Replacer = void (*)(std::int32_t (*)(const char*, const float*, std::int32_t), void (*)());
+Replacer g_replacer = nullptr;  // game thread
+bool g_replacer_set = false;    // the module has our two calls
 // The owner of every replacement voice: no mod, each bus's share 1. Its voices are closed from the start (no events)
 // and end with their sound, a fade (a level sound not renewed, the 33rd), or never before the game stops.
 ModState g_replacing;
@@ -1825,22 +1912,37 @@ std::int32_t replace_start(const char* name, const float* pos, std::int32_t leve
         return 0;
     }
     try {
-        const auto found = g_replacements.find(std::string(name));
-        if (found == g_replacements.end()) {
+        const std::string key(name);
+        std::unique_lock<std::mutex> lock(g_lock);
+        const auto found = g_replacements.find(key);
+        const Replacement* with = found != g_replacements.end() ? &found->second : nullptr;
+        const ModState* asked = nullptr;  // replace_sound's mod: its voices end with it
+        if (!g_runtime_replacements.empty()) {
+            const auto runtime = g_runtime_replacements.find(key);
+            if (runtime != g_runtime_replacements.end()) {
+                for (const RuntimeReplacement& one : runtime->second) {
+                    if (with == nullptr || one.with.order <= with->order) {  // a mod's call wins over its files
+                        with = &one.with;
+                        asked = one.owner;
+                    }
+                }
+            }
+        }
+        if (with == nullptr) {
             return 0;
         }
-        const Sound& sound = found->second.sound;
+        const Sound sound = with->sound;
+        const std::string by = with->mod;
         bool placed = pos != nullptr;
         for (int i = 0; placed && i < 3; ++i) {
             placed = finite_in(pos[i], -LUMA_AUDIO_PLACE_MOST, LUMA_AUDIO_PLACE_MOST);
         }
         const Listener heard = placed ? listen() : Listener{};
-        const std::uintptr_t key = reinterpret_cast<std::uintptr_t>(pos);
-        std::unique_lock<std::mutex> lock(g_lock);
+        const std::uintptr_t at = reinterpret_cast<std::uintptr_t>(pos);
         if (level != 0) {
             for (Item* item : g_items) {
-                if (item->owner == &g_replacing && item->level && item->level_key == key && !item->ended &&
-                    !item->silent && item->name == found->first) {
+                if (item->owner == &g_replacing && item->level && item->level_key == at && !item->ended &&
+                    !item->silent && item->name == key) {
                     item->renewed = g_replace_frame;
                     if (placed) {
                         std::copy(pos, pos + 3, item->offset);
@@ -1853,7 +1955,8 @@ std::int32_t replace_start(const char* name, const float* pos, std::int32_t leve
         auto item = std::make_unique<Item>();
         item->owner = &g_replacing;
         item->closed = true;  // no mod holds it: no handle, no event
-        item->name = found->first;
+        item->name = key;
+        item->user = const_cast<ModState*>(asked);
         item->samples = sound.samples;
         item->channels = sound.channels;
         item->frames = sound.frames;
@@ -1872,7 +1975,7 @@ std::int32_t replace_start(const char* name, const float* pos, std::int32_t leve
             item->loop_end = sound.loop_end;
         }
         item->level = level != 0;
-        item->level_key = key;
+        item->level_key = at;
         item->renewed = g_replace_frame;
         item->near_units = sound.near_units;
         item->far_units = sound.far_units;
@@ -1911,9 +2014,9 @@ std::int32_t replace_start(const char* name, const float* pos, std::int32_t leve
         lock.unlock();
         // In a harness run: which game sound a mod's stood in for (nothing otherwise).
         std::string json = "{\"name\": ";
-        modlog::append_json_text(json, found->first);
+        modlog::append_json_text(json, key);
         json += ", \"mod\": ";
-        modlog::append_json_text(json, found->second.mod);
+        modlog::append_json_text(json, by);
         json += level != 0 ? ", \"level\": 1" : ", \"level\": 0";
         json += placed ? ", \"placed\": 1}" : ", \"placed\": 0}";
         modlog::fact("audio.replaced", json);
@@ -1945,6 +2048,197 @@ void replace_frame() noexcept {
     reap_locked();
 }
 
+// ---- Replacing a game sound at run time, and music in layers (1.2; game thread) -----------------------------------
+
+// The cooked sound `name` of the mod's (as play finds it): LUMA_OK and *out, or what play would answer.
+std::int32_t find_sound(const LumaMod* mod, const char* where, const std::string& name, Sound* out) {
+    const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire);
+    const assets::AssetStore* store = g_store.load(std::memory_order_acquire);
+    std::string path;
+    if (!store_path(kernel->mod_id(mod), name, path)) {
+        return argument(mod, where, "mod_name");
+    }
+    const std::optional<assets::Entry> found = store != nullptr ? store->find(path) : std::nullopt;
+    if (!found) {
+        return LUMA_E_NOT_FOUND;
+    }
+    const std::uint8_t* bytes = nullptr;
+    if (!found->folder && found->length >= kNsfxHeader) {
+        bytes = store->map(found->position, static_cast<std::size_t>(found->length));
+        if (bytes == nullptr) {
+            return LUMA_E_IO;
+        }
+    }
+    if (bytes == nullptr || !read_sound(bytes, found->length, *out)) {
+        report(mod, where, kRowNotASound, name.c_str());  // Audio.NotASound
+        return LUMA_E_FORMAT;
+    }
+    return LUMA_OK;
+}
+
+std::int32_t audio_replace_sound(const LumaMod* mod, const char* game_given, const char* name_given) noexcept {
+    static constexpr const char* where = "audio.replace_sound";
+    ModState* state = nullptr;
+    if (const std::int32_t status = begin(mod, where, &state); status != LUMA_OK) {
+        return status;
+    }
+    try {
+        std::string game;
+        if (!name_of(mod, game_given, &game) || game.empty()) {
+            return argument(mod, where, "game_name");
+        }
+        std::string name;
+        if (name_given != nullptr && !text_or_empty(mod, name_given, &name)) {
+            return argument(mod, where, "mod_name");
+        }
+        if (g_replacer == nullptr) {
+            return LUMA_E_ABSENT;
+        }
+        Sound sound;
+        if (!name.empty()) {
+            if (const std::int32_t status = find_sound(mod, where, name, &sound); status != LUMA_OK) {
+                return status;
+            }
+        }
+        const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire);
+        const std::lock_guard<std::mutex> lock(g_lock);
+        std::uint32_t held = 0;
+        for (const auto& [sound_name, list] : g_runtime_replacements) {
+            for (const RuntimeReplacement& one : list) {
+                held += one.owner == state && sound_name != game ? 1u : 0u;
+            }
+        }
+        if (!name.empty() && held >= LUMA_AUDIO_REPLACEMENTS_MOST) {
+            report(mod, where, 104u, "64");  // Service.Limit
+            return LUMA_E_LIMIT;
+        }
+        std::vector<RuntimeReplacement>& list = g_runtime_replacements[game];
+        std::erase_if(list, [state](const RuntimeReplacement& one) { return one.owner == state; });
+        if (!name.empty()) {
+            list.push_back(RuntimeReplacement{Replacement{sound, kernel->mod_id(mod), static_cast<unsigned>(kernel->mod_order(mod))}, state});
+        }
+        if (list.empty()) {
+            g_runtime_replacements.erase(game);
+        } else if (!g_replacer_set) {
+            g_replacer(replace_start, replace_frame);
+            g_replacer_set = true;
+        }
+    } catch (...) {
+        return LUMA_E_MEMORY;
+    }
+    return LUMA_OK;
+}
+
+// The mod's end: its run-time replacements go, and the sounds they started.
+void forget_replacements_locked(const ModState* state) noexcept {
+    for (auto it = g_runtime_replacements.begin(); it != g_runtime_replacements.end();) {
+        std::erase_if(it->second, [state](const RuntimeReplacement& one) { return one.owner == state; });
+        it = it->second.empty() ? g_runtime_replacements.erase(it) : std::next(it);
+    }
+    for (Item* item : g_items) {
+        if (item->owner == &g_replacing && item->user == state) {
+            item->silent = true;
+            item->user = nullptr;
+        }
+    }
+}
+
+std::int32_t audio_music_layer(const LumaMod* mod, std::uint32_t slot, const char* name_given, float volume,
+                               std::uint32_t fade_ms) noexcept {
+    static constexpr const char* where = "audio.music_layer";
+    ModState* state = nullptr;
+    if (const std::int32_t status = begin(mod, where, &state); status != LUMA_OK) {
+        return status;
+    }
+    if (slot >= LUMA_AUDIO_LAYERS_MOST) {
+        return argument(mod, where, "slot");
+    }
+    if (!finite_in(volume, 0.0f, LUMA_AUDIO_VOLUME_MOST)) {
+        return argument(mod, where, "volume");
+    }
+    if (fade_ms > LUMA_AUDIO_FADE_MOST_MS) {
+        return argument(mod, where, "fade_ms");
+    }
+    const std::uint32_t fade = fade_ms == 0u ? kRampMs : fade_ms;
+    try {
+        std::string name;
+        if (name_given != nullptr && !text_or_empty(mod, name_given, &name)) {
+            return argument(mod, where, "name");
+        }
+        const std::uint32_t layer = slot + 1u;
+        if (name.empty()) {
+            const std::lock_guard<std::mutex> lock(g_lock);
+            bool left = false;
+            for (Item* item : g_items) {
+                if (item->music && !item->closed) {
+                    if (item->owner == state && item->layer == layer) {
+                        end_item_locked(item, fade);
+                    } else {
+                        left = true;
+                    }
+                }
+            }
+            if (!left) {
+                g_music_ms.store(fade, std::memory_order_relaxed);
+                g_music_target.store(1.0f, std::memory_order_relaxed);
+            }
+            reap_locked();
+            return LUMA_OK;
+        }
+        {
+            const std::lock_guard<std::mutex> lock(g_lock);
+            for (Item* item : g_items) {
+                if (item->music && !item->closed && item->owner == state && item->layer == layer && item->name == name) {
+                    item->volume = item->sound_volume * volume;
+                    item->ramp_ms = fade;
+                    item->ramp_target = -1.0f;  // the step for this fade's length
+                    return LUMA_OK;
+                }
+            }
+        }
+        std::unique_ptr<Item> item;
+        if (const std::int32_t status = make_music(mod, where, name, &item); status != LUMA_OK) {
+            return status;
+        }
+        item->owner = state;
+        item->layer = layer;
+        item->volume = item->sound_volume * volume;
+        item->ramp_ms = fade;
+        const std::lock_guard<std::mutex> lock(g_lock);
+        const Item* other = nullptr;  // a layer that stays: the new one starts at its place
+        for (Item* playing : g_items) {
+            if (playing->music && !playing->closed) {
+                if (playing->owner != state || playing->layer == 0u || playing->layer == layer) {
+                    if (playing->owner == state && playing->layer == layer && other == nullptr) {
+                        other = playing;  // the one it replaces keeps the time
+                    }
+                    end_item_locked(playing, fade);
+                } else {
+                    other = playing;
+                }
+            }
+        }
+        if (other != nullptr) {
+            double at = other->place * static_cast<double>(item->rate) / static_cast<double>(other->rate);
+            if (item->looping && item->loop_end > item->loop_start && at >= static_cast<double>(item->loop_end)) {
+                at = item->loop_start + std::fmod(at - item->loop_start, static_cast<double>(item->loop_end - item->loop_start));
+                item->looped = true;
+            }
+            item->place = at;
+        }
+        g_items.reserve(g_items.size() + 1u);
+        item->handle = g_next_handle.fetch_add(1, std::memory_order_relaxed);
+        g_items.push_back(item.release());
+        g_live.store(g_items.size(), std::memory_order_release);
+        g_music_ms.store(fade, std::memory_order_relaxed);
+        g_music_target.store(0.0f, std::memory_order_relaxed);
+        reap_locked();
+    } catch (...) {
+        return LUMA_E_MEMORY;
+    }
+    return LUMA_OK;
+}
+
 // ---- The provider --------------------------------------------------------------------------------------------------
 
 void mod_begin(void*, const LumaMod* mod) {
@@ -1972,6 +2266,7 @@ void mod_gone(void*, const LumaMod* mod) {
     }
     const std::lock_guard<std::mutex> lock(g_lock);
     state->placer = nullptr;
+    forget_replacements_locked(state);
     for (Item* item : g_items) {
         if (item->owner == state) {
             if (item->tap && !item->closed && item->source == LUMA_AUDIO_TAP_OUTPUT) {
@@ -2021,6 +2316,10 @@ const LumaAudioService kAudio = {
     audio_game_place,
     audio_game_stop,
     audio_stream_channels,
+    audio_stream_place,
+    audio_stream_set,
+    audio_replace_sound,
+    audio_music_layer,
 };
 
 const LumaServiceRow kRows[] = {
@@ -2069,7 +2368,6 @@ void set_replacements(void* (*find_symbol)(const char*)) noexcept {
     if (find_symbol == nullptr) {
         return;
     }
-    using Replacer = void (*)(std::int32_t (*)(const char*, const float*, std::int32_t), void (*)());
     const auto replacer = reinterpret_cast<Replacer>(find_symbol("luma_game_sound_replacer"));
     if (replacer == nullptr) {
         return;
@@ -2080,6 +2378,8 @@ void set_replacements(void* (*find_symbol)(const char*)) noexcept {
     } catch (...) {
         g_replacements.clear();  // memory: the game's own sounds
     }
+    g_replacer = replacer;
+    g_replacer_set = !g_replacements.empty();
     replacer(g_replacements.empty() ? nullptr : replace_start, g_replacements.empty() ? nullptr : replace_frame);
     if (!g_replacements.empty()) {
         try {
@@ -2151,6 +2451,39 @@ void warm_pages(const Warm& warm) noexcept {
     }
 }
 
+// The Wii Remote speaker's bus (1.2): mixed apart, brought to the speaker's 6 kHz mono and handed to the mods' speaker
+// (wiimote_speaker.h), which the output mixes at the player's volume for it. The audio thread's.
+constexpr std::size_t kSpeakerFrames = 16384u;
+std::array<float, kSpeakerFrames * 2u> g_speaker_mix;
+double g_speaker_phase = 0.0;
+float g_speaker_sum = 0.0f;
+std::uint32_t g_speaker_count = 0;
+
+void speaker_push(std::size_t frames, std::uint32_t rate) noexcept {
+    std::array<std::int16_t, 256> out;
+    std::size_t held = 0;
+    for (std::size_t i = 0; i < frames; ++i) {
+        g_speaker_sum += (g_speaker_mix[i * 2u] + g_speaker_mix[i * 2u + 1u]) * 0.5f;
+        g_speaker_count++;
+        g_speaker_phase += 6000.0;
+        if (g_speaker_phase < static_cast<double>(rate)) {
+            continue;
+        }
+        g_speaker_phase -= static_cast<double>(rate);
+        const float value = std::clamp(g_speaker_sum / static_cast<float>(g_speaker_count), -1.0f, 1.0f);
+        g_speaker_sum = 0.0f;
+        g_speaker_count = 0;
+        out[held++] = static_cast<std::int16_t>(value * 32767.0f);
+        if (held == out.size()) {
+            galaxy::input::speaker::mod_speaker().push({out.data(), held}, 6000u);
+            held = 0;
+        }
+    }
+    if (held != 0u) {
+        galaxy::input::speaker::mod_speaker().push({out.data(), held}, 6000u);
+    }
+}
+
 bool mix(float* stereo, std::size_t frames, std::uint32_t rate, const float player[4]) noexcept {
     if (stereo == nullptr || frames == 0u || rate == 0u) {
         return false;
@@ -2169,18 +2502,36 @@ bool mix(float* stereo, std::size_t frames, std::uint32_t rate, const float play
     }
     bool any = false;
     bool music = false;
-    Warm warm;
+    bool speaker = false;
+    std::array<Warm, LUMA_AUDIO_LAYERS_MOST + 1u> warms;  // the music's, or its layers'
+    std::size_t warming = 0;
     std::unique_lock<std::mutex> lock(g_lock);
     for (Item* item : g_items) {
         if (item->owner == nullptr || item->silent) {
             continue;
         }
-        const float target = item->volume * item->owner->bus[item->bus] * heard[item->bus];
-        any |= item->stream ? mix_stream(item, stereo, frames, rate, target)
-                            : mix_voice(item, stereo, frames, rate, target);
+        const bool to_speaker = item->bus == LUMA_AUDIO_BUS_WIIMOTE_SPEAKER;
+        const float target = item->volume * item->owner->bus[item->bus] * (to_speaker ? 1.0f : heard[item->bus]);
+        float* out = stereo;
+        if (to_speaker) {
+            if (frames > kSpeakerFrames) {
+                continue;  // no output asks this much at once
+            }
+            if (!speaker) {
+                std::fill_n(g_speaker_mix.begin(), frames * 2u, 0.0f);
+                speaker = true;
+            }
+            out = g_speaker_mix.data();
+        }
+        const bool mixed = item->stream ? mix_stream(item, out, frames, rate, target)
+                                        : mix_voice(item, out, frames, rate, target);
+        any |= mixed && !to_speaker;
         music |= item->music && !item->closed;
-        if (item->music && !item->closed && warm.until == warm.from) {
-            warm = warm_of(item);  // one music at a time
+        if (item->music && !item->closed && warming < warms.size()) {
+            const Warm warm = warm_of(item);
+            if (warm.until != warm.from) {
+                warms[warming++] = warm;
+            }
         }
     }
     // A music whose mod is gone or that ended: the game's own back (its restore set the target already).
@@ -2194,8 +2545,13 @@ bool mix(float* stereo, std::size_t frames, std::uint32_t rate, const float play
         }
     }
     lock.unlock();
+    if (speaker) {
+        speaker_push(frames, rate);
+    }
     // The store's mapping lives while the store is open (the whole session): the pages stay valid after the lock.
-    warm_pages(warm);
+    for (std::size_t i = 0; i < warming; ++i) {
+        warm_pages(warms[i]);
+    }
     return any;
 }
 
