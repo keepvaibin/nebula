@@ -72,6 +72,10 @@
       "is": 0
     },
     {
+      "fact": "mod.game-warp.warp_twice",
+      "is": -14
+    },
+    {
       "fact": "mod.game-warp.mario_after",
       "is": 1
     },

@@ -645,6 +645,7 @@ namespace luma {
 
             // The stage asked for by warp: the request may read the name after the scene it came from went.
             char sWarpStage[64];
+            bool sWarpPending = false;  // a warp asked for, the scene not yet left
             alignas(PlacementId) u8 sWarpSpawn[sizeof(PlacementId)];
 
             int32_t warp(const LumaMod* pMod, const char* pStage, uint32_t scenario, uint32_t spawn) {
@@ -665,12 +666,13 @@ namespace luma {
                 if (!isGalaxy(stage)) {
                     return LUMA_E_NOT_FOUND;
                 }
-                if (!inStage()) {
+                if (!inStage() || sWarpPending || SingletonHolder< GameSystem >::get()->mSceneController->isExistRequest()) {
                     return LUMA_E_BUSY;
                 }
                 memcpy(sWarpStage, stage, sizeof(sWarpStage));
                 const PlacementId* const pSpawn = new (sWarpSpawn) PlacementId(static_cast< s32 >(spawn), 0);
                 MR::requestChangeStageInGameMoving(sWarpStage, static_cast< s32 >(scenario), *pSpawn);
+                sWarpPending = true;
                 return LUMA_OK;
             }
 
@@ -749,6 +751,7 @@ namespace luma {
 
         void sceneGone() {
             more::forgetColliders();
+            more::sWarpPending = false;
         }
 
         void applyColliders() {
