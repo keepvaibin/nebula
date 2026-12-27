@@ -79,14 +79,14 @@
   {
    "after": {
     "fact": "mod.w8-cells.shot",
-    "is": "real"
+    "is": "settled"
    },
    "lose_device": true
   },
   {
    "after": {
     "fact": "mod.w8-cells.shot",
-    "is": "real"
+    "is": "settled"
    },
    "hold": [
     "B"

@@ -222,6 +222,10 @@ hook after MarioActor::movement() {
     if phase == 2 and frames == 90 {
         log fact "shot" "real"
     }
+    // The picture is written: the harness may lose the device.
+    if phase == 2 and frames == 150 {
+        log fact "shot" "settled"
+    }
     // The harness has lost the device and pressed B.
     if phase == 3 and frames == 180 {
         real(4)
