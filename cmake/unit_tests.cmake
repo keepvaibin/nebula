@@ -112,6 +112,7 @@ galaxy_test(galaxy_crash_report_tests SOURCES ${rt}/crash_report_tests.cpp ${rt}
 # Settings, achievements, statistics and input.
 galaxy_test(galaxy_runtime_settings_tests SOURCES ${rt}/runtime_settings_tests.cpp LIBS galaxy_runtime_settings)
 # A mod's session save (save.session): where the game's save requests go.
+galaxy_test(galaxy_launch_payload_tests SOURCES ${rt}/launch_payload_tests.cpp)
 galaxy_test(galaxy_session_saves_tests SOURCES ${rt}/session_saves_tests.cpp)
 target_include_directories(galaxy_session_saves_tests PRIVATE "${galaxy_root}/native/include")
 galaxy_test(galaxy_achievements_tests SOURCES ${rt}/achievements_tests.cpp LIBS galaxy_runtime_settings)

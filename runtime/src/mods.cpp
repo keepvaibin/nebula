@@ -4093,7 +4093,10 @@ StackPlan plan_stack(std::span<const ModInfo> now, std::span<const StackEntry> e
         std::size_t i = 0;
         while (i < now.size() && (taken[i] || fixed(now[i]) || now[i].id != entry.id)) ++i;
         if (i == now.size()) {
-            plan.changes.push_back({StackChange::Kind::kMissing, entry.id, entry.id});
+            // One the player cannot turn (Official Dev Mode's) is there and stays as it is.
+            if (std::none_of(now.begin(), now.end(), [&](const ModInfo& mod) { return fixed(mod) && mod.id == entry.id; })) {
+                plan.changes.push_back({StackChange::Kind::kMissing, entry.id, entry.id});
+            }
             continue;
         }
         taken[i] = true;

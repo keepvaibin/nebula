@@ -3191,6 +3191,15 @@ bool proposed_stack() {
     const galaxy::mods::StackPlan swap = galaxy::mods::plan_stack(now, *moved);
     ok &= expect(swap.changes.size() == 1u && swap.changes[0].kind == Kind::kMove && swap.changes[0].id == "two",
                  "stack: a swap is one move");
+    // Official Dev Mode's mods are kept on: a proposal neither turns one off nor calls it missing.
+    std::vector<galaxy::mods::ModInfo> dev = now;
+    dev[0].mandatory = true;
+    for (const char* text : {"+two", "-one\n+two"}) {
+        const galaxy::mods::StackPlan kept = galaxy::mods::plan_stack(dev, *parse_stack(text));
+        ok &= expect(kept.changes.empty() && kept.list.size() == 3u &&
+                         std::any_of(kept.list.begin(), kept.list.end(), [](const auto& m) { return m.id == "one" && m.enabled; }),
+                     "stack: a mod kept on stays on");
+    }
 
     // Applied with the restore asked: the start after it plays the proposal, the one after that the player's list.
     ok &= expect(galaxy::mods::apply_stack(plan, now, true), "stack: written");
