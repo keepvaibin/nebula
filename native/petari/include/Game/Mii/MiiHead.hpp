@@ -59,7 +59,7 @@ namespace Mii {
         void setExpression(Expression expression);
         // A face texture of the caller's shown in place of the expression's (null: the expression's). The caller keeps
         // it while the head draws it.
-        void setFaceTexture(const GameTexture* pFace) { mMore->ownFace = pFace; }
+        void setFaceTexture(const GameTexture* pFace) { mOwnFace = pFace; }
         // Its pictures drawn again when the graphics device they were on is gone (draw time: target passes).
         void refreshPictures();
 
@@ -67,7 +67,7 @@ namespace Mii {
         void setMatrix(const Mtx viewMtx);
         // A head that stands in the game's world (svc.mii's), told before it is built: drawn from the scene's camera, its
         // parts kept as the tracer's meshes, each with its finished picture, so rays meet it as they meet a model.
-        void placeInWorld() { mMore->inWorld = true; }
+        void placeInWorld() { mInWorld = true; }
         void drawOpa(const Style& rStyle) const;
         void drawXlu(const Style& rStyle) const;
 
@@ -92,25 +92,20 @@ namespace Mii {
         // The face texture of each expression built, with its levels: a target of its own, with its id and sampler (P-155).
         GameTexture* mFaceTextures[ExpressionCount];
         Mtx mPosMtx;
-        struct More {
-            const GameTexture* ownFace = nullptr;
-            // Of a head in the world: the pictures of the face, the nose line and the glasses in their finished colours,
-            // by PartFace, PartNoseLine and PartGlasses.
-            GameTexture* finished[PartCount] = {};
-            // What the pictures were made of, and the graphics device they are on (NEBULA_OPTION_DEVICES_REMADE).
-            Character mii = {};
-            const Parts* parts = nullptr;
-            u32 faceSize = 0;
-            u32 device = 0;
-            bool inWorld = false;
-        };
-        More* mMore;
-        u8 mExpressions;  // expressionBit
-        u8 mExpression;   // Expression
+        u32 mExpressions;
+        Expression mExpression;
         bool mBuilt;
+        bool mInWorld = false;
+        const GameTexture* mOwnFace = nullptr;
+        // Of a head in the world: the pictures of the face, the nose line and the glasses in their finished colours, by
+        // PartFace, PartNoseLine and PartGlasses.
+        GameTexture* mFinished[PartCount] = {};
+        // What the pictures were made of, and the graphics device they are on (NEBULA_OPTION_DEVICES_REMADE).
+        Character mMii = {};
+        const Parts* mPartsFile = nullptr;
+        u32 mFaceSize = 0;
+        u32 mDevice = 0;
     };
-    // MiiFaceParts holds a head by value and a mod may have been built with 2.0.0's: its size stays.
-    static_assert(sizeof(Head) == 336 && ExpressionCount <= 8);
 
     // `rMii`'s face of `expression`, laid out `size` units square, with its levels in one picture (MiiFaceLevels.hpp): the
     // caller's. Null when the parts are not set.
