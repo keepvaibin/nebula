@@ -1,0 +1,100 @@
+{
+  "harness": 1,
+  "name": "2715-net-host-kept",
+  "about": "The next start after ALLOW (2713): request_host for that server is PENDING with no question and its event LUMA_OK; the mod's page lists the server as allowed, and the player takes it back there",
+  "proves": [
+    "services.net.host"
+  ],
+  "continue_from": "2713-net-host-allow",
+  "mods": [
+    "../mods/net-host"
+  ],
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4503
+      ]
+    },
+    {
+      "at": 80,
+      "picture": "kept"
+    },
+    {
+      "menu": "mods"
+    },
+    {
+      "select": {
+        "mod": "net-host"
+      }
+    },
+    {
+      "press": "S.DETAILS"
+    },
+    {
+      "wait": {
+        "screen": "mod_page"
+      }
+    },
+    {
+      "at": 200,
+      "picture": "allowed"
+    },
+    {
+      "at": 210,
+      "key": "down"
+    },
+    {
+      "at": 220,
+      "key": "down"
+    },
+    {
+      "at": 230,
+      "key": "down"
+    },
+    {
+      "at": 235,
+      "key": "down"
+    },
+    {
+      "at": 240,
+      "key": "left"
+    },
+    {
+      "at": 260,
+      "picture": "taken-back"
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
+    },
+    {
+      "press": "SettingsApply"
+    },
+    {
+      "at": 420,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.net-host.kept",
+      "is": 1
+    },
+    {
+      "fact": "mod.net-host.host_status",
+      "is": 0
+    }
+  ]
+}

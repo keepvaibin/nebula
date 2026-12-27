@@ -337,7 +337,7 @@ typedef struct LumaNetInternetService {
     int32_t (*send)(const LumaMod* mod, LumaHandle socket, const void* data, uint64_t bytes);
     int64_t (*take)(const LumaMod* mod, LumaHandle socket, void* buf, uint64_t size);
     int32_t (*close)(const LumaMod* mod, LumaHandle handle);
-    /* 1.5 (before: LUMA_E_DENIED, an answer). A UDP socket for players to reach each other directly, on `port` (0: one
+    /* 1.1. From 1.5 (before: LUMA_E_DENIED, an answer): a UDP socket for players to reach each other directly, on `port` (0: one
        the system picks; `port` gives it); `local_network` is 0. LUMA_OK and *out at once. It hears an address only
        after it has sent to it (any port of that address); everything else is dropped, so it is no server. A player's
        internet address is seen by every peer. A port in use: LUMA_E_EXISTS (an answer); a local_network not 0, a null
@@ -351,7 +351,7 @@ typedef struct LumaNetInternetService {
        */
     int32_t (*udp_connect)(const LumaMod* mod, const char* host, uint16_t port, LumaEventFn fn, void* user,
                            LumaHandle* out);
-    /* 1.5 (before: LUMA_E_DENIED, an answer). Queues one datagram of `bytes` (copied) from a udp_open socket to
+    /* 1.1. From 1.5 (before: LUMA_E_DENIED, an answer): queues one datagram of `bytes` (copied) from a udp_open socket to
        `host`:`port`: a public address in text, or a name luma.json or the player allows (looked up first; a name that
        does not resolve drops the datagram). Until a peer has answered from that port: at most
        LUMA_NET_PROBE_BYTES_MOST bytes a datagram (more: LUMA_E_TOO_LARGE), LUMA_NET_PEER_PROBES_SECOND a second to one

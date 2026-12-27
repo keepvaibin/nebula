@@ -563,7 +563,9 @@ internet.udp_open(port: u16, local_network: u32, fn(e: internet.Event)) -> inter
 int32_t udp_open(const LumaMod* mod, uint16_t port, uint32_t local_network, LumaEventFn fn, void* user, LumaHandle* out);
 ```
 
-1.5 (before: `LUMA_E_DENIED`, an answer). A UDP socket for players to reach each other directly, on `port` (0: one the system picks; `port` gives it); `local_network` is 0. `LUMA_OK` and `*out` at once. It hears an address only after it has sent to it (any port of that address); everything else is dropped, so it is no server. A player's internet address is seen by every peer. A port in use: `LUMA_E_EXISTS` (an answer); a local_network not 0, a null fn or out: `LUMA_E_ARGUMENT` (reported); a 65th socket: `LUMA_E_LIMIT` (reported).
+Needs `net.internet` 1.1 or later.
+
+From 1.5 (before: `LUMA_E_DENIED`, an answer): a UDP socket for players to reach each other directly, on `port` (0: one the system picks; `port` gives it); `local_network` is 0. `LUMA_OK` and `*out` at once. It hears an address only after it has sent to it (any port of that address); everything else is dropped, so it is no server. A player's internet address is seen by every peer. A port in use: `LUMA_E_EXISTS` (an answer); a local_network not 0, a null fn or out: `LUMA_E_ARGUMENT` (reported); a 65th socket: `LUMA_E_LIMIT` (reported).
 
 Events: `DATAGRAM(socket, data, from)`, `SENT(socket, value)`.
 
@@ -593,7 +595,9 @@ internet.send_to(socket: internet.Request, host: text, port: u16, data: bytes) -
 int32_t send_to(const LumaMod* mod, LumaHandle socket, const char* host, uint16_t port, const void* data, uint64_t bytes);
 ```
 
-1.5 (before: `LUMA_E_DENIED`, an answer). Queues one datagram of `bytes` (copied) from a udp_open socket to `host`:`port`: a public address in text, or a name luma.json or the player allows (looked up first; a name that does not resolve drops the datagram). Until a peer has answered from that port: at most `LUMA_NET_PROBE_BYTES_MOST` bytes a datagram (more: `LUMA_E_TOO_LARGE`), `LUMA_NET_PEER_PROBES_SECOND` a second to one address and `LUMA_NET_PROBES_SECOND_MOST` to all, and `LUMA_NET_NEW_PEERS_MINUTE_MOST` new such addresses a minute; every datagram counts toward `LUMA_NET_UDP_SECOND_BYTES_MOST` a second (also udp_connect's). Past a rate: `LUMA_E_BUSY` (an answer: later). This machine's, the local network's, a multicast or the broadcast address: `LUMA_E_DENIED` (an answer); a name not allowed: `LUMA_E_DENIED` (reported); more than `LUMA_NET_PEERS_MOST` addresses or `LUMA_NET_PEER_NAMES_MOST` names: `LUMA_E_LIMIT` (reported); the rest as net.local's.
+Needs `net.internet` 1.1 or later.
+
+From 1.5 (before: `LUMA_E_DENIED`, an answer): queues one datagram of `bytes` (copied) from a udp_open socket to `host`:`port`: a public address in text, or a name luma.json or the player allows (looked up first; a name that does not resolve drops the datagram). Until a peer has answered from that port: at most `LUMA_NET_PROBE_BYTES_MOST` bytes a datagram (more: `LUMA_E_TOO_LARGE`), `LUMA_NET_PEER_PROBES_SECOND` a second to one address and `LUMA_NET_PROBES_SECOND_MOST` to all, and `LUMA_NET_NEW_PEERS_MINUTE_MOST` new such addresses a minute; every datagram counts toward `LUMA_NET_UDP_SECOND_BYTES_MOST` a second (also udp_connect's). Past a rate: `LUMA_E_BUSY` (an answer: later). This machine's, the local network's, a multicast or the broadcast address: `LUMA_E_DENIED` (an answer); a name not allowed: `LUMA_E_DENIED` (reported); more than `LUMA_NET_PEERS_MOST` addresses or `LUMA_NET_PEER_NAMES_MOST` names: `LUMA_E_LIMIT` (reported); the rest as net.local's.
 
 ### `take_datagram`
 
