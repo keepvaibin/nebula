@@ -1,0 +1,42 @@
+// Four views from the moment the player is made, so the arrival's demo is seen through them too: the game's camera, one
+// behind, one high above and one from the side.
+use svc.viewport
+use svc.draw.view
+
+var frames = 0
+var arrived = false
+
+fn follow(actor: LiveActor, offset: vec3) -> view.Camera {
+    let zero = vec3(0.0, 0.0, 0.0)
+    return view.Camera { rig: view.Rig.Follow, eye: zero, at: zero, up: zero, fov_y: 45.0, actor: actor, offset: offset,
+                         joint: "", near_z: 0.0 }
+}
+
+hook after MarioActor::init2(pos, rot, anim) {
+    if arrived {
+        return
+    }
+    guard let player = MarioAccess::getPlayerActor() else { return }
+    arrived = true
+    let a = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 0.5, h: 0.5 })
+    let b = viewport.add(viewport.Rect { x: 0.5, y: 0.0, w: 0.5, h: 0.5 })
+    let c = viewport.add(viewport.Rect { x: 0.0, y: 0.5, w: 0.5, h: 0.5 })
+    let d = viewport.add(viewport.Rect { x: 0.5, y: 0.5, w: 0.5, h: 0.5 })
+    log fact "added" a != none and b != none and c != none and d != none
+    if let v = b { viewport.set_rig(v, follow(player, vec3(0.0, 700.0, -1600.0))) }
+    if let v = c { viewport.set_rig(v, follow(player, vec3(0.0, 3500.0, -200.0))) }
+    if let v = d { viewport.set_rig(v, follow(player, vec3(2200.0, 500.0, 0.0))) }
+}
+
+hook after GameSystem::draw() {
+    if not arrived {
+        return
+    }
+    frames += 1
+    if frames == 90 {
+        log fact "shot" "demo"
+    }
+    if frames == 1500 {
+        log fact "shot" "play"
+    }
+}

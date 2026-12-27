@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "w7-cycle",
+  "name": "w7-cycle",
+  "version": "1.0.0",
+  "summary": "Test mod: views and stereo opened and closed.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

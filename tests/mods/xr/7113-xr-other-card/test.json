@@ -1,0 +1,81 @@
+{
+ "harness": 1,
+ "name": "7113-xr-other-card",
+ "about": "svc.xr: a headset on another graphics card is refused at start with a log line and a notice.",
+ "proves": [
+  "xr.stereo"
+ ],
+ "mods": [
+  "../mods/w7-refuse"
+ ],
+ "renderers": [
+  "d3d12",
+  "vulkan",
+  "d3d11"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 300,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0",
+  "GALAXY_TEST_XR_RUNTIME=harness",
+  "GALAXY_TEST_XR_FAKE=other-card"
+ ],
+ "steps": [
+  {
+   "at": 30,
+   "hold": [
+    "A"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w7-refuse.shot",
+    "is": "after"
+   },
+   "picture": "after",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-refuse.shot",
+    "is": "after"
+   },
+   "end": true,
+   "timeout": 7200
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.w7-refuse.started",
+   "is": false
+  },
+  {
+   "fact": "mod.w7-refuse.running",
+   "is": false
+  },
+  {
+   "log": "the headset is on another graphics card"
+  },
+  {
+   "no_log": "\\[xr-fake\\] session on"
+  },
+  {
+   "no_log": "violation"
+  },
+  {
+   "no_log": "DEVICE REMOVED"
+  }
+ ]
+}

@@ -1,0 +1,79 @@
+{
+ "harness": 1,
+ "name": "7111-xr-vk-extension",
+ "about": "svc.xr: the Vulkan device is made with the extensions the headset's runtime wants, asked before it, and the session starts.",
+ "proves": [
+  "xr.stereo"
+ ],
+ "mods": [
+  "../mods/w7-refuse"
+ ],
+ "renderers": [
+  "vulkan"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 300,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0",
+  "GALAXY_TEST_XR_RUNTIME=harness",
+  "GALAXY_TEST_XR_FAKE=vk-ext"
+ ],
+ "steps": [
+  {
+   "at": 30,
+   "hold": [
+    "A"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w7-refuse.shot",
+    "is": "after"
+   },
+   "picture": "after",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-refuse.shot",
+    "is": "after"
+   },
+   "end": true,
+   "timeout": 7200
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.w7-refuse.started",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-refuse.running",
+   "is": true
+  },
+  {
+   "log": "\\[xr\\] vulkan extension VK_KHR_shader_draw_parameters taken"
+  },
+  {
+   "log": "\\[xr-fake\\] session on Vulkan"
+  },
+  {
+   "no_log": "violation"
+  },
+  {
+   "no_log": "DEVICE REMOVED"
+  }
+ ]
+}

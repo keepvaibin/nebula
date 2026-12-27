@@ -1,6 +1,8 @@
 {
   "harness": 1,
   "tests": [
-    "7100-viewport-split"
+    "7100-viewport-split",
+    "7101-viewport-cycle",
+    "7102-viewport-stages"
   ]
 }

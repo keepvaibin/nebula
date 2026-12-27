@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "w7-refuse",
+  "name": "w7-refuse",
+  "version": "1.0.0",
+  "summary": "Test mod: a headset Nebula cannot use.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}
