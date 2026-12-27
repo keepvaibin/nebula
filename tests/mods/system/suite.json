@@ -24,6 +24,9 @@
     "2238-live-pause-scene",
     "2239-live-pause-off-held",
     "2240-live-pause-title",
-    "2241-live-pause-benchmark"
+    "2241-live-pause-benchmark",
+    "2242-settings-random-counters",
+    "2243-screenshot",
+    "2244-settings-watch"
   ]
 }

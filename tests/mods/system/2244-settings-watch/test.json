@@ -1,0 +1,113 @@
+{
+  "harness": 1,
+  "name": "2244-settings-watch",
+  "about": "system 1.3: a watch hears the player turn Reduce motion on in the settings; cancel ends it; a fifth watch is refused",
+  "proves": [
+    "services.system"
+  ],
+  "mods": [
+    "../mods/sys-watch"
+  ],
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 90,
+      "settings": "accessibility"
+    },
+    {
+      "wait": {
+        "screen": "accessibility"
+      }
+    },
+    {
+      "choose": {
+        "row": "S.REDUCE_MOTION",
+        "value": "S.ON"
+      }
+    },
+    {
+      "at": 200,
+      "key": "esc"
+    },
+    {
+      "wait": {
+        "screen": "leave"
+      }
+    },
+    {
+      "answer": "yes"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
+      "at": 1200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4242
+      ]
+    },
+    {
+      "at": 1260,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.sys-watch.reduce_motion",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-watch.watch",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-watch.ev_settings",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-watch.ev_reduce_motion",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-watch.ev_changed",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-watch.ev_handle",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-watch.events",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-watch.cancel",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-watch.cancel_again",
+      "is": -3
+    },
+    {
+      "fact": "mod.sys-watch.made",
+      "is": 4
+    },
+    {
+      "fact": "mod.sys-watch.fifth",
+      "is": -4
+    }
+  ]
+}

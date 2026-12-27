@@ -147,6 +147,7 @@
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/texture_store.h"
 #if defined(NEBULA_HOST_RENDERER)
+#include "luma_system_host.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "render/core/frame_core.h"
 #include "galaxy/ui/launcher.h"
@@ -8690,6 +8691,9 @@ int main(int argc, char** argv) {
     services.mod_achievement_count = svc_mod_achievement_count;
     services.mod_achievement = svc_mod_achievement;
     services.mod_achievement_unlocked = svc_mod_achievement_unlocked;
+#if defined(NEBULA_HOST_RENDERER)
+    nebula_host_system::install();  // system 1.3: the settings and screenshots mods may read
+#endif
     services.stat_add = svc_stat_add;
     services.stat_get = svc_stat_get;
     services.settings_view = svc_settings_view;
@@ -9098,6 +9102,7 @@ int main(int argc, char** argv) {
             break;
         }
         publish_sound_profile();
+        galaxy::luma_system::poll_settings();
         if (!first_frame && gSubmissions.load(std::memory_order_relaxed) != 0u) {
             first_frame = true;
             boot_mark("first game frame");
