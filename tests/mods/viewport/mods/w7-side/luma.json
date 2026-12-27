@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "w7-side",
+  "name": "w7-side",
+  "version": "1.0.0",
+  "summary": "Test mod: the Observatory's camera-facing parts from in front and from the side.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

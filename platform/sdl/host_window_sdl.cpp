@@ -31,6 +31,7 @@
 #include "galaxy/luma_input_service.h"
 #include "galaxy/ui/launcher.h"
 #include <deque>
+#include "pad_hardware_sdl.h"
 #include "sdl_host.h"
 
 #include "galaxy/render/desktop_display.h"
@@ -244,9 +245,13 @@ std::uint64_t g_device_samples = 0u;               // fed to the borrower since 
 std::array<bool, kMaxPads> g_touch_down{};
 std::array<float, kMaxPads> g_touch_x{};
 std::array<float, kMaxPads> g_touch_y{};
-galaxy::input::rumble::MotorLevels g_motors;  // the two players' (the second in co-star mode)
+galaxy::input::rumble::MotorLevels g_motors;  // the players' (the second co-star mode's)
 // What SDL's thread last sent, and when (it renews a rumble that lasts).
-std::array<galaxy::input::rumble::MotorLevels::Level, galaxy::input::rumble::MotorLevels::kPlayers> g_motors_sent{};
+Motors g_motors_sent{};
+// The lights mods chose, and what the pads were told of them (the window's thread).
+std::mutex g_pad_lights_mutex;
+PadLights g_pad_lights{};
+PadLights g_pad_lights_sent{};
 std::uint64_t g_rumble_sent_ms = 0;
 
 // A finger's travel on a pointer screen, in pixels, not yet turned into the wheel's steps. Guarded by g_input_mutex.
@@ -817,6 +822,9 @@ void feed_pad_motion(std::size_t index, const float (&gyro)[3], const std::array
     if (out.shake_started) {
         motion.shake_until_us = now_us + sw::SwitchMotion::kShakeHoldUs;
     }
+    motion.raw = true;
+    std::copy(std::begin(gyro), std::end(gyro), motion.gyro_rad.begin());
+    motion.accel_g = accel;
     g_motion_source[index].last_feed_us = now_us;
 }
 
@@ -1276,6 +1284,8 @@ void sample_pad_motion(std::size_t index, SDL_Gamepad* gamepad) {
             g_touch_down[index] = down;
             g_touch_x[index] = x;
             g_touch_y[index] = y;
+            motion.touch_held = down;
+            motion.touch_at = {x, y};
         }
     }
 }
@@ -1429,6 +1439,7 @@ void open_gamepad(SDL_JoystickID id) {
                 g_accel_valid[index] = false;
                 g_touch_down[index] = false;
                 g_input.motion[index] = {};
+                g_input.hardware[index] = pad_hardware_of(slot);
                 PadMotionSource& source = g_motion_source[index];
                 source = {};
 #if defined(__ANDROID__)
@@ -2060,23 +2071,38 @@ void run_requests() {
         in_front = in_front && g_input.window_focused;
     }
     const std::uint64_t now = galaxy::steady_ms();
-    const std::array motors{g_motors.now(0u, in_front, galaxy::steady_us()), g_motors.now(1u, in_front, galaxy::steady_us())};
-    // Renewed while it lasts: 100 ms outlasts the next renewal, so it never gaps. Each player's gamepad at its player's
-    // level (co-star mode's player 2 too); one both name at the stronger; one let go stops.
-    if (motors != g_motors_sent || ((motors[0].level != 0u || motors[1].level != 0u) && now - g_rumble_sent_ms >= 50u)) {
+    Motors motors;
+    for (std::size_t player = 0; player < motors.size(); ++player) {
+        motors[player] = g_motors.now(player, in_front, galaxy::steady_us());
+    }
+    const bool running = std::any_of(motors.begin(), motors.end(), [](const auto& motor) { return (motor.low | motor.high) != 0u; });
+    // Renewed while it lasts, so it never gaps. Each player's gamepad at its player's levels; one more players name at the
+    // strongest; one let go stops.
+    if (motors != g_motors_sent || (running && now - g_rumble_sent_ms >= 50u)) {
         for (SDL_Gamepad* gamepad : g_gamepads) {
             if (gamepad == nullptr) {
                 continue;
             }
             const SDL_JoystickID id = SDL_GetGamepadID(gamepad);
-            if (id == motors[0].pad || id == g_motors_sent[0].pad || id == motors[1].pad || id == g_motors_sent[1].pad) {
-                const auto strength =
-                    static_cast<Uint16>(std::max(id == motors[0].pad ? motors[0].level : 0u, id == motors[1].pad ? motors[1].level : 0u));
-                (void)SDL_RumbleGamepad(gamepad, strength, strength, strength != 0u ? 100u : 0u);
+            if (names_pad(motors, id) || names_pad(g_motors_sent, id)) {
+                run_motors(gamepad, motors_of(motors, id));
             }
         }
         g_motors_sent = motors;
         g_rumble_sent_ms = now;
+    }
+    PadLights lights;
+    {
+        const std::lock_guard<std::mutex> lock(g_pad_lights_mutex);
+        lights = g_pad_lights;
+    }
+    if (lights != g_pad_lights_sent) {
+        for (SDL_Gamepad* gamepad : g_gamepads) {
+            if (gamepad != nullptr) {
+                light_pad(gamepad, lights, g_pad_lights_sent);
+            }
+        }
+        g_pad_lights_sent = lights;
     }
 }
 
@@ -2663,16 +2689,22 @@ void set_mouse_look(bool hold) noexcept {
     g_mouse_look_wanted.store(hold, std::memory_order_release);
 }
 
-void rumble(std::uint32_t pad_id, float strength) noexcept {
-    if (g_motors.publish(0u, pad_id, strength, galaxy::steady_us())) {
+void rumble(std::size_t player, std::uint32_t pad_id, float low, float high) noexcept {
+    if (player < g_motors_sent.size() && g_motors.publish(player, pad_id, low, high, galaxy::steady_us())) {
         wake_pump();  // a new rumble is sent at once (run_requests), not at the pump's bound
     }
 }
 
-void rumble_second(std::uint32_t pad_id, float strength) noexcept {
-    if (g_motors.publish(1u, pad_id, strength, galaxy::steady_us())) {
-        wake_pump();
+void pad_light(std::size_t player, std::uint32_t pad_id, const std::array<std::uint8_t, 3>& rgb) noexcept {
+    const PadLight light = pad_id != 0u ? PadLight{pad_id, rgb} : PadLight{};
+    {
+        const std::lock_guard<std::mutex> lock(g_pad_lights_mutex);
+        if (player >= g_pad_lights.size() || g_pad_lights[player] == light) {
+            return;
+        }
+        g_pad_lights[player] = light;
     }
+    wake_pump();
 }
 
 }  // namespace galaxy::sdl

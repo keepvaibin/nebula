@@ -112,6 +112,14 @@
   {
    "after": {
     "fact": "mod.w7-stereo.shot",
+    "is": "head"
+   },
+   "picture": "head",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
     "is": "back"
    },
    "picture": "back",
@@ -134,6 +142,57 @@
     "is": "third"
    },
    "picture": "third",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "third"
+   },
+   "settings": "controls",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "menu_up"
+   },
+   "picture": "menu",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "menu_up"
+   },
+   "key": "esc",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "load"
+   },
+   "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+   },
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "load"
+   },
+   "picture": "loading",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "arrived"
+   },
+   "picture": "arrived",
    "timeout": 7200
   },
   {
@@ -162,6 +221,13 @@
   }
  ],
  "expect": [
+  {"fact": "mod.w7-stereo.bad_curve", "is": false},
+  {"fact": "mod.w7-stereo.bad_anchor", "is": false},
+  {"fact": "mod.w7-stereo.bad_follow", "is": false},
+  {"fact": "mod.w7-stereo.recentred_by", "near": 0.866, "within": 0.02},
+  {"fact": "mod.w7-stereo.head_hud", "is": true},
+  {"fact": "xr.panel", "has": {"following": 1}, "when": "any"},
+  {"fact": "xr.panel", "has": {"anchor": 1, "curve": 0}, "when": "any"},
   {
    "fact": "mod.w7-stereo.off_running",
    "is": false
@@ -360,9 +426,9 @@
     140
    ],
    "mean_rgb": [
-    63,
-    81,
-    108
+    53,
+    62,
+    68
    ],
    "within": 20
   },
@@ -378,6 +444,10 @@
   {
    "no_log": "violation"
   },
+  {
+   "no_log": "long gap between frames"
+  },
+  {"fact": "mod.w7-stereo.kept", "is": true},
   {
    "no_log": "DEVICE REMOVED"
   }

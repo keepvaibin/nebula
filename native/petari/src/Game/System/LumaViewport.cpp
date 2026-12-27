@@ -3,11 +3,14 @@
 #include "Game/Camera/CameraContext.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
 #include "Game/LiveActor/MirrorCamera.hpp"
+#include "Game/Player/MarioAccess.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/GameTexture.hpp"
 #include "Game/Render/Model.hpp"
+#include "Game/Render/TypedDraw.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Screen/ImageEffectLocalUtil.hpp"
+#include "Game/Screen/LensFlare.hpp"
 #include "Game/System/LumaDrawView.hpp"
 #include "Game/System/LumaModLog.hpp"
 #include "Game/System/LumaXr.hpp"
@@ -48,6 +51,7 @@ namespace luma {
                 u32 kind;
                 LumaDrawViewEye eye;  // the camera in use (Camera_Eye; Camera_Rig: the rig's last)
                 LumaDrawViewCamera rig;
+                bool onPlayer;         // the rig's actor was the player: after a new scene makes him again, it is him still
                 GameTexture* picture;  // the frame as drawn for this view; made at its first frame
                 u32 drawn;
             };
@@ -60,8 +64,10 @@ namespace luma {
             LumaHandle sCurrent = 0;        // the view being drawn
             LumaHandle sNext = 0;
             bool sStereo = false;                  // the two views are a headset's eyes
-            GameTexture* sShown[2] = {};           // each eye's picture with the 2D over it
-            s32 sEyeNow = -1;                      // the eye whose 2D is being drawn
+            GameTexture* sShown[2] = {};           // each eye's picture with the panel before it
+            GameTexture* sLayer[3] = {};           // the 2D over white, over black, and what it lets through
+            bool sLayerOpen = false;               // frameBegin marked the 2D's start in this frame
+            bool sEyesDrawn = false;               // the scene was drawn for the eyes in this frame
 
             s32 refuse(const LumaMod* pMod, const char* pWhere, u32 code, const char* pArg, s32 status) {
                 const char* args[2] = {pArg, nullptr};
@@ -124,10 +130,18 @@ namespace luma {
                                                                   : nullptr;
             }
 
-            // A rig's camera as its actor stands now; without it (dead, gone, no such joint) the last stays.
+            const void* playerActor() {
+                return MR::isExistSceneObj(SceneObj_MarioHolder) ? static_cast< const void* >(MarioAccess::getPlayerActor()) : nullptr;
+            }
+
+            // A rig's camera as its actor stands now; without it (dead, gone, no such joint) the last stays. A rig on the
+            // player takes the player of the scene there is now (a defeat loads the scene again and makes him anew).
             void follow(View& rView) {
                 if (rView.kind != Camera_Rig) {
                     return;
+                }
+                if (rView.onPlayer) {
+                    rView.rig.actor = const_cast< void* >(playerActor());
                 }
                 LumaDrawViewEye now;
                 if (luma::draw::view::rigEye(rView.rig, &now)) {
@@ -158,14 +172,41 @@ namespace luma {
                 luma::modlog::fact(key, json);
             }
 
-            // The frame cleared to black and the far depth under the whole picture's view, as a frame starts.
-            void clearFrame() {
+            // The frame cleared to a colour (black) and the far depth under the whole picture's view, as a frame starts.
+            void clearFrame(u32 rgba = 0x000000FFu) {
                 Mtx44 projection;
                 NebulaMtxOrtho(projection, 0.0f, NebulaFrameClock::cScreenLines, 0.0f, MR::getScreenWidth(), 0.0f, 1.0f);
                 Frame::View view = Frame::View::whole();
                 view.orthographic(projection);
                 Frame::useView(view);
-                Frame::clearFrame(0x000000FFu, NEBULA_CLEAR_COLOR | NEBULA_CLEAR_DEPTH | NEBULA_CLEAR_STENCIL);
+                Frame::clearFrame(rgba, NEBULA_CLEAR_COLOR | NEBULA_CLEAR_DEPTH | NEBULA_CLEAR_STENCIL);
+            }
+
+            GameTexture* picture(GameTexture*& rpPicture) {
+                if (rpPicture == nullptr) {
+                    rpPicture = GameTexture::createTarget(1.0f, 1.0f);
+                    rpPicture->setSampling(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
+                }
+                return rpPicture;
+            }
+
+            // A picture over the view set now, as it is: written, or taken from what is there. Nothing clamps it, so a
+            // wide picture keeps its light past white (image_effect.hlsl would cut it off).
+            void put(const GameTexture* pPicture, bool take) {
+                SiteMaterial material;
+                material.init(NEBULA_SHADER_TEX_CONST_ALPHA, take ? SiteMaterial::BLEND_SUBTRACT : SiteMaterial::BLEND_OPAQUE,
+                              NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
+                material.setColor(0, 255, 255, 255, 255);
+                material.setTexture(0, pPicture);
+                material.mState.alpha_write = false;
+                ImageEffectLocalUtil::drawQuad(material);
+            }
+
+            // put over the whole frame.
+            void putWhole(const GameTexture* pPicture, bool take = false) {
+                MR::setDefaultViewportAndScissor();
+                ImageEffectLocalUtil::setupDrawTexture();
+                put(pPicture, take);
             }
 
             // ---- Calls ----
@@ -268,6 +309,7 @@ namespace luma {
                     return badArgument(pMod, pWhere, "up");
                 }
                 pView->rig = camera;
+                pView->onPlayer = camera.rig != LUMA_DRAW_VIEW_RIG_FIXED && camera.actor == playerActor();
                 pView->eye = now;
                 pView->kind = Camera_Rig;
                 return LUMA_OK;
@@ -419,19 +461,33 @@ namespace luma {
                 sCurrent = 0;
                 ModelSys::mViewOverride = nullptr;
                 ModelSys::mViewOverrideRole = NEBULA_CAMERA_OTHER;
-                if (rView.picture == nullptr) {
-                    rView.picture = GameTexture::createTarget(1.0f, 1.0f);
-                    rView.picture->setSampling(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
-                }
+                (void)picture(rView.picture);
+                // The view's own lens flare, over its scene under its camera (the game's 2D has none with views).
+                Frame::scene2D(true);
+                MR::drawViewLensFlare(static_cast< u32 >(&rView - sViews), aspect);
+                Frame::scene2D(false);
                 CameraContext::sViewShiftX = 0.0f;
                 CameraContext::sViewShiftY = 0.0f;
-                Frame::copyFrame(rView.picture->image(), false);
+                if (eyes) {
+                    Frame::copyFrame(rView.picture->image(), false);
+                } else {
+                    Frame::copyFrameWide(rView.picture->image());  // with HDR output its light past white is kept
+                }
                 rView.drawn++;
             }
         }  // namespace
 
         bool on() {
             return sCount != 0;
+        }
+
+        s32 currentSlot() {
+            for (u32 i = 0; sCurrent != 0 && i < LUMA_VIEWPORTS_MOST; i++) {
+                if (sViews[i].handle == sCurrent) {
+                    return static_cast< s32 >(i);
+                }
+            }
+            return -1;
         }
 
         bool openStereo(const LumaMod* pMod) {
@@ -461,37 +517,59 @@ namespace luma {
                 sShown[i] = nullptr;
                 end(sViews[i]);
             }
+            for (u32 i = 0; i < 3; i++) {
+                delete sLayer[i];
+                sLayer[i] = nullptr;
+            }
         }
 
         bool stereo() {
             return sStereo;
         }
 
-        void stereoCompose(void (*pLayer)(const void*), const void* pScene) {
+        void frameBegin() {
+            if (sStereo) {
+                (void)luma::xr::step();  // a lost session closes the eyes
+            }
+            if (!sStereo) {
+                return;
+            }
+            clearFrame(0xFFFFFFFFu);
+            Frame::layerBegin();
+            sLayerOpen = true;
+            sEyesDrawn = false;
+        }
+
+        void frameEnd() {
+            if (!sLayerOpen) {
+                return;
+            }
+            sLayerOpen = false;
+            if (!sStereo) {
+                return;  // stopped while this frame was drawn
+            }
+            // The 2D as drawn over white, then the same draws over black.
+            Frame::layerEnd();
+            Frame::copyFrame(picture(sLayer[0])->image(), false);
+            clearFrame();
+            Frame::layerAgain();
+            Frame::copyFrame(picture(sLayer[1])->image(), false);
+            // Their difference is what the 2D lets through of what lies behind it, whatever it blended with.
+            putWhole(sLayer[0]);
+            putWhole(sLayer[1], true);
+            Frame::copyFrame(picture(sLayer[2])->image(), false);
             for (u32 i = 0; i < 2; i++) {
                 const View& rView = sViews[i];
-                if (rView.picture == nullptr) {
-                    continue;
-                }
                 clearFrame();
-                MR::setDefaultViewportAndScissor();
-                ImageEffectLocalUtil::setupDrawTexture();
-                ImageEffectLocalUtil::drawTexture(rView.picture, 255, static_cast< ImageEffectLocalUtil::ETexDrawType >(0));
-                sEyeNow = static_cast< s32 >(i);
-                pLayer(pScene);
-                sEyeNow = -1;
-                luma::xr::vignette();
-                if (sShown[i] == nullptr) {
-                    sShown[i] = GameTexture::createTarget(1.0f, 1.0f);
-                    sShown[i]->setSampling(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
+                if (sEyesDrawn && rView.picture != nullptr) {
+                    putWhole(rView.picture);  // none: a loading screen or a movie, the panel in the dark
                 }
-                Frame::copyEye(sShown[i]->image(), i, luma::xr::serial());
+                luma::xr::panel(i, sLayer[1], sLayer[2]);
+                luma::xr::vignette();
+                Frame::copyEye(picture(sShown[i])->image(), i, luma::xr::serial());
             }
             clearFrame();
             for (u32 i = 0; i < 2; i++) {
-                if (sShown[i] == nullptr) {
-                    continue;
-                }
                 const View& rView = sViews[i];
                 MR::setDefaultViewportAndScissor();
                 ImageEffectLocalUtil::setupDrawTexture();
@@ -500,7 +578,7 @@ namespace luma {
                 place.viewport(rView.rect.x, 0.25f, rView.rect.w, 0.5f, 0.0f, 1.0f);
                 place.scissor(rView.rect.x, 0.25f, rView.rect.w, 0.5f);
                 Frame::useView(place);
-                ImageEffectLocalUtil::drawTexture(sShown[i], 255, static_cast< ImageEffectLocalUtil::ETexDrawType >(0));
+                put(sShown[i], false);
                 if (luma::modlog::facts() && rView.drawn <= 600 && rView.drawn % 50 == 1) {
                     char key[16];
                     nebula_snprintf(key, sizeof(key), "xr.eye.%u", i);
@@ -514,9 +592,6 @@ namespace luma {
 
         void render(void (*pDraw)(const void*), const void* pScene) {
             CameraContext* const pContext = cameraContext();
-            if (sStereo) {
-                (void)luma::xr::step();  // a lost session closes the eyes
-            }
             if (pContext == nullptr || sCount == 0) {
                 pDraw(pScene);
                 return;
@@ -532,8 +607,8 @@ namespace luma {
                 if (rView.handle == 0 || sKernel->mod_live(sMod) == 0) {
                     continue;
                 }
-                if (!first) {
-                    clearFrame();  // the frame starts with a clear; so does each view after the first
+                if (!first || sStereo) {
+                    clearFrame();  // the frame starts with a clear (with eyes: a white one, frameBegin); so does each view
                 }
                 first = false;
                 drawView(rView, pContext, gameView, gameFov, gameNear, pDraw, pScene);
@@ -549,7 +624,11 @@ namespace luma {
             }
 
             if (sStereo) {
-                return;  // stereoCompose draws the screen, from GameScene's 2D
+                // The 2D starts here: frameEnd draws it and then the screen.
+                clearFrame(0xFFFFFFFFu);
+                Frame::layerBegin();
+                sEyesDrawn = true;
+                return;
             }
             // The views into their rects, black between them.
             clearFrame();
@@ -564,7 +643,7 @@ namespace luma {
                 place.viewport(rView.rect.x, rView.rect.y, rView.rect.w, rView.rect.h, 0.0f, 1.0f);
                 place.scissor(rView.rect.x, rView.rect.y, rView.rect.w, rView.rect.h);
                 Frame::useView(place);
-                ImageEffectLocalUtil::drawTexture(rView.picture, 255, static_cast< ImageEffectLocalUtil::ETexDrawType >(0));
+                put(rView.picture, false);
                 if (luma::modlog::facts() && rView.drawn <= 120) {
                     fact(rView, i);
                 }
@@ -612,10 +691,6 @@ namespace luma {
         }
 
         bool hudWindow(f32* pX, f32* pY, f32* pW, f32* pH) {
-            if (sEyeNow >= 0) {
-                luma::xr::hudWindow(static_cast< u32 >(sEyeNow), pX, pY, pW, pH);
-                return true;
-            }
             if (sHud == 0) {
                 return false;
             }
@@ -641,6 +716,11 @@ namespace luma {
                     sShown[i] = nullptr;
                 }
             }
+            for (u32 i = 0; i < 3; i++) {
+                if (sLayer[i] >= pStart && sLayer[i] < pEnd) {
+                    sLayer[i] = nullptr;
+                }
+            }
             if (sCount == 0) {
                 return;
             }
@@ -650,7 +730,11 @@ namespace luma {
                     continue;
                 }
                 if (rView.kind == Camera_Rig && rView.rig.actor >= pStart && rView.rig.actor < pEnd) {
-                    rView.kind = Camera_Eye;  // its actor's memory goes: the camera stays where it was
+                    if (rView.onPlayer) {
+                        rView.rig.actor = nullptr;  // follow() finds the next one
+                    } else {
+                        rView.kind = Camera_Eye;  // its actor's memory goes: the camera stays where it was
+                    }
                 }
                 if (rView.picture >= pStart && rView.picture < pEnd) {
                     rView.picture = nullptr;  // made again at the next frame

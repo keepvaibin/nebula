@@ -11,13 +11,19 @@ namespace luma {
     namespace viewport {
         // Views open (0: the game draws as it always does). One load.
         bool on();
+        // The view being drawn, by its place among them (0 to 3); -1 outside a view's drawing.
+        s32 currentSlot();
         // svc.xr's two eyes, drawn as two views side by side (LumaXr). False: views are open.
         bool openStereo(const LumaMod* pMod);
         void closeStereo();
         bool stereo();
-        // With eyes: each eye's picture full screen, `pLayer` (GameScene's 2D) over it, sent to the headset; then both side
-        // by side on the screen.
-        void stereoCompose(void (*pLayer)(const void*), const void* pScene);
+        // With eyes, around the frame's drawing (GameSystem::draw). frameBegin takes the runtime's newest frame and marks
+        // where the 2D starts; the scene's eyes mark it again (render). Everything drawn after that, the HUD, menus, maps,
+        // loading screens and movies, is the panel: frameEnd draws it over white and over black, so that what it lets
+        // through is known at every pixel, puts it before each eye's picture and sends the two to the headset; then both
+        // side by side on the screen.
+        void frameBegin();
+        void frameEnd();
         // GameScene::draw3D with views open: the scene drawn by pDraw (mirror, sceneBegin to the world's post programs) once
         // for each view under its camera, then the views placed into their rects. Everything of the camera put back after.
         void render(void (*pDraw)(const void* pScene), const void* pScene);

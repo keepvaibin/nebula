@@ -1183,7 +1183,7 @@ galaxy::input::PlayerInput build_live_input(
         (void)seat_arrivals.newest(live_pads);
         const bool menu = galaxy::render::native_settings_overlay_visible() || galaxy::render::home_menu_visible();
         if (!menu) seat_pads = take_seats(live_pads, seat_arrivals.order(), seats_wanted,
-                                          co_star.by == PlayerTwo::Controller, seats);
+                                          co_star.by != PlayerTwo::Nobody, seats);
     }
     // Before the overlay takes the pads: the controller the player is using, for the CONTROLS page. A gyro counts at a
     // hand's turn (gyro_takes_icons: 1 rad/s), not a resting pad's drift; its motion is summed since the last read.
@@ -1337,44 +1337,41 @@ void publish_rumble_for_mode(std::uint8_t strength, std::optional<std::uint32_t>
     };
     apart(request, 0u, strength);
     publish_rumble_request(request);
+    // The motor of a player of their own controller: `level` from the game or a mod at the controller's strength, a mod's
+    // two apart over it; held by the same menus and focus.
+    const auto on_own = [&](std::uint32_t player, const galaxy::input::DeviceKey& device, std::uint8_t level, std::uint8_t percent) {
+        RumbleRequest motor{};
+        if (device.scheme == galaxy::input::ControlScheme::Xbox && device.slot < XUSER_MAX_COUNT) {
+            motor.target = {RumbleTarget::Kind::XInput, device.slot};
+        } else if (galaxy::input::scheme_uses_hid(device.scheme) && device.slot < kMaxHidPads) {
+            motor.target = {RumbleTarget::Kind::Hid, device.slot, device.scheme};
+        }
+        motor.motor_on = level != 0u;
+        motor.level = galaxy::input::rumble::quantize_level(static_cast<float>(level) / 255.0f);
+        motor.strength = percent;
+        apart(motor, player, level);
+        return motor;
+    };
     // input.seats: players 3 and 4, on their own controllers.
+    galaxy::input::DeviceKey device{};
+    std::uint8_t percent = 0;
     for (std::uint32_t player = 2u; player < 4u; ++player) {
         RumbleRequest seat{};
-        galaxy::input::DeviceKey device{};
-        std::uint8_t percent = 0;
-        if (seat_motor(player, &device, &percent)) {
-            if (device.scheme == galaxy::input::ControlScheme::Xbox && device.slot < XUSER_MAX_COUNT) {
-                seat.target = {RumbleTarget::Kind::XInput, device.slot};
-            } else if (galaxy::input::scheme_uses_hid(device.scheme) && device.slot < kMaxHidPads) {
-                seat.target = {RumbleTarget::Kind::Hid, device.slot, device.scheme};
-            }
-            const std::uint8_t level = galaxy::luma_input::mod_rumble(player);
-            seat.motor_on = level != 0u;
-            seat.level = galaxy::input::rumble::quantize_level(static_cast<float>(level) / 255.0f);
-            seat.strength = percent;
-            apart(seat, player, level);
-        }
+        if (seat_motor(player, &device, &percent)) seat = on_own(player, device, galaxy::luma_input::mod_rumble(player), percent);
         seat.focused = request.focused;
         seat.paused = request.paused;
         publish_seat_rumble_request(player, seat);
     }
-    // Player 2 (co-star) at the same moment, held by the same menus and focus, on its own controller and strength.
+    // Player 2 at the same moment: the co-star's, or without one the second seat's.
     const CoStarRumble co_star = co_star_rumble();
     RumbleRequest second{};
     if (co_star.on) {
-        const auto [scheme, slot] = co_star.device;
-        if (scheme == galaxy::input::ControlScheme::Xbox && slot < XUSER_MAX_COUNT) {
-            second.target = {RumbleTarget::Kind::XInput, slot};
-        } else if (galaxy::input::scheme_uses_hid(scheme) && slot < kMaxHidPads) {
-            second.target = {RumbleTarget::Kind::Hid, slot, scheme};
-        }
-        second.motor_on = co_star.level != 0u;
-        second.level = galaxy::input::rumble::quantize_level(static_cast<float>(co_star.level) / 255.0f);
-        second.strength = co_star.strength;
+        second = on_own(1u, co_star.device, co_star.level, co_star.strength);
+    } else if (seat_motor(1u, &device, &percent)) {
+        second = on_own(1u, device, galaxy::luma_input::mod_rumble(1u), percent);
     }
     second.focused = request.focused;
     second.paused = request.paused;
-    if (co_star.on) apart(second, 1u, co_star.level);
     publish_co_star_rumble_request(second);
 }
 

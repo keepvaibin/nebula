@@ -182,6 +182,18 @@ namespace {
         const int sessions = said("session destroyed");
         const int instances = said("instance destroyed");
 
+        // No device yet, and a headset on another card: no session, with the player's notice.
+        galaxy::xr::release_graphics();
+        CHECK(galaxy::xr::start() == -1);
+        CHECK(galaxy::xr::notice() == "Xr.NoFeature");
+        galaxy::xr::set_device(device.graphics());
+        set(L"GALAXY_TEST_XR_FAKE", L"other-card");
+        CHECK(galaxy::xr::start() == -1);
+        CHECK(galaxy::xr::notice() == "Xr.OtherCard");
+        set(L"GALAXY_TEST_XR_FAKE", nullptr);
+        CHECK(said("instance destroyed") == instances + 2);
+        const int before = said("instance destroyed");
+
         CHECK(galaxy::xr::start() == 0);
         CHECK(galaxy::xr::start() == 0);
         NebulaXrSample sample{};
@@ -233,7 +245,7 @@ namespace {
         galaxy::xr::stop();
         galaxy::xr::frame_done();
         CHECK(said("session destroyed") == sessions + 1);
-        CHECK(said("instance destroyed") == instances + 1);
+        CHECK(said("instance destroyed") == before + 1);
         CHECK(galaxy::xr::start() == 0);
         for (int i = 0; i < 10; ++i) {
             CHECK(frame(device, sample));
@@ -244,7 +256,7 @@ namespace {
         CHECK(galaxy::xr::eye_image(device.graphics(), 0u, 1u, 64u, 64u) == nullptr);
         galaxy::xr::frame_done();
         CHECK(said("session destroyed") == sessions + 2);
-        CHECK(said("instance destroyed") == instances + 2);
+        CHECK(said("instance destroyed") == before + 2);
         CHECK(!galaxy::xr::sample(sample));
 
         // The renderer's device going takes the session with it.
@@ -255,7 +267,8 @@ namespace {
         CHECK(!galaxy::xr::sample(sample));
         galaxy::xr::stop();
         galaxy::xr::frame_done();
-        CHECK(said("instance destroyed") == instances + 3);
+        CHECK(said("instance destroyed") == before + 3);
+        CHECK(galaxy::xr::start() == -1);  // the device is forgotten with its release
         CHECK(said("violation") == violations);
     }
 }  // namespace

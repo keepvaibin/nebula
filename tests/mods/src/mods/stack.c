@@ -3,7 +3,8 @@
      1 each mistake, the list as it is, then a change (the screen opens) and a second ask while it is up
      2 ask again at once after the player's no
      3 the list with stack-b on: a question in the first start, refused as the list there is once the player applied it and
-       the game started again */
+       the game started again
+     4 a long list: eleven mods the player lacks among the changes, long names too */
 #include "../loader/lt.h"
 #include <luma_mods.h>
 
@@ -33,6 +34,20 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("after_no", install->propose_stack(lt_mod, "+luma-test\n+stack-b\n+stack-a\n", done, 0, &request));
     } else if (k == 3) {
         lt_fact("wanted", install->propose_stack(lt_mod, "+luma-test\n+stack-a\n+stack-b\n", done, 0, &request));
+    } else if (k == 4) {
+        lt_fact("long", install->propose_stack(lt_mod, "+stack-a\n+luma-test\n+stack-b\n"
+                                                         "+a-galaxy-of-galaxies\n"
+                                                         "+low-gravity\n"
+                                                         "+more-toads\n"
+                                                         "+new-power-ups\n"
+                                                         "+online-races\n"
+                                                         "+the-longest-name-a-mod-of-this-list-can-have-here\n"
+                                                         "+second-quest\n"
+                                                         "+night-comets\n"
+                                                         "+old-camera\n"
+                                                         "+speedrun-timer\n"
+                                                         "+winter-theme\n",
+                                               done, 0, &request));
     }
     LUMA_RESULT(call, int32_t) = 1;
     return 0;

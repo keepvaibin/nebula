@@ -1,0 +1,39 @@
+// Two parts of the Observatory whose joints face the camera, each seen from in front and from 90 degrees to the side:
+// left the warp pod (top) and the dome's core (bottom), right the same from the side.
+use svc.viewport
+use svc.draw.view
+
+var frames = 0
+var arrived = false
+
+fn look(v: viewport.Region, at: vec3, offset: vec3) {
+    viewport.set_eye(v, view.Eye { eye: at + offset, at: at, up: vec3(0.0, 1.0, 0.0), fov_y: 45.0 })
+}
+
+hook after MarioActor::init2(pos, rot, anim) {
+    if arrived {
+        return
+    }
+    arrived = true
+    let pod = vec3(-1083.0, 4453.0, -1300.0)
+    let core = vec3(0.0, 1062.0, 0.0)
+    let a = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 0.5, h: 0.5 })
+    let b = viewport.add(viewport.Rect { x: 0.5, y: 0.0, w: 0.5, h: 0.5 })
+    let c = viewport.add(viewport.Rect { x: 0.0, y: 0.5, w: 0.5, h: 0.5 })
+    let d = viewport.add(viewport.Rect { x: 0.5, y: 0.5, w: 0.5, h: 0.5 })
+    log fact "added" a != none and b != none and c != none and d != none
+    if let v = a { look(v, pod, vec3(0.0, 300.0, 1400.0)) }
+    if let v = b { look(v, pod, vec3(1400.0, 300.0, 0.0)) }
+    if let v = c { look(v, core, vec3(0.0, 500.0, 2500.0)) }
+    if let v = d { look(v, core, vec3(2500.0, 500.0, 0.0)) }
+}
+
+hook after GameSystem::draw() {
+    if not arrived {
+        return
+    }
+    frames += 1
+    if frames == 600 {
+        log fact "shot" "side"
+    }
+}

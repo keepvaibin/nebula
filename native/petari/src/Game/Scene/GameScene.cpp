@@ -705,15 +705,6 @@ void GameScene::drawScene() const {
 }
 
 void GameScene::draw2D() const {
-    if (luma::viewport::stereo()) {
-        // svc.xr: the 2D once over each eye's picture.
-        luma::viewport::stereoCompose([](const void* pScene) { static_cast< const GameScene* >(pScene)->draw2DLayer(); }, this);
-        return;
-    }
-    draw2DLayer();
-}
-
-void GameScene::draw2DLayer() const {
     Frame::scene2D(true);
     luma::draw::point(LUMA_DRAW_HUD_BEFORE);  // the mods' hud.before, under the game's HUD (one load with none)
     if (isPlayMovie()) {

@@ -55,6 +55,11 @@ def main():
                 check(bad.partition("=")[0] in str(error), "the error names %s: %s" % (bad, error))
 
     read_names = set(re.findall(r'env(?:_u64|_flag)?\("(GALAXY_TEST_[A-Z0-9_]+)"', EXTENSION.read_text(encoding="utf-8")))
+    # Those the host and the stand-in OpenXR runtime read themselves, each where it reads it.
+    for host in ("runtime/src/render/xr/xr_bridge.cpp", "runtime/src/render/renderer_common.cpp",
+                 "tools/test_driver/extension/xr_fake_runtime.cpp"):
+        read_names |= set(re.findall(r'(?:environment|getenv|GetEnvironmentVariableA)\("(GALAXY_TEST_[A-Z0-9_]+)"',
+                                     (HERE.parents[1] / host).read_text(encoding="utf-8")))
     check(read_names == set(luma_test.TEST_HOOKS),
           "TEST_HOOKS is the extension's list: missing %s, extra %s" % (sorted(read_names - set(luma_test.TEST_HOOKS)),
                                                                         sorted(set(luma_test.TEST_HOOKS) - read_names)))

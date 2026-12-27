@@ -13,8 +13,8 @@
    actor, planet or view group is left out because only one view can see it.
 
    While views are open, ray tracing is not drawn (the views show the Enhanced or Original picture), frame generation and
-   in-between pictures are off, a temporal upscaler gets no history, and HDR highlights end at the paper white. All come
-   back with the last view's end.
+   in-between pictures are off and a temporal upscaler gets no history. All come back with the last view's end. HDR and
+   the lens flare stay: each view keeps its highlights and draws the flare of its own camera.
 
    Every function is for the game thread (off it: LUMA_E_THREAD, reported); while the game takes the mod out:
    LUMA_E_CANCELLED. An ended view or another mod's: LUMA_E_HANDLE, reported. The views are one mod's at a time and end

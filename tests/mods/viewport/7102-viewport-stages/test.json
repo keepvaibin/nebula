@@ -1,0 +1,75 @@
+{
+ "harness": 1,
+ "name": "7102-viewport-stages",
+ "about": "Four views through a stage's arrival and in play: the variants play a water stage, a 2D stage and the Observatory.",
+ "proves": [
+  "viewport.split"
+ ],
+ "mods": [
+  "../mods/w7-four"
+ ],
+ "stage": {
+  "name": "HeavenlyBeachGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 400,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 30,
+   "hold": [
+    "A"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w7-four.shot",
+    "is": "demo"
+   },
+   "picture": "demo",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-four.shot",
+    "is": "play"
+   },
+   "picture": "play",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-four.shot",
+    "is": "play"
+   },
+   "end": true,
+   "timeout": 7200
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.w7-four.added",
+   "is": true
+  },
+  {
+   "no_log": "violation"
+  },
+  {
+   "no_log": "DEVICE REMOVED"
+  },
+  {
+   "no_log": "DEVICE LOST"
+  }
+ ]
+}

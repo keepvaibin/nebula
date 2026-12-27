@@ -114,9 +114,9 @@ struct CoStarRumble {
     std::uint8_t level = 0;
 };
 [[nodiscard]] CoStarRumble co_star_rumble() noexcept;
-// The player (2 or 3; else 0) whose seat this controller is, and whether seats are in use at all. Thread-safe.
+// The player (1 to 3; else 0) whose seat this controller is, and whether seats are in use at all. Thread-safe.
 [[nodiscard]] std::uint32_t seat_of(galaxy::input::DeviceKey device, bool* in_use) noexcept;
-// The controller of seat `player` (2 or 3) and its player's vibration setting; false: the seat is empty.
+// The controller of seat `player` (1 to 3; 1 never in co-star mode) and its player's vibration setting; false: the seat is empty.
 [[nodiscard]] bool seat_motor(std::uint32_t player, galaxy::input::DeviceKey* device, std::uint8_t* strength) noexcept;
 
 }  // namespace galaxy::host

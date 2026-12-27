@@ -1,0 +1,97 @@
+{
+ "harness": 1,
+ "name": "7103-viewport-side",
+ "about": "Camera-facing joints in views 90 degrees apart: the Observatory's warp pod and core from in front and from the side.",
+ "proves": [
+  "viewport.split"
+ ],
+ "mods": [
+  "../mods/w7-side"
+ ],
+ "stage": {
+  "name": "AstroGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 400,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 30,
+   "hold": [
+    "A"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w7-side.shot",
+    "is": "side"
+   },
+   "picture": "side",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-side.shot",
+    "is": "side"
+   },
+   "end": true,
+   "timeout": 7200
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.w7-side.added",
+   "is": true
+  },
+  {
+   "picture": "side",
+   "box": [
+    302,
+    522,
+    36,
+    36
+   ],
+   "mean_rgb": [
+    113,
+    48,
+    32
+   ],
+   "within": 20
+  },
+  {
+   "picture": "side",
+   "box": [
+    942,
+    522,
+    36,
+    36
+   ],
+   "mean_rgb": [
+    112,
+    46,
+    31
+   ],
+   "within": 20
+  },
+  {
+   "no_log": "violation"
+  },
+  {
+   "no_log": "DEVICE REMOVED"
+  },
+  {
+   "no_log": "DEVICE LOST"
+  }
+ ]
+}

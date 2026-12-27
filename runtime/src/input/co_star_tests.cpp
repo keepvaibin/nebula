@@ -19,24 +19,31 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <span>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <luma_input.h>
 
 // The input service (luma_input.cpp) with no mod: one player with a controller of their own, nothing asked. What the host
 // publishes all the same is counted: it must be nothing.
 namespace {
 int g_published = 0;
+bool g_wanted = false;
+galaxy::luma_input::Hardware g_hardware[4];
 }
 namespace galaxy::luma_input {
 void game_read(std::uint32_t, NebulaInputSample*, std::uint32_t, bool) noexcept {}
 bool hardware_wanted() noexcept {
-    return false;
+    return g_wanted;
 }
 std::uint32_t seats_wanted() noexcept {
     return 1u;
 }
-void publish_hardware(std::uint32_t, const Hardware&) noexcept {
+void publish_hardware(std::uint32_t player, const Hardware& hardware) noexcept {
+    g_hardware[player] = hardware;
     ++g_published;
 }
 void publish_keys(const std::array<std::uint64_t, 4>&, bool) noexcept {
@@ -425,6 +432,52 @@ int main() {
         controls::Seats seats;
         controls::publish_players(frame, seats);
         expect(g_published == 0, "nothing is published while no mod asked", g_published);
+    }
+    // A mod asked: each player's controller as it is, less what this one lacks; the second seat (no co-star) has its motor
+    // and its light like the third and fourth.
+    {
+        std::vector<LivePad> here = {pad(scheme, 0u, 0.0f), pad(in::ControlScheme::PlayStation, 1u, 0.0f)};
+        here[1].raw_motion = true;
+        here[1].gyro_rad[1] = 2.0f;
+        here[1].accel_g[1] = 1.0f;
+        here[1].touch_surface = here[1].touch_held = true;
+        here[1].touch_at[0] = 0.25f;
+        here[1].lacks = LUMA_INPUT_CAN_LIGHT;
+        in::ControllerInfo info{};
+        info.scheme = in::ControlScheme::PlayStation;
+        info.slot = 1u;
+        info.model = "Pad";
+        info.link = in::ControllerLink::Wireless;
+        info.battery.percent = 40u;
+        controls::SeatPads seat_pads{};
+        seat_pads[1] = here[1];
+        const in::KeyboardMouseLevels keys{};
+        controls::PublishFrame frame{};
+        frame.pads = here;
+        frame.seats = &seat_pads;
+        frame.config = &config;
+        frame.keys = &keys;
+        frame.infos = std::span<const in::ControllerInfo>(&info, 1u);
+        frame.main = in::DeviceKey{scheme, 0u};
+        frame.focused = frame.motors = frame.lights = true;
+        controls::Seats seats;
+        g_wanted = true;
+        controls::publish_players(frame, seats);
+        g_wanted = false;
+        const galaxy::luma_input::Hardware& second = g_hardware[1];
+        expect(g_hardware[0].present && !g_hardware[0].accel_valid, "player 1's controller is there, with no sensors read");
+        expect(second.present && second.wireless && second.battery == 40 && std::strcmp(second.model, "Pad") == 0, "player 2's name, link and battery",
+               second.battery);
+        expect(second.gyro_valid && second.gyro[1] == 2.0f && second.accel[1] == 1.0f, "player 2's motion as the controller gave it", second.gyro[1]);
+        expect(second.touch_down && second.touch_x == 0.25f, "the finger on player 2's touch surface", second.touch_x);
+        expect((second.capabilities & LUMA_INPUT_CAN_LIGHT) == 0u && (second.capabilities & LUMA_INPUT_CAN_TOUCH) != 0u,
+               "a controller without its kind's light says so", second.capabilities);
+        in::DeviceKey device{};
+        std::uint8_t strength = 0;
+        expect(galaxy::host::seat_motor(1u, &device, &strength) && device.slot == 1u, "the second seat's motor is its controller's", device.slot);
+        bool in_use = false;
+        expect(galaxy::host::seat_of(device, &in_use) == 1u && in_use, "the second seat's light is player 2's");
+        expect(!galaxy::host::seat_motor(2u, &device, &strength), "nobody sits in the third seat");
     }
 
     if (g_failures != 0) {

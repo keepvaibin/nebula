@@ -5,6 +5,7 @@
 #include "Game/System/LumaAnim.hpp"
 #include "Game/System/LumaUi.hpp"
 #include "Game/System/LumaDraw.hpp"
+#include "Game/System/LumaViewport.hpp"
 #include "Game/System/LumaMovie.hpp"
 #include "Game/System/LumaServices.hpp"
 // state
@@ -245,6 +246,8 @@ void GameSystem::drawFrame() {
 void GameSystem::draw() {
     // The Mii faces asked for, drawn before anything that shows one.
     NebulaMiiIcons::draw();
+    // svc.xr: everything drawn from here but the scene's eyes is the headset's panel (one load with none).
+    luma::viewport::frameBegin();
     mSceneController->drawScene();
     drawOwn(Own_Sequence);
     mSequenceDirector->draw();
@@ -293,6 +296,7 @@ void GameSystem::draw() {
     drawOwn(Own_Restart);
     SingletonHolder< GameSystemRestartProcess >::get()->draw();
     NebulaDeviceSign::drawNotice();
+    luma::viewport::frameEnd();
 }
 
 void GameSystem::update() {

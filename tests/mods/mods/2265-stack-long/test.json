@@ -1,0 +1,67 @@
+{
+ "harness": 1,
+ "name": "2265-stack-long",
+ "about": "mods.install 1.1: a proposal of fourteen lines, eleven of them mods the player lacks: the first lines, the last ones scrolled to, the switch and the buttons in place; then Up from Not now: the last lines, the switch chosen",
+ "proves": [
+  "services.mods.install"
+ ],
+ "mods": [
+  "../mods/stack-a",
+  {
+   "path": "../mods/stack-b",
+   "enabled": false
+  }
+ ],
+ "steps": [
+  {
+   "at": 600,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    6204
+   ]
+  },
+  {
+   "wait": {
+    "screen": "mod_stack"
+   }
+  },
+  {
+   "at": 700,
+   "picture": "top"
+  },
+  {
+   "at": 760,
+   "key": "up"
+  },
+  {
+   "at": 840,
+   "picture": "end"
+  },
+  {
+   "at": 880,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.stack-a.long",
+   "is": 1
+  },
+  {
+   "picture": "top",
+   "like": "refs/{renderer}/top.png",
+   "within": {
+    "rmse": 0.5
+   }
+  },
+  {
+   "picture": "end",
+   "like": "refs/{renderer}/end.png",
+   "within": {
+    "rmse": 0.5
+   }
+  }
+ ]
+}

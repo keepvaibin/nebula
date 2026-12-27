@@ -9,6 +9,8 @@
 #include <luma_service_provider.h>
 #include <nebula_geometry.hpp>
 
+class GameTexture;
+
 namespace luma {
     namespace xr {
         // An eye as the split screen draws it: its view (world to eye), the symmetric field of view and shape that span
@@ -21,7 +23,8 @@ namespace luma {
             f32 shiftY;
         };
         bool running();
-        // Once a frame before the eyes are drawn; false: the session is gone (its views closed).
+        // Once a frame, before anything is drawn: the runtime's newest frame, and the panel moved with the head; false: the
+        // session is gone (its views closed).
         bool step();
         // The located frame the eyes are drawn from now (0: none): the renderer submits each picture with that frame's
         // poses.
@@ -30,8 +33,8 @@ namespace luma {
         void lens(u32 eye, const Pos3f& rGameView, Lens* pOut);
         // What the eye's clipping counts: a symmetric field of view and shape that hold its whole picture.
         void clipLens(u32 eye, const Pos3f& rGameView, Lens* pOut);
-        // The HUD's panel in the eye's picture, in parts of it.
-        void hudWindow(u32 eye, f32* pX, f32* pY, f32* pW, f32* pH);
+        // The 2D's panel as the eye sees it, over the frame: the frame times `pThrough`, plus `pAdd` (the 2D over black).
+        void panel(u32 eye, const GameTexture* pAdd, const GameTexture* pThrough);
         // The comfort vignette over the eye just drawn (nothing at strength 0).
         void vignette();
         // NebulaArena::destroy, as the views'.

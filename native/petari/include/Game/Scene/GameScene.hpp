@@ -58,7 +58,6 @@ public:
     void drawScene() const;
     void drawView() const;
     void draw2D() const;
-    void draw2DLayer() const;  // draw2D's work, once for each eye with svc.xr
     bool isValidScenarioOpeningCamera() const;
     // A scene a benchmark run asked for starts in play: no opening tour, no flight in, no welcome. Known before the first
     // actor is made and the same for the scene's whole life (nebula_game_api.h benchmark_arrival).

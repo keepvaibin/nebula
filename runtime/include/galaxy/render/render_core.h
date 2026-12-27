@@ -677,7 +677,7 @@ private:
     void walk_list(core::ListData& now, core::ListData* before, const core::WalkTime& time);
     void walk_pass(core::ListData& now, std::uint32_t index, std::uint32_t& target_channels);
     // NEBULA_PASS_COPY_FRAME: the frame so far, or before the list draws it the picture shown last, as `target`'s.
-    void walk_copy_frame(std::uint32_t target, std::uint32_t channels, bool before_frame);
+    void walk_copy_frame(std::uint32_t target, std::uint32_t channels, bool before_frame, bool wide = false);
     // A list-only copy the list before left unmade, read by `pass` before this list's own: made here (frame_plan.h).
     void fill_unmade_copies(const NebulaFrameList& list, const NebulaFramePass& pass);
     void set_scene_sky(const NebulaFramePass& scene_begin);

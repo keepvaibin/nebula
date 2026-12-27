@@ -406,6 +406,8 @@ if(COMMAND galaxy_test)
     target_compile_definitions(galaxy_audio_device_sdl_tests PRIVATE NEBULA_LOST_STREAMS_TEST=1)
     # The motor value: a percent of strength, so full strength runs the motors at full (rumble_level_sdl.h).
     galaxy_test(galaxy_rumble_level_sdl_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/rumble_level_sdl_tests.cpp")
+    # A controller's light, motors and link (pad_hardware_sdl.h) on a controller SDL makes up: what it is told.
+    galaxy_test(galaxy_pad_hardware_sdl_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/pad_hardware_sdl_tests.cpp" LIBS SDL3::SDL3)
     # The Linux display clock's refresh grid from the presents, which the frame phase's step slots come from.
     galaxy_test(galaxy_present_grid_sdl_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/present_grid_sdl_tests.cpp")
     # The render queue's place for the game and desktop Linux's newest picture's rule (render_queue.h), which this host
@@ -415,7 +417,7 @@ if(COMMAND galaxy_test)
     # declares, so a pair that shares one Varyings has no output the pixel stage does not take (OutputNotConsumed).
     galaxy_test(galaxy_vk_stage_interface_tests SOURCES "${rt}/render/vk/stage_interface_tests.cpp"
         "${rt}/render/vk/shader_compile_vk.cpp" LIBS nebula_shader_compiler)
-    foreach(test galaxy_co_star_mouse_sdl_tests galaxy_rumble_level_sdl_tests galaxy_present_grid_sdl_tests
+    foreach(test galaxy_co_star_mouse_sdl_tests galaxy_rumble_level_sdl_tests galaxy_pad_hardware_sdl_tests galaxy_present_grid_sdl_tests
             galaxy_vk_stage_interface_tests)
         target_compile_options(${test} PRIVATE -Wall -Wextra -Werror)
     endforeach()

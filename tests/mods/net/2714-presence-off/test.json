@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2714-presence-off",
-  "about": "presence 1.0 with DISCORD STATUS off (the default of a test run: nothing leaves the game): set and watch answer LUMA_OK, status is OFF, a secret without a party, a text of one byte, too long, with a line break or not UTF-8 and a null are ARGUMENT, nobody is invited unasked (ABSENT); the mod is left holding its status when the run ends",
+  "about": "presence 1.0 with DISCORD STATUS off (the default of a test run: nothing leaves the game): set and watch answer LUMA_OK, status is OFF, a secret without a party, a text of one byte, too long, with a line break or not UTF-8 and a null are ARGUMENT, nobody is invited unasked (ABSENT); the mod is left holding its status when the run ends; on a phone, which has no Discord app to talk to, set and watch answer ABSENT and the rest is the same",
   "proves": [
     "services.presence"
   ],
@@ -34,7 +34,20 @@
     },
     {
       "fact": "mod.presence-off.set",
-      "is": 0
+      "is": 0,
+      "systems": [
+        "windows",
+        "linux",
+        "macos"
+      ]
+    },
+    {
+      "fact": "mod.presence-off.set",
+      "is": -6,
+      "systems": [
+        "android",
+        "ios"
+      ]
     },
     {
       "fact": "mod.presence-off.set_secret_without_party",
@@ -62,7 +75,20 @@
     },
     {
       "fact": "mod.presence-off.watch",
-      "is": 0
+      "is": 0,
+      "systems": [
+        "windows",
+        "linux",
+        "macos"
+      ]
+    },
+    {
+      "fact": "mod.presence-off.watch",
+      "is": -6,
+      "systems": [
+        "android",
+        "ios"
+      ]
     },
     {
       "fact": "mod.presence-off.reply_unasked",
@@ -90,7 +116,20 @@
     },
     {
       "fact": "mod.presence-off.set_and_keep",
-      "is": 0
+      "is": 0,
+      "systems": [
+        "windows",
+        "linux",
+        "macos"
+      ]
+    },
+    {
+      "fact": "mod.presence-off.set_and_keep",
+      "is": -6,
+      "systems": [
+        "android",
+        "ios"
+      ]
     }
   ]
 }

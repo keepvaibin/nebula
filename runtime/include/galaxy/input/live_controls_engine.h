@@ -39,6 +39,7 @@ struct LivePad {
     bool touch_surface = false;
     bool touch_held = false;
     float touch_at[2] = {};        // 0..1 from the left and the top
+    std::uint32_t lacks = 0u;      // LUMA_INPUT_CAN_* its kind has and this one, or this host, has not
 };
 
 

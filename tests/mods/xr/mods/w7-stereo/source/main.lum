@@ -7,6 +7,33 @@ var frames = 0
 // The harness presses B after each picture: the next phase.
 var phase = 0
 var lost = false
+// Frames drawn since the third session's picture: counted by the draw, which runs under the settings menu and through a
+// stage load too.
+var drawn = 0
+var turned = vec3(0.0, 0.0, 0.0)
+
+hook after GameSystem::draw() {
+    if phase == 5 and frames >= 1400 {
+        drawn += 1
+        if drawn == 300 {
+            log fact "shot" "menu"
+        }
+        // The settings menu has slid in since its key was pressed.
+        if drawn == 600 {
+            log fact "shot" "menu_up"
+        }
+        if drawn == 900 {
+            log fact "shot" "load"
+        }
+        if drawn == 2700 {
+            log fact "kept" xr.running()
+            log fact "shot" "arrived"
+        }
+        if drawn == 3000 {
+            log fact "shot" "leave"
+        }
+    }
+}
 
 hook after MarioActor::movement() {
     if MR::testSystemTriggerB() {
@@ -17,9 +44,6 @@ hook after MarioActor::movement() {
     // A session left running: the harness takes the mod out under it.
     if phase == 5 and frames == 900 {
         log fact "third" xr.start()
-    }
-    if phase == 5 and frames == 2300 {
-        log fact "shot" "leave"
     }
     if phase == 5 and frames == 1400 {
         log fact "shot" "third"
@@ -36,10 +60,14 @@ hook after MarioActor::movement() {
         log fact "again" xr.start()
         log fact "no_views" viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 0.5, h: 1.0 }) == none
         log fact "bad_scale" xr.set_world_scale(5.0)
-        log fact "bad_hud" xr.set_hud(0.1, 1.0)
+        log fact "bad_hud" xr.set_hud(0.1, 1.0, 0.5, xr.HUD_WORLD, 40.0)
+        log fact "bad_curve" xr.set_hud(2.0, 1.6, 2.0, xr.HUD_WORLD, 40.0)
+        log fact "bad_anchor" xr.set_hud(2.0, 1.6, 0.5, 7, 40.0)
+        log fact "bad_follow" xr.set_hud(2.0, 1.6, 0.5, xr.HUD_WORLD, 5.0)
         log fact "bad_vignette" xr.set_vignette(2.0)
         log fact "good_scale" xr.set_world_scale(0.01)
-        log fact "good_hud" xr.set_hud(2.0, 1.6)
+        // The stand-in turns the head 30 degrees: past a follow angle of 20 the panel comes after it.
+        log fact "good_hud" xr.set_hud(2.0, 1.6, 0.5, xr.HUD_WORLD, 20.0)
     }
     if phase == 1 and frames == 1400 {
         log fact "running" xr.running()
@@ -62,9 +90,17 @@ hook after MarioActor::movement() {
     }
     if phase == 2 and frames == 900 {
         xr.set_vignette(1.0)
+        if let head = xr.head() {
+            turned = head.forward
+        }
         xr.recenter()
     }
     if phase == 2 and frames == 1400 {
+        // The head was turned 30 degrees from the game camera's heading; recentred, it looks where the camera does.
+        if let head = xr.head() {
+            let across = head.forward.x * turned.x + head.forward.y * turned.y + head.forward.z * turned.z
+            log fact "recentred_by" across
+        }
         log fact "shot" "vignette"
     }
     if phase == 3 and frames == 900 {
@@ -78,9 +114,13 @@ hook after MarioActor::movement() {
     }
     if phase == 4 and frames == 900 {
         log fact "restarted" xr.start()
+        log fact "head_hud" xr.set_hud(1.5, 1.2, 0.0, xr.HUD_HEAD, 180.0)
     }
     if phase == 4 and frames == 1400 {
         log fact "running_again" xr.running()
+        log fact "shot" "head"
+    }
+    if phase == 4 and frames == 1700 {
         xr.stop()
         log fact "stopped" not xr.running()
     }

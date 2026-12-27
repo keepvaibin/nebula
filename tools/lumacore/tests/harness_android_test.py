@@ -507,6 +507,30 @@ def main():
     check(not (work / "escape.txt").exists(), "a member outside the run's name is not taken")
     check(int((run / "settings" / "config.ini").stat().st_mtime) == 1796552017,
           "a file read back keeps the device's time (the game's mod cook names each file by its time)")
+
+    # The copy itself: one that stands still is ended after COPY_SECONDS and made once more (12-27, a stalled transfer).
+    class Copies:
+        def __init__(self, *answers):
+            self.answers, self.limits = list(answers), []
+
+        def adb(self, *args, timeout=600, stdin=None):
+            self.limits.append(timeout)
+            answer = self.answers.pop(0)
+            if answer is None:
+                raise subprocess.TimeoutExpired(args, timeout)
+            return subprocess.CompletedProcess(args, answer[0], stdout=answer[1], stderr=b"")
+
+    stalled = Copies(None, (0, b"tar"))
+    check(android.read_back(luma_test, stalled, "tar") == b"tar" and stalled.limits == [android.COPY_SECONDS] * 2 and android.COPY_SECONDS <= 180,
+          "a copy that stands still is made once more: %r" % stalled.limits)
+    once = Copies((0, b"tar"))
+    check(android.read_back(luma_test, once, "tar") == b"tar" and len(once.limits) == 1, "a good copy is made once")
+    for answers in ((None, None), ((1, b""), (0, b""))):
+        try:
+            android.read_back(luma_test, Copies(*answers), "tar")
+            check(False, "a folder that never comes back is refused")
+        except luma_test.SetupFailed:
+            pass
     first = work / "folder-first"
     first.mkdir(exist_ok=True)
     (first / android.DEVICE_FOLDER).write_text("1170-choose-first-114116\n", encoding="utf-8")

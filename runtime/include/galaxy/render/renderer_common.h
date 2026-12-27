@@ -205,6 +205,10 @@ inline constexpr unsigned kSceneConversionConstantCount = 7u;
 // Depth clear as a draw (Vulkan drivers whose vkCmdClearAttachments races with draws): writes clear_value.x.
 [[nodiscard]] std::string_view clear_depth_pixel_shader_source() noexcept;
 // `limit_x` x `limit_y`: the source's pixels that hold the picture (0: all of them).
+// A test's run (GALAXY_TEST_WIDE_SCENE under the harness) keeps the scene in the wide targets HDR output uses, on a
+// display with no HDR: D3D12 and Vulkan, read once.
+[[nodiscard]] bool test_wide_scene() noexcept;
+
 [[nodiscard]] SceneConversionShaderConstants make_scene_conversion_constants(std::uint8_t channels, float src_x, float src_y,
                                                                              float step_x, float step_y, float limit_x = 0.0f,
                                                                              float limit_y = 0.0f) noexcept;

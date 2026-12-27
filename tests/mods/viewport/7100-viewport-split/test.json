@@ -195,6 +195,10 @@
    "is": true
   },
   {
+   "fact": "viewport.flare",
+   "at_least": 1
+  },
+  {
    "fact": "mod.w7-split.bad_outside",
    "is": true
   },
@@ -294,9 +298,9 @@
     60
    ],
    "mean_rgb": [
-    45,
-    58,
-    64
+    216,
+    176,
+    66
    ],
    "within": 20
   },

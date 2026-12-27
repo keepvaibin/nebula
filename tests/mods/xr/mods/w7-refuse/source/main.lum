@@ -1,0 +1,16 @@
+// A start the stand-in runtime's demands decide (GALAXY_TEST_XR_FAKE): a Vulkan extension the device took for it, one it
+// does not have, another graphics card.
+use svc.xr
+
+var frames = 0
+
+hook after MarioActor::movement() {
+    frames += 1
+    if frames == 900 {
+        log fact "started" xr.start()
+        log fact "running" xr.running()
+    }
+    if frames == 1000 {
+        log fact "shot" "after"
+    }
+}

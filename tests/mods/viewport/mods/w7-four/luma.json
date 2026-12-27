@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "w7-four",
+  "name": "w7-four",
+  "version": "1.0.0",
+  "summary": "Test mod: four views from the stage's first frame.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

@@ -38,7 +38,7 @@ struct SeatMotor {
     std::optional<galaxy::input::DeviceKey> device;
     std::uint8_t strength = 0;
 };
-std::array<SeatMotor, 4> g_seat_motors{};  // players 3 and 4; guarded by g_co_star_lock
+std::array<SeatMotor, 4> g_seat_motors{};  // players 2 (without co-star mode) to 4; guarded by g_co_star_lock
 
 // Player 2, the input sample's thread only (IN2): the controller that is player 2 (kept while it stays connected, so a
 // controller attached later never takes its place), its pointer, back at the middle whenever player 2 begins, and the
@@ -286,6 +286,7 @@ galaxy::luma_input::Hardware hardware_of(const PublishFrame& frame, const galaxy
             hardware.capabilities |= LUMA_INPUT_CAN_TOUCH;
         }
     }
+    hardware.capabilities &= ~pad->lacks;
     if (pad->raw_motion) {
         hardware.accel_valid = true;
         std::copy(std::begin(pad->accel_g), std::end(pad->accel_g), hardware.accel);
@@ -338,7 +339,7 @@ void publish_players(const PublishFrame& frame, Seats& seats) {
     }
     {
         const std::lock_guard<std::mutex> lock(g_co_star_lock);
-        for (std::size_t player = 2; player < kSeatPlayers; ++player) {
+        for (std::size_t player = 1; player < kSeatPlayers; ++player) {
             const bool seated = frame.seats != nullptr && (*frame.seats)[player].has_value();
             g_seat_motors[player] = {};
             if (seated) {
@@ -366,7 +367,7 @@ std::uint32_t seat_of(galaxy::input::DeviceKey device, bool* in_use) noexcept {
     const std::lock_guard<std::mutex> lock(g_co_star_lock);
     std::uint32_t found = 0u;
     bool any = false;
-    for (std::uint32_t player = 2; player < 4u; ++player) {
+    for (std::uint32_t player = 1; player < 4u; ++player) {
         if (!g_seat_motors[player].device) continue;
         any = true;
         if (*g_seat_motors[player].device == device) found = player;
@@ -377,7 +378,7 @@ std::uint32_t seat_of(galaxy::input::DeviceKey device, bool* in_use) noexcept {
 
 bool seat_motor(std::uint32_t player, galaxy::input::DeviceKey* device, std::uint8_t* strength) noexcept {
     const std::lock_guard<std::mutex> lock(g_co_star_lock);
-    if (player < 2u || player >= 4u || !g_seat_motors[player].device) return false;
+    if (player == 0u || player >= 4u || !g_seat_motors[player].device) return false;
     *device = *g_seat_motors[player].device;
     *strength = g_seat_motors[player].strength;
     return true;

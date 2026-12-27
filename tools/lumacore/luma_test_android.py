@@ -373,6 +373,7 @@ LIFE_LINES = 80
 # A start check's read of the device's log: a log service that stops answering (the emulator's, once, after the game's
 # process was killed) is named after this long, not waited for, so the check's verdict and what it saw still print.
 LOG_SECONDS = 60
+COPY_SECONDS = 120  # the run's folder read back: some 16 MB of it, a second or two
 LOG_STUCK = "the device's log did not answer"
 
 
@@ -933,10 +934,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     seconds = clock() - began
 
     back = run_folder.parent / (run_folder.name + ".back.tar")
-    r = device.adb("exec-out", "run-as %s sh -c 'cd %s/harness && tar -cf - %s'" % (PACKAGE, app_files, name))
-    if r.returncode != 0 or not r.stdout:
-        raise lt.SetupFailed("the run's folder could not be read back from the device")
-    back.write_bytes(r.stdout)
+    back.write_bytes(read_back(lt, device, "cd %s/harness && tar -cf - %s" % (app_files, name)))
     take_back(back, run_folder, name)
     back.unlink()
     (run_folder / DEVICE_FOLDER).write_text(name + "\n", encoding="utf-8", newline="\n")
@@ -948,6 +946,19 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     return {"code": ended, "seconds": seconds, "frozen": frozen, "mods": placed, "exe": "GameActivity", "starts": starts,
             "warm": lt.started_warm(given, previous),
             "no_exit_record": no_record, **dict(progress.snapshot(), hung=hung, limit_hit=limit_hit)}
+
+
+def read_back(lt, device, command):
+    """The tar `command` writes in the app's folder, over adb. A copy that stands still (a stalled transfer, 12-27: the
+    device's tar waited for good on adb) is ended after COPY_SECONDS and made once more: the folder is still there."""
+    for _ in range(2):
+        try:
+            r = device.adb("exec-out", "run-as %s sh -c '%s'" % (PACKAGE, command), timeout=COPY_SECONDS)
+        except subprocess.TimeoutExpired:
+            continue
+        if r.returncode == 0 and r.stdout:
+            return r.stdout
+    raise lt.SetupFailed("the run's folder could not be read back from the device")
 
 
 def take_back(back, run_folder, name):
