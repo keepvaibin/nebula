@@ -76,6 +76,7 @@ Unrecognized keys or mistyped values anywhere in `test.json` abort the test imme
 | `time` | No | `steps` (default, deterministic fixed-step) or `real` (wall-clock pacing). See [The test clock](#the-test-clock). |
 | `clock` | No | `title` (default) or `start`, for tests without `stage`. See [The test clock](#the-test-clock). |
 | `saves` | No | Relative directory of pre-seeded save files matching Nebula's save layout (for example, `RMGE/Nebula.sav`). |
+| `invite` | No | Starts Nebula with `--invite` and this text, as an invitation from another player does. A mod reads it with `system.take_launch_payload`. On computers only. |
 | `visible` | No | `true` displays the game window instead of running hidden. Intended for presentation-pacing tests. |
 | `settings` | No | List of `"GALAXY_NAME=value"` overrides validated against `tools/verify/settings_args.py` (for example, `"GALAXY_VSYNC_INTERVAL=1"`). Unknown names fail with `harness-error`. |
 | `diagnostics` | No | List of `--diagnostics` recorder names (such as `present-stats`, `frame-times`, or `timeline`, which writes `timeline.bin` to the run folder). |

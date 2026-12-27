@@ -1,0 +1,27 @@
+{
+  "harness": 1,
+  "name": "2246-invite-none",
+  "about": "a start with no invitation: nothing is waiting",
+  "proves": [
+    "services.system"
+  ],
+  "mods": [
+    "../mods/sys-invite"
+  ],
+  "steps": [
+    {
+      "at": 20,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.sys-invite.invite",
+      "is": "none"
+    },
+    {
+      "fact": "mod.sys-invite.again",
+      "is": "none"
+    }
+  ]
+}

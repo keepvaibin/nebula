@@ -1,0 +1,14 @@
+use svc.system
+// what the start's --invite brought: given once, then nothing
+on start {
+    if let invite = system.take_launch_payload() {
+        log fact "invite" invite
+    } else {
+        log fact "invite" "none"
+    }
+    if let again = system.take_launch_payload() {
+        log fact "again" again
+    } else {
+        log fact "again" "none"
+    }
+}

@@ -509,7 +509,7 @@ def read_test(folder, types=None):
                        "renderers", "limit_seconds", "bare", "save", "stage", "player", "steps", "expect",
                        "faults", "hide_game_files", "safe_start", "device", "ends", "starts", "fresh", "keeps_cache", "window",
                        "time", "visible", "settings", "diagnostics", "disc", "memory", "census", "callers", "saves", "clock", "rate", "paths",
-                       "systems", "near", "sanitizers_find", "dev"})
+                       "systems", "near", "sanitizers_find", "dev", "invite"})
     for key in ("harness", "name", "about", "steps", "expect"):
         if key not in t:
             raise HarnessError("the test has no %s" % key)
@@ -797,7 +797,9 @@ def read_test(folder, types=None):
             "starts": starts, "fresh": fresh, "keeps_cache": keeps_cache, "not_here": not_here, "disc": disc, "memory": memory, "census": census, "callers": callers, "rate": rate, "systems": systems,
             "paths": paths, "near": near,
             # "dev": the start is one of Official Dev Mode's, with a session as LumaLink writes it (dev_session_arguments).
-            "dev": boolean(t, "dev", "") if "dev" in t else False}
+            "dev": boolean(t, "dev", "") if "dev" in t else False,
+            # "invite": the start has --invite with this text (system.take_launch_payload reads it).
+            "invite": text(t, "invite", "") if "invite" in t else None}
 
 
 def dev_session_arguments(run_folder, env):
@@ -2466,6 +2468,8 @@ def run_one(test, renderer, args, run_folder, previous):
                "--crash-dumps", str(run_folder), "--extension", str(run_folder / "bin" / HOST["extension"])] + imports
     if test.get("dev"):
         command += dev_session_arguments(run_folder, env)
+    if test.get("invite") is not None:
+        command += ["--invite", test["invite"]]
     # No game of a test run takes the player's keyboard focus, hidden or visible (docs/using-nebula/command-line-arguments.md).
     command += ["--no-focus", "1"]
     diagnostics = run_diagnostics(test, args)

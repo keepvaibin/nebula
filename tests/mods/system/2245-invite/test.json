@@ -1,0 +1,33 @@
+{
+  "harness": 1,
+  "name": "2245-invite",
+  "about": "a start with --invite: the text arrives whole at the mod, once",
+  "proves": [
+    "services.system"
+  ],
+  "mods": [
+    "../mods/sys-invite"
+  ],
+  "invite": "room 7: Ünï \"quoted\" & more",
+  "systems": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "steps": [
+    {
+      "at": 20,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.sys-invite.invite",
+      "is": "room 7: Ünï \"quoted\" & more"
+    },
+    {
+      "fact": "mod.sys-invite.again",
+      "is": "none"
+    }
+  ]
+}

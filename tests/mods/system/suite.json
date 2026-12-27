@@ -27,6 +27,8 @@
     "2241-live-pause-benchmark",
     "2242-settings-random-counters",
     "2243-screenshot",
-    "2244-settings-watch"
+    "2244-settings-watch",
+    "2245-invite",
+    "2246-invite-none"
   ]
 }
