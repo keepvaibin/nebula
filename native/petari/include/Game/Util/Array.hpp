@@ -20,8 +20,11 @@ namespace MR {
                 while (room < count) {
                     room *= 2;
                 }
-                NebulaArena* const pHome = NebulaArena::findFromRoot(this);
-                T* const pNew = new (pHome != nullptr ? pHome : NebulaArena::root(), 0) T[room];
+                NebulaArena* pHome = NebulaArena::findFromRoot(this);
+                if (pHome == nullptr) {
+                    pHome = NebulaArena::outside(this);  // svc.state: by where the buffer itself is
+                }
+                T* const pNew = new (pHome, 0) T[room];
                 for (u32 i = 0; i < mRoom; i++) {
                     pNew[i] = mItems[i];
                 }

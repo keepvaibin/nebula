@@ -19,5 +19,11 @@ namespace luma {
         void gone(const void* pObject);                        // NameObj::~NameObj: `this`
         void freed(const void* pData);                         // NebulaArena::free: the block
         void released(const void* pStart, const void* pEnd);  // NebulaArena::destroy: its memory
+
+        // svc.state. Nothing tells which object a reference taken after a snapshot would mean in the memory put back
+        // (a block or a pool's place may hold another then), so each reads null after the restore. Those there when
+        // the mark was taken stay.
+        uint64_t stateMark();
+        void stateRewinding(uint64_t mark);
     }  // namespace weak
 }  // namespace luma

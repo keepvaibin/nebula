@@ -6,6 +6,7 @@
 // In an address-sanitizer build (NEBULA_ASAN_HEAPS) also what the sanitizer sees of the blocks: a block's header, the bytes
 // after its data and a freed block are poisoned; a live block's data, and a block taken again, are not.
 #include "Game/System/NebulaArena.hpp"
+#include "Game/Util/Array.hpp"
 
 #include "Game/Render/RenderTexture.hpp"
 #include "Game/System/GameAssets.hpp"
@@ -66,7 +67,7 @@ namespace {
         }
     }
 
-    enum { cForget = 9, cUnload = 10, cWeak = 11 };
+    enum { cForget = 9, cUnload = 10, cWeak = 11, cClasses = 12 };
 
     // The blocks NebulaArena::free told the weak references of, the last of them.
     int sWeakFreed;
@@ -203,6 +204,11 @@ namespace luma {
             note(8, pStart, pEnd);
         }
     }  // namespace player
+    namespace classes {
+        void stateReleased(const void* pStart, const void* pEnd) {
+            note(cClasses, pStart, pEnd);
+        }
+    }  // namespace classes
     namespace weak {
         void released(const void* pStart, const void* pEnd) {
             note(cWeak, pStart, pEnd);
@@ -225,6 +231,7 @@ namespace GameAssets {
 }  // namespace GameAssets
 
 int main() {
+    NebulaArena::setRewindHolder(luma::classes::stateReleased);
     // Before the root arena there is nowhere to put a block: a stop that says so, never a null `new` hands back.
     expect(NEBULA_TEST_PANICS((void)operator new(16)), "new before the root arena panics");
     expect(strstr(nebula_test_panic_text, "arena") != nullptr, "the panic names the arena");
@@ -551,7 +558,7 @@ int main() {
         const u64 handed = pArena->handedOut();
         std::vector< u8 > bytes(static_cast< size_t >(handed));
         pArena->record(record.data());
-        memcpy(bytes.data(), pArena->getStartAddr(), bytes.size());
+        pArena->copyHandedOut(bytes.data(), bytes.size());
         expect(pArena->recordedHandedOut(record.data()) == handed, "the record says how much was handed out");
 
         memset(pKept, 0x22, 64);
@@ -566,15 +573,24 @@ int main() {
 
         expect(pArena->handedOut() == handed, "a rewound arena has handed out what it had");
         expect(pKept[0] == 0x11 && pKept[63] == 0x11, "a rewound arena holds its bytes again");
+#ifdef NEBULA_ASAN_HEAPS
+        // The poison is the record's again, so a use after free that follows a rewind is still reported.
+        expect(allPoisoned(pFreed, 64), "a block free at the record is poisoned again after the rewind");
+        expect(nonePoisoned(pKept, 64) && allPoisoned(pKept - 16, 16), "a block in use is not, and its header is");
+        expect(allPoisoned(pLater, 100000), "what was handed out since the record is poisoned as new memory is");
+#else
         expect(pLater[0] == 0 && pLater[99999] == 0, "what was handed out since the record reads zero");
+#endif
         bool told = sReleasedCount != 0;
         for (int i = 0; i < sReleasedCount; i++) {
             told = told && sReleased[i].mStart == reinterpret_cast< uintptr_t >(pEndOfRecord) &&
                    sReleased[i].mEnd == reinterpret_cast< uintptr_t >(pEndNow);
         }
-        expect(told && toldOf(pEndOfRecord) == 10, "the nine tables and the weak references are told of what was handed out since, only of that");
+        expect(told && toldOf(pEndOfRecord) == 11,
+               "the nine tables, the weak references and the mods' classes are told of what was handed out since, only of that");
         expect(pArena->alloc(64, 16) == pFreed, "the free list is as recorded");
         expect(pArena->alloc(100000, 16) == pLater, "the next block is where it was");
+        expect(pLater[0] == 0 && pLater[99999] == 0, "and it is new memory");
         NebulaArena* list[16];
         const s32 count = NebulaArena::list(list, 16);
         bool listed = false;
@@ -583,6 +599,107 @@ int main() {
         }
         expect(listed, "the arena is listed");
         NebulaArena::destroy(pArena);
+    }
+
+    // A block that was free, or another object's, when the record was taken and was handed out again since: a mod may
+    // hold a handle on it, which must end with the rewind (releaseBorn).
+    {
+        NebulaArena* const pArena = NebulaArena::create(pRoot);
+        u8* const pFreed = static_cast< u8* >(pArena->alloc(64, 16));
+        u8* const pFreedToo = static_cast< u8* >(pArena->alloc(64, 16));
+        u8* const pKept = static_cast< u8* >(pArena->alloc(64, 16));
+        u8* const pBefore = static_cast< u8* >(pArena->alloc(200, 16));
+        pArena->free(pFreed);
+        pArena->free(pFreedToo);
+        const u32 mark = NebulaArena::markBorn();
+        const u64 handed = pArena->handedOut();
+        const auto toldOfBlock = [](const u8* pData) {
+            u32 tables = 0;
+            for (int i = 0; i < sReleasedCount; i++) {
+                if (sReleased[i].mStart <= reinterpret_cast< uintptr_t >(pData) && reinterpret_cast< uintptr_t >(pData) < sReleased[i].mEnd) {
+                    tables |= 1u << sReleased[i].mTable;
+                }
+            }
+            u32 count = 0;
+            for (; tables != 0; tables &= tables - 1) {
+                count++;
+            }
+            return count;
+        };
+        sReleasedCount = 0;
+        pArena->releaseBorn(mark, handed);
+        expect(sReleasedCount == 0, "with nothing handed out since the mark nothing is told");
+        u8* const pOne = static_cast< u8* >(pArena->alloc(64, 16));
+        u8* const pTwo = static_cast< u8* >(pArena->alloc(64, 16));
+        u8* const pNew = static_cast< u8* >(pArena->alloc(100000, 16));
+        expect((pOne == pFreed && pTwo == pFreedToo) || (pOne == pFreedToo && pTwo == pFreed), "the free blocks are taken again");
+        pArena->releaseBorn(mark, handed);
+        expect(toldOfBlock(pOne) == 11 && toldOfBlock(pTwo) == 11, "every holder is told of a block handed out again since the mark");
+        expect(toldOfBlock(pKept) == 0 && toldOfBlock(pBefore) == 0, "and of no block held all along");
+        expect(toldOfBlock(pNew) == 0, "what lies past the record is rewind's to tell");
+        expect(sReleasedCount == 11, "neighbouring blocks are told as one range");
+        const u32 later = NebulaArena::markBorn();
+        sReleasedCount = 0;
+        pArena->releaseBorn(later, pArena->handedOut());
+        expect(sReleasedCount == 0, "a later snapshot's mark does not take the earlier blocks");
+        NebulaArena::endBorn();
+        sReleasedCount = 0;
+        pArena->releaseBorn(mark, handed);
+        expect(sReleasedCount == 0 && !NebulaArena::bornLost(), "with no snapshot held nothing is noted");
+        NebulaArena::destroy(pArena);
+    }
+
+    // A GrowBuffer outside every arena, grown after a snapshot and put back (NebulaArena::outside): a world file's
+    // global is restored with its items, so they are in the root; any other keeps its pointer and room, so its items are
+    // in kept memory. Either way the items it names are still held, and no later block takes them.
+    {
+        static MR::GrowBuffer< u32 > sWorldBuffer;
+        static MR::GrowBuffer< u32 > sStaysBuffer;
+        NebulaArena* const pKept = NebulaArena::kept();
+        NebulaArena::sWorld[0][0] = &sWorldBuffer;
+        NebulaArena::sWorld[0][1] = &sWorldBuffer + 1;
+        for (u32 i = 0; i < 16; i++) {
+            sWorldBuffer.room(16)[i] = 100 + i;
+            sStaysBuffer.room(16)[i] = 200 + i;
+        }
+        // Plain malloc: the snapshot of the root must not lie in the root (new does, here).
+        u8* const pRecord = static_cast< u8* >(malloc(NebulaArena::recordBytes()));
+        const u32 mark = NebulaArena::markBorn();
+        const u64 handed = pRoot->handedOut();
+        u8* const pBytes = static_cast< u8* >(malloc(static_cast< size_t >(handed)));
+        pRoot->record(pRecord);
+        pRoot->copyHandedOut(pBytes, handed);
+        const MR::GrowBuffer< u32 > worldThen = sWorldBuffer;
+
+        sWorldBuffer.room(64)[63] = 1;
+        sStaysBuffer.room(64)[63] = 2;
+
+        pRoot->releaseBorn(mark, handed);
+        pRoot->rewind(pRecord, pBytes);
+        sWorldBuffer = worldThen;
+        NebulaArena::endBorn();
+        free(pRecord);
+        free(pBytes);
+
+        const auto taken = [](NebulaArena* pArena, const u32* pItems, u32 count) {
+            bool hit = false;
+            for (int i = 0; i < 8; i++) {
+                u8* const p = static_cast< u8* >(pArena->alloc(count * sizeof(u32), 16));
+                hit = hit || p == reinterpret_cast< const u8* >(pItems);
+            }
+            return hit;
+        };
+        expect(sWorldBuffer.mRoom == 16 && NebulaArena::findFromRoot(sWorldBuffer.mItems) == pRoot,
+               "a world global's items are in the root");
+        expect(sWorldBuffer.mItems[0] == 100 && sWorldBuffer.mItems[15] == 115 && !taken(pRoot, sWorldBuffer.mItems, 16) &&
+                   !taken(pKept, sWorldBuffer.mItems, 16),
+               "a world global grown after a snapshot gets its items back");
+        expect(sStaysBuffer.mRoom == 64 && NebulaArena::findFromRoot(sStaysBuffer.mItems) == pKept,
+               "another global's items are kept memory");
+        expect(sStaysBuffer.mItems[63] == 2 && sStaysBuffer.mItems[15] == 215 && !taken(pKept, sStaysBuffer.mItems, 64),
+               "which a restore leaves");
+        NebulaArena::sWorld[0][0] = nullptr;
+        NebulaArena::sWorld[0][1] = nullptr;
     }
 
     // Two users of the game's memory at once (P-012): a new that starts while another is inside the arena (here from

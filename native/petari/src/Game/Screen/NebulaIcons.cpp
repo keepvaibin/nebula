@@ -730,11 +730,11 @@ namespace {
         const u32 oldBytes = rSet.mBytes;
         memset(&rSet, 0, sizeof(rSet));
         const u32 bytes = (NEBULA_TEXTURE_HEADER + static_cast< u32 >(sJoyConWidth * sJoyConHeight * 4) + 7u) & ~7u;
-        rSet.mBlock = static_cast< u8* >(NebulaArena::alloc(bytes * cJcPictures, 16, NebulaArena::root()));
+        rSet.mBlock = static_cast< u8* >(NebulaArena::alloc(bytes * cJcPictures, 16, NebulaArena::kept()));
         rSet.mBytes = bytes * cJcPictures;
         if (pOld != nullptr) {
             RenderTexture::forget(reinterpret_cast< uintptr_t >(pOld), reinterpret_cast< uintptr_t >(pOld) + oldBytes);
-            NebulaArena::free(pOld, NebulaArena::root());
+            NebulaArena::free(pOld, NebulaArena::kept());
         }
         for (s32 i = 0; i < cJcPictures; i++) {
             u8* pRecord = rSet.mBlock + bytes * i;

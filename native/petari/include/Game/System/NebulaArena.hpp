@@ -45,6 +45,19 @@ public:
     // a child of the root, made at first use, which no save state puts back (NebulaState). What the kernel makes for one
     // scene stays in that scene's arenas. Game thread.
     static NebulaArena* kept();
+    // Where a buffer goes whose owner, at pOwner, lies in no arena (MR::GrowBuffer): the root for a global of a world
+    // file, which a restore puts back whole, its pointer and its size together; else kept(), which no restore touches
+    // (a global of Nebula's own files, the host's heap). Inline, so a header's user links without the arenas.
+    static inline NebulaArena* sOutside = nullptr;  // kept(), where it was made
+    static inline const void* sWorld[2][2] = {};     // the world's global sections, from and to (NebulaState::noteSections)
+    static NebulaArena* outside(const void* pOwner) {
+        for (const auto& rSection : sWorld) {
+            if (pOwner >= rSection[0] && pOwner < rSection[1]) {
+                return sRoot;
+            }
+        }
+        return sOutside != nullptr ? sOutside : sRoot;
+    }
 
     // A new arena under `pParent`, which destroys it when it goes. The root (null parent) becomes the current arena.
     static NebulaArena* create(NebulaArena* pParent);
@@ -124,7 +137,11 @@ public:
     // Its bookkeeping (free lists, counts, the objects it owns), recordBytes() of it.
     static u32 recordBytes();
     void record(void* pRecord) const;
-    // The arena as it was when `pRecord` was taken: pBytes (the record's handedOut() of them) and its bookkeeping back,
+    // Copies the first `bytes` handed out to pTo (8-byte aligned), the one way to read them all: an address-sanitizer
+    // build keeps what no block holds poisoned, and the copy is poisoned in the same places, so that rewind puts the
+    // poison back with the bytes (read such a copy only through rewind). Elsewhere a memcpy.
+    void copyHandedOut(void* pTo, u64 bytes) const;
+    // The arena as it was when `pRecord` was taken: pBytes (copyHandedOut of its handed-out bytes) and its bookkeeping back,
     // and what was handed out since as new memory again. The mods' handles on what was handed out since end first. The
     // record must be of this arena.
     void rewind(const void* pRecord, const void* pBytes);
@@ -132,6 +149,18 @@ public:
     u64 recordedHandedOut(const void* pRecord) const;
     // Every holder of pointers into [pStart, pEnd) outside the arenas forgets them: the memory is about to go.
     static void releaseRange(const void* pStart, const void* pEnd);
+
+    // A block the record shows free, or another's, may have been given out again since, and a handle taken on it: such a
+    // handle must not outlive the rewind either. So while a snapshot is held, every block handed out is noted.
+    // markBorn starts the notes and gives the mark of a snapshot taken now; endBorn drops them. releaseBorn, before
+    // rewind, ends the handles on each block below `handed` bytes that was handed out since `mark`. bornLost: a block
+    // went unnoted (no memory), so no snapshot can be put back until every one is gone. Game thread.
+    // What else forgets memory a rewind takes (a destroyed arena's goes with its scene): the mods' classes' objects.
+    static void setRewindHolder(void (*forget)(const void* pStart, const void* pEnd));
+    static u32 markBorn();
+    static void endBorn();
+    static bool bornLost();
+    void releaseBorn(u32 mark, u64 handed) const;
 
     // Each arena's use, in the order of their addresses, up to `max` of them; returns how many arenas there are. Game thread.
     static s32 getUses(Use* pUses, s32 max);

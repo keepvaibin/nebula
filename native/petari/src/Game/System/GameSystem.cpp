@@ -17,6 +17,7 @@
 #include "Game/System/GameSystemObjHolder.hpp"
 #include "Game/System/MessageHolder.hpp"
 #include "Game/System/NebulaMods.hpp"
+#include "Game/System/NebulaState.hpp"
 #include "Game/System/NebulaLoadTrace.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Render/FrameList.hpp"
@@ -87,6 +88,8 @@ extern "C" void nebula_game_main(void) {
     // Mods start here and hooks change only here (LumaCore.game_thread, docs/modding/concepts/how-nebula-loads-mods.md).
     luma::markGameThread();
     NebulaArena::create(nullptr)->setName("root");
+    (void)NebulaArena::kept();  // svc.state: made before any other thread can ask for it
+    NebulaState::noteSections();
     Ui::LytInit();
     Arenas::create();
     Arenas::permanent()->makeCurrent();

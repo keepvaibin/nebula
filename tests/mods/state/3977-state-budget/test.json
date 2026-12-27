@@ -1,0 +1,46 @@
+{
+  "harness": 1,
+  "name": "3977-state-budget",
+  "about": "svc.state 1.0 with less memory for states than one takes: the capture is refused, the slot stays empty, the game goes on.",
+  "proves": [
+    "state.capture_restore"
+  ],
+  "mods": [
+    "../mods/jm-state-budget"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 600,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.jm-state-budget.done",
+        "is": true
+      },
+      "end": true,
+      "timeout": 6000
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-state-budget.refused",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-budget.restore_refused",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-budget.done",
+      "is": true
+    }
+  ],
+  "settings": [
+    "GALAXY_TEST_STATE_BUDGET_MB=1"
+  ]
+}

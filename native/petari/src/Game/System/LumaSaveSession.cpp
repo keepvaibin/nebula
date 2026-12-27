@@ -73,7 +73,7 @@ namespace luma {
 
             bool seedRoom(u32 size) {
                 if (size > sSeedRoom) {
-                    u8* const pRoom = new (Arenas::permanent(), 0) u8[size];
+                    u8* const pRoom = new (NebulaArena::kept(), 0) u8[size];
                     if (pRoom == nullptr) {
                         return false;
                     }

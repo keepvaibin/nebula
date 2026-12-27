@@ -11,6 +11,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+// A test makes this fail to see what no memory does.
+#ifndef NEBULA_HANDLE_REALLOC
+#define NEBULA_HANDLE_REALLOC ::realloc
+#endif
+
 class NebulaHandleSet {
 public:
     bool has(uint32_t id) const {
@@ -80,7 +85,7 @@ private:
         while (room < count) {
             room *= 2;
         }
-        uint32_t* const pIds = static_cast< uint32_t* >(::realloc(mIds, room * sizeof(uint32_t)));
+        uint32_t* const pIds = static_cast< uint32_t* >(NEBULA_HANDLE_REALLOC(mIds, room * sizeof(uint32_t)));
         if (pIds == nullptr) {
             return false;
         }
@@ -123,17 +128,40 @@ public:
         return !named(id);
     }
 
-    // Snapshot `slot` names what the world names now. False: no memory, or the ledger lost a handle before (mBroken).
+    // What a snapshot taken now would name, into rNext (empty). False: no memory, or the ledger lost a handle before
+    // (mBroken); every slot is as it was.
+    bool prepare(NebulaHandleSet& rNext) const {
+        return !mBroken && rNext.copy(mLive);
+    }
+
+    // Snapshot `slot` names what prepare gave from now, which takes it (rNext empties). What only the slot's old
+    // snapshot named is freed. No handle may be registered or freed between the two.
+    template < class Free >
+    void commit(uint32_t slot, NebulaHandleSet& rNext, Free free) {
+        NebulaHandleSet old = mSnapshots[slot];
+        mSnapshots[slot] = rNext;
+        rNext = NebulaHandleSet();
+        if (!mUsed[slot]) {
+            mUsed[slot] = true;
+            mHeld++;
+        }
+        for (uint32_t i = 0; i < old.count(); i++) {
+            const uint32_t id = old.at(i);
+            if (!mBroken && !mLive.has(id) && !named(id)) {
+                free(id);
+            }
+        }
+        old.release();
+    }
+
+    // prepare and commit.
     template < class Free >
     bool capture(uint32_t slot, Free free) {
-        if (mUsed[slot]) {
-            release(slot, free);
-        }
-        if (mBroken || !mSnapshots[slot].copy(mLive)) {
+        NebulaHandleSet next;
+        if (!prepare(next)) {
             return false;
         }
-        mUsed[slot] = true;
-        mHeld++;
+        commit(slot, next, free);
         return true;
     }
 
@@ -145,6 +173,8 @@ public:
         }
         NebulaHandleSet next;
         if (!next.copy(mSnapshots[slot])) {
+            // What the world names is no longer known: nothing may be freed or put back from it.
+            mBroken = true;
             return false;
         }
         for (uint32_t i = 0; i < mLive.count(); i++) {
@@ -170,7 +200,8 @@ public:
         mHeld--;
         for (uint32_t i = 0; i < gone.count(); i++) {
             const uint32_t id = gone.at(i);
-            if (!mLive.has(id) && !named(id)) {
+            // A broken ledger does not know what the world names: it frees nothing (the handles stay with the host).
+            if (!mBroken && !mLive.has(id) && !named(id)) {
                 free(id);
             }
         }

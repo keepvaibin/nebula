@@ -11,6 +11,8 @@ extern "C" const NebulaHostServices* nebula_host(void);
 namespace {
     NebulaHandleLedger< NebulaState::cSnapshotsMost > sMeshes;
     NebulaHandleLedger< NebulaState::cSnapshotsMost > sModels;
+    NebulaHandleSet sNextMeshes;  // between prepareHandles and commitHandles
+    NebulaHandleSet sNextModels;
 
     void freeMesh(u32 mesh) {
         const NebulaHostServices* const pHost = nebula_host();
@@ -24,15 +26,23 @@ namespace {
 }  // namespace
 
 namespace NebulaState {
-    bool captureHandles(u32 slot) {
-        if (!sMeshes.capture(slot, freeMesh)) {
-            return false;
+    bool prepareHandles() {
+        dropPrepared();
+        if (sMeshes.prepare(sNextMeshes) && sModels.prepare(sNextModels)) {
+            return true;
         }
-        if (!sModels.capture(slot, freeModel)) {
-            sMeshes.release(slot, freeMesh);
-            return false;
-        }
-        return true;
+        dropPrepared();
+        return false;
+    }
+
+    void commitHandles(u32 slot) {
+        sMeshes.commit(slot, sNextMeshes, freeMesh);
+        sModels.commit(slot, sNextModels, freeModel);
+    }
+
+    void dropPrepared() {
+        sNextMeshes.release();
+        sNextModels.release();
     }
 
     void restoreHandles(u32 slot) {

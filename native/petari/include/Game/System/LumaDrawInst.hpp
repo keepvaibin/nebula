@@ -22,6 +22,9 @@ namespace luma {
             // svc.state (LumaState.cpp): the newest handle so far; before a restore end what is newer; after it match the game to the table.
             u64 stateMark();
             void stateRewinding(u64 mark);
+            // Around a capture and a restore: the overrides' marks on the models off, then on again.
+            void stateLift();
+            void stateLay();
             // NebulaArena::destroy: overrides of actors in [pStart, pEnd) end, never touched again.
             // Before svc.state copies the game's memory: the overrides' textures come off the materials (the next frame puts
             // them on again), so no saved copy holds a texture that may be freed before it is loaded.

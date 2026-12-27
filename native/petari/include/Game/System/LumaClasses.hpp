@@ -57,5 +57,8 @@ namespace luma {
         // The scene's objects are gone (GameSystemSceneController::destroyScene): every mod object is forgotten and its
         // data freed. Game thread.
         void sceneGone();
+        // svc.state: the memory [pStart, pEnd) is about to be put back as it was before these objects were made: every
+        // mod object in it is forgotten and its data freed, its `gone` given the data alone. Game thread.
+        void stateReleased(const void* pStart, const void* pEnd);
     }
 }

@@ -18,4 +18,10 @@
 #pragma clang section bss = "nsrefsz" data = "nsrefsd"
 #endif
 #endif
+/* A variable of a world file that only a mod writes (no record of the write to lay again): a restore leaves it. */
+#if defined(__APPLE__)
+#define NEBULA_STATE_STAYS __attribute__((section("__DATA,nsrefsd")))
+#else
+#define NEBULA_STATE_STAYS __attribute__((section("nsrefsd")))
+#endif
 #endif

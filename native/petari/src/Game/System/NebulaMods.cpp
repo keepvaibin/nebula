@@ -82,8 +82,9 @@ namespace NebulaMods {
 }  // namespace NebulaMods
 
 namespace {
-    // A list grows in its owner's arena; a static one (outside every arena, it lasts the run) in the root arena,
-    // whichever arena a plugin's call finds current.
+    // A list grows in its owner's arena; a static one (outside every arena, it lasts the run) in the kept arena,
+    // whichever arena a plugin's call finds current: no save state puts that one back (NebulaArena::kept), so a plugin
+    // that subscribes during a stage keeps its list whole through a restore.
     template < typename T >
     class List {
     public:
@@ -91,7 +92,7 @@ namespace {
             if (mCount == mCapacity) {
                 const int capacity = mCapacity == 0 ? 8 : mCapacity * 2;
                 NebulaArena* const pArena = NebulaArena::findFromRoot(this);
-                T* pItems = new (pArena != nullptr ? pArena : NebulaArena::root(), 0) T[capacity];
+                T* pItems = new (pArena != nullptr ? pArena : NebulaArena::kept(), 0) T[capacity];
                 for (int i = 0; i < mCount; i++) {
                     pItems[i] = mItems[i];
                 }
@@ -166,7 +167,7 @@ namespace {
     List< NebulaPowerUpClass > sPowerUps;
 
     // A mod's text kept: for the run (the root arena: tables, and names the next scene reads), or with pArena.
-    const char* copyText(const char* pText, NebulaArena* pArena = NebulaArena::root()) {
+    const char* copyText(const char* pText, NebulaArena* pArena = NebulaArena::kept()) {
         if (pText == nullptr) {
             return nullptr;
         }
@@ -360,7 +361,7 @@ namespace {
         if (dome < 1 || ppGalaxies == nullptr || pCoins == nullptr || count <= 0) {
             return -1;
         }
-        GalaxyCometTimePaper* pPaper = new (NebulaArena::root(), 0) GalaxyCometTimePaper[static_cast< size_t >(count) + 1];
+        GalaxyCometTimePaper* pPaper = new (NebulaArena::kept(), 0) GalaxyCometTimePaper[static_cast< size_t >(count) + 1];
         for (s32 i = 0; i < count; i++) {
             pPaper[i].mGalaxyName = copyText(ppGalaxies[i]);
             pPaper[i].mCategory = pCoins[i];
@@ -384,7 +385,7 @@ namespace {
 
     // UTF-8 with the game's message tags written in brackets (nebula_text_tags.h) built in runs, kept for the run (the
     // message API serves them, MessageHolder).
-    const TextRunBuffer* wordsOf(const char* pUtf8, NebulaArena* pArena = NebulaArena::root()) {
+    const TextRunBuffer* wordsOf(const char* pUtf8, NebulaArena* pArena = NebulaArena::kept()) {
         TextRunBuffer* const pRuns = new (pArena, 0) TextRunBuffer();
         TextRunSink sink = {pRuns};
         nebula_text::parse(pUtf8, sink);
@@ -395,7 +396,7 @@ namespace {
         if (pId == nullptr || pUtf8 == nullptr) {
             return -1;
         }
-        ModText text = {copyText(pId), wordsOf(pUtf8, NebulaArena::root()), nullptr};
+        ModText text = {copyText(pId), wordsOf(pUtf8, NebulaArena::kept()), nullptr};
         sTexts.add(text);
         return 0;
     }

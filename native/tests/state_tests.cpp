@@ -2,8 +2,18 @@
 // The parts of svc.state (NebulaState.cpp) that need no game: the ledger of the host's mesh and model handles, which
 // keeps alive what a snapshot names and frees what nobody names, and the checkpoint's exported bytes, checked whole
 // before anything is read out of them.
+#include <stdlib.h>
+
+// The ledger's memory runs out when a test says so.
+static bool sNoMemory;
+static void* testRealloc(void* pOld, size_t size) {
+    return sNoMemory ? nullptr : ::realloc(pOld, size);
+}
+#define NEBULA_HANDLE_REALLOC testRealloc
+
 #include "Game/System/NebulaCheckpoint.hpp"
 #include "Game/System/NebulaHandleLedger.hpp"
+#include <nebula_state_budget.h>
 
 #include <math.h>
 #include <stdio.h>
@@ -104,6 +114,51 @@ namespace {
         expect(sBadFrees == 0, "no handle is freed twice");
     }
 
+    // A capture into the only slot there is, and one that cannot be made, and a restore that cannot.
+    void ledgerAgain() {
+        sHost.clear();
+        sBadFrees = 0;
+        Ledger ledger;
+        const uint32_t first = make(ledger);
+        expect(ledger.capture(0, hostFree), "the only snapshot is taken");
+        drop(ledger, first);
+        const uint32_t second = make(ledger);
+        expect(ledger.capture(0, hostFree), "and taken again into its slot");
+        expect(!held(first), "what only the slot's old snapshot named is freed");
+        drop(ledger, second);
+        expect(held(second), "the ledger still records after a capture into its only slot");
+
+        const uint32_t third = make(ledger);
+        sNoMemory = true;
+        NebulaHandleSet next;
+        expect(!ledger.prepare(next), "no memory: the capture is refused");
+        sNoMemory = false;
+        expect(ledger.restore(0, hostFree), "the slot holds what it held before the refused capture");
+        expect(held(second) && !held(third), "and restores it");
+
+        drop(ledger, second);
+        sNoMemory = true;
+        expect(!ledger.restore(0, hostFree), "no memory: the restore says so");
+        sNoMemory = false;
+        expect(ledger.broken(), "and the ledger is broken from then");
+        expect(!ledger.restore(0, hostFree) && !ledger.capture(1, hostFree), "nothing is put back or taken after it");
+        ledger.release(0, hostFree);
+        expect(held(second), "a broken ledger frees nothing the world may name");
+        expect(!ledger.broken() && !ledger.active() && sBadFrees == 0, "with every snapshot released it starts over");
+    }
+
+    void budget() {
+        const uint64_t cMiB = 1024ull * 1024ull;
+        expect(nebula_state_budget(16384 * cMiB, false) == 2048 * cMiB, "a desktop's states have an eighth of its memory");
+        expect(nebula_state_budget(8192 * cMiB, true) == 512 * cMiB, "a phone's have a sixteenth");
+        expect(nebula_state_budget(512 * cMiB, true) == 128 * cMiB, "never less than 128 MiB");
+        expect(nebula_state_budget(0, false) == 256 * cMiB, "a device that says nothing: 256 MiB");
+        const uint64_t small = 100 * cMiB;
+        expect(nebula_state_fits(small, 0, small) && nebula_state_fits(small, 40 * cMiB, 60 * cMiB), "up to the budget fits");
+        expect(!nebula_state_fits(small, 60 * cMiB, 41 * cMiB) && !nebula_state_fits(small, 0, small + 1), "past it does not");
+        expect(!nebula_state_fits(small, small + 1, 0), "with more held than the budget nothing more fits");
+    }
+
     void checkpoint() {
         NebulaCheckpoint point = {};
         strcpy(point.mStage, "EggStarGalaxy");
@@ -158,6 +213,8 @@ namespace {
 
 int main() {
     ledger();
+    ledgerAgain();
+    budget();
     checkpoint();
     if (sFailures == 0) {
         printf("state tests: all pass\n");

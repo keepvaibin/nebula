@@ -26,5 +26,7 @@ namespace luma {
         // last, or the game's own; each table it wrote is the game's again with the other mods' writes in their order.
         // Game thread.
         void modGone(const LumaMod* pMod);
+        // svc.state: after a restore, what the mods set is set again and what they gave back is the game's. Game thread.
+        void stateRewound();
     }
 }

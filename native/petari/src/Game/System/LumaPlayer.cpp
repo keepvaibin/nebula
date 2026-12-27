@@ -75,6 +75,7 @@ namespace luma {
             struct Drawn {
                 const LumaMod* mod;  // null: a free slot
                 MarioActor* actor;
+                u8 hidden;  // mModHidden's bits it asks for
             };
             Drawn sDrawn[1 + LUMA_PLAYER_MOST_EXTRA];
             u32 sDrawnLive = 0;
@@ -413,6 +414,7 @@ namespace luma {
                 if (pSlot != nullptr) {  // one slot a player, and no more players than slots
                     pSlot->mod = pMod;
                     pSlot->actor = pActor;
+                    pSlot->hidden = hidden;
                 }
                 return LUMA_OK;
             }
@@ -703,17 +705,59 @@ namespace luma {
             *pCount = count;
         }
 
+        namespace {
+            // What a standing extra player's memory holds of the mods' asks, kept over a restore (stateRewinding reads
+            // it, stateRewound sets it again).
+            struct Kept {
+                Vec3f home;  // set_respawn's
+                Vec3f turn;
+                bool driven;  // set_input's controller, as the mod last said
+                Pad pad;
+            };
+            Kept sKept[LUMA_PLAYER_MOST_EXTRA];
+        }  // namespace
+
         // Before the game's memory is put back: extra players made since the mark leave.
         void stateRewinding(u64 made) {
-            for (Extra& rExtra : sExtras) {
+            for (u32 i = 0; i < LUMA_PLAYER_MOST_EXTRA; i++) {
+                Extra& rExtra = sExtras[i];
                 if (rExtra.mod != nullptr && rExtra.made > made) {
                     rExtra.actor->endExtra();
                     forget(rExtra, true);
                 }
+                if (rExtra.mod != nullptr) {
+                    sKept[i] = {rExtra.actor->mExtraHome, rExtra.actor->mExtraHomeRotate, sPads[i].driven, sPads[i]};
+                } else {
+                    sKept[i].driven = false;
+                }
             }
         }
 
-        // After: a player removed since stands in the memory again; it is ended again.
+        namespace {
+            // set_drawn's asks on one standing player, as the table has them now.
+            void drawnAgain(MarioActor* pActor) {
+                u8 hidden = 0;
+                for (const Drawn& rDrawn : sDrawn) {
+                    if (rDrawn.mod != nullptr && rDrawn.actor == pActor) {
+                        hidden = rDrawn.hidden;
+                    }
+                }
+                pActor->mModHidden = static_cast< u8 >((pActor->mModHidden & kModHiddenAttached) | hidden);
+            }
+            // set_tuning's tables on one standing player as the table has them now, else the game's own.
+            void tunedAgain(MarioActor* pActor) {
+                Tuned* pOwn = nullptr;
+                for (Tuned& rTuned : sTuned) {
+                    if (rTuned.mod != nullptr && rTuned.actor == pActor) {
+                        pOwn = &rTuned;
+                    }
+                }
+                pActor->mConst->useTables(pOwn != nullptr ? &pOwn->first : nullptr, pOwn != nullptr ? &pOwn->second : nullptr);
+            }
+        }  // namespace
+
+        // After: a player removed since stands in the memory again; it is ended again. What the mods ask of the players
+        // now (set_drawn, the second controller of a player) is set again: the memory held the capture's.
         void stateRewound(void* const* pActors, u32 count) {
             for (u32 i = 0; i < count; i++) {
                 bool now = false;
@@ -724,6 +768,50 @@ namespace luma {
                     if (sEnded[k] == pActors[i]) {
                         sEnded[k]->endExtra();
                         now = true;
+                    }
+                }
+            }
+            if (MR::isExistSceneObj(SceneObj_MarioHolder)) {
+                if (MarioActor* const pPlayer = MarioAccess::getScenePlayerActor()) {
+                    drawnAgain(pPlayer);
+                    tunedAgain(pPlayer);
+                }
+            }
+            for (u32 i = 0; i < LUMA_PLAYER_MOST_EXTRA; i++) {
+                const Extra& rExtra = sExtras[i];
+                if (rExtra.mod == nullptr) {
+                    continue;
+                }
+                tunedAgain(rExtra.actor);
+                rExtra.actor->mExtraHome = sKept[i].home;
+                rExtra.actor->mExtraHomeRotate = sKept[i].turn;
+                // A controller made since the capture went with its memory (released): one is made anew.
+                Pad& rPad = sPads[i];
+                if (sKept[i].driven) {
+                    if (rPad.input == nullptr) {
+                        const NebulaArena::CurrentScope scope(Arenas::scene());
+                        rPad = sKept[i].pad;
+                        rPad.reader = new PlayerInputReader();
+                        rPad.input = new PlayerInput(cVirtualChannel + static_cast< s32 >(i), rPad.reader);
+                    }
+                    if (!rPad.driven) {
+                        rPad.driven = true;
+                        sDriven++;
+                    }
+                    rExtra.actor->mInputChannel = cVirtualChannel + static_cast< s32 >(i);
+                } else {
+                    dropPad(i);
+                    rExtra.actor->mInputChannel = rExtra.pad ? PLAYER_2 : -1;
+                }
+            }
+            for (u32 i = 0; i < LUMA_PLAYER_MOST_EXTRA; i++) {
+                MR::takeCoStar(false);
+            }
+            for (const Extra& rExtra : sExtras) {
+                if (rExtra.mod != nullptr) {
+                    drawnAgain(rExtra.actor);
+                    if (rExtra.pad) {
+                        MR::takeCoStar(true);
                     }
                 }
             }

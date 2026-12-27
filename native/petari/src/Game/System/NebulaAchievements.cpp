@@ -112,7 +112,7 @@ namespace {
     const s32 cBatchMin = 3;  // this many unlocked together show as one pop-up
 
     struct Waiting {
-        char16_t* mName;  // in the root arena: it waits across scenes
+        char16_t* mName;  // in the kept arena: it waits across scenes, and a restored state leaves it
         const NebulaAchievementIcon* mIcon;
     };
 
@@ -122,7 +122,7 @@ namespace {
     Waiting& pushWaiting(u32 nameUnits) {
         sQueue.room(sQueued + 1);
         Waiting& rWaiting = sQueue[sQueued++];
-        rWaiting.mName = new (NebulaArena::root(), 0) char16_t[nameUnits];
+        rWaiting.mName = new (NebulaArena::kept(), 0) char16_t[nameUnits];
         return rWaiting;
     }
     s32 sUpdateFrames = 0;

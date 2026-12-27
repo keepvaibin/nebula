@@ -24,6 +24,8 @@ var screen_b: ui.Screen? = none
 var tint: inst.Inst? = none
 var region: view.Region? = none
 var rounds = 0
+var moving = 0    // the extra players the game moved since the game's own player's last movement
+var others = 0    // those of the frame before
 
 fn told(e: state.Event) {
     match e {
@@ -58,8 +60,12 @@ fn standing(actor: ref<LiveActor>?) -> bool {
 hook after MarioActor::movement() {
     guard let mario = MarioAccess::getPlayerActor() else { return }
     if not same(self, mario) {
+        // A reference made since a capture reads null after its restore, so whether a player is there is counted.
+        moving += 1
         return
     }
+    others = moving
+    moving = 0
     if at == 0 {
         if state.check_capture() == 0 {
             ready += 1
@@ -109,7 +115,7 @@ hook after MarioActor::movement() {
     } else if at == 5 {
         log fact "restored" answered
         log fact "first_stands" standing(first)
-        log fact "second_gone" not standing(second)
+        log fact "second_gone" others == 1
         if let a = screen_a {
             log fact "screen_stays" ui.alive(a)
         }
@@ -169,10 +175,9 @@ hook after MarioActor::movement() {
             guard let s = saved else { return }
             state.restore(s, told)
         } else {
-            if second != none {
-                if standing(second) {
-                    log fact "round_wrong" rounds
-                }
+            // The one made before the capture was removed after it and the one made after it ends: nobody.
+            if others != 0 {
+                log fact "round_wrong" others
             }
             if let b = screen_b {
                 if ui.alive(b) {

@@ -1,5 +1,11 @@
 #include "Game/System/NebulaState.hpp"
 
+#include "Game/AudioLib/AudBgm.hpp"
+#include "Game/AudioLib/AudWrap.hpp"
+#include "Game/Sound/SoundID.hpp"
+#include "Game/System/LumaClasses.hpp"
+#include "Game/Util/SoundUtil.hpp"
+
 #include "Game/Render/RenderTexture.hpp"
 #include "Game/Scene/GameScene.hpp"
 #include "Game/Sound/EffectManager.hpp"
@@ -23,6 +29,7 @@
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/SingletonHolder.hpp"
 #include <nebula_game_api.h>
+#include <nebula_state_budget.h>
 #include <string.h>
 
 extern "C" const NebulaHostServices* nebula_host(void);
@@ -118,12 +125,16 @@ namespace {
         u8* mData;
         u64 mRoom;
 
+        // What reserve allocates for a state of `size` bytes that does not fit what it has.
+        static u64 roomFor(u64 size) {
+            return size + size / 8 + 4096;
+        }
         bool reserve(u64 size) {
             if (size <= mRoom) {
                 return true;
             }
             const NebulaHostServices* const pHost = nebula_host();
-            const u64 room = size + size / 8 + 4096;
+            const u64 room = roomFor(size);
             u8* const pNew = static_cast< u8* >(pHost->heap_alloc(pHost->user, static_cast< size_t >(room)));
             if (pNew == nullptr) {
                 return false;
@@ -150,7 +161,7 @@ namespace {
 
     u32 sScenes;
     u32 sSaveWrites;
-    bool sTaken[NebulaState::cSnapshotsMost];
+    NebulaState::Snapshot* sTaken[NebulaState::cSnapshotsMost];
 
     // The sound engine's two arenas are its thread's to share, and "kept" is what the mods' kernel keeps (its own tables
     // are not put back, so what they point at is not either): a snapshot leaves them alone.
@@ -193,6 +204,8 @@ struct NebulaState::Snapshot {
     ArenaPart mArenas[cArenasMost];
     s32 mArenaCount;
     Buffer mData;
+    u32 mBornMark;  // NebulaArena::markBorn at the capture
+    u64 mSubBgm;    // the sub music playing then (a power-up's), SoundID::cAnonymous: none
     u64 mSize;
     u64 mSectionAt[cKinds][cRanges];
     u32 mScene;
@@ -260,6 +273,25 @@ namespace {
             if (saved != now && (inWorld(pSnapshot, saved) || inWorld(pSnapshot, now))) {
                 memcpy(pAt, &saved, sizeof(saved));
             }
+        }
+    }
+
+    // The sub music now (a power-up's plays there until the power ends), or SoundID::cAnonymous: none.
+    u64 subBgmNow() {
+        AudBgm* const pBgm = AudWrap::getSubBgm();
+        return pBgm != nullptr && !pBgm->isStopping() ? pBgm->getSoundID().value() : SoundID::cAnonymous;
+    }
+
+    // The music goes on through a restore, but the sub music belongs to what the player wears: put back with the world it
+    // would else never stop, or be missing.
+    void putSubBgm(u64 saved) {
+        if (subBgmNow() == saved) {
+            return;
+        }
+        if (saved == SoundID::cAnonymous) {
+            MR::stopSubBGM(30);
+        } else {
+            AudWrap::startSubBgm(SoundID::fromValue(saved), false);
         }
     }
 
@@ -347,7 +379,7 @@ namespace NebulaState {
         u32 files = 0;
         u64 fileBytes = 0;
         GameAssets::loadCounts(&files, &fileBytes);
-        if (handlesBroken()) {
+        if (handlesBroken() || NebulaArena::bornLost()) {
             return Why_Memory;
         }
         if (files != pSnapshot->mFiles || fileBytes != pSnapshot->mFileBytes) {
@@ -376,7 +408,7 @@ namespace NebulaState {
                 }
                 memset(pSnapshot, 0, sizeof(Snapshot));
                 pSnapshot->mSlot = slot;
-                sTaken[slot] = true;
+                sTaken[slot] = pSnapshot;
                 return pSnapshot;
             }
         }
@@ -388,10 +420,16 @@ namespace NebulaState {
             return;
         }
         releaseHandles(pSnapshot->mSlot);
-        sTaken[pSnapshot->mSlot] = false;
+        sTaken[pSnapshot->mSlot] = nullptr;
         pSnapshot->mData.release();
         const NebulaHostServices* const pHost = nebula_host();
         pHost->heap_free(pHost->user, pSnapshot);
+        for (const Snapshot* pTaken : sTaken) {
+            if (pTaken != nullptr) {
+                return;
+            }
+        }
+        NebulaArena::endBorn();
     }
 
     Why capture(Snapshot* pSnapshot) {
@@ -399,22 +437,25 @@ namespace NebulaState {
         if (why != Why_Fine) {
             return why;
         }
+        // Everything that can refuse comes first, into its own places: a refused capture leaves what the snapshot held.
         NebulaArena* arenas[cArenasMost];
         const s32 count = worldArenas(arenas);
         if (count < 0) {
             return Why_Arenas;
         }
         Range sections[cKinds][cRanges];
+        u64 sectionAt[cKinds][cRanges];
+        static ArenaPart sParts[cArenasMost];  // game thread
         u64 size = 0;
         for (u32 kind = 0; kind < cKinds; kind++) {
             sectionsOf(kind, sections[kind]);
             for (u32 r = 0; r < cRanges; r++) {
-                pSnapshot->mSectionAt[kind][r] = size;
+                sectionAt[kind][r] = size;
                 size += (static_cast< u64 >(sections[kind][r].mEnd - sections[kind][r].mStart) + 15) & ~15ull;
             }
         }
         for (s32 i = 0; i < count; i++) {
-            ArenaPart& rPart = pSnapshot->mArenas[i];
+            ArenaPart& rPart = sParts[i];
             rPart.mArena = arenas[i];
             rPart.mStart = static_cast< u8* >(arenas[i]->getStartAddr());
             rPart.mHanded = arenas[i]->handedOut();
@@ -423,41 +464,74 @@ namespace NebulaState {
             rPart.mBytesAt = size;
             size += (rPart.mHanded + 15) & ~15ull;
         }
-        if (!pSnapshot->mData.reserve(size)) {
+
+        static u64 sSoundNow[cHandlesMost];  // game thread
+        u32 soundCount = 0;
+        bool tooMany = false;
+        forEachSound([count, &soundCount, &tooMany](Sound* pSound, bool) {
+            const u8* const pHandle = reinterpret_cast< const u8* >(pSound->mHandle);
+            bool world = false;
+            for (s32 i = 0; i < count; i++) {
+                world = world || (pHandle >= sParts[i].mStart && pHandle < static_cast< const u8* >(sParts[i].mArena->getEndAddr()));
+            }
+            if (world) {
+                if (soundCount == cHandlesMost) {
+                    tooMany = true;
+                } else {
+                    sSoundNow[soundCount++] = reinterpret_cast< uintptr_t >(pHandle);
+                }
+            }
+        });
+        if (tooMany) {
             return Why_Memory;
         }
+
+        // The states' memory together stays within the device's share (nebula_state_budget.h).
+        const NebulaHostServices* const pHost = nebula_host();
+        u64 held = 0;
+        for (const Snapshot* pTaken : sTaken) {
+            held += pTaken != nullptr && pTaken != pSnapshot ? pTaken->mData.mRoom : 0;
+        }
+        const u64 room = Buffer::roomFor(size);
+        const u64 takes = pSnapshot->mData.mRoom >= size ? pSnapshot->mData.mRoom : room;
+        if (!nebula_state_fits(pHost->state_budget != nullptr ? pHost->state_budget(pHost->user) : 0, held, takes)) {
+            return Why_Memory;
+        }
+        if (!prepareHandles()) {
+            return Why_Memory;
+        }
+        if (!pSnapshot->mData.reserve(size)) {
+            dropPrepared();
+            return Why_Memory;
+        }
+
         pSnapshot->mHolds = false;  // what it held goes from here
+        NebulaArena::setRewindHolder(luma::classes::stateReleased);
+        pSnapshot->mBornMark = NebulaArena::markBorn();
+        commitHandles(pSnapshot->mSlot);
         u8* const pData = pSnapshot->mData.mData;
         for (u32 kind = 0; kind < cKinds; kind++) {
             for (u32 r = 0; r < cRanges; r++) {
+                pSnapshot->mSectionAt[kind][r] = sectionAt[kind][r];
                 const Range& rRange = sections[kind][r];
                 if (rRange.mEnd != rRange.mStart) {
-                    memcpy(pData + pSnapshot->mSectionAt[kind][r], rRange.mStart, static_cast< size_t >(rRange.mEnd - rRange.mStart));
+                    memcpy(pData + sectionAt[kind][r], rRange.mStart, static_cast< size_t >(rRange.mEnd - rRange.mStart));
                 }
             }
         }
         for (s32 i = 0; i < count; i++) {
-            const ArenaPart& rPart = pSnapshot->mArenas[i];
+            const ArenaPart& rPart = sParts[i];
+            pSnapshot->mArenas[i] = rPart;
             rPart.mArena->record(pData + rPart.mRecordAt);
-            memcpy(pData + rPart.mBytesAt, rPart.mStart, static_cast< size_t >(rPart.mHanded));
+            rPart.mArena->copyHandedOut(pData + rPart.mBytesAt, rPart.mHanded);
         }
         pSnapshot->mArenaCount = count;
         pSnapshot->mSize = size;
-
-        pSnapshot->mSoundCount = 0;
-        bool tooMany = false;
-        forEachSound([pSnapshot, &tooMany](Sound* pSound, bool) {
-            if (pSound->mHandle != nullptr && inWorld(pSnapshot, pSound->mHandle)) {
-                if (pSnapshot->mSoundCount == cHandlesMost) {
-                    tooMany = true;
-                } else {
-                    pSnapshot->mSoundAt[pSnapshot->mSoundCount++] = reinterpret_cast< uintptr_t >(pSound->mHandle);
-                }
-            }
-        });
-        if (tooMany || !captureHandles(pSnapshot->mSlot)) {
-            return Why_Memory;
+        for (u32 i = 0; i < soundCount; i++) {
+            pSnapshot->mSoundAt[i] = sSoundNow[i];
         }
+        pSnapshot->mSoundCount = soundCount;
+        pSnapshot->mSubBgm = subBgmNow();
         pSnapshot->mScene = sScenes;
         pSnapshot->mSaveWrites = sSaveWrites;
         GameAssets::loadCounts(&pSnapshot->mFiles, &pSnapshot->mFileBytes);
@@ -480,6 +554,13 @@ namespace NebulaState {
             return Why_Fine;
         }
         u8* const pData = pSnapshot->mData.mData;
+
+        // A block the snapshot has free, or as another object's, may have been given out again since and referred to from
+        // outside the arenas: those references end before the memory is put back under them.
+        for (s32 i = 0; i < pSnapshot->mArenaCount; i++) {
+            const ArenaPart& rPart = pSnapshot->mArenas[i];
+            rPart.mArena->releaseBorn(pSnapshot->mBornMark, rPart.mArena->recordedHandedOut(pData + rPart.mRecordAt));
+        }
 
         // Sounds: the engine is not put back, so what it holds of the world's handles is let go. An effect stops (a level
         // sound starts again by itself the next step); music and other sequences play on in the handle they have, when the
@@ -541,6 +622,7 @@ namespace NebulaState {
         for (u32 i = 0; i < carriedCount; i++) {
             carried[i].mHandle->mSound = carried[i].mSound;
         }
+        putSubBgm(pSnapshot->mSubBgm);
         MotionSignal::cameraCut();
         return Why_Fine;
     }
@@ -577,6 +659,17 @@ namespace NebulaState {
 
     bool isCheckpoint(const Snapshot* pSnapshot) {
         return holds(pSnapshot) && pSnapshot->mCheckpointOnly;
+    }
+
+    void noteSections() {
+#if !defined(NEBULA_STATE_ABSENT)
+        Range world[cRanges];
+        sectionsOf(cWorld, world);
+        for (u32 r = 0; r < cRanges; r++) {
+            NebulaArena::sWorld[r][0] = world[r].mStart;
+            NebulaArena::sWorld[r][1] = world[r].mEnd;
+        }
+#endif
     }
 
     void noteScene() {

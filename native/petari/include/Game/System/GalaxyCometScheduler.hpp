@@ -61,6 +61,8 @@ public:
     // the top (svc.game 1.2).
     static const GalaxyCometTimePaper* timePaper(s32 dome);
     static void replaceTimePaper(s32 dome, const GalaxyCometTimePaper* pPaper);
+    // After a save state is put back: dome `dome`'s schedule again, where it stood if the schedule has that place.
+    static void keepTimePaper(s32 dome, const GalaxyCometTimePaper* pPaper);
 
     GalaxyCometScheduler();
 

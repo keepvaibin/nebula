@@ -53,6 +53,8 @@ namespace NebulaState {
     const char* stageName(const Snapshot* pSnapshot);
     s32 scenario(const Snapshot* pSnapshot);
 
+    // Once at the start: tells the arenas where the world's global sections are (NebulaArena::outside).
+    void noteSections();
     // Arenas::createScene and createSceneFiles: a snapshot of the scene before is of another scene.
     void noteScene();
     // SaveRequest: the save file is about to be written.
@@ -60,7 +62,10 @@ namespace NebulaState {
 
     // The game's meshes and models at the host (NebulaHostHandles.cpp): a snapshot keeps the ones it names alive. The
     // snapshots use these four; false: no memory.
-    bool captureHandles(u32 slot);
+    // A capture's: prepareHandles first (false: no memory, nothing changed), then commitHandles or dropPrepared.
+    bool prepareHandles();
+    void commitHandles(u32 slot);
+    void dropPrepared();
     void restoreHandles(u32 slot);
     void releaseHandles(u32 slot);
     bool handlesBroken();

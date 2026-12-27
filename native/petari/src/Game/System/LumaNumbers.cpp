@@ -462,8 +462,8 @@ namespace luma {
             for (u32 b = offset; b < offset + size; b++) {
                 if (rTouched.covered[b] == 0) {
                     rTouched.game[b] = pNow[b];
-                    rTouched.covered[b] = 1;
                 }
+                rTouched.covered[b] = 1;
             }
             sTableWrites[sTableWriteCount++] = {touched, pMod, offset, size, pCopy};
             __builtin_memcpy(static_cast<u8*>(pTable->address) + offset, pCopy, size);
@@ -472,6 +472,36 @@ namespace luma {
 
         u32 tableCount() {
             return build() ? sTableCount : 0;
+        }
+
+        // svc.state: the game's numbers were put back as the capture had them; each touched one, and each byte a table
+        // write ever covered, is again what the mods set last, or the game's own. Game thread.
+        void stateRewound() {
+            for (u32 touched = 0; touched < sTouchedCount; touched++) {
+                u64 bits = sTouched[touched].game;
+                for (u32 j = sSettingCount; j-- > 0;) {
+                    if (sSettings[j].touched == touched) {
+                        bits = sSettings[j].bits;
+                        break;
+                    }
+                }
+                write(sTouched[touched].number, bits);
+            }
+            for (u32 touched = 0; touched < sTablesTouchedCount; touched++) {
+                const TableTouched& rTouched = sTablesTouched[touched];
+                u8* const pNow = static_cast<u8*>(rTouched.table->address);
+                for (u32 b = 0; b < rTouched.table->size; b++) {
+                    if (rTouched.covered[b] != 0) {
+                        pNow[b] = rTouched.game[b];
+                    }
+                }
+                for (u32 i = 0; i < sTableWriteCount; i++) {
+                    const TableWrite& rWrite = sTableWrites[i];
+                    if (rWrite.touched == touched) {
+                        __builtin_memcpy(pNow + rWrite.offset, rWrite.bytes, rWrite.size);
+                    }
+                }
+            }
         }
 
         void modGone(const LumaMod* pMod) {
@@ -530,7 +560,7 @@ namespace luma {
                             pNow[b] = pLast->bytes[b - pLast->offset];
                         } else {
                             pNow[b] = rTouched.game[b];
-                            rTouched.covered[b] = 0;
+                            rTouched.covered[b] = 2;  // the game's again; its value stays known (stateRewound)
                         }
                     }
                 }
@@ -544,26 +574,7 @@ namespace luma {
                 }
             }
             sTableWriteCount = kept;
-            // A table no write is left in lets its copies go; the writes' indexes follow the tables kept.
-            u32 tablesKept = 0;
-            for (u32 touched = 0; touched < sTablesTouchedCount; touched++) {
-                bool used = false;
-                for (u32 i = 0; i < sTableWriteCount && !used; i++) {
-                    used = sTableWrites[i].touched == touched;
-                }
-                if (!used) {
-                    ::free(sTablesTouched[touched].game);
-                    ::free(sTablesTouched[touched].covered);
-                    continue;
-                }
-                for (u32 i = 0; i < sTableWriteCount; i++) {
-                    if (sTableWrites[i].touched == touched) {
-                        sTableWrites[i].touched = tablesKept;
-                    }
-                }
-                sTablesTouched[tablesKept++] = sTablesTouched[touched];
-            }
-            sTablesTouchedCount = tablesKept;
+            // A table no write is left in keeps its copies: a save state put back may hold a mod's bytes again.
             if (tables != 0) {
                 say(pMod, "the bytes it wrote are the game's again, or another mod's (%u tables)", tables);
             }

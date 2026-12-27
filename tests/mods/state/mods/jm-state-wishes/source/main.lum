@@ -1,0 +1,191 @@
+// svc.state 1.0: the world goes back, what mods ask for now stays asked. An attached model's look, a draw override, a
+// pane of a screen, the player's constant and an extra player's drawn parts are asked, changed or taken back around
+// captures and restores; a LumaCore.weak reference made since a capture to an object the mod had none to reads null
+// after its restore, and one made before it still reads its object.
+use svc.state
+use svc.player
+use svc.content.model as cm
+use svc.draw.inst
+use svc.ui
+use svc.game
+
+var at = 0
+var pause = 0
+var ready = 0
+var saved: state.State? = none
+var answered = false
+var cube: cm.Model? = none
+var screen: ui.Screen? = none
+var counter: ui.Pane? = none
+var tint: inst.Inst? = none
+var buddy: ref<LiveActor>? = none
+var late: ref<LiveActor>? = none
+var jump = 0.0
+var bend = 0.0
+
+fn told(e: state.Event) {
+    match e {
+        state.Event.Captured(socket, status, value) => { answered = status == none }
+        state.Event.Restored(status, value) => { answered = status == none }
+    }
+}
+
+fn near(a: f32, b: f32) -> bool {
+    return a - b < 0.01 and b - a < 0.01
+}
+
+fn jump_is(value: f32) -> bool {
+    if let now = game.player_constant(0, "mJumpHeight", 0) {
+        return near(now, value)
+    }
+    return false
+}
+
+fn table_is(value: f32) -> bool {
+    if let now = table("Game/Boss/DinoPackun.cpp#sKeepBendPower", 0) {
+        return near(now, value)
+    }
+    return false
+}
+
+// Everything a mod can ask of a thing that stays: asked.
+fn ask_all() {
+    if let c = cube {
+        cm.set_param(c, "paint", "base_color", vec4(1.0, 0.0, 0.0, 1.0))
+        cm.set_material_visible(c, "lamp", false)
+        cm.set_place(c, cm.Pose { pos: vec3(150.0, 220.0, 0.0), rot: vec3(0.0, 45.0, 0.0), scale: vec3(2.0, 2.0, 2.0) })
+    }
+    if let t = tint {
+        inst.set_visible(t, "Face0", 0)
+        inst.set_scale(t, vec3(1.6, 1.0, 1.6))
+    }
+    if let p = counter {
+        ui.set_visible(p, false)
+    }
+    if let s = screen {
+        ui.show(s, false)
+    }
+    game.set_player_constant(0, "mJumpHeight", 0, jump * 2.0)
+    set_table("Game/Boss/DinoPackun.cpp#sKeepBendPower", 0, 77.0)
+    if let h = buddy {
+        if let b = h.get() { player.set_drawn(b, player.DRAWN_SHADOW) }
+    }
+}
+
+// The same taken back.
+fn take_back() {
+    if let c = cube {
+        cm.set_param(c, "paint", "base_color", vec4(1.0, 1.0, 1.0, 1.0))
+        cm.set_material_visible(c, "lamp", true)
+        cm.set_place(c, cm.Pose { pos: vec3(150.0, 120.0, 0.0), rot: vec3(0.0, 0.0, 0.0), scale: vec3(1.0, 1.0, 1.0) })
+    }
+    if let t = tint {
+        inst.set_visible(t, "Face0", 1)
+        inst.set_scale(t, vec3(1.0, 1.0, 1.0))
+    }
+    if let p = counter {
+        ui.set_visible(p, true)
+    }
+    if let s = screen {
+        ui.show(s, true)
+    }
+    game.set_player_constant(0, "mJumpHeight", 0, jump)
+    set_table("Game/Boss/DinoPackun.cpp#sKeepBendPower", 0, bend)
+    if let h = buddy {
+        if let b = h.get() { player.set_drawn(b, player.DRAWN_ALL) }
+    }
+}
+
+hook after MarioActor::movement() {
+    guard let mario = MarioAccess::getPlayerActor() else { return }
+    if not same(self, mario) {
+        return
+    }
+    if at == 0 {
+        if state.check_capture() == 0 {
+            ready += 1
+        } else {
+            ready = 0
+        }
+        if ready < 90 {
+            return
+        }
+        if let k = table("Game/Boss/DinoPackun.cpp#sKeepBendPower", 0) {
+            bend = k
+        }
+        if let j = game.player_constant(0, "mJumpHeight", 0) {
+            jump = j
+        }
+        let init = player.Init {
+            input: player.Input.None,
+            pad: 0,
+            pos: vec3(mario.mPosition.x - 250.0, mario.mPosition.y + 200.0, mario.mPosition.z),
+            rot: vec3(0.0, 0.0, 0.0),
+        }
+        if let made = player.make(init) {
+            buddy = ref(made)
+        }
+        cube = cm.attach(mario, model "cube", cm.Follow.Actor, none, none)
+        if let c = cube {
+            cm.set_place(c, cm.Pose { pos: vec3(150.0, 120.0, 0.0), rot: vec3(0.0, 0.0, 0.0), scale: vec3(1.0, 1.0, 1.0) })
+        }
+        screen = ui.open("PlayerLeft", ui.Layer.Hud)
+        if let s = screen {
+            counter = ui.pane(s, "Counter")
+        }
+        tint = inst.of(mario)
+        log fact "made" buddy != none and cube != none and counter != none and tint != none and jump > 0.0
+        pause = 0
+        at = 1
+        return
+    }
+    pause += 1
+    if pause < 60 {
+        return
+    }
+    pause = 0
+    at += 1
+    if at == 2 {
+        saved = state.capture(0, told)
+    } else if at == 3 {
+        log fact "captured" answered
+        late = ref(mario)
+        ask_all()
+    } else if at == 4 {
+        log fact "shot" "asked"
+    } else if at == 5 {
+        guard let s = saved else { return }
+        answered = false
+        state.restore(s, told)
+    } else if at == 6 {
+        log fact "restored" answered
+        log fact "constant_stays_set" jump_is(jump * 2.0)
+        log fact "table_stays_set" table_is(77.0)
+        if let h = buddy {
+            log fact "weak_from_before_kept" h.get() != none
+        }
+        if let h = late {
+            log fact "weak_made_since_is_null" h.get() == none
+        }
+        log fact "shot" "after_set"
+    } else if at == 7 {
+        answered = false
+        saved = state.capture(0, told)
+    } else if at == 8 {
+        log fact "captured_2" answered
+        take_back()
+    } else if at == 9 {
+        log fact "shot" "taken_back"
+    } else if at == 10 {
+        guard let s = saved else { return }
+        answered = false
+        state.restore(s, told)
+    } else if at == 11 {
+        log fact "restored_2" answered
+        log fact "constant_stays_undone" jump_is(jump)
+        log fact "table_stays_undone" table_is(bend)
+        log fact "shot" "after_undo"
+    } else if at == 12 {
+        log fact "done" true
+    }
+}

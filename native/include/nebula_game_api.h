@@ -1417,6 +1417,8 @@ typedef struct NebulaHostServices {
        checks the Mii (Mii::isValid) before it uses one. Any thread. */
     void (*mii_decode)(void* user, const uint8_t* record, NebulaMii* mii);
     void (*mii_encode)(void* user, const NebulaMii* mii, uint8_t* record);
+    /* The memory all save states together may take (svc.state; nebula_state_budget.h), 0: no limit. Game thread. */
+    uint64_t (*state_budget)(void* user);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

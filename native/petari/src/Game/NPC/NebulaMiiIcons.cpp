@@ -106,7 +106,7 @@ namespace {
     // A face's record for a new ID: a free one, or the one not asked for longest. Null while all of them are in use.
     Face* newFace() {
         if (sFaces == nullptr) {
-            NebulaArena::CurrentScope scope(Arenas::permanent());
+            NebulaArena::CurrentScope scope(NebulaArena::kept());  // svc.state: a restore leaves them
             sFaces = new Face[cMost]();
         }
         if (sCount < cMost) {
@@ -245,7 +245,7 @@ namespace NebulaMiiIcons {
             sPartsTried = true;
             GameAssets::File file;
             if (GameAssets::open("/ObjectData/MiiFaceDatabase/MiiParts.npt", &file) && file.mLength != 0) {
-                NebulaArena::CurrentScope scope(Arenas::permanent());
+                NebulaArena::CurrentScope scope(NebulaArena::kept());  // svc.state: a restore leaves them
                 u8* const pBytes = new (64) u8[file.mLength];
                 if (GameAssets::read(&file, pBytes, static_cast< s32 >(file.mLength), 0) == static_cast< s32 >(file.mLength)) {
                     sParts.init(pBytes, file.mLength);
@@ -268,7 +268,7 @@ namespace NebulaMiiIcons {
         if (pParts == nullptr) {
             return;
         }
-        NebulaArena::CurrentScope scope(Arenas::permanent());
+        NebulaArena::CurrentScope scope(NebulaArena::kept());  // svc.state: a restore leaves them
         const NebulaColor8 clear = {0, 0, 0, 0};
         u32 left = cDrawsAFrame;
         // The faces asked for latest first: those on the screen now.

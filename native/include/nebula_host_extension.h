@@ -285,6 +285,8 @@ typedef struct NebulaHostExtension {
        stand-in runtime in the test extension beside the program (the first extension that gives one). A test run's
        GALAXY_TEST_XR_RUNTIME. */
     const char* xr_runtime;
+    /* Nonzero: the memory all save states together may take (svc.state), in MB, instead of the device's share. */
+    uint32_t state_budget_mb;
 } NebulaHostExtension;
 
 typedef const NebulaHostExtension* (*NebulaExtensionAttach)(const NebulaHostForExtension* host);

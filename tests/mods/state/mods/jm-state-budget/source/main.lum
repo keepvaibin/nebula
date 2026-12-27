@@ -1,0 +1,40 @@
+// svc.state 1.0 with less memory for states than one takes: the capture is refused when its frame comes, the slot stays
+// empty, and the game goes on.
+use svc.state
+
+var at = 0
+var ready = 0
+var saved: state.State? = none
+
+fn told(e: state.Event) {
+    match e {
+        state.Event.Captured(socket, status, value) => log fact "refused" status != none
+        state.Event.Restored(status, value) => log fact "restored" true
+    }
+}
+
+hook after MarioActor::movement() {
+    guard let mario = MarioAccess::getPlayerActor() else { return }
+    if not same(self, mario) {
+        return
+    }
+    if at == 0 {
+        if state.check_capture() == 0 {
+            ready += 1
+        } else {
+            ready = 0
+        }
+        if ready == 90 {
+            saved = state.capture(0, told)
+            at = 1
+        }
+        return
+    }
+    at += 1
+    if at == 30 {
+        guard let s = saved else { return }
+        log fact "restore_refused" not state.restore(s, told)
+    } else if at == 90 {
+        log fact "done" true
+    }
+}

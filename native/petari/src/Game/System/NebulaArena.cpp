@@ -250,6 +250,7 @@ NebulaArena* NebulaArena::kept() {
     if (sKept == nullptr) {
         sKept = create(sRoot);
         sKept->setName("kept");
+        sOutside = sKept;
     }
     return sKept;
 }
@@ -258,6 +259,7 @@ void NebulaArena::destroy(NebulaArena* pArena) {
     releaseRange(pArena->mStart, pArena->mEnd);
     if (pArena == sKept) {
         sKept = nullptr;
+        sOutside = nullptr;
     }
 
     // Its objects first: one that owns a child arena destroys it itself.
@@ -288,6 +290,38 @@ void NebulaArena::destroy(NebulaArena* pArena) {
     pArena->~NebulaArena();
     ::free(pArena);
 }
+
+namespace {
+    // The bytes of a snapshot, out of an arena or back into one, with their poison (address-sanitizer builds). The
+    // sanitizer checks memcpy whatever this file is built with, so each poisoned stretch is opened for its copy.
+    void copyWithPoison(u8* pTo, u8* pFrom, size_t bytes) {
+#ifdef NEBULA_ASAN_HEAPS
+        UNPOISON_BLOCK(pTo, bytes);
+        u8* const pEnd = pFrom + bytes;
+        for (u8* pAt = pFrom; pAt < pEnd;) {
+            u8* pBad = static_cast< u8* >(__asan_region_is_poisoned(pAt, static_cast< size_t >(pEnd - pAt)));
+            if (pBad == nullptr) {
+                pBad = pEnd;
+            }
+            memcpy(pTo + (pAt - pFrom), pAt, static_cast< size_t >(pBad - pAt));
+            u8* pGood = pBad;
+            while (pGood < pEnd && __asan_address_is_poisoned(pGood)) {
+                pGood++;
+            }
+            const size_t poisoned = static_cast< size_t >(pGood - pBad);
+            if (poisoned != 0) {
+                UNPOISON_BLOCK(pBad, poisoned);
+                memcpy(pTo + (pBad - pFrom), pBad, poisoned);
+                POISON_BLOCK(pBad, poisoned);
+                POISON_BLOCK(pTo + (pBad - pFrom), poisoned);
+            }
+            pAt = pGood;
+        }
+#else
+        memcpy(pTo, pFrom, bytes);
+#endif
+    }
+}  // namespace
 
 void NebulaArena::commitTo(u8* pEnd) {
     if (pEnd > mEnd) {
@@ -326,6 +360,138 @@ void* NebulaArena::takeBlock(u32 bytes) {
     return pBlock;
 }
 
+namespace {
+    // The blocks handed out while a snapshot is held (markBorn): open addressing by the block's address, its own memory
+    // from the C runtime, never an arena's. Writers hold the arena's lock as alloc does.
+    struct Born {
+        u8* mBlock;  // null: empty
+        u32 mMark;   // the newest snapshot's mark when it was handed out
+        u32 mClass;
+    };
+    Born* sBorn = nullptr;
+    u32 sBornRoom = 0;  // a power of two, or 0
+    u32 sBornCount = 0;
+    u32 sBornMark = 0;  // 0: nothing is noted
+    bool sBornLost = false;
+
+    Born* bornCell(Born* pCells, u32 room, const u8* pBlock) {
+        u32 at = static_cast< u32 >(((reinterpret_cast< uintptr_t >(pBlock) >> 4) * 0x9E3779B97F4A7C15ull) >> 32) & (room - 1);
+        while (pCells[at].mBlock != nullptr && pCells[at].mBlock != pBlock) {
+            at = (at + 1) & (room - 1);
+        }
+        return &pCells[at];
+    }
+
+    void noteBorn(u8* pBlock, u32 index) {
+        if ((sBornCount + 1) * 2 > sBornRoom) {
+            const u32 room = sBornRoom == 0 ? 1024u : sBornRoom * 2;
+            Born* const pCells = static_cast< Born* >(::calloc(room, sizeof(Born)));
+            if (pCells == nullptr) {
+                sBornLost = true;
+                return;
+            }
+            for (u32 i = 0; i < sBornRoom; i++) {
+                if (sBorn[i].mBlock != nullptr) {
+                    *bornCell(pCells, room, sBorn[i].mBlock) = sBorn[i];
+                }
+            }
+            ::free(sBorn);
+            sBorn = pCells;
+            sBornRoom = room;
+        }
+        Born* const pCell = bornCell(sBorn, sBornRoom, pBlock);
+        sBornCount += pCell->mBlock == nullptr ? 1u : 0u;
+        *pCell = {pBlock, sBornMark, index};
+    }
+
+    // By address (shell sort: the game module has no C library's qsort).
+    void sortBorn(Born* pList, u32 count) {
+        u32 gap = 1;
+        while (gap < count / 3) {
+            gap = gap * 3 + 1;
+        }
+        for (; gap != 0; gap /= 3) {
+            for (u32 i = gap; i < count; i++) {
+                const Born one = pList[i];
+                u32 at = i;
+                for (; at >= gap && one.mBlock < pList[at - gap].mBlock; at -= gap) {
+                    pList[at] = pList[at - gap];
+                }
+                pList[at] = one;
+            }
+        }
+    }
+
+    void (*sRewindHolder)(const void*, const void*);
+
+    // Memory about to be put back by a snapshot: every holder forgets it, and the mods' own classes' objects in it go
+    // (a destroyed arena's go with their scene instead).
+    void releaseForRewind(const u8* pStart, const u8* pEnd) {
+        NebulaArena::releaseRange(pStart, pEnd);
+        if (sRewindHolder != nullptr) {
+            sRewindHolder(pStart, pEnd);
+        }
+    }
+}  // namespace
+
+void NebulaArena::setRewindHolder(void (*forget)(const void*, const void*)) {
+    sRewindHolder = forget;
+}
+
+u32 NebulaArena::markBorn() {
+    return ++sBornMark;
+}
+
+void NebulaArena::endBorn() {
+    ::free(sBorn);
+    sBorn = nullptr;
+    sBornRoom = sBornCount = sBornMark = 0;
+    sBornLost = false;
+}
+
+bool NebulaArena::bornLost() {
+    return sBornLost;
+}
+
+void NebulaArena::releaseBorn(u32 mark, u64 handed) const {
+    const u8* const pLimit = mStart + handed;
+    const auto born = [this, mark, pLimit](const Born& rBorn) {
+        return rBorn.mBlock != nullptr && rBorn.mMark >= mark && rBorn.mBlock >= mStart && rBorn.mBlock < pLimit;
+    };
+    u32 count = 0;
+    for (u32 i = 0; i < sBornRoom; i++) {
+        count += born(sBorn[i]) ? 1u : 0u;
+    }
+    if (count == 0) {
+        return;
+    }
+    // Neighbours as one range: each holder looks at all it holds once a range.
+    Born* const pList = static_cast< Born* >(::malloc(count * sizeof(Born)));
+    u32 at = 0;
+    for (u32 i = 0; i < sBornRoom; i++) {
+        if (born(sBorn[i])) {
+            if (pList != nullptr) {
+                pList[at++] = sBorn[i];
+            } else {
+                releaseForRewind(sBorn[i].mBlock, sBorn[i].mBlock + sizeOfClass(sBorn[i].mClass));
+            }
+        }
+    }
+    if (pList == nullptr) {
+        return;
+    }
+    sortBorn(pList, count);
+    for (u32 i = 0; i < count;) {
+        u8* const pStart = pList[i].mBlock;
+        u8* pEnd = pStart + sizeOfClass(pList[i].mClass);
+        for (i++; i < count && pList[i].mBlock == pEnd; i++) {
+            pEnd += sizeOfClass(pList[i].mClass);
+        }
+        releaseForRewind(pStart, pEnd);
+    }
+    ::free(pList);
+}
+
 void* NebulaArena::alloc(u32 size, int alignment) {
     // 0 (the game's "any": new (pArena, 0)) or a power of two, which the mask below needs; never negative (the console's
     // heaps took a negative one to mean "from the top").
@@ -344,6 +510,9 @@ void* NebulaArena::alloc(u32 size, int alignment) {
     const u32 index = classOf(bytes, &rounded);
 
     u8* const pBlock = static_cast< u8* >(takeBlock(bytes));
+    if (sBornMark != 0) {
+        noteBorn(pBlock, index);
+    }
     mLive += rounded;
     mLiveBlocks[index]++;
 
@@ -497,15 +666,21 @@ u64 NebulaArena::recordedHandedOut(const void* pRecord) const {
     return static_cast< u64 >(pNext - mStart);
 }
 
+void NebulaArena::copyHandedOut(void* pTo, u64 bytes) const {
+    copyWithPoison(static_cast< u8* >(pTo), mStart, static_cast< size_t >(bytes));
+}
+
 void NebulaArena::rewind(const void* pRecord, const void* pBytes) {
     const u64 handed = recordedHandedOut(pRecord);
     u8* const pNext = mStart + handed;
     u8* const pCommitted = mCommitted;
     if (mNext > pNext) {
-        releaseRange(pNext, mNext);
+        releaseForRewind(pNext, mNext);
+        UNPOISON_BLOCK(pNext, mNext - pNext);
         memset(pNext, 0, static_cast< size_t >(mNext - pNext));
+        POISON_BLOCK(pNext, mNext - pNext);  // as memory not yet handed out is
     }
-    memcpy(mStart, pBytes, static_cast< size_t >(handed));
+    copyWithPoison(mStart, static_cast< u8* >(const_cast< void* >(pBytes)), static_cast< size_t >(handed));
     memcpy(static_cast< void* >(this), pRecord, sizeof(NebulaArena));
     mCommitted = pCommitted;  // memory committed since stays committed
 }

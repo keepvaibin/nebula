@@ -2,7 +2,12 @@
 #include "Game/Util/StringUtil.hpp"
 #include <cstddef>
 
-static MarioConstTable gMarioConstDefault = {
+// Builds whose sources go to no named sections have no save states (NebulaStateSections.h).
+#ifndef NEBULA_STATE_STAYS
+#define NEBULA_STATE_STAYS
+#endif
+
+static NEBULA_STATE_STAYS MarioConstTable gMarioConstDefault = {
     /* mJumpHeight */ {22.0f, 26.0f, 36.0f, 24.0f, 32.0f, 15.0f, 32.0f, 22.0f, 1.0f},
     /* mGravityJumping */ {1.8f, 1.8f, 1.8f, 1.8f, 1.8f, 0.95f, 1.8f, 2.2f, 0.4f, 0.9f, 1.8f, 0.5f},
     /* mGravityAirWalk */ 0.1f,
@@ -499,7 +504,7 @@ static MarioConstTable gMarioConstDefault = {
     /* mBinderRadius */ 60.0f,
     /* mSensorRadius */ 100.0f};
 
-static MarioConstTable gMarioConstDefault2 = {
+static NEBULA_STATE_STAYS MarioConstTable gMarioConstDefault2 = {
     /* mJumpHeight */ {22.0f, 26.0f, 34.71f, 24.0f, 32.0f, 15.0f, 32.0f, 22.0f, 1.0f},
     /* mGravityJumping */ {1.6f, 1.6f, 1.6f, 1.6f, 1.6f, 0.9f, 1.6f, 2.0f, 0.35f, 0.9f, 1.6f, 0.4f},
     /* mGravityAirWalk */ 0.1f,

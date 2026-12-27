@@ -69,6 +69,8 @@ void ending(bool again) noexcept;
 [[nodiscard]] bool unreadable(const char* name) noexcept;
 // Nonzero: the worker threads an extension asks for, plus one (NebulaHostExtension.worker_threads).
 [[nodiscard]] std::uint32_t worker_threads() noexcept;
+// Nonzero: the bytes all save states together may take, as an extension asks (NebulaHostExtension.state_budget_mb).
+[[nodiscard]] std::uint64_t state_budget_bytes() noexcept;
 // Nonzero: an extension asks for G5's switch on, every actor running (NebulaHostExtension.run_all).
 [[nodiscard]] std::uint32_t run_all() noexcept;
 // The extensions' added time to make a new graphics device after a loss, in milliseconds.

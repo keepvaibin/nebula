@@ -436,8 +436,8 @@ namespace luma {
                 }
                 DomeChange& rDome = sDomes[dome - 1];
                 if (rDome.mPaper == nullptr) {
-                    rDome.mPaper = new (NebulaArena::root(), 0) GalaxyCometTimePaper[LUMA_GAME_COMETS_MOST + 1];
-                    rDome.mNames = new (NebulaArena::root(), 0) char[LUMA_GAME_COMETS_MOST][64];
+                    rDome.mPaper = new (NebulaArena::kept(), 0) GalaxyCometTimePaper[LUMA_GAME_COMETS_MOST + 1];
+                    rDome.mNames = new (NebulaArena::kept(), 0) char[LUMA_GAME_COMETS_MOST][64];
                 }
                 if (rDome.mOwner == nullptr) {
                     rDome.mBase = pNow;
@@ -750,9 +750,21 @@ namespace luma {
             more::colliderStateRewinding(mark);
         }
 
+        // The memory holds the capture's flag rows and comet schedules: what the mods ask now is set again.
         void stateRewound() {
-            more::sWarpPending = false;
-            more::colliderStateRewound();
+            using namespace more;
+            sWarpPending = false;
+            for (u32 i = 0; i < sFlagBaseNum; i++) {
+                GameEventFlagTable::replaceRow(*lastChange(sFlagBase[i].mName));
+            }
+            for (u32 dome = 0; dome < LUMA_GAME_DOMES_MOST; dome++) {
+                const DomeChange& rDome = sDomes[dome];
+                const GalaxyCometTimePaper* const pPaper = rDome.mOwner != nullptr ? rDome.mPaper : rDome.mBase;
+                if (pPaper != nullptr) {
+                    GalaxyCometScheduler::keepTimePaper(static_cast< s32 >(dome), pPaper);
+                }
+            }
+            colliderStateRewound();
         }
 
         void sceneGone() {
