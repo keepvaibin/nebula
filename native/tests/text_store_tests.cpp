@@ -15,6 +15,12 @@ void released(const void*, const void*) {
 }
 }
 namespace luma {
+namespace mii {
+void released(const void*, const void*) {
+}
+}  // namespace mii
+}  // namespace luma
+namespace luma {
 namespace content {
 namespace fx {
 void released(const void*, const void*) {

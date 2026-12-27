@@ -1,0 +1,101 @@
+{
+  "format": "1.2",
+  "id": "settings-showcase",
+  "version": "0.1.0",
+  "name": "Settings Showcase",
+  "summary": "Every option kind, a rule, set_option and a new name for the player.",
+  "authors": [
+    "you"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01",
+      "RMGK01"
+    ]
+  },
+  "nebula": ">=2.0.0",
+  "options": [
+    {
+      "default": true,
+      "key": "rename",
+      "kind": "toggle",
+      "name": "Rename the player",
+      "section": "Name"
+    },
+    {
+      "default": "Pico",
+      "key": "who",
+      "kind": "text",
+      "max_length": 16,
+      "name": "New name",
+      "section": "Name",
+      "visible_when": {
+        "equals": true,
+        "option": "rename"
+      }
+    },
+    {
+      "default": "calm",
+      "key": "style",
+      "kind": "choice",
+      "name": "Style",
+      "section": "Look",
+      "value_names": {
+        "bold": "Bold",
+        "calm": "Calm"
+      },
+      "values": [
+        "calm",
+        "bold"
+      ]
+    },
+    {
+      "default": 100,
+      "display": "slider",
+      "help": "How fast the mod counts.",
+      "key": "speed",
+      "kind": "number",
+      "max": 200,
+      "min": 50,
+      "name": "Speed",
+      "section": "Look",
+      "step": 10,
+      "unit": "%"
+    },
+    {
+      "default": "#3060C0",
+      "key": "tint",
+      "kind": "color",
+      "name": "Tint",
+      "section": "Look"
+    },
+    {
+      "default": "",
+      "key": "friend",
+      "kind": "mii",
+      "name": "Friend",
+      "section": "Look"
+    },
+    {
+      "disabled_reason": "Choose the Bold style first.",
+      "enabled_when": {
+        "equals": "bold",
+        "option": "style"
+      },
+      "key": "surprise",
+      "kind": "button",
+      "name": "Surprise tint",
+      "section": "Actions"
+    },
+    {
+      "default": "key:h",
+      "key": "hello",
+      "kind": "key",
+      "name": "Say hello",
+      "section": "Actions"
+    }
+  ]
+}

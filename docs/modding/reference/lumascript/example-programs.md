@@ -21,6 +21,8 @@ Each tutorial builds a complete LumaScript mod from start to finish. You can dow
 | [Making a game mode: Balloon World](../../tutorials/balloon-world.md) | Full game mode combining menus, HUD overlays, `net.local`, and `net.internet`. |
 | [Racing a ghost: a time trial with a replay viewer](../../tutorials/ghost-time-trial.md) | `kit.replay`, file persistence, and a saved-runs menu. |
 | [Connecting to LiveSplit](../../tutorials/livesplit-link.md) | Local TCP integration using `net.local`. |
+| `docs/modding/examples/settings-showcase` | Every option kind of `luma.json` 1.2, a `visible_when` rule, `mods.set_option`, a key option and a new name for the player. |
+| `docs/modding/examples/mii-character` | A model of the mod's own (moved, hidden, recolored), a Mii's head on it and on the life counter. |
 | [Adding an online leaderboard](../../tutorials/online-leaderboard.md) | Optional `net.internet` usage, custom menus, and `save.global`. |
 
 ## Further reading
