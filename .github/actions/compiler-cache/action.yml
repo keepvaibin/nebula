@@ -2,10 +2,10 @@ name: Compiler cache
 description: >-
   sccache in front of every compiler CMake drives (CMAKE_C_COMPILER_LAUNCHER and CMAKE_CXX_COMPILER_LAUNCHER, which
   CMake takes from the environment) and of rustc, its cache restored from this job's newest run on this branch or on
-  main. The job saves it again with actions/cache/save at its end (key: this step's output `key`). What sccache stores
-  is keyed by the content of what is compiled, so a hit is the object the compiler would make. Its size is limited by
-  `size` (the least recently used entries leave first), so the saved entries cannot grow past GitHub's 10 GB for the
-  whole repository. The compiled program stages (tools/dev/compile_programs.py) are kept the same way in an entry of
+  main. A job that keeps it saves it again at its end with the compiler-cache-save action, on main alone and when it is something
+  else (this step's outputs `key` and `stages-key`); a release only reads it. What sccache stores is keyed by the content of what
+  is compiled, so a hit is the object the compiler would make. An entry holds what one build used, so that the repository's
+  entries stay under GitHub's 10 GB; `size` is the most it can grow to (the least recently used leave first). The compiled program stages (tools/dev/compile_programs.py) are kept the same way in an entry of
   their own (NEBULA_PROGRAM_STAGES, output `stages-key`), keyed by content as well; a stage no program of the build has
   any more leaves the folder at the build's end, so it holds one build's set (N-1045).
 inputs:
@@ -16,6 +16,14 @@ inputs:
     description: The most sccache keeps on disk, uncompressed (the saved entry is about half to three quarters of it).
     required: false
     default: 1G
+  also:
+    description: Another job's cache, read beside this one and never written (a release's job that builds what two of the check's do).
+    required: false
+    default: ''
+  stages:
+    description: The name whose program stages are read, for a job that compiles the programs another one keeps.
+    required: false
+    default: ''
 outputs:
   key:
     description: The key the job saves the cache under.
@@ -34,12 +42,15 @@ runs:
         name="$(printf '%s' '${{ inputs.name }}' | tr ',' '-')"
         echo "prefix=sccache-$name-${{ runner.os }}-" >> "$GITHUB_OUTPUT"
         echo "key=sccache-$name-${{ runner.os }}-${{ github.sha }}" >> "$GITHUB_OUTPUT"
-        echo "stages-prefix=program-stages-$name-${{ runner.os }}-" >> "$GITHUB_OUTPUT"
-        echo "stages-key=program-stages-$name-${{ runner.os }}-${{ github.sha }}" >> "$GITHUB_OUTPUT"
+        stages="$(printf '%s' '${{ inputs.stages || inputs.name }}' | tr ',' '-')"
+        echo "stages-prefix=program-stages-$stages-${{ runner.os }}-" >> "$GITHUB_OUTPUT"
+        echo "stages-key=program-stages-$stages-${{ runner.os }}-${{ github.sha }}" >> "$GITHUB_OUTPUT"
         dir="$(cd "$RUNNER_TEMP" && pwd -W 2>/dev/null || pwd)/sccache"
         {
           echo "SCCACHE_DIR=$dir"
           echo "SCCACHE_CACHE_SIZE=${{ inputs.size }}"
+          # Its server stays until it is told to go: a job whose tests ran for ten minutes had none left to ask for its figures.
+          echo "SCCACHE_IDLE_TIMEOUT=0"
           echo "CMAKE_C_COMPILER_LAUNCHER=sccache"
           echo "CMAKE_CXX_COMPILER_LAUNCHER=sccache"
           echo "RUSTC_WRAPPER=sccache"
@@ -55,3 +66,14 @@ runs:
         path: ${{ runner.temp }}/program-stages
         key: ${{ steps.key.outputs.stages-key }}
         restore-keys: ${{ steps.key.outputs.stages-prefix }}
+    - shell: bash
+      run: |
+        python=python3
+        [ "$RUNNER_OS" != Windows ] || python=python
+        "$python" -X utf8 -I tools/ci_cache.py opened "$RUNNER_TEMP"
+    - if: inputs.also != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/sccache
+        key: sccache-${{ inputs.also }}-${{ runner.os }}-${{ github.sha }}
+        restore-keys: sccache-${{ inputs.also }}-${{ runner.os }}-

@@ -1,0 +1,42 @@
+name: LLVM (pinned)
+description: >-
+  LLVM_VERSION's compiler, linker, tools and libclang for this runner, in `folder` (tools/llvm_toolchain.py): kept from an earlier
+  run on main, or fetched and held against LLVM_SHA256_<system>; either way every file is held against the pinned digest before a
+  build sees it. Needs the repository checked out.
+inputs:
+  folder:
+    description: Where it goes; by default the runner's temporary folder's llvm.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - id: kept
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/llvm
+        key: llvm-${{ env.LLVM_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/llvm_toolchain.py') }}
+    - shell: bash
+      run: |
+        python=python3
+        [ "$RUNNER_OS" != Windows ] || python=python
+        "$python" -X utf8 -I tools/llvm_toolchain.py get "$RUNNER_TEMP/llvm"
+    - if: steps.kept.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/llvm
+        key: ${{ steps.kept.outputs.cache-primary-key }}
+    - shell: bash
+      env:
+        FOLDER: ${{ inputs.folder }}
+      run: |
+        llvm="$RUNNER_TEMP/llvm"
+        if [ -n "$FOLDER" ]; then
+          case $FOLDER in '~/'*) FOLDER=$HOME/${FOLDER#'~/'} ;; esac
+          rm -rf "$FOLDER"
+          mkdir -p "$(dirname "$FOLDER")"
+          mv "$llvm" "$FOLDER"
+          llvm=$FOLDER
+        fi
+        test "$("$llvm/bin/llvm-config" --version | tr -d '\r')" = "$LLVM_VERSION"
+        "$llvm/bin/clang" --version

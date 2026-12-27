@@ -1,0 +1,43 @@
+name: Cargo's crates, kept
+description: >-
+  The crates a Cargo.lock names, kept between runs and each held against its checksum there (tools/ci_cache.py crates): cargo itself
+  does that only when it fetches one. What cargo compiles of them is kept by the compiler cache (RUSTC_WRAPPER), not as a `target`
+  folder: that would hold the same objects a second time, and the finished programs. Only a run on main writes it.
+inputs:
+  name:
+    description: Whose crates.
+    required: true
+  lock:
+    description: The Cargo.lock, from the workspace or absolute.
+    required: false
+    default: Cargo.lock
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        LOCK: ${{ inputs.lock }}
+      run: echo "key=cargo-$NAME-$RUNNER_OS-$(git hash-object --no-filters "$LOCK")" >> "$GITHUB_OUTPUT"
+    - if: github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+        key: ${{ steps.key.outputs.key }}
+    - if: github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+        key: ${{ steps.key.outputs.key }}
+    - shell: bash
+      env:
+        LOCK: ${{ inputs.lock }}
+      run: |
+        python=python3
+        [ "$RUNNER_OS" != Windows ] || python=python
+        "$python" -X utf8 -I tools/ci_cache.py crates ~/.cargo "$LOCK"

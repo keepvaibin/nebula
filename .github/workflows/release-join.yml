@@ -1,0 +1,55 @@
+name: Release, the signed app
+
+# The Android app is signed on the release PC (installer/sign-release.ps1), and only its signature is sent from there: some
+# 100 KB, where the whole app's 200 MB broke off again and again on a home line. This run makes the signed app from the unsigned
+# one on the draft and that signature, holds it against the SHA-256 the release PC gives, and puts it on the draft
+# (tools/release_apk.py, whose `put` starts this and waits for it). No key is here: the app is signed already.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The draft release's tag (v2.1.0)
+        required: true
+      name:
+        description: The signed app's name (Nebula-Android.apk)
+        required: true
+      sha256:
+        description: Its SHA-256 on the release PC
+        required: true
+
+permissions:
+  contents: write
+
+# Never beside the release's own run.
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  join:
+    name: The signed Android app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Join it, check it and add it to the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          NAME: ${{ inputs.name }}
+          WANT: ${{ inputs.sha256 }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ && $NAME =~ ^Nebula(-Beta)?-Android\.apk$ && $WANT =~ ^[0-9a-f]{64}$ ]] ||
+            { echo "not a release's tag, the app's name and a SHA-256: $TAG $NAME $WANT"; exit 1; }
+          work="$RUNNER_TEMP/app"
+          mkdir -p "$work/out"
+          for part in "${NAME%.apk}-unsigned.apk" "$NAME.signature"; do
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$part" --dir "$work"
+          done
+          python3 -X utf8 -I tools/release_apk.py join "$work/${NAME%.apk}-unsigned.apk" "$work/$NAME.signature" "$work/out/$NAME"
+          echo "$WANT  $work/out/$NAME" | sha256sum -c -
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          "$signer" verify "$work/out/$NAME"
+          sh tools/release_upload.sh "$TAG" "$work/out/$NAME"
+          gh release delete-asset "$TAG" "$NAME.signature" --repo "$GITHUB_REPOSITORY" --yes

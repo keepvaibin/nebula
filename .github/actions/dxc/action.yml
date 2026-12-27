@@ -1,0 +1,19 @@
+name: DirectX Shader Compiler (pinned)
+description: >-
+  The release of Microsoft's DirectX Shader Compiler the workflow's env names (DXC_RELEASE, DXC_ARCHIVE, DXC_SHA256), unpacked to
+  the runner's temporary folder's dxc: the one that compiles SPIR-V, and the one Setup installs for mods. Windows only. (The DXIL of
+  Nebula's own programs comes from the shader-compilers action's dxc.)
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/downloads
+      with:
+        name: dxc
+        pins: ${{ env.DXC_SHA256 }}
+    - shell: bash
+      run: |
+        sh tools/pinned_download.sh "https://github.com/microsoft/DirectXShaderCompiler/releases/download/$DXC_RELEASE/$DXC_ARCHIVE" \
+          "$DXC_SHA256" "$RUNNER_TEMP/dxc.zip"
+        cd "$RUNNER_TEMP"
+        # The archive's paths use backslashes, which unzip warns about (exit 1); .NET's reader takes them as folders.
+        pwsh -NoProfile -Command 'Expand-Archive -LiteralPath dxc.zip -DestinationPath dxc'

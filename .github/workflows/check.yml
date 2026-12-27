@@ -5,7 +5,9 @@ name: Check
 # Android (Vulkan, on an x86_64 emulator) programs start without game data (--start-check). A push to a work branch starts
 # nothing: the landing's candidate is the one run of a commit that is read. What needs
 # a real GPU, the game's data or the tablet runs in the local gate (tools/gate/gate.py), whose results are kept in
-# docs/plan/gate-runs. The compiler caches (.github/actions/compiler-cache) are restored by every run and saved by main only.
+# docs/plan/gate-runs. The compiler caches (.github/actions/compiler-cache) are restored by every run and saved by main only
+# (compiler-cache-save: what the build used, and only when that changed), as are the pinned LLVM and the pinned downloads
+# (.github/actions/llvm, downloads), which are held against their digests each time. The release reads them.
 # AMD's FSR 3 is in the Windows, Linux and Android programs: those jobs set NEBULA_REQUIRE_FSR3, so a build that leaves it out stops
 # (cmake/fidelityfx_vk_shaders.cmake). Its shader compiler runs on Windows only: the ffx-shaders job makes the headers and the Linux
 # job takes them (.github/actions/ffx-vk-shaders).
@@ -70,6 +72,8 @@ jobs:
         with:
           name: windows
           size: 1024M
+      # dxc and fxc as the releases have them, not the runner's own SDK's.
+      - uses: ./.github/actions/shader-compilers
       - name: Repository audit (no game content, build outputs, oversized files or credentials)
         shell: pwsh
         run: |
@@ -81,7 +85,10 @@ jobs:
           . .\tools\enter_msvc_environment.ps1 | Out-Null
           $build = Join-Path $env:RUNNER_TEMP 'host'
           cmake -S . -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNEBULA_VULKAN=ON -DNEBULA_D3D11=ON `
+            "-DGALAXY_DXC=$env:GALAXY_DXC" "-DGALAXY_FXC=$env:GALAXY_FXC" `
             "-DNEBULA_EXTRA_CMAKE=$((Resolve-Path tools/test_driver/test_driver.cmake).Path.Replace('\','/'))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 -I tools/windows_shader_compilers.py use $build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build $build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -96,22 +103,12 @@ jobs:
           . .\tools\enter_msvc_environment.ps1 | Out-Null
           ctest --test-dir (Join-Path $env:RUNNER_TEMP 'host') --output-on-failure --timeout 600
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: The compiler cache's hits and misses
-        if: always() && steps.cache.outputs.key != ''
-        shell: bash
-        run: sccache --show-stats
       - name: Save the compiler cache
-        if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        if: always() && steps.cache.outputs.key != ''
+        uses: ./.github/actions/compiler-cache-save
         with:
-          path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
-      - name: Save the program stages
-        if: always() && steps.cache.outputs.stages-key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
-        with:
-          path: ${{ runner.temp }}/program-stages
-          key: ${{ steps.cache.outputs.stages-key }}
+          stages-key: ${{ steps.cache.outputs.stages-key }}
       # Each program starts without game data: its window and renderer on the runner's software adapter, 300 frames
       # drawn and shown (the action: Mesa's lavapipe and the Vulkan loader for NebulaVk).
       - name: Start check (Direct3D 12, Vulkan and Direct3D 11)
@@ -134,15 +131,7 @@ jobs:
           name: windows-game
           size: 640M
       - name: LLVM
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o llvm.tar.xz \
-            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/clang+llvm-$LLVM_VERSION-x86_64-pc-windows-msvc.tar.xz"
-          echo "$LLVM_SHA256_WINDOWS  llvm.tar.xz" | sha256sum -c -
-          mkdir llvm
-          tar -xJf llvm.tar.xz -C llvm --strip-components=1
-          rm llvm.tar.xz
+        uses: ./.github/actions/llvm
       - name: Both game modules, the headless host and the self-description
         shell: pwsh
         run: |
@@ -150,15 +139,10 @@ jobs:
           $llvm = Join-Path $env:RUNNER_TEMP 'llvm\bin'
           & .\native\build.ps1 -Petari native\petari -Build $build -Llvm $llvm -Target all
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: The compiler cache's hits and misses
-        if: always() && steps.cache.outputs.key != ''
-        shell: bash
-        run: sccache --show-stats
       - name: Save the compiler cache
-        if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        if: always() && steps.cache.outputs.key != ''
+        uses: ./.github/actions/compiler-cache-save
         with:
-          path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
       - name: The game's unit tests
         shell: pwsh
@@ -171,10 +155,10 @@ jobs:
       - name: LumaLink at the commit tools/lumacore/lumalink.commit pins
         shell: bash
         run: |
-          git clone -c core.autocrlf=false --filter=blob:none https://github.com/keepvaibin/lumalink.git "$RUNNER_TEMP/lumalink"
-          git -C "$RUNNER_TEMP/lumalink" checkout "$(tr -d '\r\n' < tools/lumacore/lumalink.commit)"
-          git clone -c core.autocrlf=false --filter=blob:none https://github.com/keepvaibin/nebula.git "$RUNNER_TEMP/lumalink/nebula"
-          git -C "$RUNNER_TEMP/lumalink/nebula" checkout "$(tr -d '\r\n' < "$RUNNER_TEMP/lumalink/nebula.commit")"
+          sh tools/fetch_commit.sh https://github.com/keepvaibin/lumalink.git \
+            "$(tr -d '\r\n' < tools/lumacore/lumalink.commit)" "$RUNNER_TEMP/lumalink"
+          sh tools/fetch_commit.sh https://github.com/keepvaibin/nebula.git \
+            "$(tr -d '\r\n' < "$RUNNER_TEMP/lumalink/nebula.commit")" "$RUNNER_TEMP/lumalink/nebula"
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -231,17 +215,12 @@ jobs:
       # .inc lacks shows its key (R:...) to the player.
       - name: Text table
         run: python3 -X utf8 -I tools/nebula_text.py --check
-      - name: LLVM
+      - name: Ninja
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o llvm.tar.xz \
-            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-Linux-X64.tar.xz"
-          echo "$LLVM_SHA256_LINUX  llvm.tar.xz" | shasum -a 256 -c -
-          mkdir llvm
-          tar -xJf llvm.tar.xz -C llvm --strip-components=1
-          rm llvm.tar.xz
+      - name: LLVM
+        uses: ./.github/actions/llvm
       # The same list as Windows (cmake/unit_tests.cmake), with the Linux build's clang and lld.
       - name: Unit tests
         env:
@@ -260,15 +239,10 @@ jobs:
           cmake --build "$RUNNER_TEMP/game" --target native_tests
           ctest --test-dir "$RUNNER_TEMP/game" --output-on-failure --timeout 600
 
-      - name: The compiler cache's hits and misses
-        if: always() && steps.cache.outputs.key != ''
-        shell: bash
-        run: sccache --show-stats
       - name: Save the compiler cache
-        if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        if: always() && steps.cache.outputs.key != ''
+        uses: ./.github/actions/compiler-cache-save
         with:
-          path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
   # The unit tests under the address and undefined-behaviour sanitizers, and under the thread sanitizer (file 00
   # section 4.2); the game's own tests under both (its arenas poison what is free under the first, NebulaArena.cpp; the
@@ -295,16 +269,14 @@ jobs:
           # A cache key holds no comma: 'address,undefined' is named address-undefined (N-1045).
           name: sanitizers-${{ matrix.sanitize == 'thread' && 'thread' || 'address-undefined' }}
           size: 512M
-      - name: LLVM
+      - name: Ninja
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
-            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-Linux-X64.tar.xz"
-          echo "$LLVM_SHA256_LINUX  $RUNNER_TEMP/llvm.tar.xz" | shasum -a 256 -c -
-          mkdir -p "$NEBULA_LLVM"
-          tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$NEBULA_LLVM" --strip-components=1
-          rm "$RUNNER_TEMP/llvm.tar.xz"
+      - name: LLVM
+        uses: ./.github/actions/llvm
+        with:
+          folder: ${{ github.workspace }}/../llvm
       - name: Unit tests
         run: |
           s='${{ matrix.sanitize }}'
@@ -323,15 +295,10 @@ jobs:
           cmake --build "$RUNNER_TEMP/game" --target native_tests
           ctest --test-dir "$RUNNER_TEMP/game" --output-on-failure --timeout 1200
 
-      - name: The compiler cache's hits and misses
-        if: always() && steps.cache.outputs.key != ''
-        shell: bash
-        run: sccache --show-stats
       - name: Save the compiler cache
-        if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        if: always() && steps.cache.outputs.key != ''
+        uses: ./.github/actions/compiler-cache-save
         with:
-          path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
   linux:
     name: Linux
@@ -358,14 +325,11 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - name: LLVM
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o llvm.tar.xz \
-            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-Linux-X64.tar.xz"
-          echo "$LLVM_SHA256_LINUX  llvm.tar.xz" | shasum -a 256 -c -
-          mkdir llvm
-          tar -xJf llvm.tar.xz -C llvm --strip-components=1
-          rm llvm.tar.xz
+        uses: ./.github/actions/llvm
+      - uses: ./.github/actions/downloads
+        with:
+          name: deps
+          pins: ${{ hashFiles('tools/fetch_build_deps.sh') }}
       - name: Dependencies
         run: sh tools/fetch_build_deps.sh "$RUNNER_TEMP/deps"
       # FSR 3's shader headers, made by the ffx-shaders job (its compiler runs on Windows only).
@@ -378,22 +342,12 @@ jobs:
         run: sh platform/linux/build_linux.sh -d "$RUNNER_TEMP/deps" -l "$RUNNER_TEMP/llvm" -w "$RUNNER_TEMP/work" -s "$RUNNER_TEMP/ffx-vk-shaders"
       - name: FSR 3 (the program holds it)
         run: python3 -X utf8 -I tools/check_fsr3_package.py "$RUNNER_TEMP/work/bin/nebula"
-      - name: The compiler cache's hits and misses
-        if: always() && steps.cache.outputs.key != ''
-        shell: bash
-        run: sccache --show-stats
       - name: Save the compiler cache
-        if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        if: always() && steps.cache.outputs.key != ''
+        uses: ./.github/actions/compiler-cache-save
         with:
-          path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
-      - name: Save the program stages
-        if: always() && steps.cache.outputs.stages-key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
-        with:
-          path: ${{ runner.temp }}/program-stages
-          key: ${{ steps.cache.outputs.stages-key }}
+          stages-key: ${{ steps.cache.outputs.stages-key }}
       - name: Start check (Vulkan on Mesa's software renderer, on a virtual display, with the validation layer)
         shell: bash
         run: |
@@ -499,18 +453,14 @@ jobs:
           echo "TOOLS=$HOME/nebula-tools" >> "$GITHUB_ENV"
           echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
           brew install ninja
-          llvm="$HOME/nebula-tools/toolchain/llvm"
-          mkdir -p "$llvm"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
-            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-macOS-ARM64.tar.xz"
-          echo "$LLVM_SHA256_MACOS  $RUNNER_TEMP/llvm.tar.xz" | shasum -a 256 -c -
-          tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$llvm" --strip-components=1
-          rm "$RUNNER_TEMP/llvm.tar.xz"
-          test "$("$llvm/bin/llvm-config" --version)" = "$LLVM_VERSION"
           # The row generator's libclang (native/CMakeLists.txt: a cross build looks under LLVM_ROOT).
-          echo "LLVM_ROOT=$llvm" >> "$GITHUB_ENV"
+          echo "LLVM_ROOT=$HOME/nebula-tools/toolchain/llvm" >> "$GITHUB_ENV"
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: LLVM
+        uses: ./.github/actions/llvm
+        with:
+          folder: ~/nebula-tools/toolchain/llvm
       - name: Restore libc++
         id: libcxx-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
@@ -537,6 +487,10 @@ jobs:
         with:
           path: ~/nebula-tools/toolchain/libcxx
           key: ${{ steps.libcxx-cache.outputs.cache-primary-key }}
+      - uses: ./.github/actions/downloads
+        with:
+          name: deps-apple
+          pins: ${{ hashFiles('tools/fetch_build_deps.sh') }}
       - name: Dependencies
         run: sh tools/fetch_build_deps.sh "$TOOLS/deps" apple
       - name: Build Nebula.app
@@ -544,16 +498,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/shipped"
           cp installer/lumakit/lumakit.luma "$RUNNER_TEMP/shipped/"
           sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "x86_64 arm64" -m "$RUNNER_TEMP/shipped"
-      - name: The compiler cache's hits and misses
-        if: always() && steps.cache.outputs.key != ''
-        shell: bash
-        run: sccache --show-stats
       - name: Save the compiler cache
-        if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        if: always() && steps.cache.outputs.key != ''
+        uses: ./.github/actions/compiler-cache-save
         with:
-          path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
+          stages-key: ${{ steps.cache.outputs.stages-key }}
       # The renderer's own shaders come from the app's utility.metallib (P-065): its start takes every one from there and
       # compiles none from its text (utility_library_mtl.mm logs each such compile and the count).
       - name: Start check (Metal)
@@ -629,16 +579,15 @@ jobs:
       # The row generator's libclang (LLVM_ROOT, native/CMakeLists.txt), and the compiler the shader tools are built with
       # (NEBULA_LLVM, platform/linux/llvm-toolchain.cmake).
       - name: LLVM
+        uses: ./.github/actions/llvm
+      - name: Where it is
         run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o llvm.tar.xz \
-            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-Linux-X64.tar.xz"
-          echo "$LLVM_SHA256_LINUX  llvm.tar.xz" | shasum -a 256 -c -
-          mkdir llvm
-          tar -xJf llvm.tar.xz -C llvm --strip-components=1
-          rm llvm.tar.xz
           echo "LLVM_ROOT=$RUNNER_TEMP/llvm" >> "$GITHUB_ENV"
           echo "NEBULA_LLVM=$RUNNER_TEMP/llvm" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/downloads
+        with:
+          name: deps-android
+          pins: ${{ hashFiles('tools/fetch_build_deps.sh') }}
       - name: Dependencies
         run: sh tools/fetch_build_deps.sh "$RUNNER_TEMP/deps" android
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
@@ -655,6 +604,17 @@ jobs:
           cmake --build "$RUNNER_TEMP/tools" --target galaxy_native_spirv galaxy_utility_spirv
           mkdir -p "$RUNNER_TEMP/host-tools"
           cp "$RUNNER_TEMP/tools/galaxy_native_spirv" "$RUNNER_TEMP/tools/galaxy_utility_spirv" "$RUNNER_TEMP/host-tools/"
+      # The tests beside the SDL host's code (platform/sdl/*_tests.cpp): no other build has them. The files make the list, and each
+      # has to be a target and a registered test of its name: one more is run without a word here, one that is lost stops the step.
+      - name: The SDL host's own tests
+        if: matrix.abi == 'x86_64'
+        shell: bash
+        run: |
+          mapfile -t tests < <(printf '%s\n' platform/sdl/*_tests.cpp | sed 's#.*/\(.*\)\.cpp$#galaxy_\1#')
+          cmake --build "$RUNNER_TEMP/tools" --target "${tests[@]}"
+          only="^($(IFS='|'; echo "${tests[*]}"))\$"
+          ctest --test-dir "$RUNNER_TEMP/tools" -N -R "$only" | grep -x "Total Tests: ${#tests[@]}"
+          ctest --test-dir "$RUNNER_TEMP/tools" -R "$only" --no-tests=error --output-on-failure --timeout 600
       - name: Build the app
         shell: pwsh
         run: |
@@ -678,22 +638,12 @@ jobs:
             -HostTools (Join-Path $temp 'host-tools') -FfxShaders (Join-Path $temp 'ffx-vk-shaders') -Abis x86_64 -Debuggable `
             -Harness (Join-Path $PWD 'tools/test_driver/android/java') `
             -ReleaseKey ''
-      - name: The compiler cache's hits and misses
-        if: always() && steps.cache.outputs.key != ''
-        shell: bash
-        run: sccache --show-stats
       - name: Save the compiler cache
-        if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        if: always() && steps.cache.outputs.key != ''
+        uses: ./.github/actions/compiler-cache-save
         with:
-          path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
-      - name: Save the program stages
-        if: always() && steps.cache.outputs.stages-key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
-        with:
-          path: ${{ runner.temp }}/program-stages
-          key: ${{ steps.cache.outputs.stages-key }}
+          stages-key: ${{ steps.cache.outputs.stages-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         if: matrix.abi == 'x86_64'
         with:

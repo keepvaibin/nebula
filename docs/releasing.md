@@ -1,0 +1,53 @@
+# Making a release
+
+GitHub builds, checks and uploads every package. The PC with the release keys checks them again, signs, and sends only the
+signatures. The keys and the private terms never leave that PC.
+
+## Before the tag
+
+1. The release notes are in `.github/release-notes/<version>.md`, the version is in `CMakeLists.txt`.
+2. The commit is on `main` and its [Check](../.github/workflows/check.yml) run is green. The release refuses any other commit.
+3. Run the [Release](../.github/workflows/release.yml) workflow by hand on `main` with **dry run**. It builds and checks
+   everything and uploads nothing. A run on `main` is also what fills the caches a tag reads; a tag's own run writes none.
+
+## The release
+
+1. Push the tag `v<version>`. The workflow makes a draft release. Each package goes on it when its own checks and the LumaKit check
+   have passed. A job that failed can be run again on its own ("Re-run failed jobs"): the draft takes the new file and drops
+   signatures made for the old one.
+2. On the PC with the keys, at the tag's commit:
+
+   ```
+   python -X utf8 tools/release_finish.py v<version> --dry-run
+   ```
+
+   It stops unless the whole run is green, the release is still a draft, and every package is, by SHA-256, the file the run checked.
+   Then it downloads the packages and runs the release check with Defender and the private terms. It sends nothing.
+3. Sign:
+
+   ```
+   python -X utf8 tools/release_finish.py v<version> -- -AndroidSigning <signing.properties> -Evidence <folder>
+   ```
+
+   What follows `--` goes to `installer/sign-release.ps1`, which explains its options. At the end the draft is compared with what was
+   signed. If it stops half way, run it again: what is signed already is kept.
+4. Look at the draft, then publish it: `gh release edit v<version> --draft=false`.
+
+The signed Android app is not sent from the PC. Its signature is (some 50 KB), and the
+[join workflow](../.github/workflows/release-join.yml) makes the signed app on GitHub from it and the unsigned one. It has to come out
+with the SHA-256 it has on the PC, or it is not uploaded.
+
+## What to expect
+
+| Case | What happens |
+| --- | --- |
+| A pre-release (`-beta.N`) | No mod support, so the LumaKit check is left out. The other checks stay. An out-of-date speed profile is told, not judged. |
+| A dry run | Builds and checks all, makes no release. |
+| LumaKit's check fails | Nothing goes on the draft. |
+| One package fails | The others go on the draft. `release_finish.py` signs nothing until the whole run is green. |
+| The tag's run a second time | The draft is kept, its files are replaced, old signatures are taken away. |
+| The release is published | Nothing can be added to it any more. Make a new version. |
+
+The ray tracing denoiser plug-in is built only when something that goes into it changed since the release its archives are on
+(`tools/denoiser_plan.py`). The archives players download are fetched and checked in every run. **Rebuild denoiser** in the workflow's
+form builds it anyway.

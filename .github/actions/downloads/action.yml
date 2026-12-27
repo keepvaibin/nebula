@@ -1,0 +1,36 @@
+name: Pinned downloads, kept
+description: >-
+  A folder for the archives tools/pinned_download.sh and tools/fetch_build_deps.sh fetch (NEBULA_DOWNLOADS), kept between runs. What
+  comes out of it is held against its pin like a file just fetched, by those scripts. Only a run on main writes it.
+inputs:
+  name:
+    description: What is kept, one name for each set of files.
+    required: true
+  pins:
+    description: The pins of those files (their digests, or a hash of the script that names them). Other pins, another entry.
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        PINS: ${{ inputs.pins }}
+      run: |
+        dir="$RUNNER_TEMP/downloads"
+        [ "$RUNNER_OS" != Windows ] || dir="$(cygpath -m "$dir")"
+        mkdir -p "$dir"
+        echo "NEBULA_DOWNLOADS=$dir" >> "$GITHUB_ENV"
+        echo "key=downloads-$NAME-$RUNNER_OS-$(printf %s "$PINS" | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+    # On main the entry is written at the job's end when it was not there; elsewhere it is only read.
+    - if: github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/downloads
+        key: ${{ steps.key.outputs.key }}
+    - if: github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/downloads
+        key: ${{ steps.key.outputs.key }}
