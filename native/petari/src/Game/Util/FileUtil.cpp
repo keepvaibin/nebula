@@ -143,6 +143,24 @@ namespace MR {
         return makeObjectArchiveFileName(path, pName) || makeLayoutArchiveFileNameFromPrefix(path, pName, false);
     }
 
+    bool isExistModelArchive(const char* pName) {
+        FormattedName path;
+        if (!makeObjectArchiveFileName(path, pName)) {
+            return false;
+        }
+        FormattedName folder;
+        languagePath(folder, path.c_str(), false);
+        const char* const pModel = getArchiveModelName(pName);
+        const FormattedName files[] = {FormattedName("%s.bdl", pModel), FormattedName("%s.bmd", pModel)};
+        GameAssets::FolderEntry entry;
+        for (u32 i = 0; GameAssets::folderEntry(folder.c_str(), i, &entry); i++) {
+            if (!entry.mIsFolder && (isEqualStringCase(entry.mName, files[0].c_str()) || isEqualStringCase(entry.mName, files[1].c_str()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void makeFileNameConsideringLanguage(FormattedName& rDst, const char* pFilePath) {
         languagePath(rDst, pFilePath, false);
     }

@@ -41,6 +41,9 @@ namespace MR {
 
     // Whether the store has the object or layout archive pName ("Kuribo", in ObjectData or LayoutData).
     bool isExistObjectOrLayoutArchive(const char* pName);
+    // An archive createAndAddResourceHolder finds under pName that holds the model of that name (getArchiveModelName):
+    // false for a layout, for data with no model, and for a folder of archives.
+    bool isExistModelArchive(const char* pName);
 
     /// @brief Creates an absolute path to a language-aware file.
     /// @param[out] rDst The path made.

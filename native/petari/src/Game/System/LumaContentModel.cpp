@@ -932,10 +932,10 @@ namespace luma {
                     // The model (references.md 4): a name in no store has the placeholder in its place.
                     const char* pArchive = name;
                     bool placeholder = false;
-                    if (!MR::isExistObjectOrLayoutArchive(name)) {
+                    if (!MR::isExistModelArchive(name)) {
                         sayContent(pMod, cMissingModelCode, "Content.MissingModel", MR::getHashCode(name), "found", name, nullptr, nullptr);
                         placeholder = true;
-                        pArchive = MR::isExistObjectOrLayoutArchive(cPlaceholder) ? cPlaceholder : nullptr;
+                        pArchive = MR::isExistModelArchive(cPlaceholder) ? cPlaceholder : nullptr;
                         if (pArchive == nullptr) {
                             nebula_log("content.model: the placeholder model %s is not in the store; nothing shows for %s\n", cPlaceholder,
                                        name);

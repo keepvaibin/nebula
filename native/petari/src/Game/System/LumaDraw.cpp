@@ -1703,7 +1703,7 @@ namespace luma {
                 memcpy(rMesh.name, pName, strlen(pName) + 1);
                 rMesh.applied = 0xFFFFFFFFu;
                 *pNew = true;
-                if (!MR::isExistObjectOrLayoutArchive(pName)) {
+                if (!MR::isExistModelArchive(pName)) {
                     return &rMesh;
                 }
                 const NebulaArena::CurrentScope scope(pScene);
