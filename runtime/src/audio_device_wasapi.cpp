@@ -8,6 +8,7 @@
 // has stopped. A device destroyed during an open that does not end within kOpenWaitMs leaves that thread to end by
 // itself (it renders nothing more); the state they share lives until it does.
 #include "galaxy/audio_device.h"
+#include "galaxy/lost_streams.h"
 #include "galaxy/windows_later.h"
 #include "galaxy/audio_pacing.h"
 
@@ -540,11 +541,12 @@ private:
     }
 
     // No endpoint: the host's clock pulls the sound (PullClock: the rate's frames each second, whatever the waits'
-    // grain), and after a second the default endpoint is tried again; a change or the stop ends it at once.
-    void wait_for_endpoint() {
+    // grain), and after a second the default endpoint is tried again; the stop ends it at once, and a change unless the
+    // endpoint was opened too often already (`hurried`).
+    void wait_for_endpoint(bool hurried) {
         const std::uint32_t rate = rate_.load(std::memory_order_relaxed);
         clock_out_.resize(static_cast<std::size_t>(PullClock::most_frames(rate)) * 2u);
-        const HANDLE waits[2] = {changed_, stop_};
+        const HANDLE waits[2] = {stop_, changed_};
         PullClock clock;
         const std::int64_t began = now_ns();
         clock.start(began, rate);
@@ -553,7 +555,7 @@ private:
             next += PullClock::kSecondNs / kClockStepsPerSecond;
             const std::int64_t wait_ns = next - now_ns();
             const DWORD wait_ms = wait_ns > 0 ? static_cast<DWORD>((wait_ns + 999'999) / 1'000'000) : 0u;
-            if (WaitForMultipleObjects(2, waits, FALSE, wait_ms) != WAIT_TIMEOUT) {
+            if (WaitForMultipleObjects(hurried ? 1u : 2u, waits, FALSE, wait_ms) != WAIT_TIMEOUT) {
                 return;
             }
             const std::uint32_t frames = clock.take(now_ns());
@@ -644,12 +646,17 @@ private:
             if (open) {
                 play();
                 close_endpoint();
+                // A stream that fails as it starts, or a default that changes to and fro, for ever: the clock pulls for a second.
+                if (!stopping() && pace_.hurried(now_ns() / 1'000'000)) {
+                    wait_for_endpoint(true);
+                }
             } else {
-                wait_for_endpoint();
+                wait_for_endpoint(pace_.hurried(now_ns() / 1'000'000));
             }
             if (stopping()) {
                 break;
             }
+            pace_.opened(now_ns() / 1'000'000);
             open = endpoints != nullptr && open_endpoint(endpoints.Get());
             if (!open) {
                 close_endpoint();
@@ -681,6 +688,7 @@ private:
     Render render_;
     std::atomic<bool> has_render_{false};
     FillPolicy fill_;
+    OpenPace pace_;
     GainRamp ramp_;
     std::wstring endpoint_id_;      // the endpoint last opened (IMMDevice::GetId)
     std::shared_ptr<OpenEndpoint> open_ = std::make_shared<OpenEndpoint>();

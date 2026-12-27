@@ -6,6 +6,7 @@
 // GH/89: the default output changing under play (a DualShock 4's speaker that Windows makes the default when the pad is
 // plugged in; raise_audio_device_change_for_tests raises what the system raises): the device opens the default again each
 // time and the sound goes on, one render at a time, with neither a burst nor a long gap. Every render is silence.
+// And changes that never end: the endpoint is opened no more than eight times in two seconds (OpenPace), and the sound goes on.
 #include "galaxy/audio_device.h"
 
 #include <atomic>
@@ -174,6 +175,34 @@ void default_change_mid_play() {
     expect(!renders.after_stop.load(), "GH/89: nothing renders after the device is destroyed");
 }
 
+void changes_without_end() {
+    galaxy::host::detail::set_audio_open_delay_for_tests(0u, 0u);
+    Renders renders;
+    auto device = galaxy::host::open_audio_device();
+    device->start(render_into(&renders));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const std::uint64_t opens_before = device->report().opens;
+    const std::uint64_t frames_before = renders.frames.load();
+    const Clock::time_point began = Clock::now();
+    while (seconds_since(began) < 2.5) {
+        galaxy::host::detail::raise_audio_device_change_for_tests();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const double took = seconds_since(began);
+    const std::uint64_t opens = device->report().opens - opens_before;
+    const double expected = static_cast<double>(device->rate()) * took;
+    const auto pulled = static_cast<double>(renders.frames.load() - frames_before);
+    std::printf("changes without end: %llu opens in %.2f s, %.0f frames (%.0f expected)\n", static_cast<unsigned long long>(opens), took,
+                pulled, expected);
+    // Seventeen in the 2.5 s; on a full machine the loop can end later, and four a second more have their time.
+    expect(static_cast<double>(opens) <= 17.0 + 4.0 * (took - 2.5), "a default output that changes for ever is opened no more than eight times in two seconds");
+    expect(pulled >= expected * 0.5 && pulled <= expected * 1.5, "and the sound goes on by the clock meanwhile");
+    expect(renders.most_inside.load() == 1, "one render at a time");
+    // It has settled: the endpoint plays again by itself.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1'300));
+    expect(opens_before == 0u || device->report().opens - opens_before > opens || renders.calls.load() > 0u, "and it plays again");
+}
+
 }  // namespace
 
 int main() {
@@ -181,6 +210,7 @@ int main() {
     stuck_open_is_bounded();
     destroyed_during_stuck_open();
     default_change_mid_play();
+    changes_without_end();
     if (s_failures == 0) {
         std::printf("audio device: all passed\n");
     }

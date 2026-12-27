@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +36,10 @@ object Imports {
     @Volatile
     internal var cancelRequested = false
 
+    /** Android ends the setup, not the player: its end is told as that. */
+    @Volatile
+    internal var stoppedBySystem = false
+
     internal fun publish(state: ImportState) {
         mutable.value = state
     }
@@ -45,6 +50,7 @@ object Imports {
 
     fun start(context: Context, uri: Uri, identity: DiscIdentity, sourceName: String) {
         cancelRequested = false
+        stoppedBySystem = false
         mutable.value = ImportState.Running(0, 0, 0.0)
         val intent = Intent(context, ImportService::class.java)
             .setData(uri)
@@ -53,7 +59,13 @@ object Imports {
             .putExtra(ImportService.EXTRA_TITLE, identity.title)
             .putExtra(ImportService.EXTRA_FORMAT, identity.format)
             .putExtra(ImportService.EXTRA_SOURCE, sourceName)
-        context.startForegroundService(intent)
+        try {
+            context.startForegroundService(intent)
+        } catch (refused: IllegalStateException) {
+            // Android 12 and later start no such service for an app that has just left the screen.
+            Log.w("Nebula", "Android did not start the setup", refused)
+            mutable.value = ImportState.Failed(context.getString(R.string.SetupStopped))
+        }
     }
 
     fun cancel() {
@@ -82,6 +94,7 @@ class ImportService : Service() {
      * (the game in place is kept), and the service ends now, as the system requires within seconds (C-30).
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        Imports.stoppedBySystem = true
         Imports.cancel()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -97,10 +110,18 @@ class ImportService : Service() {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.SetupChannel), NotificationManager.IMPORTANCE_LOW)
         )
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION, notification(0, 0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION, notification(0, 0))
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION, notification(0, 0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION, notification(0, 0))
+            }
+        } catch (refused: IllegalStateException) {
+            // The app left the screen meanwhile (Android 12), or the day's hours for this service are used up (Android 15).
+            Log.w("Nebula", "Android did not let the setup run", refused)
+            Imports.publish(ImportState.Failed(getString(R.string.SetupStopped)))
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
         val gameId = intent.getStringExtra(EXTRA_GAME_ID).orEmpty()
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
@@ -119,6 +140,7 @@ class ImportService : Service() {
         val folder = GameFiles.pak(this).parentFile!!
         try {
             folder.mkdirs()
+            GameSwap.begin(folder, System.currentTimeMillis())
             // The new game is built beside the one in place (GameSwap): a failure, Cancel or a full device keeps it.
             GameSwap.sweep(folder)
             when (GameSwap.room(Storage.freeBytes(this), GameSwap.reclaimable(folder), Storage.roomNeeded)) {
@@ -153,15 +175,21 @@ class ImportService : Service() {
                     Install(gameId, title, format, source, bytes, System.currentTimeMillis()).store(record)
                 } -> Imports.publish(ImportState.Finished)
                 error == null -> Imports.publish(ImportState.Failed(getString(R.string.SetupSwapFailed)))
-                Imports.cancelRequested -> Imports.publish(ImportState.Cancelled)
-                GameSwap.isNoSpace(error) -> Imports.publish(ImportState.Failed(getString(R.string.StorageLow)))
-                else -> Imports.publish(ImportState.Failed(sentence(error)))
+                else -> Imports.publish(
+                    when (GameSwap.unfinished(error, Imports.stoppedBySystem, Imports.cancelRequested)) {
+                        GameSwap.Unfinished.STOPPED_BY_ANDROID -> ImportState.Failed(getString(R.string.SetupStopped))
+                        GameSwap.Unfinished.CANCELLED -> ImportState.Cancelled
+                        GameSwap.Unfinished.NO_SPACE -> ImportState.Failed(getString(R.string.StorageLow))
+                        GameSwap.Unfinished.FAILED -> ImportState.Failed(sentence(error))
+                    },
+                )
             }
         } catch (failure: Exception) {
             val text = failure.message ?: failure.toString()
             Imports.publish(ImportState.Failed(if (GameSwap.isNoSpace(text)) getString(R.string.StorageLow) else sentence(text)))
         } finally {
             GameSwap.abandon(folder)
+            GameSwap.end(folder)
             if (wake.isHeld) wake.release()
             worker = null
             stopForeground(STOP_FOREGROUND_REMOVE)

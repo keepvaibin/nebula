@@ -179,9 +179,12 @@ void BoxCS(uint3 id : SV_DispatchThreadID) {
     }
     float3 c = sum / c_params.x;
     if (c_params.y >= 0.0f) {
-        // Intensity by BT.601's weights (summing to 1), or a channel, against the boundary in the same linear units.
+        // Intensity by BT.601's weights (summing to 1), or a channel, against the boundary in the same linear units. The
+        // channel is chosen by its weights, not by c[channel - 1]: both sides of ?: are worked out, so channel 0 read c[-1],
+        // memory the shader does not own, which a GPU may answer with a fault (the device is lost).
         const uint channel = uint(c_params.z);
-        const float value = channel == 0u ? dot(c, float3(66.0f, 129.0f, 25.0f) / 220.0f) : c[min(channel, 3u) - 1u];
+        const float3 one = float3(channel == 1u ? 1.0f : 0.0f, channel == 2u ? 1.0f : 0.0f, channel >= 3u ? 1.0f : 0.0f);
+        const float value = dot(c, channel == 0u ? float3(66.0f, 129.0f, 25.0f) / 220.0f : one);
         c = value >= c_params.y ? c : 0.0f;
     }
     u_first[id.xy] = float4(c, 1.0f);

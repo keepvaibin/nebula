@@ -9,6 +9,7 @@
 #include "galaxy/audio_device.h"
 #include "galaxy/audio_dsp.h"
 #include "galaxy/kept_output.h"
+#include "galaxy/lost_streams.h"
 
 #include <SDL3/SDL.h>
 
@@ -17,6 +18,13 @@
 #endif
 #if defined(__APPLE__) && TARGET_OS_IPHONE
 #include "ios_host.h"
+#endif
+
+// Android's streams the system takes back (lost_streams.h). The test builds it for the machine it runs on.
+#if defined(__ANDROID__) || defined(NEBULA_LOST_STREAMS_TEST)
+#define NEBULA_LOST_STREAMS 1
+#else
+#define NEBULA_LOST_STREAMS 0
 #endif
 
 #include <algorithm>
@@ -53,7 +61,15 @@ using galaxy::audio::Speaker;
 // The device's buffer, smaller where SDL's is for a game that makes its sound inside it: what is made ahead covers a slow
 // sound frame now, so the buffer need not. PipeWire 5.3 ms of SDL's 21: with what is made ahead 25.6 ms wait at most, as
 // against 21.3 (measured). Android 10 ms of 20, of which SDL keeps three. A user's own SDL_AUDIO_DEVICE_SAMPLE_FRAMES stays.
-void ask_for_a_small_buffer([[maybe_unused]] std::uint32_t rate) {
+void ask_for_a_small_buffer([[maybe_unused]] std::uint32_t rate, [[maybe_unused]] StreamWay way) {
+#if NEBULA_LOST_STREAMS
+    if (way != StreamWay::Quick) {
+        // SDL's own buffer, through the phone's usual mixer.
+        (void)SDL_ResetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES);
+        (void)SDL_SetHint(SDL_HINT_ANDROID_LOW_LATENCY_AUDIO, "0");
+        return;
+    }
+#endif
 #if defined(__ANDROID__)
     (void)SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, std::to_string(rate / 100u).c_str());
 #elif defined(__linux__)
@@ -67,6 +83,17 @@ void ask_for_a_small_buffer([[maybe_unused]] std::uint32_t rate) {
 #if defined(__APPLE__) && TARGET_OS_IPHONE
 class SdlAudioDevice;
 SdlAudioDevice* g_device = nullptr;  // the open device, for the media-services reset (the main thread)
+#elif NEBULA_LOST_STREAMS
+class SdlAudioDevice;
+// The device, for what SDL tells of its stream: set before the first stream opens, cleared after the last has closed.
+std::atomic<SdlAudioDevice*> g_device{nullptr};
+SDL_LogOutputFunction g_log = nullptr;
+void* g_log_data = nullptr;
+// SDL tells of a stream the system took back only in its log, on the device's thread and before it opens the next
+// (SDL_aaudio.c AAUDIO_PlayDevice). CMakeLists.txt holds SDL's source to these words.
+constexpr const char* kStreamLost = "Audio device triggered error";
+void SDLCALL hear_log(void*, int category, SDL_LogPriority priority, const char* message);
+bool SDLCALL hear_event(void*, SDL_Event* event);
 #endif
 
 class SdlAudioDevice final : public AudioDevice {
@@ -98,6 +125,14 @@ public:
 
     void start(Render render) override {
         render_ = std::move(render);
+#if NEBULA_LOST_STREAMS
+        g_device.store(this, std::memory_order_release);
+        if (g_log == nullptr) {
+            SDL_GetLogOutputFunction(&g_log, &g_log_data);
+            SDL_SetLogOutputFunction(&hear_log, nullptr);
+            (void)SDL_AddEventWatch(&hear_event, nullptr);
+        }
+#endif
         const bool plays = kept_.start(rate_, render_);
         if (!plays) {
             std::fprintf(stderr, "[audio] no output: %s; the clock pulls the sound and the output is tried again\n", SDL_GetError());
@@ -122,7 +157,11 @@ public:
         if (wake_ == nullptr && (wake_ = SDL_CreateSemaphore(0u)) == nullptr) {
             return false;
         }
-        ask_for_a_small_buffer(rate_);
+#if NEBULA_LOST_STREAMS
+        losses_.opened();
+        closing_.store(false, std::memory_order_release);
+#endif
+        ask_for_a_small_buffer(rate_, losses_.way());
         const SDL_AudioSpec spec{SDL_AUDIO_F32, playable_channels(device_channels_.load(std::memory_order_relaxed)), static_cast<int>(rate_)};
         SDL_AudioStream* const stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &SdlAudioDevice::pull, this);
         if (stream == nullptr) {
@@ -176,6 +215,11 @@ public:
         auto* const device = static_cast<SdlAudioDevice*>(self);
         (void)SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_TIME_CRITICAL);
         while (device->making_.load(std::memory_order_acquire)) {
+#if NEBULA_LOST_STREAMS
+            if (device->gone_.exchange(false, std::memory_order_acq_rel)) {
+                (void)SDL_RunOnMainThread(&SdlAudioDevice::renew_stream, nullptr, false);
+            }
+#endif
             const bool made = !device->paused_.load(std::memory_order_relaxed) &&
                               device->ahead_.make_block([device](float* out, std::uint32_t frames) {
                                   device->channels_ = device->device_channels_.load(std::memory_order_relaxed);
@@ -217,6 +261,60 @@ public:
     }
 #endif
 
+#if NEBULA_LOST_STREAMS
+    // The device's thread, before SDL opens the next stream. One lost once is SDL's to open again, at once.
+    void stream_lost() {
+        if (losses_.lost(now_ns() / 1'000'000)) {
+            (void)SDL_RunOnMainThread(&SdlAudioDevice::renew_stream, nullptr, false);
+        }
+        // Until the main thread closes it, SDL opens no more than four a second.
+        for (int i = 0; i < 25 && losses_.failing() && !closing_.load(std::memory_order_acquire); ++i) {
+            SDL_Delay(10u);
+        }
+    }
+
+    // The main thread, inside SDL's event pump: the system refused SDL the next stream, and SDL plays into nothing from here
+    // on. Its audio part is started again, but not from in here: the maker's thread passes it on.
+    void device_gone() {
+        restart_ = true;
+        gone_.store(true, std::memory_order_release);
+        SDL_SignalSemaphore(wake_);
+    }
+
+    // The main thread (SDL_InitSubSystem is its). The stream goes, the clock pulls, and the next is opened after the pause.
+    static void SDLCALL renew_stream(void*) {
+        SdlAudioDevice* const device = g_device.load(std::memory_order_acquire);
+        if (device == nullptr) {
+            return;
+        }
+        device->closing_.store(true, std::memory_order_release);
+        const std::int64_t pause = std::max(device->losses_.pause_ms(), LostStreams::kFirstPauseMs);
+        device->kept_.renew([device, pause] {
+            (void)device->close_stream();
+            device->take_way(pause);
+        }, std::chrono::milliseconds(pause));
+    }
+
+    void take_way(std::int64_t pause) {
+        const StreamWay way = losses_.way();
+        std::fprintf(stderr, "[sound] the system %s: the next opens in %lld ms, %s\n",
+                     restart_ ? "gives no new stream" : "keeps taking the stream back", static_cast<long long>(pause),
+                     way == StreamWay::Quick ? "as before" : way == StreamWay::Plain ? "without the low latency path" : "through OpenSL ES");
+        const bool other = way == StreamWay::Other && !std::exchange(other_, way == StreamWay::Other);
+        if (!std::exchange(restart_, false) && !other) {
+            return;
+        }
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        if (other_) {
+            (void)SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "openslES");
+        }
+        if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+            (void)SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);  // a system without it: whatever it has
+            (void)SDL_InitSubSystem(SDL_INIT_AUDIO);
+        }
+    }
+#endif
+
     ~SdlAudioDevice() override {
 #if defined(__APPLE__) && TARGET_OS_IPHONE
         if (g_device == this) {
@@ -228,6 +326,9 @@ public:
         // lock); the clock's thread and the maker's are joined.
         kept_.stop();
         (void)close_stream();
+#if NEBULA_LOST_STREAMS
+        g_device.store(nullptr, std::memory_order_release);
+#endif
         SDL_DestroySemaphore(wake_);
     }
 
@@ -345,9 +446,36 @@ private:
     std::atomic<bool> paused_{false};
     std::atomic<std::uint32_t> buffer_frames_{0u};  // the device's, at rate_
     std::atomic<std::uint64_t> opens_{0u};
+    LostStreams losses_;
+#if NEBULA_LOST_STREAMS
+    std::atomic<bool> closing_{false};
+    std::atomic<bool> gone_{false};
+    bool restart_ = false;  // SDL's audio part is started again with the next stream (the main thread)
+    bool other_ = false;    // through the system's other interface since the last (the main thread)
+#endif
     galaxy::audio::NoiseShaper shaper_;    // the device's thread
     KeptOutput kept_{{[this] { return prepare_stream(); }, [this](bool paused) { return begin_stream(paused); }, [this] { channels_ = 2; }}};
 };
+
+#if NEBULA_LOST_STREAMS
+void SDLCALL hear_log(void*, int category, SDL_LogPriority priority, const char* message) {
+    g_log(g_log_data, category, priority, message);
+    if (category == SDL_LOG_CATEGORY_AUDIO && priority >= SDL_LOG_PRIORITY_ERROR && std::strstr(message, kStreamLost) != nullptr) {
+        if (SdlAudioDevice* const device = g_device.load(std::memory_order_acquire); device != nullptr) {
+            device->stream_lost();
+        }
+    }
+}
+
+bool SDLCALL hear_event(void*, SDL_Event* event) {
+    if (event->type == SDL_EVENT_AUDIO_DEVICE_REMOVED && !event->adevice.recording) {
+        if (SdlAudioDevice* const device = g_device.load(std::memory_order_acquire); device != nullptr) {
+            device->device_gone();
+        }
+    }
+    return true;  // the watch only looks
+}
+#endif
 
 }  // namespace
 

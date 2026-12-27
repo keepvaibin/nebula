@@ -96,7 +96,8 @@ audio, loading, UI, particles, input and saves) with native ones while keeping t
 
 - **Windows:** run `Nebula-Setup.exe`, choose your game and select **Install**. Start Nebula from the Start menu.
   Choose **Portable (choose a folder)** to keep Nebula in one folder instead.
-- **Linux:** make the AppImage executable and open it, or unpack the package and run `./install.sh`.
+- **Linux:** make the AppImage executable and open it, or unpack the package and run `./install.sh`. An empty file named
+  `portable.txt` beside the AppImage keeps everything in a folder `data` beside it.
 - **macOS:** unzip the download, move `Nebula.app` to Applications and open it. The first time, click **Open Anyway** in
   **System Settings > Privacy & Security**.
 - **Android:** install the app and choose your disc image.

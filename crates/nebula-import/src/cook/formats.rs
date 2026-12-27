@@ -56,20 +56,21 @@ pub fn timg_surface_hash(bytes: &[u8], header: usize, record: &[u8]) -> Result<u
 }
 
 fn timg_image(bytes: &[u8], header: usize) -> Result<Image<'_>> {
-    let code = bytes[header];
+    let h = bytes.get(header..header + RES_TIMG).context("a texture's header past the file's end")?;
+    let code = h[0];
     let format = Format::from_code(code as u32).with_context(|| format!("texture format {code:#x}"))?;
-    let width = be16(bytes, header + 2)? as u32;
-    let height = be16(bytes, header + 4)? as u32;
-    let palette_format = bytes[header + 9];
-    let palette_entries = be16(bytes, header + 0x0A)? as usize;
-    let palette_offset = be32(bytes, header + 0x0C)? as i32 as isize;
-    let levels = bytes[header + 0x18].max(1) as u32;
-    let image_offset = be32(bytes, header + 0x1C)? as i32 as isize;
+    let width = be16(h, 2)? as u32;
+    let height = be16(h, 4)? as u32;
+    let palette_format = h[9];
+    let palette_entries = be16(h, 0x0A)? as usize;
+    let palette_offset = be32(h, 0x0C)? as i32 as isize;
+    let levels = h[0x18].max(1) as u32;
+    let image_offset = be32(h, 0x1C)? as i32 as isize;
     let image_at = (header as isize + if image_offset != 0 { image_offset } else { RES_TIMG as isize }) as usize;
     let data = bytes.get(image_at..).context("a texture's image past the file's end")?;
     let palette = if format.indexed() {
         let at = (header as isize + palette_offset) as usize;
-        let entries = bytes.get(at..at + palette_entries * 2).context("a palette past the file's end")?;
+        let entries = bytes.get(at..).and_then(|b| b.get(..palette_entries * 2)).context("a palette past the file's end")?;
         let palette_format = PaletteFormat::from_code(palette_format as u32).context("a palette format")?;
         Some((entries, palette_format))
     } else {
@@ -141,13 +142,22 @@ fn timg_array(source: &[u8], source_headers: &[usize], out: &mut Vec<u8>, header
     Ok(())
 }
 
+/// Where the block after the one at `at` lies. A block that gives itself less than its name and size take would be read
+/// again and again for as many blocks as the file says it has; only the last one's size is never used.
+fn next_block(at: usize, size: usize, more: bool) -> Result<usize> {
+    if more && size < 8 {
+        bail!("a block at {at:#x} of {size} bytes, less than its name and size take");
+    }
+    Ok(at + size)
+}
+
 /// A BMD or BDL model: the blocks before TEX1 as they are, TEX1 rebuilt (header, ResTIMG array, names, records),
 /// the blocks after it.
 pub fn j3d_model(bytes: &[u8], stats: &mut Stats) -> Result<Vec<u8>> {
     let blocks = be32(bytes, 0x0C)? as usize;
     let mut at = 0x20usize;
-    let mut out = bytes[..0x20].to_vec();
-    for _ in 0..blocks {
+    let mut out = bytes.get(..0x20).context("a model file shorter than its header")?.to_vec();
+    for n in 0..blocks {
         let magic = bytes.get(at..at + 4).context("a model block past the file's end")?;
         let size = be32(bytes, at + 4)? as usize;
         let block = bytes.get(at..at + size).context("a model block past the file's end")?;
@@ -161,7 +171,7 @@ pub fn j3d_model(bytes: &[u8], stats: &mut Stats) -> Result<Vec<u8>> {
                 let mut end = names_at + 4 + entries * 4;
                 for e in 0..entries {
                     let s = names_at + be16(block, names_at + 4 + e * 4 + 2)? as usize;
-                    let len = block[s..].iter().position(|b| *b == 0).context("a texture name without its end")?;
+                    let len = block.get(s..).and_then(|b| b.iter().position(|b| *b == 0)).context("a texture name without its end")?;
                     end = end.max(s + len + 1);
                 }
                 end
@@ -169,12 +179,12 @@ pub fn j3d_model(bytes: &[u8], stats: &mut Stats) -> Result<Vec<u8>> {
                 names_at
             };
             let start = out.len();
-            let mut tex1 = block[..0x20].to_vec();
+            let mut tex1 = block.get(..0x20).context("a TEX1 block shorter than its header")?.to_vec();
             put32(&mut tex1, 0x0C, 0x20);
             tex1.extend_from_slice(block.get(headers_at..headers_at + count * RES_TIMG).context("TEX1 headers")?);
             let new_names = tex1.len();
             if names_at != 0 {
-                tex1.extend_from_slice(&block[names_at..names_end]);
+                tex1.extend_from_slice(block.get(names_at..names_end).context("TEX1 names")?);
                 put32(&mut tex1, 0x10, new_names as u32);
             }
             let source_headers: Vec<usize> = (0..count).map(|i| headers_at + i * RES_TIMG).collect();
@@ -187,7 +197,7 @@ pub fn j3d_model(bytes: &[u8], stats: &mut Stats) -> Result<Vec<u8>> {
         } else {
             out.extend_from_slice(block);
         }
-        at += size;
+        at = next_block(at, size, n + 1 < blocks)?;
     }
     let size = out.len() as u32;
     put32(&mut out, 0x08, size);
@@ -355,6 +365,86 @@ pub fn font_sheets(images: &[Image], cells: distance::Cells, name: &str, stats: 
     Ok((out, stride))
 }
 
+/// What a player can do about a font that does not hold what it says.
+const DAMAGED_FONT: &str = "The font is damaged, or a translation or a mod changed it. If it is from a disc image, make the \
+                            image again from your disc";
+
+/// The sheets of the font whose TGLP fields are at `g`, each with its picture's bytes; `like` is their format and size. A
+/// sheet's place is its index times the header's sheet size, and its picture is whole tiles of width x height: what the
+/// size has beyond that is padding no reader looks at, so the last sheet of a file that a tool wrote again may end without
+/// it. Sheets missing at the end that no character lies on are left off, as the game never reads one. A missing sheet
+/// with characters on it is refused: the font is damaged.
+fn sheet_images<'a>(bytes: &'a [u8], g: usize, like: Image, name: &str) -> Result<Vec<Image<'a>>> {
+    let sheet_size = be32(bytes, g + 4)? as usize;
+    let sheets = be16(bytes, g + 8)? as usize;
+    let image_at = be32(bytes, g + 20)? as usize;
+    let Image { format, width, height, .. } = like;
+    // A texel takes four bits at least: a picture larger than the file is nowhere in it, whatever its format.
+    let fits = u64::from(width) * u64::from(height) / 2 <= bytes.len() as u64;
+    let picture = if fits { format.level_bytes(width, height) } else { usize::MAX };
+    if sheets > 1 && sheet_size < picture {
+        bail!("its header gives a sheet {sheet_size} bytes, less than one of {width}x{height} takes. {DAMAGED_FONT}");
+    }
+    let images: Vec<Image> = (0..sheets as u64)
+        .map_while(|s| {
+            let start = usize::try_from(image_at as u64 + s * sheet_size as u64).ok()?;
+            let data = bytes.get(start..start.checked_add(picture)?)?;
+            Some(Image { format, width, height, levels: 1, data, palette: None })
+        })
+        .collect();
+    if images.len() < sheets {
+        let cells = be16(bytes, g + 12)? as usize * be16(bytes, g + 14)? as usize;
+        let lost = characters_on(bytes, images.len() * cells..sheets * cells).context(DAMAGED_FONT)?;
+        let there = format!(
+            "its header names {sheets} sheets of {sheet_size} bytes from {image_at:#x}, and the file of {} bytes holds {} of them",
+            bytes.len(),
+            images.len()
+        );
+        if lost != 0 || images.is_empty() {
+            bail!("{there}: {lost} characters have no picture. {DAMAGED_FONT}");
+        }
+        println!("NOTE the font {name}: {there}. No character is on the others: they are left off");
+    }
+    Ok(images)
+}
+
+/// How many characters of a font its code maps (CMAP) give a glyph in `glyphs`; the one drawn for a character the font
+/// lacks (FINF) counts too.
+fn characters_on(bytes: &[u8], glyphs: std::ops::Range<usize>) -> Result<usize> {
+    let blocks = be16(bytes, 0x0E)? as usize;
+    let mut at = be16(bytes, 0x0C)? as usize;
+    let mut count = 0;
+    let mut see = |glyph: u16| count += usize::from(glyph != 0xFFFF && glyphs.contains(&usize::from(glyph)));
+    for n in 0..blocks {
+        let kind = bytes.get(at..at + 4).context("a font block past the file's end")?;
+        let info = at + 8;
+        if kind == b"FINF" {
+            see(be16(bytes, info + 2)?);
+        } else if kind == b"CMAP" {
+            let (first, last, method) = (be16(bytes, info)?, be16(bytes, info + 2)?, be16(bytes, info + 4)?);
+            let entries = info + 0xC;
+            match method {
+                0 => {
+                    let glyph = be16(bytes, entries)?;
+                    (first..=last).for_each(|code| see(glyph.wrapping_add(code - first)));
+                }
+                1 => {
+                    for code in first..=last {
+                        see(be16(bytes, entries + 2 * usize::from(code - first))?);
+                    }
+                }
+                _ => {
+                    for pair in 0..usize::from(be16(bytes, entries)?) {
+                        see(be16(bytes, entries + 4 + 4 * pair)?);
+                    }
+                }
+            }
+        }
+        at = next_block(at, be32(bytes, at + 4)? as usize, n + 1 < blocks)?;
+    }
+    Ok(count)
+}
+
 /// A BRFNT font: the file as it is, with the TGLP block's sheets as records after its last block (font_sheets). A sheet
 /// kept as an image is named `<name>/<sheet>` (`name`: the file's stem); one made into distance fields has no name.
 pub fn font(bytes: &[u8], name: &str, stats: &mut Stats) -> Result<Vec<u8>> {
@@ -362,27 +452,21 @@ pub fn font(bytes: &[u8], name: &str, stats: &mut Stats) -> Result<Vec<u8>> {
     let blocks = be16(bytes, 0x0E)? as usize;
     let mut out = bytes.to_vec();
     let mut at = header_size;
-    for _ in 0..blocks {
+    for n in 0..blocks {
         let size = be32(bytes, at + 4)? as usize;
         if bytes.get(at..at + 4) == Some(b"TGLP") {
             let g = at + 8;
-            let sheet_size = be32(bytes, g + 4)? as usize;
             let sheets = be16(bytes, g + 8)? as usize;
             let code = be16(bytes, g + 10)? as u32;
             let format = Format::from_code(code).with_context(|| format!("font sheet format {code:#x}"))?;
             let width = be16(bytes, g + 16)? as u32;
             let height = be16(bytes, g + 18)? as u32;
-            let image_at = be32(bytes, g + 20)? as usize;
             pad32(&mut out);
             let first = out.len();
-            // Sheets are found by index times one size: every record takes the widest layout among them.
-            let images: Vec<Image> = (0..sheets)
-                .map(|s| {
-                    let start = image_at + s * sheet_size;
-                    let data = bytes.get(start..start + sheet_size).context("a font sheet past the file's end")?;
-                    Ok(Image { format, width, height, levels: 1, data, palette: None })
-                })
-                .collect::<Result<_>>()?;
+            let images = sheet_images(bytes, g, Image { format, width, height, levels: 1, data: &[], palette: None }, name)?;
+            if images.len() < sheets {
+                put16(&mut out, g + 8, images.len() as u16);
+            }
             let cells = distance::Cells {
                 width: bytes[g] as u32,
                 height: bytes[g + 1] as u32,
@@ -394,7 +478,7 @@ pub fn font(bytes: &[u8], name: &str, stats: &mut Stats) -> Result<Vec<u8>> {
             put32(&mut out, g + 4, stride as u32);
             put32(&mut out, g + 20, first as u32);
         }
-        at += size;
+        at = next_block(at, size, n + 1 < blocks).context(DAMAGED_FONT)?;
     }
     let size = out.len() as u32;
     put32(&mut out, 0x08, size);
@@ -470,6 +554,198 @@ mod tests {
             file[0x0C..0x10].copy_from_slice(&at.to_be_bytes());
             let refused = jpc(&file, &mut Stats::default()).unwrap_err().to_string();
             assert!(refused.contains("inside the file's header"), "{refused}");
+        }
+    }
+
+    /// A BRFNT of three sheets of 2 x 2 cells, laid behind its last block as a tool may write them, `size` bytes from one
+    /// to the next; 'A' and the `characters` after it are its glyphs in order.
+    fn font_file(format: Format, size: u32, characters: u16) -> Vec<u8> {
+        let mut b = b"RFNT\xFE\xFF\x01\x04\0\0\0\0\0\x10\0\x04".to_vec();
+        let mut block = |tag: &[u8; 4], fields: &[&[u16]], bytes: &[u8]| {
+            let words: Vec<u8> = fields.concat().iter().flat_map(|h| h.to_be_bytes()).chain(bytes.iter().copied()).collect();
+            b.extend_from_slice(tag);
+            b.extend_from_slice(&(8 + words.len() as u32).to_be_bytes());
+            b.extend(words);
+        };
+        block(b"FINF", &[&[0x0114, 0, 0x0006, 0x0701], &[0, 0x38, 0, 0x58, 0, 0x74], &[0x100F, 0x0C00]], &[]);
+        block(b"TGLP", &[&[0x0707, 0x0607], &[0, size as u16, 3, format as u16, 2, 2, 16, 16], &[0, 0xA0]], &[]);
+        block(b"CWDH", &[&[0, 3, 0, 0]], &[0, 6, 7, 1, 5, 7, 0, 4, 6, 0, 3, 5]);
+        block(b"CMAP", &[&[0x41, 0x40 + characters, 0, 0, 0, 0, 0, 0]], &[]);
+        assert_eq!((&b[0x30..0x34], &b[0x50..0x54], &b[0x6C..0x70]), (&b"TGLP"[..], &b"CWDH"[..], &b"CMAP"[..]));
+        b.resize(0xA0, 0);
+        let picture = format.level_bytes(16, 16) as u32;
+        for sheet in 0..3 {
+            b.extend((0..size).map(|i| if i < picture { (i * 37 + sheet * 91) as u8 | 1 } else { 0 }));
+        }
+        b
+    }
+
+    fn cooked_font(bytes: &[u8]) -> Result<Vec<u8>> {
+        crate::cook::native_data::font_native(&font(bytes, "x", &mut Stats::default())?)
+    }
+
+    #[test]
+    fn a_fonts_last_sheet_may_end_without_its_padding() {
+        // One font as distance fields, one kept as images.
+        for format in [Format::I4, Format::Ia4, Format::Rgb5a3] {
+            let picture = format.level_bytes(16, 16);
+            let whole = font_file(format, picture as u32 + 32, 12);
+            let cooked = cooked_font(&whole).unwrap();
+            for missing in [1, 31, 32] {
+                assert!(cooked_font(&whole[..whole.len() - missing]).unwrap() == cooked, "{format:?} without {missing} bytes");
+            }
+            // One byte of the picture is not padding.
+            let refused = format!("{:#}", cooked_font(&whole[..whole.len() - 33]).unwrap_err());
+            assert!(refused.contains("holds 2 of them: 4 characters have no picture") && refused.contains("from your disc"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_fonts_missing_sheet_is_left_off_only_without_a_character() {
+        let le32 = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+        let size = Format::I4.level_bytes(16, 16);
+        // Eight characters take two sheets of the three the header names: the third may be missing.
+        let whole = font_file(Format::I4, size as u32, 8);
+        let (cooked, short) = (cooked_font(&whole).unwrap(), cooked_font(&whole[..0xA0 + 2 * size]).unwrap());
+        assert_eq!((le32(&cooked, 0x3C), le32(&short, 0x3C)), (12, 8), "glyphs: four a sheet");
+        let sheets = |b: &[u8]| b[le32(b, 0x50) as usize..][..2 * le32(b, 0x38) as usize].to_vec();
+        assert!(sheets(&cooked) == sheets(&short), "the sheets with characters are the same");
+        // A ninth character lies on the third, and so does the one drawn for a character the font lacks.
+        for (at, characters) in [(None, 9), (Some(0x1A), 8)] {
+            let mut file = font_file(Format::I4, size as u32, characters);
+            if let Some(alternate) = at {
+                file[alternate..alternate + 2].copy_from_slice(&8u16.to_be_bytes());
+            }
+            assert!(cooked_font(&file).is_ok());
+            let refused = format!("{:#}", cooked_font(&file[..0xA0 + 2 * size]).unwrap_err());
+            assert!(refused.contains("1 characters have no picture"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_fonts_header_that_cannot_be_right_is_refused() {
+        let refusal = |at: usize, halves: &[u16]| {
+            let mut file = font_file(Format::Rgba8, 1024, 12);
+            halves.iter().enumerate().for_each(|(i, h)| file[at + 2 * i..at + 2 * i + 2].copy_from_slice(&h.to_be_bytes()));
+            format!("{:#}", cooked_font(&file).unwrap_err())
+        };
+        assert!(refusal(0x3C, &[0, 1023]).contains("less than one of 16x16 takes"), "sheets that lie over each other");
+        assert!(refusal(0x48, &[0xFFFF, 0xFFFF]).contains("less than one of 65535x65535 takes"), "a picture larger than any file");
+        assert!(refusal(0x4C, &[0xFFFF, 0xFFFF]).contains("holds 0 of them"), "a place past any file");
+        assert!(refusal(0x3C, &[0xFFFF, 0xFFFF]).contains("holds 1 of them"), "a size past any file");
+        // Cut so early that its characters are gone with its sheets.
+        let cut = format!("{:#}", cooked_font(&font_file(Format::I4, 128, 12)[..0x70]).unwrap_err());
+        assert!(cut.contains("from your disc"), "{cut}");
+    }
+
+    /// A model file whose only block is a TEX1 of one 8 x 8 picture with a palette and a name.
+    fn model_file() -> Vec<u8> {
+        let mut tex1 = b"TEX1\0\0\0\0\0\x01\xFF\xFF\0\0\0\x20\0\0\0\x40".to_vec();
+        tex1.resize(0x20, 0);
+        tex1.extend_from_slice(&palette_picture(0x40));
+        tex1.extend_from_slice(b"\0\x01\xFF\xFF\0\0\0\x08one\0"); // the names, to 0x4C
+        tex1.resize(0x60, 0);
+        tex1.extend((0..64).map(|i| i as u8 & 15)); // the picture: from its header 0x40
+        tex1.extend([0x7F, 0xFF].repeat(16));
+        let size = tex1.len() as u32;
+        put32(&mut tex1, 4, size);
+        let mut b = b"J3D2bdl4\0\0\0\0\0\0\0\x01".to_vec();
+        b.resize(0x20, 0);
+        b.extend(tex1);
+        b
+    }
+
+    /// The header of an 8 x 8 picture of a byte a texel with a palette of 16, its texels `at` bytes from the header.
+    fn palette_picture(at: u32) -> [u8; 0x20] {
+        let mut h = [0u8; 0x20];
+        h[..0x0C].copy_from_slice(&[9, 0, 0, 8, 0, 8, 0, 0, 1, 2, 0, 16]);
+        h[0x0C..0x10].copy_from_slice(&(at + 64).to_be_bytes());
+        h[0x18] = 1;
+        h[0x1C..].copy_from_slice(&at.to_be_bytes());
+        h
+    }
+
+    type Reader = fn(&[u8]);
+
+    /// Every function of this file that is given a file's bytes, with whole files it reads and the bytes of them to
+    /// damage: the headers.
+    fn readers() -> Vec<(&'static str, Reader, Vec<(Vec<u8>, std::ops::Range<usize>)>)> {
+        let headers = |file: Vec<u8>| vec![(file.clone(), 0..file.len().min(0xA0))];
+        let texture = [&palette_picture(0x20)[..], &[3; 64], &[0x7F; 32]].concat();
+        let mut particles = b"JPAC2-10\0\0\0\x01\0\0\0\x10TEX1\0\0\0\xA0".to_vec();
+        particles.resize(0x30, 0);
+        particles.extend_from_slice(&texture);
+        particles.resize(0xB0, 0);
+        // Distance fields take their time in a test build: only what says how the sheets lie is damaged there.
+        let fonts = [(Format::Rgb5a3, 0..0xA0), (Format::I4, 0x38..0x50)].map(|(f, fields)| (font_file(f, f.level_bytes(16, 16) as u32, 12), fields));
+        vec![
+            ("timg_record", |b| drop(timg_record(b, 0, &mut Stats::default())), headers(texture.clone())),
+            ("timg_palette_hash", |b| drop(timg_palette_hash(b, 0)), headers(texture.clone())),
+            ("timg_surface_hash", |b| drop(timg_surface_hash(b, 0, &[0; 64])), headers(texture.clone())),
+            ("bti", |b| drop(bti(b, "x", &mut Stats::default())), headers(texture)),
+            ("j3d_model", |b| drop(j3d_model(b, &mut Stats::default())), headers(model_file())),
+            ("jpc", |b| drop(jpc(b, &mut Stats::default())), headers(particles.clone())),
+            ("jpc_palettes", |b| drop(jpc_palettes(b)), headers(particles)),
+            ("tpl", |b| drop(tpl(b, "x", &mut Stats::default())), headers(disc_tpl(1, 0.0))),
+            ("font", |b| drop(font(b, "x", &mut Stats::default())), fonts.to_vec()),
+        ]
+    }
+
+    /// No length, count or place a file gives is believed before it is looked at: a file cut at any byte, and one with
+    /// any field of its headers at the ends of its range, is an error, never a panic. A reader
+    /// added to this file is added to the list above, or the first check fails.
+    #[test]
+    fn a_wrong_length_anywhere_is_an_error_in_every_reader_of_this_file() {
+        let listed = readers();
+        for line in include_str!("formats.rs").lines().filter(|l| l.starts_with("pub fn ") && l.contains("(bytes: &[u8]")) {
+            let name = line["pub fn ".len()..].split('(').next().unwrap();
+            assert!(listed.iter().any(|(n, ..)| *n == name), "{name} reads a file's bytes and is not in readers()");
+        }
+        let quiet = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let mut found = Vec::new();
+        for (name, reader, files) in listed {
+            for (file, fields) in files {
+                let mut see = |bytes: &[u8], what: String| {
+                    if std::panic::catch_unwind(|| reader(bytes)).is_err() {
+                        found.push(format!("{name}: {what}"));
+                    }
+                };
+                for cut in 0..file.len() {
+                    see(&file[..cut], format!("cut to {cut:#x} of {:#x} bytes", file.len()));
+                }
+                for at in fields {
+                    for (size, value) in [(1, 0u32), (1, 0xFF), (2, 0), (2, 0x7FFF), (2, 0xFFFF), (4, 0), (4, 0x7FFF_FFFF), (4, 0x8000_0000), (4, 0xFFFF_FFFF)] {
+                        let mut damaged = file.clone();
+                        if at % size == 0 && at + size <= file.len() {
+                            damaged[at..at + size].copy_from_slice(&value.to_be_bytes()[4 - size..]);
+                            see(&damaged, format!("{value:#x} in the {size} bytes at {at:#x}"));
+                        }
+                    }
+                }
+            }
+        }
+        std::panic::set_hook(quiet);
+        assert!(found.is_empty(), "readers that panicked on a damaged file:\n{}", found.join("\n"));
+    }
+
+    /// A block that gives itself no size, in a file that says it has many blocks, is not read again for each of them: a font
+    /// of 65,535 blocks would have its sheets cooked as often.
+    #[test]
+    fn a_block_without_a_size_is_refused() {
+        let mut model = model_file();
+        model[0x0F] = 100;
+        model[0x20..0x28].copy_from_slice(b"VTX1\0\0\0\0");
+        let said = format!("{:#}", j3d_model(&model, &mut Stats::default()).unwrap_err());
+        assert!(said.contains("less than its name and size take"), "{said}");
+        for block in [0x10, 0x30, 0x50, 0x6C] {
+            let mut damaged = font_file(Format::Rgb5a3, 512, 12);
+            damaged[0x0F] = 100;
+            damaged[block + 4..block + 8].fill(0);
+            for bytes in [&damaged[..], &damaged[..0xA0]] {
+                let said = format!("{:#}", font(bytes, "x", &mut Stats::default()).unwrap_err());
+                assert!(said.contains("less than its name and size take"), "{block:#x}: {said}");
+            }
         }
     }
 }

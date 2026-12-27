@@ -46,7 +46,8 @@ function(galaxy_program_blob out_var backend)
             COMMAND ${CMAKE_COMMAND} -E env "GALAXY_PROGRAMS_METAL=${metal_programs}"
                 "${Python3_EXECUTABLE}" "${galaxy_programs_root}/tools/dev/compile_programs.py" spirv "${blob}"
                 "$<TARGET_FILE:galaxy_native_spirv>"
-            DEPENDS ${sources} "${galaxy_programs_root}/tools/dev/compile_programs.py" galaxy_native_spirv
+            DEPENDS ${sources} "${galaxy_programs_root}/tools/dev/compile_programs.py"
+                "${galaxy_programs_root}/tools/dev/spirv_index_check.py" galaxy_native_spirv
             DEPFILE "${blob}.d"
             VERBATIM)
     endif()

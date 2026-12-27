@@ -124,8 +124,9 @@ def check(root):
             problems.append(SDL + ": the tracer's " + name + " (rt_sources.cmake) is not built for Linux")
         elif not seen_linux.get(name) and not any(not system_limited(c) for c in seen_any[name]):
             problems.append(SDL + ": the tracer's " + name + " is in a block that is not Linux's")
-    if not re.search(r"target_compile_definitions\(\s*galaxy_render_vk\s+PRIVATE\s+NEBULA_RT_HOST=1\s*\)", flat):
-        problems.append(SDL + ": galaxy_render_vk is not built with NEBULA_RT_HOST=1 on Linux (the render core would not call the tracer)")
+    if not re.search(r"target_compile_definitions\(\s*galaxy_render_vk\s+PUBLIC\s+NEBULA_RT_HOST=1\s*\)", flat):
+        problems.append(SDL + ": galaxy_render_vk is not built with PUBLIC NEBULA_RT_HOST=1 on Linux (without it the render core "
+                        "would not call the tracer; without PUBLIC the program's own files would read its headers in another way)")
     # The Nebula menus every renderer draws: each runtime/src/ui source of the Windows renderer (galaxy_render) that is
     # not Windows' own, in every SDL system's build. And the store's reads (cmake/runtime_libs.cmake galaxy_asset_store:
     # the store, its reads that do not wait, the text fonts), which the host serves the game from. W4E: the access page

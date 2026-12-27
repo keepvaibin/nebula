@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shader_cache  # noqa: E402
+import spirv_index_check  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MATERIALS = os.path.join(ROOT, "runtime", "src", "render", "materials")
@@ -398,6 +399,11 @@ def main():
         result = subprocess.run(command_of(backend, spirv_tool, source, stage, entry, temp, defines), capture_output=True, text=True)
         if result.returncode != 0 or not os.path.exists(temp):
             return f"{source} {stage} {' '.join(defines)}\n{result.stdout[:800]}{result.stderr[:1500]}"
+        if backend == "spirv":
+            with open(temp, "rb") as f:
+                outside = spirv_index_check.refused(f.read())
+            if outside:
+                return f"{source} {stage} {' '.join(defines)} (tools/dev/spirv_index_check.py)\n" + "\n".join(outside)
         # The key is the text read above: a stage of another text must not be kept under it.
         if stamp(source) != stamps[source]:
             return f"{source} was edited while it was compiled: build again"

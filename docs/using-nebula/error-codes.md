@@ -14,7 +14,7 @@ When Nebula stops unexpectedly, it displays an error code and writes a crash rep
   * A `.dmp` minidump file for developer analysis.
 
   Attach both files whenever you file a bug report.
-* **Linux:** the report is written into the log, `~/.local/share/Nebula/logs/game.log` (or `$XDG_DATA_HOME/Nebula/logs/game.log`). The run before it is kept as `game.previous.log`. Attach the log.
+* **Linux:** the report is written into the log, `~/.local/share/Nebula/logs/game.log` (or `$XDG_DATA_HOME/Nebula/logs/game.log`; a portable copy: `logs/game.log` in its data folder). The run before it is kept as `game.previous.log`. Attach the log.
 * **macOS:** the same, in `~/Library/Application Support/Nebula/logs/game.log`.
 * **Android:** the report is written into the game's log. In the Nebula app, open **Settings** and choose **Share the game's log**, or choose **Share the log** on the message shown after the game stops.
 * **iPhone and iPad:** the report is written into the game's log inside the app's private folder, which the Files app does not show.
