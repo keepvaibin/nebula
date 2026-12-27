@@ -1743,6 +1743,35 @@ int main() {
         }
         passed &= expect(detail_first.sixteenths() < 16u && resolution_waited,
                          "the far scenery governor on: the detail first, then the resolution");
+
+        // An unlimited rate: the arbiter's slot is what the GPU makes of it (2.0.0's own line: 0.44 ms of a 0.08 ms budget), so
+        // it is no measure of a GPU with nothing to spare. The far scenery stays whole while the scene fits the display's
+        // refresh; the resolution follows the arbiter as before; a scene too heavy for the refresh still thins it.
+        cfg.max_fps = galaxy::render::kUnlimitedFrameRate;
+        cfg.vsync_interval = 0u;
+        galaxy::render::g_resolution_budget_ms.store(0.08);
+        DynamicResolution unlimited;
+        (void)steps(unlimited, 1500u, 0.44);
+        passed &= expect(unlimited.detail_level() == 0u && unlimited.detail_changes() == 0u && unlimited.sixteenths() == 8u,
+                         "an unlimited rate: all of the far scenery on a GPU far quicker than the display");
+        DynamicResolution heavy;
+        (void)steps(heavy, 1500u, kOverMs);
+        passed &= expect(heavy.detail_level() == galaxy::render::kDetailLevelCount - 1u && heavy.sixteenths() == 8u,
+                         "an unlimited rate: a scene too heavy for the display's refresh thins it");
+        cfg.dynamic_resolution = false;
+        DynamicResolution whole;
+        (void)steps(whole, 1500u, 0.44);
+        passed &= expect(whole.detail_level() == 0u && whole.sixteenths() == 16u,
+                         "an unlimited rate, dynamic resolution off: all of the far scenery");
+        cfg.dynamic_resolution = true;
+        // A rate that was set is a promise: its slot is the budget of both.
+        cfg.max_fps = 240.0f;
+        galaxy::render::g_resolution_budget_ms.store(1000.0 / 240.0);
+        DynamicResolution at240;
+        (void)steps(at240, 1500u, 5.0);
+        passed &= expect(at240.detail_level() == galaxy::render::kDetailLevelCount - 1u && at240.sixteenths() < 16u,
+                         "a rate that was set: the arbiter's slot is the budget of the detail too");
+        galaxy::render::g_resolution_budget_ms.store(0.0);
     }
 
     {

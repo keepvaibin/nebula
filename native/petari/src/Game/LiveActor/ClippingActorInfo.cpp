@@ -45,7 +45,7 @@ void ClippingActorInfo::testFrustum(const ClippingJudge* pJudge, u32 stamp) {
 
 ClippingActorInfo::ClippingActorInfo(LiveActor* pActor)
     : mActor(pActor), mCenter(), mRadius(0.0f), mInfo(), mFarClipLevel(6), mViewGroupId(-1), mViewGroup(), mGround(), mGroundFound(false), mList(),
-      mIndex(-1), mSeenStep(0), mSeen(false)
+      mIndex(-1), mSeenStep(0), mSeen(false), mIsDrawnPastDistance(false)
 #if defined(NEBULA_PLAIN_MODULE)
       ,
       mTestStamp(0), mTestClipped(false), mTestClip(false), mTestDrawn(false), mTestedOut(false), mTestOut(false)
@@ -91,13 +91,24 @@ bool ClippingActorInfo::isJudgedToClip() const {
 bool ClippingActorInfo::isDrawnWhileClipped() const {
 #if defined(NEBULA_PLAIN_MODULE)
     if (sPassStamp != 0 && mTestStamp == sPassStamp && mTestedOut && mActor->mFlag.mIsDrawnClipped == mTestDrawn) {
-        return !mViewGroup->mIsHidden && !MR::isNoEntryDrawBuffer(mActor) && MR::isDrawnFarWhenClipped(mActor, mActor->mFlag.mHasPose) &&
-               !mTestOut && const_cast< ClippingActorInfo* >(this)->isGroundShown();
+        return !mViewGroup->mIsHidden && isKindDrawnFar() && !mTestOut && const_cast< ClippingActorInfo* >(this)->isGroundShown();
     }
 #endif
     const f32 radius = (mActor->mFlag.mIsDrawnClipped ? mRadius + ::sClipLeaveMargin : mRadius);
-    return !mViewGroup->mIsHidden && !MR::isNoEntryDrawBuffer(mActor) && MR::isDrawnFarWhenClipped(mActor, mActor->mFlag.mHasPose) &&
-           !::getJudge()->isJudgedToClipDraw(*mCenter, radius) && const_cast< ClippingActorInfo* >(this)->isGroundShown();
+    return !mViewGroup->mIsHidden && isKindDrawnFar() && !::getJudge()->isJudgedToClipDraw(*mCenter, radius) &&
+           const_cast< ClippingActorInfo* >(this)->isGroundShown();
+}
+
+bool ClippingActorInfo::isKindDrawnFar() const {
+    if (mIsDrawnPastDistance) {
+        return true;
+    }
+    if (MR::isNoEntryDrawBuffer(mActor)) {
+        return false;
+    }
+    // A thing that is all effect (a torch's flame, a spring's water) keeps it once it has run.
+    const bool hasRun = mActor->mFlag.mHasPose;
+    return MR::isDrawnFarWhenClipped(mActor, hasRun) || (hasRun && mActor->mEffectKeeper != nullptr);
 }
 
 bool ClippingActorInfo::isSeen() {
@@ -109,6 +120,10 @@ bool ClippingActorInfo::isSeen() {
         mSeen = !pJudge->isJudgedUnseen(*mCenter, mRadius, inside ? 0 : mFarClipLevel);
     }
     return mSeen;
+}
+
+bool ClippingActorInfo::isOutOfPicture() const {
+    return MR::getClippingJudge()->isOutOfPicture(*mCenter, mRadius);
 }
 
 bool ClippingActorInfo::isGroundShown() {

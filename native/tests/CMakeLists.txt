@@ -160,6 +160,33 @@ native_test(native_gravity_bound_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/gravit
 target_compile_definitions(native_gravity_bound_tests PRIVATE NEBULA_PLAIN_MODULE=1)
 # The reference volume the rules' "seen" asks holds every offered shape's picture (G5.1, header only).
 native_test(native_reference_volume_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/reference_volume_tests.cpp")
+# Coconuts come back once their place is off the player's screen, on every shape of screen, never on it: the nut's own code
+# and the game's own clipping in a small world (clipping_world.hpp).
+native_test(native_coconut_comeback_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/coconut_comeback_tests.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/clipping_world.cpp" "${game_src}/MapObj/CocoNut.cpp" "${game_src}/LiveActor/ClippingJudge.cpp"
+    "${game_src}/LiveActor/ClippingActorInfo.cpp" "${game_src}/LiveActor/ClippingActorHolder.cpp"
+    "${game_src}/LiveActor/ClippingGroupHolder.cpp" "${game_src}/LiveActor/Spine.cpp")
+# Seven rules that send a thing home only while nobody sees it, each cut from its file as it stands there (cut_functions.py).
+set(home_rules MapObj/MeteorStrikeLauncher.cpp|MeteorStrikeLauncher::create Enemy/BasaBasa.cpp|BasaBasa::tryClippingAndResetPos
+    Enemy/BegomanSpring.cpp|BegomanSpring::control Enemy/Gesso.cpp|Gesso::clipAndInitPos Enemy/Meramera.cpp|Meramera::tryRecovery
+    MapObj/SpaceShipStep.cpp|SpaceShipStep::updateResetToInitPosCheck NPC/StrayTico.cpp|StrayTico::updateWarp)
+set(home_rule_files ${home_rules})
+list(TRANSFORM home_rule_files REPLACE "^([^|]+)\\|.*$" "${game_src}/\\1")
+set(home_rules_cut "${CMAKE_CURRENT_BINARY_DIR}/home_rules/home_rules_cut.inc")
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/home_rules")
+add_custom_command(OUTPUT "${home_rules_cut}"
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/cut_functions.py" "${home_rules_cut}" "${game_src}" ${home_rules}
+    DEPENDS "${CMAKE_CURRENT_LIST_DIR}/cut_functions.py" ${home_rule_files} VERBATIM)
+native_test(native_home_rules_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/home_rules_tests.cpp" "${home_rules_cut}"
+    "${CMAKE_CURRENT_LIST_DIR}/clipping_world.cpp" "${game_src}/LiveActor/ClippingJudge.cpp"
+    "${game_src}/LiveActor/ClippingActorInfo.cpp" "${game_src}/LiveActor/ClippingActorHolder.cpp"
+    "${game_src}/LiveActor/ClippingGroupHolder.cpp" "${game_src}/LiveActor/Spine.cpp")
+target_include_directories(native_home_rules_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/home_rules")
+# Past its level's distance a thing in view stops and stays drawn: a model, and the members of a group that draws nothing.
+native_test(native_drawn_parts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/drawn_parts_tests.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/clipping_world.cpp" "${game_src}/LiveActor/ClippingJudge.cpp"
+    "${game_src}/LiveActor/ClippingActorInfo.cpp" "${game_src}/LiveActor/ClippingActorHolder.cpp"
+    "${game_src}/LiveActor/ClippingGroupHolder.cpp" "${game_src}/LiveActor/Spine.cpp")
 # The picture's shape on every display (DisplayShape.hpp, LayoutAspect::canvasFor, Ui::edgeOffset, Ui::cinemaBar): at 4:3,
 # 3:2, 16:10, 16:9, 21:9, 32:9, 5:4, an iPad and a phone held upright the canvas covers the picture, edges are flush, the
 # 3D view and the 2D agree, pointers come back to the pixel and pane effects stay on their panes; and the game's code that
@@ -336,6 +363,14 @@ add_test(NAME native_self_draw_inventory_check
             "${CMAKE_CURRENT_LIST_DIR}/../..")
 add_test(NAME native_self_draw_inventory_self_test
     COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/verify/self_draw_inventory.py" --self-test)
+# What brings a thing back asks on every step whether its place is off the player's screen, and a group's members stay
+# drawn in view as a model does (tools/verify/come_back_rules.py: every rule on what is seen has its line); the check's
+# own planted faults refused.
+add_test(NAME native_come_back_rules_check
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/verify/come_back_rules.py"
+            "${CMAKE_CURRENT_LIST_DIR}/../..")
+add_test(NAME native_come_back_rules_self_test
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/verify/come_back_rules.py" --self-test)
 
 # The game's headers build from their own folder and the SDK a package carries (native/include/luma*) builds alone, as C11
 # and C++20 with every warning an error (tools/check_sdk_headers.py), and the check's own planted faults refused.

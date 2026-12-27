@@ -4,8 +4,10 @@
 
 // What Nebula draws past the console's picture, held to the GPU's budget (G10.15): what the camera sees past its actor's
 // distance in the level (NEBULA_ITEM_FAR: past its running distance; the console drew none of it). Level 0 draws it all;
-// each level after leaves out the far scenery that stands smaller on the picture; the last level draws the game's lists
-// as the console did. The game's own lists are never cut, and no level changes a surface's shape: the curved surfaces'
+// each level after leaves out the far scenery that stands smaller on the picture, and the last nothing larger than 16
+// pixels: a player must never see a house, a flower bed or a planet's trees go because the GPU is busy. (Until 2.0.0 the
+// levels went on to 32 and 64 pixels and then all of it, so a slow GPU showed a world that ended at 100 metres.) The
+// game's own lists are never cut, and no level changes a surface's shape: the curved surfaces'
 // refined triangles are the mesh at every level (audit 02 2.7), in the raster and the tracer alike, so the two always
 // stand on one surface and the budget is met by the resolution and by what draws no shape. Pure: the renderer feeds it once a picture with the scene's GPU
 // time, the picture's budget and the time since the picture before (DynamicResolution, which spends this first and the
@@ -21,12 +23,23 @@ namespace galaxy::render {
 // By level: far scenery is drawn where its bound spans this many pixels or more on the picture shown. Level 0 draws
 // everything (0: every far object): a budget that affords it shows the picture as before the levels (G10.15's proof: the
 // PC's approved pictures bit for bit).
-inline constexpr float kDetailFarPixels[] = {0.0f, 4.0f, 8.0f, 16.0f, 32.0f, 64.0f, std::numeric_limits<float>::infinity()};
+// What the GPU lacks past the last level, the resolution gives (DynamicResolution).
+inline constexpr float kDetailFarPixels[] = {0.0f, 4.0f, 8.0f, 16.0f};
 inline constexpr unsigned kDetailLevelCount = sizeof(kDetailFarPixels) / sizeof(kDetailFarPixels[0]);
+inline constexpr float kDetailLargestLeftOut = 16.0f;
+[[nodiscard]] constexpr bool detail_keeps_what_is_seen() noexcept {
+    for (const float t : kDetailFarPixels) {
+        if (!(t <= kDetailLargestLeftOut)) {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(detail_keeps_what_is_seen(), "no detail level may leave out far scenery of more than 16 pixels");
 // The curved surfaces' refinement by level: 0 at every one (detail_share's "all"), so every level refines every curved
 // mesh whole. A level that dropped refined triangles would draw plain facets where the tracer's structures and the
 // visibility buffer hold the round shape (the black diamonds, hexagons and neon grass of audit 02 1.2-1.3).
-inline constexpr float kDetailRefinePixels[] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+inline constexpr float kDetailRefinePixels[] = {0.0f, 0.0f, 0.0f, 0.0f};
 static_assert(sizeof(kDetailRefinePixels) == sizeof(kDetailFarPixels), "one refine threshold a level");
 [[nodiscard]] constexpr bool detail_keeps_shape() noexcept {
     for (const float t : kDetailRefinePixels) {
@@ -95,11 +108,11 @@ inline constexpr unsigned kDetailDeepestTraced = 0u;
 }
 
 // The far scenery governor's two settings (RenderConfig::far_scenery_governor): Off holds level 0 (every far object drawn,
-// whatever the GPU's time); Auto follows the budget. An actor shows its distance model ("<name>Low", NEBULA_OPTION_DISTANCE_MODELS)
-// only on Auto at the last level, the console's picture: on a computer with room every actor keeps its full model.
-[[nodiscard]] constexpr bool detail_allows_distance_models(bool governor_auto, float eased) noexcept {
-    return governor_auto && eased >= static_cast<float>(kDetailLevelCount - 1u);
-}
+// whatever the GPU's time); Auto follows the budget. Neither lets an actor show its distance model ("<name>Low",
+// NEBULA_OPTION_DISTANCE_MODELS; most are whole planets): 2.0.0 did at its last level, a change the player sees, for
+// almost nothing (12-26, three stages: 1.6 % of the GPU's time at most on an RTX 5090, 0.3 % of the frame rate on a
+// Mali-G52). They stand in for --diagnostics distance-models alone (host_main.cpp).
+[[nodiscard]] constexpr bool detail_allows_distance_models(bool /*governor_auto*/, float /*eased*/) noexcept { return false; }
 
 // The eased level after `ms` towards `level`, at one level each kDetailFadeMs.
 [[nodiscard]] inline float ease_detail_level(float eased, unsigned level, double ms) noexcept {
@@ -118,17 +131,24 @@ public:
     static constexpr double kOverMs = 50.0;
     static constexpr unsigned kRoomPictures = 60u;
     static constexpr double kRoomMs = 1000.0;
+    static constexpr double kDoubtMs = 20000.0;
+    static constexpr double kMostDoubtMs = 640000.0;
+    static constexpr double kTryMs = 60000.0;
 
     // One picture (gpu_ms the scene's, budget_ms the picture's, picture_ms the time since the last). `may_rise`: the
     // resolution is whole (dynamic resolution gives its pixels back before this draws more). Returns the level.
     unsigned update(double gpu_ms, double budget_ms, double picture_ms, bool may_rise) noexcept {
         const double elapsed = picture_ms > 0.0 ? picture_ms : 0.0;
+        if (trying_ && (try_ms_ += elapsed) >= kTryMs) {
+            trying_ = false;
+            doubt_ms_ = kDoubtMs;  // it held
+        }
         if (since_change_.pictures < kSettlePictures || since_change_.ms < kSettleMs) {
             since_change_.add(elapsed);
             return level_;
         }
         if (!(gpu_ms > 0.0) || !(budget_ms > 0.0)) {
-            over_ = room_ = {};
+            over_ = room_ = calm_ = {};
             return level_;
         }
         if (measuring_) {
@@ -137,11 +157,15 @@ public:
             saved_[level_] = saved_ms_ > gpu_ms ? saved_ms_ - gpu_ms : 0.0;
         }
         if (gpu_ms > 0.9 * budget_ms) {
-            room_ = {};
+            room_ = calm_ = {};
             over_.add(elapsed);
             if (over_.pictures >= kOverPictures && over_.ms >= kOverMs && level_ < deepest_) {
                 saved_ms_ = gpu_ms;
                 measuring_ = true;
+                if (trying_) {
+                    trying_ = false;
+                    doubt_ms_ = doubt_ms_ < kMostDoubtMs ? 2.0 * doubt_ms_ : kMostDoubtMs;
+                }
                 change(level_ + 1u);
             }
             return level_;
@@ -149,21 +173,42 @@ public:
         over_ = {};
         // Up: one level, once this time and what the level above cost when it was left (none known: a tenth of the budget)
         // have stayed under 75 % of the budget.
-        const double back = level_ > 0u && saved_[level_] > 0.0 ? saved_[level_] : 0.1 * budget_ms;
-        if (level_ > 0u && may_rise && gpu_ms + back < 0.75 * budget_ms) {
+        const double least = 0.1 * budget_ms;
+        const double known = saved_[level_];
+        const bool room = gpu_ms + (known > 0.0 ? known : least) < 0.75 * budget_ms;
+        // That cost is what the picture's time fell by. Where the scene itself grew lighter just then (a load that ended, a
+        // door that closed) the fall was the scene's, and by it no level would ever come back: until 2.0.0 the far scenery
+        // then stayed away for as long as the game ran. So a cost that alone holds a level back is doubted after a long
+        // calm: every cost is forgotten and the level tried. A try that is over the budget again within a minute was no
+        // mistake, and the next one waits twice as long.
+        const bool calm = gpu_ms + least < 0.75 * budget_ms;
+        if (level_ > 0u && may_rise && room) {
             room_.add(elapsed);
-            if (room_.pictures >= kRoomPictures && room_.ms >= kRoomMs) {
-                change(level_ - 1u);
-            }
         } else {
             room_ = {};
+        }
+        if (level_ > 0u && may_rise && calm) {
+            calm_.add(elapsed);
+        } else {
+            calm_ = {};
+        }
+        if (room_.pictures >= kRoomPictures && room_.ms >= kRoomMs) {
+            change(level_ - 1u);
+        } else if (calm_.pictures >= kRoomPictures && calm_.ms >= doubt_ms_) {
+            for (double& saved : saved_) {
+                saved = 0.0;
+            }
+            try_ms_ = 0.0;
+            trying_ = true;
+            change(level_ - 1u);
         }
         return level_;
     }
     void reset() noexcept {
         level_ = 0u;
-        since_change_ = over_ = room_ = {};
-        measuring_ = false;
+        since_change_ = over_ = room_ = calm_ = {};
+        measuring_ = trying_ = false;
+        doubt_ms_ = kDoubtMs;
         for (double& saved : saved_) {
             saved = 0.0;
         }
@@ -202,16 +247,20 @@ private:
     };
     void change(unsigned level) noexcept {
         level_ = level;
-        since_change_ = over_ = room_ = {};
+        since_change_ = over_ = room_ = calm_ = {};
     }
     unsigned level_ = 0u;
     unsigned deepest_ = kDetailLevelCount - 1u;
     Run since_change_;
     Run over_;
     Run room_;
+    Run calm_;
     bool measuring_ = false;
     double saved_ms_ = 0.0;
     double saved_[kDetailLevelCount]{};  // by level: the GPU ms the level above it cost more, as measured going down
+    bool trying_ = false;  // a level came back against its measured cost less than kTryMs ago
+    double try_ms_ = 0.0;
+    double doubt_ms_ = kDoubtMs;  // the calm after which a measured cost is doubted
 };
 
 }  // namespace galaxy::render

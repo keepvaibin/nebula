@@ -133,8 +133,8 @@ enum Diagnostic : std::uint64_t {
     // replay-check (G2.8's proof, not a setting): each replayed pass is walked again at its picture and its ops compared with
     // the replay's, word for word; each pass that differs is logged ([replay-check])
     kDiagnoseReplayCheck = std::uint64_t{1} << 53u,
-    // G10.15's test of the detail levels (not a setting): the level walks from all of Nebula's added detail to the
-    // console's picture and back, kResolutionStepsPictures scene pictures each, whatever the GPU's time
+    // G10.15's test of the detail levels (not a setting): the level walks from all of Nebula's added detail to
+    // the last level and back, kResolutionStepsPictures scene pictures each, whatever the GPU's time
     // (dynamic_resolution.h); in a run of fixed steps it replaces the held level 0
     kDiagnoseDetailSteps = std::uint64_t{1} << 54u,
     // cold-store (not a setting; N-1083's measure): the store's pages are dropped from the system's file cache as it

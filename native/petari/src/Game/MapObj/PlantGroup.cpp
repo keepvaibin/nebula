@@ -1,5 +1,6 @@
 #include "Game/MapObj/PlantGroup.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
+#include "Game/LiveActor/ClippingDirector.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Scene/SceneFunction.hpp"
@@ -42,6 +43,7 @@ PlantGroup::PlantGroup(const char* pName)
 
 void PlantGroup::init(const TableIter& rIter) {
     MR::connectToScene(this, MR::MovementType_MapObj, MR::CalcAnimType_None, MR::DrawBufferType_None, MR::DrawType_None);
+    MR::setDrawnPastDistance(this);
     MR::initDefaultPos(this, rIter);
     const char* name = nullptr;
     MR::getObjectName(&name, rIter);

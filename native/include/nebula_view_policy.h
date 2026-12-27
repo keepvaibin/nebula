@@ -10,8 +10,8 @@
    (a coin by the lens, a wall the camera grazes) is drawn while the game holds it still, never cut away.
 
    A distance model (an actor's "<name>Low" archive) stands in only where the host allows it
-   (NEBULA_OPTION_DISTANCE_MODELS): the far scenery governor on Auto at its last level, the console's picture. Off,
-   and on Auto with room in the budget, every actor keeps its full model at every distance. */
+   (NEBULA_OPTION_DISTANCE_MODELS): in a run of --diagnostics distance-models, the proof of a model's levels. In play every
+   actor keeps its full model at every distance. */
 
 #ifdef __cplusplus
 namespace nebula_view {

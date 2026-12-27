@@ -1,5 +1,6 @@
 #include "Game/Map/FishGroup.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
+#include "Game/LiveActor/ClippingDirector.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Util/ActorMovementUtil.hpp"
 #include "Game/Util/PlayerInputUtil.hpp"
@@ -252,6 +253,7 @@ FishGroup::FishGroup(const char* pName)
 
 void FishGroup::init(const TableIter& rIter) {
     MR::connectToSceneEnemyMovement(this);
+    MR::setDrawnPastDistance(this);
     MR::initDefaultPos(this, rIter);
     MR::calcActorAxisY(&mUp, this);
     initRailRider(rIter);

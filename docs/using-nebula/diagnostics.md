@@ -19,7 +19,7 @@ Recorded files are written to the `diagnostics` directory inside Nebula's data d
 | `battery-ignored` | Android test flag (records nothing): reads the OS game mode without lowering render resolution in battery saver mode; battery-mode resolution checks must reject it. |
 | `cold-store` | Linux and Android test flag: evicts `game.pak` pages from the OS page cache on open to simulate a cold boot. Combined with `loads`, page reads reflect real storage I/O. Has no effect on Windows. |
 | `constants-watch` | Direct3D 11 test flag: runs a small per-frame compute pass to verify a numbered slice of the constant ring buffer. Mismatches log `[constants] watch` with expected and read values and fail the test run (enabled by the Direct3D 11 gate, ledger P-332). |
-| `detail-steps` | Test flag (records nothing): steps enhanced draw distance and curved-surface tessellation between maximum detail and original console detail every few seconds (fading over 0.2 seconds), independent of GPU time. |
+| `detail-steps` | Test flag (records nothing): steps the far scenery governor through its four levels and back, from all far scenery to none under 16 pixels (fading over 0.2 seconds), independent of GPU time. |
 | `device-faults` | Captures GPU device-lost diagnostics: Direct3D 12 DRED breadcrumbs and page faults, or Vulkan vendor fault data written to `logs/device_fault_<vendor>_<device>.bin` next to settings. |
 | `file-reads` | Logs every read and memory map of game files and the audio clock with its frame number. On Linux and Android, also reports cold page counts (`cold N of M pages`) requiring disk reads. |
 | `frame-tails` | Logs a histogram of frame intervals every 2 seconds. |

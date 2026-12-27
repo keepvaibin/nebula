@@ -3,6 +3,7 @@
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/AudioLib/AudAnmSoundObject.hpp"
+#include "Game/LiveActor/ClippingDirector.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/LiveActor/ShadowVolumeDrawer.hpp"
 #include "Game/MapObj/ElectricRailHolder.hpp"
@@ -240,6 +241,8 @@ void ElectricRail::init(const TableIter& rIter) {
     initSensor();
 
     MR::setClippingFar200m(this);
+    // The holder draws its beam and asks for this actor: past the distance it stays, as its posts do.
+    MR::setDrawnPastDistance(this);
 
     initPoints();
     initSeparators();

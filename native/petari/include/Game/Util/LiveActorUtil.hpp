@@ -104,6 +104,10 @@ namespace MR {
     // Whether a rule takes the actor as seen (G5, FRAME-MODEL 2.18): with the switch off, not clipped, as before; with it
     // on, its clipping sphere in the reference volume, the same on every screen.
     bool isSeen(const LiveActor*);
+    // For a rule that waits to change the actor unseen (puts it back, sends it home): its clipping sphere is off the
+    // player's own screen. Asked every step the rule waits: startClipped comes once only, when the actor leaves the volume
+    // of every screen, far wider than the player's.
+    bool isOutOfPicture(const LiveActor*);
     // A clipping target the judge finds unseen: the console clipped it and drew nothing of it (G10.15's far scenery).
     bool isDrawnFar(const LiveActor*);
     // A hold of an actor's own (G5.2): what startClipped stops (its step, sensors, effects and drawing) and endClipped

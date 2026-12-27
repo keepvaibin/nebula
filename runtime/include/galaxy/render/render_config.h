@@ -281,9 +281,8 @@ struct RenderConfig {
     // end offers it (dynamic_resolution_offered).
     bool     dynamic_resolution  = false;
     // The far scenery governor (detail_governor.h): on (Auto) the far scenery Nebula draws past the console's picture is
-    // thinned, smallest first, when the GPU's time is over its budget, and at its last level (the console's picture) an
-    // actor may show its distance model; off, every far object is drawn and every actor keeps its full model at every
-    // distance, whatever the GPU's time.
+    // thinned, smallest first and nothing over 16 pixels, when the GPU's time is over its budget; off, every far
+    // object is drawn whatever the GPU's time. Every actor keeps its full model at every distance.
     bool     far_scenery_governor = true;
     // RCAS strength 0-100; 0 skips the pass.
     unsigned sharpness           = 0;

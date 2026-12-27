@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "clip-back",
+  "name": "clip-back",
+  "version": "1.0.0",
+  "summary": "clip-back (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

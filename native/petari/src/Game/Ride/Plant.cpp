@@ -3,6 +3,7 @@
 #include "Game/Ride/Plant.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Camera/CameraTargetArg.hpp"
+#include "Game/LiveActor/ClippingDirector.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/LiveActor/PartsModel.hpp"
@@ -97,6 +98,7 @@ void Plant::init(const TableIter& pMapInfoIter) {
     MR::createSceneObj(SceneObj_PlantLeafDrawInit);
 
     MR::connectToScene(this, MR::MovementType_Ride, MR::CalcAnimType_None, MR::DrawBufferType_None, MR::DrawType_Plant);
+    MR::setDrawnPastDistance(this);
 
     MR::getPlacementArg0NoInit(pMapInfoIter, &mJumpSpeed);
     MR::getPlacementArg1NoInit(pMapInfoIter, &mJumpSpeedOffsetY);

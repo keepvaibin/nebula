@@ -98,7 +98,8 @@ bool ElectricRailHolder::isTouchRail(const HitSensor* pSensor, Vec3f* pVec1, Vec
     for (s32 i = 0; i < mRailItems.size(); i++) {
         RailItem* pItem = mRailItems[i];
 
-        if (!MR::isValidDraw(pItem->mHost)) {
+        // One past its distance is drawn and stands still: it shocks nobody.
+        if (!MR::isValidDraw(pItem->mHost) || MR::isClipped(pItem->mHost)) {
             continue;
         }
 

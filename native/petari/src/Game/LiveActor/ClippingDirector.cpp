@@ -1,5 +1,6 @@
 #include "Game/LiveActor/ClippingDirector.hpp"
 #include "Game/LiveActor/ClippingActorHolder.hpp"
+#include "Game/LiveActor/ClippingActorInfo.hpp"
 #include "Game/LiveActor/ClippingGroupHolder.hpp"
 #include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/Scene/SceneFunction.hpp"
@@ -65,5 +66,9 @@ namespace MR {
 
     void removeFromClippingTarget(LiveActor* pActor) {
         getClippingDirector()->mActorHolder->removeFromClippingTarget(pActor);
+    }
+
+    void setDrawnPastDistance(LiveActor* pActor) {
+        getClippingDirector()->mActorHolder->find(pActor)->mIsDrawnPastDistance = true;
     }
 };  // namespace MR

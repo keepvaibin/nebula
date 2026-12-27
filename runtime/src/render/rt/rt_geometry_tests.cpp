@@ -581,7 +581,7 @@ bool traced_scenery_is_never_thinned() {
     ok &= expect(!rt_active(), "the tracer stopped");
     detail.set_deepest(detail_deepest_level(rt_active()));
     ok &= expect(overloaded(detail, 2000u) == kDetailLevelCount - 1u && detail.lowest(),
-                 "without it every level is reached, the last drawing the console's lists");
+                 "without it every level is reached");
     ok &= expect(backend.start(nullptr) && rt_active(), "the tracer starts again");
     detail.set_deepest(detail_deepest_level(rt_active()));
     ok &= expect(detail.level() == 0u, "and the level past the limit is left at once, without the settle wait");

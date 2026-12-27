@@ -391,11 +391,15 @@ namespace MR {
         return ::getNameObjExecuteHolder()->isConnectToDraw(pObj);
     }
 
-    // No draw code of its own: scenery at any time, the rest (hasRun) once it has run.
+    // A model: scenery at any time, the rest once it has run (hasRun). Draw code of its own shows what its steps last set:
+    // once it has run.
     bool isDrawnFarWhenClipped(const NameObj* pObj, bool hasRun) {
         const NameObjExecuteInfo* pInfo = ::getNameObjExecuteHolder()->getConnectToSceneInfo(pObj);
-        if (pInfo == nullptr || !pInfo->isDrawBufferOnly()) {
+        if (pInfo == nullptr) {
             return false;
+        }
+        if (!pInfo->isDrawBufferOnly()) {
+            return hasRun && pInfo->isDrawing();
         }
         switch (pInfo->getMovementType()) {
         case MR::MovementType_ClippedMapParts:

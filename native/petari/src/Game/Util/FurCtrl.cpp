@@ -34,7 +34,7 @@ void FurDrawManager::add(FurCtrl* pCtrl, u8 index) {
 void FurDrawManager::draw() const {
     for (s32 i = 0; i < mFurCtrls[1].size(); i++) {
         FurCtrl* const ctrl = mFurCtrls[1][i];
-        if (!MR::isClipped(ctrl->mActor) && !MR::isDead(ctrl->mActor) && !MR::isHiddenModel(ctrl->mActor)) {
+        if (MR::isValidDraw(ctrl->mActor)) {
             if (ctrl->mVisible == 1) {
                 ctrl->drawFur();
             }

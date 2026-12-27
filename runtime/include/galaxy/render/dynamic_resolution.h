@@ -79,6 +79,7 @@ public:
         set_detail_walk(inputs.walk_detail, inputs.fixed_steps);
         set_walk(inputs.offered && inputs.walk_resolution);
         const double rate = present_frame_rate(presented_max_fps(cfg), cfg.vsync_interval, inputs.refresh_hz);
+        rate_unlimited_ = !(rate > 0.0) || !std::isfinite(rate);
         const FrameMap rect = update(cfg.dynamic_resolution && inputs.offered, extent, floor, gpu_ms,
                                      resolution_budget_ms(rate, inputs.refresh_hz), inputs.picture_ms);
         if (inputs.log_steps && sixteenths() != before) {
@@ -140,11 +141,16 @@ private:
     FrameMap choose(bool on, const FrameMap& extent, unsigned floor, double gpu_ms, double budget_ms,
                     double picture_ms) noexcept {
         const double arbiter_ms = g_resolution_budget_ms.load(std::memory_order_relaxed);
+        // At an unlimited rate the arbiter's slot is as short as the GPU can make it: every GPU is always over that, and the
+        // far scenery would be thinned for good on the fastest computer there is. There the detail answers to the budget
+        // given, the display's refresh, and the resolution goes on answering to the arbiter's by itself.
+        const double detail_ms = arbiter_ms > 0.0 && !(rate_unlimited_ && arbiter_ms < budget_ms) ? arbiter_ms : budget_ms;
         if (arbiter_ms > 0.0) {
             budget_ms = arbiter_ms;
         }
-        budget_used_ms_ = budget_ms;  // the [detail] line's
-        budget_from_arbiter_ = arbiter_ms > 0.0;
+        const bool apart = detail_ms > budget_ms;
+        budget_used_ms_ = detail_ms;  // the [detail] line's
+        budget_from_arbiter_ = arbiter_ms > 0.0 && !apart;
         // The arbiter's ceiling (G10.9: Android's battery game mode): under 16 the share is held there even with dynamic
         // resolution off, where the GPU's time then moves nothing.
         const unsigned ceiling = g_resolution_ceiling.load(std::memory_order_relaxed);
@@ -152,7 +158,7 @@ private:
         const bool follows = on && !walk_;  // the resolution follows the GPU's time
         if (!(on || walk_ || held) || extent.empty()) {
             on_ = false;
-            follow_detail(gpu_ms, budget_ms, picture_ms, true);
+            follow_detail(gpu_ms, detail_ms, picture_ms, true);
             return extent;
         }
         if (!on_ || extent != extent_) {
@@ -164,8 +170,9 @@ private:
         governor_.set_floor(floor);
         governor_.set_ceiling(ceiling);
         // Detail first: it moves while the resolution stands at its ceiling (the whole of what it may draw); below the
-        // ceiling the detail is at its last level and stays (no level comes back before the resolution has).
-        follow_detail(gpu_ms, budget_ms, picture_ms, !follows || governor_.step() == governor_.highest_step());
+        // ceiling the detail leaves out all it ever does (DetailGovernor::lowest) and no level comes back before the
+        // resolution has.
+        follow_detail(gpu_ms, detail_ms, picture_ms, !follows || apart || governor_.step() == governor_.highest_step());
         if (!on && !walk_) {
             governor_.set_step(governor_.highest_step());  // held at the ceiling alone
         } else if (walk_) {
@@ -173,7 +180,7 @@ private:
             const std::uint64_t lowest = governor_.lowest_step();
             const std::uint64_t phase = lowest != 0u ? (walked_++ / kResolutionStepsPictures) % (2u * lowest) : 0u;
             governor_.set_step(static_cast<unsigned>(phase <= lowest ? phase : 2u * lowest - phase));
-        } else if (detail_.lowest() || detail_off()) {
+        } else if (apart || detail_.lowest() || detail_off()) {
             (void)governor_.update(gpu_ms, budget_ms, picture_ms);
         }
         return rectangle();
@@ -210,6 +217,7 @@ private:
     unsigned detail_lines_ = 0u;
     double budget_used_ms_ = 0.0;       // the budget the last picture's choice used
     bool budget_from_arbiter_ = false;  // the picture arbiter's (present_clock.h g_resolution_budget_ms)
+    bool rate_unlimited_ = false;       // no rate is set: as many pictures as the device makes
     FrameMap extent_{};
     bool on_ = false;
     bool walk_ = false;

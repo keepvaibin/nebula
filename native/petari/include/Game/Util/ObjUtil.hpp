@@ -27,10 +27,13 @@ namespace MR {
     bool isJudgedToClipFrustum(const Vec3f&, f32);
     bool isJudgedToClipFrustum100m(const Vec3f&, f32);
     bool isJudgedToClipFrustum300m(const Vec3f&, f32);
-    // The rules' "unseen" (G5): the ball outside the reference volume with the switch on, the picture's as before with it
-    // off. The 100m form ends at level 6's distance, as isJudgedToClipFrustum100m.
+    // The rules' "unseen" (G5): the ball outside the reference volume, the same on every screen and far wider and taller than
+    // any one of them: for a rule that decides what runs or is shown, never for one that waits to change a thing unseen
+    // (isOutOfPicture). The 100m form ends at level 6's distance, as isJudgedToClipFrustum100m.
     bool isJudgedUnseen(const Vec3f&, f32);
     bool isJudgedUnseen100m(const Vec3f&, f32);
+    // For a rule that waits to change a thing unseen: no part of the ball is on the player's own screen.
+    bool isOutOfPicture(const Vec3f&, f32);
     // The rules' "on the screen" (G5): with the switch on, the point in the reference volume; with it off, as
     // calcScreenPosition says.
     bool isSeenOnScreen(const Vec3f&);

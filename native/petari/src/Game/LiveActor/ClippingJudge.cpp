@@ -59,7 +59,7 @@ namespace {
 };  // namespace
 
 ClippingJudge::ClippingJudge(const char* pName)
-    : NameObj(pName), mFrustums(), mDrawFrustum(), mDrawNearClip(1.0f), mRunAll(false), mStep(0) {
+    : NameObj(pName), mFrustums(), mDrawFrustum(), mDrawNearClip(1.0f), mRunAll(false), mStep(0), mPicture(), mPictureBefore() {
     lumacore::setClass(this, lumacore::kClassId< ClippingJudge >);
     // Once a scene: the switch holds for the scene's length.
     mRunAll = NebulaHost::option(NEBULA_OPTION_RUN_ALL) != 0;
@@ -86,6 +86,10 @@ bool ClippingJudge::isJudgedToClipDraw(const Vec3f& rPos, f32 radius) const {
     return !mDrawFrustum.mayIntersectBall3(rPos, radius);
 }
 
+bool ClippingJudge::isOutOfPicture(const Vec3f& rPos, f32 radius) const {
+    return mPicture.isOutside(rPos, radius) && mPictureBefore.isOutside(rPos, radius);
+}
+
 // The run volumes: the camera's matrix and its own field of view with the reference volume's size, never the window's
 // aspect (the picture widens the view only below 4:3, which the reference's height holds).
 void ClippingJudge::calcViewingVolumes(f32 farZ) {
@@ -108,6 +112,13 @@ void ClippingJudge::calcViewingVolumes(f32 farZ) {
     Hex3f drawLevels[cFarClipLevelNum];
     ::buildVolumes(drawLevels, cameraMtx, mDrawNearClip, mDrawNearClip * across, mDrawNearClip * up, farZ);
     mDrawFrustum = drawLevels[0];
+    // The picture on this window; a scene's first step has none before it.
+    mPictureBefore = mPicture;
+    ReferenceVolume::pictureTangents(MR::getFovy(), MR::getAspect(), &across, &up);
+    mPicture.make(cameraMtx, across, up, mDrawNearClip, farZ);
+    if (mStep == 1) {
+        mPictureBefore = mPicture;
+    }
 }
 
 namespace MR {
