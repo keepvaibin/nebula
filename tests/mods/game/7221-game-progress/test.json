@@ -1,0 +1,132 @@
+{
+  "harness": 1,
+  "name": "7221-game-progress",
+  "about": "game 1.2 with save.game: a Power Star, Grand and Green Stars, the domes, a story flag and Luigi given, read back and taken back in the run's own save",
+  "proves": [
+    "services.game"
+  ],
+  "mods": [
+    "../mods/game-progress"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 90,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.game-progress.give",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-progress.given",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-progress.one_more",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-progress.revoke",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-progress.revoked",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-progress.domes",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-progress.domes_open",
+      "is": 3
+    },
+    {
+      "fact": "mod.game-progress.domes_grand",
+      "is": 7
+    },
+    {
+      "fact": "mod.game-progress.domes_none",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-progress.domes_after",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-progress.domes_past",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-progress.grand",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-progress.grand_number",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-progress.green",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-progress.grand_bits",
+      "is": 2
+    },
+    {
+      "fact": "mod.game-progress.green_bits",
+      "is": 4
+    },
+    {
+      "fact": "mod.game-progress.story",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-progress.story_off",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-progress.story_set",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-progress.story_on",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-progress.story_derived",
+      "is": -5
+    },
+    {
+      "fact": "mod.game-progress.story_missing",
+      "is": -7
+    },
+    {
+      "fact": "mod.game-progress.story_two",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-progress.luigi",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-progress.luigi_unlocked",
+      "is": 1
+    }
+  ]
+}

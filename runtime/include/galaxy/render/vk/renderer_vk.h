@@ -250,7 +250,7 @@ public:
     // draw.post (mod_post.h, mod_post_vk.cpp): `program` full screen over `picture` (the frame so far, from
     // take_frame_picture) into the scene target, in a pass of its own; `depth_known` the walker could give the depth terms.
     void record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
-                         bool depth_known);
+                         bool depth_known, const TextureHandle* images, const TextureStore& store);
     // draw.native (luma_draw_native.h): `call` with the device and the command buffer between passes, the scene target
     // (with its depth at a scene point); the projection's y row turned for Vulkan's clip space.
     void record_native_call(const NebulaCall& call, LumaDrawNativeFrame& frame, bool scene_point);
@@ -397,6 +397,8 @@ public:
     [[nodiscard]] bool draw_depth_pass(std::uint64_t key, TextureStore& textures) {
         return publish_scene_depth_copy(key, textures);
     }
+    // svc.xr: picture `key` into the headset's eye `eye`, drawn from located frame `serial` (galaxy/render/xr_bridge.h).
+    void xr_eye(std::uint64_t key, std::uint32_t eye, std::uint32_t serial);
     [[nodiscard]] bool draw_frame_pass(const FramePassRequest& params, TextureStore& textures,
                                        vk::Texture* source = nullptr);
     // A frame copy made before the list writes the frame: the frame is still the picture shown last (`shown`), as a
@@ -1291,6 +1293,7 @@ private:
     unsigned msaa_max_samples_ = 1u;  // create_layouts: the most the scene target's formats render and sample
     VkPipeline depth_resolve_pipeline_ = VK_NULL_HANDLE;
     VkPipeline blit_pipeline_ = VK_NULL_HANDLE;
+    gpu::TextureRef xr_image_;  // svc.xr: the eye's picture in RGBA8 on its way to the runtime's image
     // The platform overlay over the picture (render/touch_overlay.h, G10.12): its pipeline (PresentVs, OverlayPs, blended), the
     // texture its pieces are packed into (touch_overlay::pack), the publication last taken and its sheet, and a staging buffer
     // per frame slot.

@@ -1,0 +1,140 @@
+// svc.viewport 1.0: refusals, two views, four views, the game's own picture again, by the steps of play.
+use svc.viewport
+use svc.draw
+use svc.draw.view
+
+var frames = 0
+// The harness presses B after each picture: the next phase.
+var phase = 0
+var a: viewport.Region? = none
+var b: viewport.Region? = none
+var c: viewport.Region? = none
+var d: viewport.Region? = none
+var points_total = 0
+var points_in_view = 0
+var inits = 0
+var inits_at_death = 0
+var reborn = 0
+var narrow = 0
+
+hook after MarioActor::init2(pos, rot, anim) {
+    draw.at(draw.Point.WorldAfter, world)
+    inits += 1
+    log fact "inits" inits
+}
+
+fn follow(actor: LiveActor, offset: vec3) -> view.Camera {
+    let zero = vec3(0.0, 0.0, 0.0)
+    return view.Camera { rig: view.Rig.Follow, eye: zero, at: zero, up: zero, fov_y: 45.0, actor: actor, offset: offset,
+                         joint: "", near_z: 0.0 }
+}
+
+// A marker over the player's head in every view, so the pictures show which world points each view drew.
+fn world(screen: draw.Screen) {
+    points_total += 1
+    if viewport.current() != none {
+        points_in_view += 1
+    }
+    guard let player = MarioAccess::getPlayerActor() else { return }
+    guard let head = MR::getPlayerPos() else { return }
+    draw.line3(draw.Vec3 { x: head.x, y: head.y + 250.0, z: head.z },
+               draw.Vec3 { x: head.x, y: head.y + 450.0, z: head.z }, 8.0, #FF2020)
+}
+
+hook after MarioActor::movement() {
+    guard let player = MarioAccess::getPlayerActor() else { return }
+    if MR::testSystemTriggerB() {
+        phase += 1
+        frames = 0
+    }
+    frames += 1
+    // Two views again, then the player dies under them: the views stay over the scene that starts anew.
+    if phase == 4 and frames == 900 {
+        a = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 0.5, h: 1.0 })
+        b = viewport.add(viewport.Rect { x: 0.5, y: 0.0, w: 0.5, h: 1.0 })
+        if let right = b {
+            viewport.set_rig(right, follow(player, vec3(0.0, 700.0, -1600.0)))
+        }
+    }
+    if phase == 4 and frames == 1400 {
+        inits_at_death = inits
+        log fact "shot" "again"
+    }
+    if inits_at_death > 0 and inits > inits_at_death {
+        reborn += 1
+    }
+    if reborn == 2300 {
+        log fact "shot" "leave"
+    }
+    if reborn == 900 {
+        if let left = a {
+            log fact "views_after_death" viewport.area(left).w > 0.0
+        }
+        log fact "shot" "reborn"
+    }
+    if phase == 0 and frames == 1400 {
+        log fact "bad_small" viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 0.05, h: 1.0 }) == none
+        log fact "bad_outside" viewport.add(viewport.Rect { x: 0.6, y: 0.0, w: 0.5, h: 1.0 }) == none
+        log fact "shot" "one"
+    }
+    if phase == 1 and frames == 900 {
+        a = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 0.5, h: 1.0 })
+        b = viewport.add(viewport.Rect { x: 0.5, y: 0.0, w: 0.5, h: 1.0 })
+        if let right = b {
+            viewport.set_rig(right, follow(player, vec3(0.0, 700.0, -1600.0)))
+            let area = viewport.area(right)
+            log fact "area_x" area.x
+            log fact "area_w" area.w
+        }
+    }
+    if phase == 1 and frames == 1400 {
+        log fact "shot" "two"
+    }
+    if phase == 1 and frames == 2800 {
+        log fact "shot" "resize"
+    }
+    // The window dragged to 4:3 under the two views: the harness does, and takes its picture once they have stood.
+    if phase == 1 and frames > 2800 and MR::getScreenWidth() < 700 {
+        narrow += 1
+        if narrow == 2300 {
+            log fact "shot" "restore"
+        }
+        if narrow == 900 {
+            log fact "shot" "narrow"
+        }
+    }
+    if phase == 2 and frames == 900 {
+        if let top_left = a {
+            viewport.set_rect(top_left, viewport.Rect { x: 0.0, y: 0.0, w: 0.5, h: 0.5 })
+            viewport.set_hud(top_left, 1)
+        }
+        if let top_right = b {
+            viewport.set_rect(top_right, viewport.Rect { x: 0.5, y: 0.0, w: 0.5, h: 0.5 })
+        }
+        c = viewport.add(viewport.Rect { x: 0.0, y: 0.5, w: 0.5, h: 0.5 })
+        d = viewport.add(viewport.Rect { x: 0.5, y: 0.5, w: 0.5, h: 0.5 })
+        if let low_left = c {
+            viewport.set_rig(low_left, follow(player, vec3(0.0, 3500.0, -200.0)))
+        }
+        if let low_right = d, let head = MR::getPlayerPos() {
+            viewport.set_eye(low_right, view.Eye { eye: head + vec3(2500.0, 800.0, 0.0), at: head, up: vec3(0.0, 1.0, 0.0),
+                                                  fov_y: 50.0 })
+        }
+        log fact "fifth" viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 0.5, h: 0.5 }) == none
+    }
+    if phase == 2 and frames == 1400 {
+        log fact "points_total" points_total
+        log fact "points_in_view" points_in_view
+        log fact "shot" "four"
+    }
+    if phase == 3 and frames == 900 {
+        if let v = a { viewport.remove(v) }
+        if let v = b { viewport.remove(v) }
+        if let v = c { viewport.remove(v) }
+        if let v = d { viewport.remove(v) }
+        if let v = a { log fact "removed_area" viewport.area(v).w == 0.0 }
+    }
+    if phase == 3 and frames == 1400 {
+        log fact "shot" "back"
+    }
+}

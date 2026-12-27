@@ -45,6 +45,11 @@ public:
     // a child of the root, made at first use, which no save state puts back (NebulaState). What the kernel makes for one
     // scene stays in that scene's arenas. Game thread.
     static NebulaArena* kept();
+    // kept() where it was made, else the root: for headers (MR::GrowBuffer), which a test links without the arenas.
+    static inline NebulaArena* sOutside = nullptr;
+    static NebulaArena* outside() {
+        return sOutside != nullptr ? sOutside : sRoot;
+    }
 
     // A new arena under `pParent`, which destroys it when it goes. The root (null parent) becomes the current arena.
     static NebulaArena* create(NebulaArena* pParent);

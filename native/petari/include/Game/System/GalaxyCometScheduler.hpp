@@ -57,6 +57,12 @@ public:
     static bool hasTimePaper(s32 dome);
     // Whether the scheduler was made: it read the schedules, and a later one is never read (the game service says so).
     static bool isMade();
+    // Dome `dome`'s (from 0) schedule now, or null for a dome with none; replaceTimePaper starts it on another, from
+    // the top (svc.game 1.2).
+    static const GalaxyCometTimePaper* timePaper(s32 dome);
+    static void replaceTimePaper(s32 dome, const GalaxyCometTimePaper* pPaper);
+    // After a save state is put back: dome `dome`'s schedule again, where it stood if the schedule has that place.
+    static void keepTimePaper(s32 dome, const GalaxyCometTimePaper* pPaper);
 
     GalaxyCometScheduler();
 

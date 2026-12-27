@@ -3,8 +3,9 @@
    plays its own (its joint, texture, colour, texture-swap and visibility clips of one name started together), from a
    frame, at a rate, once or looping, blended from the pose it had; its frame read; frames of it marked, each mark an
    event as the clip passes it; its end an event. The clip is the model's own (a mod model's glTF animations, a game
-   model's clips, or the mod's replacement of one: content/animation.md). Import: LUMA_SERVICE(slot, "anim",
-   "1.0"). */
+   model's clips, or the mod's replacement of one: content/animation.md). 1.2: a play's rate and frame set while it
+   goes, and a clip played on one joint and the joints below it only (LumaAnimHow.mask_joint). Import:
+   LUMA_SERVICE(slot, "anim", "1.0"). */
 #ifndef LUMA_ANIM_H
 #define LUMA_ANIM_H
 
@@ -20,7 +21,7 @@ extern "C" {
 
 #define LUMA_ANIM_NAME "anim"
 #define LUMA_ANIM_MAJOR 1u
-#define LUMA_ANIM_MINOR 1u
+#define LUMA_ANIM_MINOR 2u
 
 /* Plays one mod has going at once, marks one play carries, and event rows one clip's events give. */
 #define LUMA_ANIM_MOST_PLAYS 64u
@@ -78,7 +79,11 @@ typedef struct LumaAnimHow {
     uint32_t mark_count;  /* at most LUMA_ANIM_MOST_MARKS */
     const float* marks;   /* frames (copied) that each give LUMA_ANIM_EVENT_MARK as the clip passes them, every time it
                              does (each loop; either way on a clip that goes there and back) */
-} LumaAnimHow; /* 1.0: 32 bytes with 8-byte pointers, 28 with 4-byte */
+    /* 1.2, read when `size` covers it. */
+    const char* mask_joint; /* null or "": the whole model. A joint's name: the clip's joint moves (.bck) play on that
+                               joint and the joints below it only, over whatever the actor does, such as a wave of an
+                               arm while the legs keep walking */
+} LumaAnimHow; /* 1.0: 32 bytes with 8-byte pointers, 28 with 4-byte; 1.2: 40 */
 
 typedef struct LumaAnimService {
     LumaServiceTable base;
@@ -94,7 +99,11 @@ typedef struct LumaAnimService {
        LUMA_ANIM_MOST_MARKS marks, null marks with a count, a null out: LUMA_E_ARGUMENT, reported; a how below 1.0's
        size: LUMA_E_ARGUMENT, reported (Service.StructSize); LUMA_ANIM_MOST_PLAYS of the mod's going: LUMA_E_LIMIT,
        reported; no memory: LUMA_E_MEMORY, reported. Off the game thread: LUMA_E_THREAD, reported; while the game
-       takes the mod out: LUMA_E_CANCELLED. */
+       takes the mod out: LUMA_E_CANCELLED.
+       1.2. With how's mask_joint: only the joint clip plays, on that joint and the joints below it; the actor's own
+       animation goes on under it, and plays without a mask are not replaced by it (an earlier one on the same joint
+       is). Its blend is the frames it fades in over (LUMA_ANIM_BLEND_CLIP and _NONE: at once), and a once clip gives
+       the joints back at its end. A joint the model lacks: LUMA_E_NOT_FOUND, Content.MissingJoint. */
     /* events: END(socket, status, value), MARK(socket, value, data) */
     int32_t (*play)(const LumaMod* mod, LumaActor actor, const char* clip, const LumaAnimHow* how, LumaEventFn fn,
                     void* user, LumaAnimPlay* out);
@@ -117,6 +126,16 @@ typedef struct LumaAnimService {
        (null: not wanted). LUMA_OK; an ended play: LUMA_E_HANDLE, reported; off the game thread: LUMA_E_THREAD,
        reported; while the game takes the mod out: LUMA_E_CANCELLED. */
     int32_t (*frame)(const LumaMod* mod, LumaAnimPlay play, float* frame, float* last);
+    /* 1.2. Game thread. The play goes at `rate` frames of its clip per frame of the game from now on: 0 holds it where
+       it is, at most LUMA_ANIM_MOST_RATE. LUMA_OK. A rate below 0, above that or not a number: LUMA_E_ARGUMENT,
+       reported; an ended play: LUMA_E_HANDLE, reported; off the game thread: LUMA_E_THREAD, reported; while the game
+       takes the mod out: LUMA_E_CANCELLED. */
+    int32_t (*set_rate)(const LumaMod* mod, LumaAnimPlay play, float rate);
+    /* 1.2. Game thread. The play jumps to `frame`, 0 to its clip's last; the marks it jumps over are not given.
+       LUMA_OK. A frame outside the clip or not a number: LUMA_E_ARGUMENT, reported; an ended play: LUMA_E_HANDLE,
+       reported; off the game thread: LUMA_E_THREAD, reported; while the game takes the mod out:
+       LUMA_E_CANCELLED. */
+    int32_t (*set_frame)(const LumaMod* mod, LumaAnimPlay play, float frame);
 } LumaAnimService;
 
 #ifdef __cplusplus

@@ -1,0 +1,213 @@
+{
+  "harness": 1,
+  "name": "7220-game-live",
+  "about": "game 1.2: running object, progression row and comet schedule changes read back; the progress read; stars refused without save.game; warp's refusals; the random state after a seed",
+  "proves": [
+    "services.game"
+  ],
+  "mods": [
+    "../mods/game-live"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 90,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4242
+      ]
+    },
+    {
+      "at": 120,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.game-live.object_before",
+      "is": 6
+    },
+    {
+      "fact": "mod.game-live.object_before_same",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-live.change",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-live.object_after",
+      "is": 4
+    },
+    {
+      "fact": "mod.game-live.object_after_coin",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-live.change_none",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-live.object_none",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-live.change_where",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-live.change_null",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-live.read_short",
+      "is": 5
+    },
+    {
+      "fact": "mod.game-live.read_short_cut",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-live.flag",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-live.flag_change",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-live.flag_read",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-live.flag_read_a",
+      "is": 3
+    },
+    {
+      "fact": "mod.game-live.flag_missing",
+      "is": -7
+    },
+    {
+      "fact": "mod.game-live.flag_special",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-live.comets",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-live.comets_some",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-live.comet_change",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-live.comet_read",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-live.comet_count",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-live.comet_galaxy",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-live.comet_purple",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-live.comet_zero",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-live.comet_dome",
+      "is": -7
+    },
+    {
+      "fact": "mod.game-live.comet_missing",
+      "is": -7
+    },
+    {
+      "fact": "mod.game-live.progress",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-live.protected",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-live.progress_small",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-live.star",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-live.star_missing",
+      "is": -7
+    },
+    {
+      "fact": "mod.game-live.star_denied",
+      "is": -5
+    },
+    {
+      "fact": "mod.game-live.grand_denied",
+      "is": -5
+    },
+    {
+      "fact": "mod.game-live.luigi_denied",
+      "is": -5
+    },
+    {
+      "fact": "mod.game-live.warp_stage",
+      "is": -7
+    },
+    {
+      "fact": "mod.game-live.warp_scenario",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-live.warp_spawn",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-live.warp_null",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-live.seed",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-live.state",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-live.state_is_seed",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-live.state_null",
+      "is": -1
+    }
+  ]
+}

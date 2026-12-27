@@ -14,7 +14,13 @@
    assets-provide-mistakes (5) 2805: ARGUMENT for each wrong argument of provide, withdraw and cook; LIMIT.
    assets-first, assets-second (6, 7) 2806: one path, two mods: EXISTS, withdraw, then the second's.
    assets-cook     (8) 2807: a text file cooked as it is and provided; a cut model refused with the cooker's words; a
-                        32 MiB text file, whose cooking takes longer than a frame. */
+                        32 MiB text file, whose cooking takes longer than a frame.
+   1.2:
+   assets-reclaim  (11) 2811: withdraw gives a mod's bytes back: 100 MiB provided and withdrawn five times, and provided
+                        twice over one path, all taken; one whose bytes were asked for stays counted after its
+                        withdraw, so the next 100 MiB fits and the one after is LIMIT.
+   assets-modern   (12) 2812: a .png, a .wav and a .glb cooked while the game runs, then drawn and played; a cut .glb, a
+                        cut .png, a .wav of nonsense and a .glb naming a file outside itself are FORMAT with words. */
 #include "../loader/lt.h"
 #include <luma_assets.h>
 
@@ -378,7 +384,138 @@ static void session_case(int32_t k) {
     const LumaAssetFile one = {0, data, SESSION_BYTES};
     lt_fact(k == 1 ? "first_provide" : "second_provide",
             assets->provide(lt_mod, k == 1 ? "ModData/Session1.bin" : "ModData/Session2.bin", &one, 1u));
+    if (k == 1) {
+        /* The address asked for: these bytes stay, and stay counted, through the reload's withdraw (1.2). */
+        const void* seen = 0;
+        uint64_t length = 0;
+        lt_fact("seen", assets->bytes(lt_mod, "ModData/Session1.bin", 0, &seen, &length));
+    }
     lt_core->free(lt_mod, data);
+}
+#elif CASE == 11
+#define PART_BYTES (100ull << 20u)
+static void reclaim_case(void) {
+    unsigned char* data = (unsigned char*)lt_core->alloc(lt_mod, PART_BYTES, 16);
+    lt_fact("alloc", data != 0);
+    if (data == 0) return;
+    data[0] = 'R';
+    const LumaAssetFile one = {0, data, PART_BYTES};
+    long long rounds = 0;
+    for (int i = 0; i < 5; i++) {
+        rounds += assets->provide(lt_mod, "ModData/Part.bin", &one, 1u) == LUMA_OK &&
+                  assets->withdraw(lt_mod, "ModData/Part.bin") == LUMA_OK;
+    }
+    lt_fact("rounds", rounds);
+    long long over = 0;
+    for (int i = 0; i < 5; i++) over += assets->provide(lt_mod, "ModData/Over.bin", &one, 1u) == LUMA_OK;
+    lt_fact("over", over);
+    lt_fact("over_withdraw", assets->withdraw(lt_mod, "ModData/Over.bin"));
+    lt_fact("kept", assets->provide(lt_mod, "ModData/Kept.bin", &one, 1u));
+    const void* seen = 0;
+    uint64_t length = 0;
+    lt_fact("seen", assets->bytes(lt_mod, "ModData/Kept.bin", 0, &seen, &length));
+    lt_fact("kept_withdraw", assets->withdraw(lt_mod, "ModData/Kept.bin"));
+    lt_fact("still_there", seen != 0 && length == PART_BYTES && *(const unsigned char*)seen == 'R');
+    lt_fact("next", assets->provide(lt_mod, "ModData/Next.bin", &one, 1u));
+    lt_fact("past", assets->provide(lt_mod, "ModData/Past.bin", &one, 1u));
+    lt_core->free(lt_mod, data);
+}
+#elif CASE == 12
+#include <luma_audio.h>
+#include <luma_draw.h>
+#include "modern.h"
+static const LumaDrawService* draw;
+static const LumaAudioService* audio;
+static LumaHandle requests[8];
+static const char* const names[8] = {"png", "wav", "glb", "cut_glb", "cut_png", "bad_wav", "leaving", "kcl"};
+static LumaDrawTexture picture;
+static int32_t ready;
+static const LumaFunction* get_player_pos; /* Vec3f* MR::getPlayerPos() */
+
+static void paint(void* user, const LumaDrawScreen* screen) {
+    (void)user;
+    (void)screen;
+    if (picture != 0) {
+        const LumaDrawRect r = {40.0f, 40.0f, 128.0f, 128.0f};
+        (void)draw->image(lt_mod, picture, &r, 0, 0xFFFFFFFFu);
+    }
+}
+
+static void world(void* user, const LumaDrawScreen* screen) {
+    (void)user;
+    (void)screen;
+    if (ready) {
+        float p[3] = {0.0f, 0.0f, 0.0f};
+        const float* at = 0;
+        void* none[] = {0};
+        get_player_pos->invoke(none, &at);
+        if (at != 0) {
+            p[0] = at[0];
+            p[1] = at[1];
+            p[2] = at[2];
+        }
+        const float m[12] = {0.01f, 0, 0, p[0] + 250.0f, 0, 0.01f, 0, p[1], 0, 0, 0.01f, p[2]};
+        static int32_t said;
+        const int32_t s = draw->mesh(lt_mod, "Luma/assets-modern/quad", m, 0xFFFFFFFFu);
+        if (!said) {
+            said = 1;
+            lt_fact("mesh", s);
+        }
+    }
+}
+
+static void modern_cooked(void* user, const LumaEvent* event) {
+    (void)user;
+    for (int i = 0; i < 8; i++) {
+        if (event->handle != requests[i]) continue;
+        char key[40];
+        uint32_t n = 0;
+        while (names[i][n] != 0) {
+            key[n] = names[i][n];
+            n++;
+        }
+        key[n] = 0;
+        lt_fact(key, event->status);
+        if (event->status == LUMA_E_FORMAT) {
+            const char* const tail = "_words";
+            for (int k = 0; tail[k] != 0; k++) key[n++] = tail[k];
+            key[n] = 0;
+            lt_fact(key, event->data != 0 && event->data_size > 8u);
+        }
+    }
+    if (event->handle == requests[0] && event->status == LUMA_OK) {
+        lt_fact("texture", draw->texture(lt_mod, "Luma/assets-modern/dot.bti", &picture));
+    }
+    if (event->handle == requests[1] && event->status == LUMA_OK) {
+        LumaHandle voice = 0;
+        lt_fact("play", audio->play(lt_mod, "tone", 0, 0, 0, &voice));
+    }
+    if (event->handle == requests[2] && event->status == LUMA_OK) ready = 1;
+}
+
+static void modern_case(void) {
+    (void)draw->at(lt_mod, LUMA_DRAW_HUD_AFTER, paint, 0);
+    (void)draw->at(lt_mod, LUMA_DRAW_WORLD_AFTER, world, 0);
+    static const unsigned char nonsense[16] = {'R', 'I', 'F', 'F', 9, 0, 0, 0, 'n', 'o', 'p', 'e'};
+    const struct {
+        const char* path;
+        const void* data;
+        uint64_t bytes;
+    } give[7] = {
+        {"Luma/assets-modern/dot.png", m_png, sizeof(m_png)},
+        {"Luma/assets-modern/tone.wav", m_wav, sizeof(m_wav)},
+        {"Luma/assets-modern/quad.glb", m_glb, sizeof(m_glb)},
+        {"Luma/assets-modern/cut.glb", m_glb, sizeof(m_glb) / 3u},
+        {"Luma/assets-modern/cut.png", m_png, 20u},
+        {"Luma/assets-modern/bad.wav", nonsense, sizeof(nonsense)},
+        {"Luma/assets-modern/leaving.glb", m_leaving, sizeof(m_leaving)},
+    };
+    long long asked = 0;
+    for (int i = 0; i < 7; i++) {
+        asked += assets->cook(lt_mod, give[i].path, give[i].data, give[i].bytes, modern_cooked, 0, &requests[i]) ==
+                 LUMA_PENDING;
+    }
+    lt_fact("asked", asked);
 }
 #elif CASE == 10
 /* M-084: a 200 MiB cook waits (its copy held), then 100 MiB more passes the 256 MiB of the mod's waiting cooks:
@@ -414,6 +551,12 @@ static int32_t trigger(LumaCall* call, void* user) {
 #elif CASE == 9
     if (k == 1 || k == 2) session_case(k);
     return 0;
+#elif CASE == 11
+    if (k == 1) reclaim_case();
+    return 0;
+#elif CASE == 12
+    if (k == 1) modern_case();
+    return 0;
 #elif CASE == 10
     if (k == 1) held_case();
     return 0;
@@ -437,12 +580,21 @@ static int32_t trigger(LumaCall* call, void* user) {
 }
 
 static const LumaImport imports[] = {
-#if CASE >= 4
+#if CASE == 12
+    LUMA_SERVICE(assets, LUMA_ASSETS_NAME, "1.2"),
+    LUMA_SERVICE(draw, LUMA_DRAW_NAME, "1.0"),
+    LUMA_SERVICE(audio, LUMA_AUDIO_NAME, "1.0"),
+#elif CASE >= 11
+    LUMA_SERVICE(assets, LUMA_ASSETS_NAME, "1.2"),
+#elif CASE >= 4
     LUMA_SERVICE(assets, LUMA_ASSETS_NAME, "1.1"),
 #else
     LUMA_SERVICE(assets, LUMA_ASSETS_NAME, "1.0"),
 #endif
     LUMA_HOOK_ON("MR::getRandom", "s32(s32, s32)", LUMA_AFTER, trigger),
+#if CASE == 12
+    LUMA_FUNCTION(get_player_pos, "MR::getPlayerPos", "Vec3f *()"),
+#endif
 };
 
 LT_START({})

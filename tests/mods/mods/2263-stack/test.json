@@ -1,0 +1,104 @@
+{
+ "harness": 1,
+ "name": "2263-stack",
+ "about": "mods.install 1.1: propose_stack's mistakes, its screen (each change, the mod the player lacks, the restore switch), NOT NOW, and no second ask right after",
+ "proves": [
+  "services.mods.install"
+ ],
+ "mods": [
+  "../mods/stack-a",
+  {
+   "path": "../mods/stack-b",
+   "enabled": false
+  }
+ ],
+ "steps": [
+  {
+   "at": 60,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    6201
+   ]
+  },
+  {
+   "wait": {
+    "screen": "mod_stack"
+   }
+  },
+  {
+   "at": 200,
+   "picture": "stack-asks"
+  },
+  {
+   "press": "S.NOT_NOW"
+  },
+  {
+   "press": "SettingsBack"
+  },
+ {
+   "wait": {
+    "closed": true
+   }
+  },
+  {
+   "at": 420,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    6202
+   ]
+  },
+  {
+   "at": 500,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.stack-a.null",
+   "is": -1
+  },
+  {
+   "fact": "mod.stack-a.form",
+   "is": -1
+  },
+  {
+   "fact": "mod.stack-a.twice",
+   "is": -1
+  },
+  {
+   "fact": "mod.stack-a.no_fn",
+   "is": -1
+  },
+  {
+   "fact": "mod.stack-a.same",
+   "is": -8
+  },
+  {
+   "fact": "mod.stack-a.ask",
+   "is": 1
+  },
+  {
+   "fact": "mod.stack-a.second",
+   "is": -14
+  },
+  {
+   "fact": "mod.stack-a.status",
+   "is": -5
+  },
+  {
+   "fact": "mod.stack-a.answers",
+   "is": 1
+  },
+  {
+   "fact": "mod.stack-a.after_no",
+   "is": -14
+  },
+  {
+   "no_log": "DEVICE REMOVED"
+  }
+ ]
+}

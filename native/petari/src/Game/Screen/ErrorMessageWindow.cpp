@@ -74,7 +74,7 @@ void ErrorMessageWindow::exeAppear() {
             message = MR::getGameMessageDirect(mMessageId);
             break;
         case MessageType_Nebula: {
-            static MR::GrowBuffer< char16_t > sText;
+            static MR::GrowBuffer< char16_t > sText{nullptr, 0, 1};
             NebulaUi::getText(sText, mMessageId);
             nebulaText.addUnits(sText.mItems);
             message = nebulaText.view();

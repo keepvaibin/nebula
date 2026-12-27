@@ -257,7 +257,7 @@ namespace {
             }
         }
         const u32 bytes = overrideRoom * sizeof(Override) + textRoom * sizeof(char16_t) + length + longest + 1;
-        u8* pBlock = static_cast< u8* >(NebulaArena::alloc(bytes, 8, NebulaArena::root()));
+        u8* pBlock = static_cast< u8* >(NebulaArena::alloc(bytes, 8, NebulaArena::kept()));
         sOverrides = reinterpret_cast< Override* >(pBlock);
         sText = reinterpret_cast< char16_t* >(pBlock + overrideRoom * sizeof(Override));
         sFile = reinterpret_cast< u8* >(sText + textRoom);
@@ -506,14 +506,14 @@ namespace NebulaText {
             }
             sTalkBreakRoom = sTalkRooms[0] > sTalkRooms[1] ? sTalkRooms[0] : sTalkRooms[1];
             const u32 bytes = 3 * sTalkBreakRoom * sizeof(s32) + (sTalkRooms[0] + sTalkRooms[1]) * sizeof(char16_t);
-            u8* pBlock = static_cast< u8* >(NebulaArena::alloc(bytes, 4, NebulaArena::root()));
+            u8* pBlock = static_cast< u8* >(NebulaArena::alloc(bytes, 4, NebulaArena::kept()));
             sTalkBreaks = reinterpret_cast< s32* >(pBlock);
             sTalkChosen = sTalkBreaks + sTalkBreakRoom;
             sTalkTrial = sTalkChosen + sTalkBreakRoom;
             sTalkPages[0] = reinterpret_cast< char16_t* >(sTalkTrial + sTalkBreakRoom);
             sTalkPages[1] = sTalkPages[0] + sTalkRooms[0];
-            sTalkRuns = new (NebulaArena::root(), 0) TextRunBuffer();
-            sTalkLine = new (NebulaArena::root(), 0) TextRunBuffer();
+            sTalkRuns = new (NebulaArena::kept(), 0) TextRunBuffer();
+            sTalkLine = new (NebulaArena::kept(), 0) TextRunBuffer();
         }
         for (s32 page = 0; page < 2; page++) {
             sTalkLengths[page] = get(sTalkPages[page], sTalkRooms[page], cTalkPages[page]);

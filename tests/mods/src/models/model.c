@@ -32,7 +32,14 @@
                     red base, blue lvLow) at its base ("seen", "attach"); k 2 the player held each frame in group 26's
                     far cube (FactoryGalaxy ViewGroupCtrlCube l_id 59, Obj_arg1 3: centre 29911.94, 9779.62; y 39400 is
                     inside it whether its origin is its base or its centre); k 3 held in group 26's near cube (l_id 54,
-                    31000, 11500). */
+                    31000, 11500).
+   jm-pose     (13) 3215: content.model 1.3 set_joint_pose on the mod's own chain (layers/base/assets/chain.gltf: 20
+                    red blocks, each joint j<i> 30 cm above its parent): k 1 attach it at the player's base
+                    ("attach"); k 2 pose j10 250 to the side ("set": the upper half moves with it) and the refusals
+                    ("missing": a joint it lacks NOT_FOUND, "nojoint", "nan", "small", "handle"); k 3 the null pose
+                    gives j10 back ("back"); k 4 16 joints posed ("sixteen": how many OK), the 17th LIMIT ("over"), a
+                    held one set again ("again"), then every joint given back ("all") and j10 posed again ("after");
+                    the test then takes the mod out. */
 #include "../loader/lt.h"
 #include <luma_content_model.h>
 
@@ -43,6 +50,9 @@
 static const LumaContentModelService* md;
 static const LumaFunction* player_of; /* LiveActor* MR::getPlayerDemoActor() */
 __attribute__((unused)) static LumaContentModel model;
+#if CASE == 13
+static const LumaFunction* pos_of; /* Vec3f* MR::getPlayerPos() */
+#endif
 
 __attribute__((unused)) static LumaActor player(void) {
     void* actor = 0;
@@ -210,6 +220,53 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("level", md->attach(lt_mod, player(), "jm-levels:lvLow", LUMA_CONTENT_MODEL_ACTOR, 0, 0, &none));
         lt_fact("none_written", none == 0);
     }
+#elif CASE == 13
+    {
+        LumaContentModelPose pose = {sizeof(pose), {0, 0, 0}, {0, 0, 0}, {1.0f, 1.0f, 1.0f}};
+        if (k == 1) {
+            lt_fact("attach", md->attach(lt_mod, player(), "jm-pose:chain", LUMA_CONTENT_MODEL_ACTOR, 0, 0, &model));
+        } else if (k >= 2) {
+            /* The chain stands on the player's feet, so j10 is 300 above them: posed 250 to the side. */
+            void* none[] = {0};
+            const float* at = 0;
+            pos_of->invoke(none, &at);
+            pose.pos[0] = (at != 0 ? at[0] : 0.0f) + 250.0f;
+            pose.pos[1] = (at != 0 ? at[1] : 0.0f) + 300.0f;
+            pose.pos[2] = at != 0 ? at[2] : 0.0f;
+        }
+        if (k == 2) {
+            lt_fact("set", md->set_joint_pose(lt_mod, model, "j10", &pose));
+            lt_fact("missing", md->set_joint_pose(lt_mod, model, "JmNoJoint", &pose));
+            lt_fact("nojoint", md->set_joint_pose(lt_mod, model, 0, &pose));
+            LumaContentModelPose bad = pose;
+            bad.rot[1] = __builtin_nanf("");
+            lt_fact("nan", md->set_joint_pose(lt_mod, model, "j10", &bad));
+            bad = pose;
+            bad.size = 8;
+            lt_fact("small", md->set_joint_pose(lt_mod, model, "j10", &bad));
+            lt_fact("handle", md->set_joint_pose(lt_mod, 999999, "j10", &pose));
+        } else if (k == 3) {
+            lt_fact("back", md->set_joint_pose(lt_mod, model, "j10", 0));
+        } else if (k == 4) {
+            char name[4] = {'j', 0, 0, 0};
+            long long held = 0;
+            for (int i = 0; i < 17; i++) {
+                name[1] = i >= 10 ? '1' : (char)('0' + i);
+                name[2] = i >= 10 ? (char)('0' + i - 10) : 0;
+                const int32_t status = md->set_joint_pose(lt_mod, model, name, &pose);
+                if (i < 16) {
+                    held += status == LUMA_OK;
+                } else {
+                    lt_fact("over", status);
+                }
+            }
+            lt_fact("sixteen", held);
+            lt_fact("again", md->set_joint_pose(lt_mod, model, "j3", &pose));
+            lt_fact("all", md->set_joint_pose(lt_mod, model, 0, 0));
+            pose.pos[0] += 150.0f;
+            lt_fact("after", md->set_joint_pose(lt_mod, model, "j10", &pose));
+        }
+    }
 #elif CASE == 12
     void* const it = __atomic_load_n(&planet, __ATOMIC_ACQUIRE);
     if (k == 1) {
@@ -224,7 +281,12 @@ static int32_t trigger(LumaCall* call, void* user) {
 }
 
 static const LumaImport imports[] = {
+#if CASE == 13
+    LUMA_SERVICE(md, LUMA_CONTENT_MODEL_NAME, "1.3"),
+    LUMA_FUNCTION(pos_of, "MR::getPlayerPos", "Vec3f *()"),
+#else
     LUMA_SERVICE(md, LUMA_CONTENT_MODEL_NAME, "1.0"),
+#endif
     LUMA_FUNCTION(player_of, "MR::getPlayerDemoActor", "LiveActor *()"),
 #if CASE == 12
     LUMA_FIELD(name_at, "NameObj.mName", "const char *"),

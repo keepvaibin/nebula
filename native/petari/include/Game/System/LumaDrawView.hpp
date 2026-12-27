@@ -6,6 +6,7 @@
 
 #include <luma_service_provider.h>
 #include <nebula_geometry.hpp>
+#include <luma_draw_view.h>
 
 namespace luma {
     namespace draw {
@@ -39,6 +40,11 @@ namespace luma {
             // NebulaArena::destroy: views following an actor in [pStart, pEnd) stop following (the camera stays); a
             // main rig on one gives the game its camera back at the next apply.
             void released(const void* pStart, const void* pEnd);
+            // For svc.viewport: what rig refuses in `pCamera` (null: nothing; *pDead: its actor is dead), the camera a good
+            // rig gives now (false: its actor is dead or lacks the joint) and the view matrix of a look (false: no look).
+            const char* rigFaultOf(const LumaDrawViewCamera* pCamera, bool* pDead);
+            bool rigEye(const LumaDrawViewCamera& rCamera, LumaDrawViewEye* pOut);
+            bool lookView(Mtx out, const LumaDrawViewEye& rEye);
             // The service's provider, registered by luma::services::provideOwn.
             const LumaServiceProvider* provider();
         }  // namespace view

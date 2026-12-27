@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "w7-split",
+  "name": "w7-split",
+  "version": "1.0.0",
+  "summary": "Test mod of svc.viewport 1.0.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

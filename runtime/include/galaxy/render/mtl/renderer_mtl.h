@@ -299,7 +299,7 @@ public:
     // draw.post (mod_post.h, mod_post_mtl.mm): `program` full screen into the scene target, reading `picture` (the frame
     // so far), the scene's depth when `depth_known` and its motion.
     void record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
-                         bool depth_known);
+                         bool depth_known, const TextureHandle* images, const TextureStore& store);
     // draw.native (luma_draw_native.h, renderer_mtl_native.mm): `call` with the device, the host's queue, the frame's
     // command buffer and the scene target, between the scene's passes.
     void record_native_call(const NebulaCall& call, LumaDrawNativeFrame& frame, bool scene_point);
@@ -316,6 +316,8 @@ public:
     [[nodiscard]] bool draw_depth_pass(std::uint64_t key, TextureStore& textures) {
         return publish_scene_depth_copy(key, textures);
     }
+    // svc.xr: no OpenXR on Apple systems (galaxy/render/xr_bridge.h).
+    void xr_eye(std::uint64_t, std::uint32_t, std::uint32_t) {}
     [[nodiscard]] bool draw_frame_pass(const FramePassRequest& params, TextureStore& textures,
                                        mtl::Texture* source = nullptr);
     // A frame copy made before the list writes the frame: the frame is still the picture shown last (`shown`), as a

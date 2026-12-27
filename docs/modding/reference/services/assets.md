@@ -9,13 +9,47 @@ contentType: reference
 
 The `assets` service finds and reads files of the game and of your mod, lets your mod provide files the game reads, and cooks content at run time.
 
-Reading needs no permission. Every call returns at once: the game's files are mapped for the whole session, so only the first read of a file's bytes can touch the drive, as the game's own first read does. From 1.1, your mod can also hand files to the game while it runs, and the game cooks them as it cooks its own.
+Reading needs no permission. Every call returns at once: the game's files are mapped for the whole session, so only the first read of a file's bytes can touch the drive, as the game's own first read does. From 1.1, your mod can also hand files to the game while it runs, and the game cooks them as it cooks its own. From 1.2, `cook` also takes `.glb`, `.gltf`, `.png` and `.wav` sources, for levels and assets a mod downloads or makes, and `withdraw` gives the memory of what you provided back.
 
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
-| `assets` | 1.1 | None | `LUMA_SERVICE(slot, "assets", "1.1")` | `use svc.assets` |
+| `assets` | 1.2 | None | `LUMA_SERVICE(slot, "assets", "1.2")` | `use svc.assets` |
 
 The header is `native/include/luma_assets.h`. In LumaScript, a service is called by the last part of its name, such as `assets.` for `assets`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
+
+### Example
+
+A PNG cooked while the game runs, then drawn (assets 1.2).
+
+```lumascript
+// A texture cooked while the game runs from PNG bytes the mod holds, then drawn.
+use svc.assets
+use svc.draw
+
+// The bytes of a 1 x 1 orange PNG. A mod reads real ones from its own files or a download.
+let PNG: bytes = b"\x89\x50\x4E\x47\x0D\x0A\x1A\x0A\x00\x00\x00\x0D\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xDE\x00\x00\x00\x0C\x49\x44\x41\x54\x78\xDA\x63\xF8\xDF\xC0\x00\x00\x04\x01\x01\x80\xFB\xD7\xCB\xF1\x00\x00\x00\x00\x49\x45\x4E\x44\xAE\x42\x60\x82"
+
+var asked = false
+var picture: draw.Texture? = none
+
+on frame {
+    guard not asked else {
+        return
+    }
+    asked = true
+    assets.cook("Luma/ex-assets/dot.png", PNG, fn(e: assets.CookedEvent) {
+        if e.status == none {
+            picture = draw.texture("Luma/ex-assets/dot.bti")
+        }
+    })
+}
+
+on draw draw.Point.HudAfter {
+    if let t = picture {
+        draw.image(t, draw.Rect { x: 32.0, y: 32.0, w: 64.0, h: 64.0 }, none, #FFFFFF)
+    }
+}
+```
 
 ## Limits and constants
 
@@ -23,7 +57,7 @@ The header is `native/include/luma_assets.h`. In LumaScript, a service is called
 |---|---|---|
 | `LUMA_ASSETS_PATH_MOST` | `1023` | A path (the game's, from the store's root): '/' between parts, letters in either case, "." and ".." steps; a disc path is taken as the game's (an archive "ObjectData/Kuribo.arc" is the folder "ObjectData/Kuribo", a file inside it "ObjectData/Kuribo.arc/kuribo.bdl" that folder's file; ".szs" likewise). A mod path `<id>:<path>` is the file a mod's layer has at assets/&lt;path&gt;, any mod's. At most `LUMA_ASSETS_PATH_MOST` bytes. |
 | `LUMA_ASSETS_GAME_ONLY` | `1` | The game's own file or folder, under any mod's that replaces it. |
-| `LUMA_ASSETS_PROVIDE_FILES_MOST` | `4096` | 1.1. At most this many files in one provide, and this many bytes provided by one mod over a session (copies of what it provided and withdrew included: the game may still hold them, so they stay until the game ends; counted by the mod's id, so its reloads and starts again in the session share them). |
+| `LUMA_ASSETS_PROVIDE_FILES_MOST` | `4096` | 1.1. At most this many files in one provide, and this many bytes of one mod's provides held at once (counted by the mod's id, so its reloads and starts again in the session share them). 1.2: withdraw, a second provide of the path and the mod's stop give the bytes back, except where someone may still hold their address (bytes gave it to a mod, or the game views the file in place, as it does a sound, a movie, a font or a texture): those stay, counted, until the game ends. A provide given back still counts 128 bytes a file. |
 | `LUMA_ASSETS_PROVIDE_MOST` | `(256ull * 1024ull * 1024ull)` | 1.1. Bytes one mod may provide over a session, copies of what it provided and withdrew included. |
 | `LUMA_ASSETS_COOKS_MOST` | `8` | 1.1. Cooks one mod may have waiting or running at once. |
 
@@ -168,7 +202,7 @@ int32_t cook(const LumaMod* mod, const char* path, const void* data, uint64_t by
 
 Needs `assets` 1.1 or later.
 
-A file as the disc has it (a model, a texture, an archive, compressed or not; the name `path` ends with decides how it is read, as at install) cooked by the game's cooker on its own thread, then provided at `path` as provide does. The bytes are copied. `LUMA_PENDING` and *request (not null): a COOKED event follows, to fn(user, event) on a later frame, with handle *request; the request is closed after its event. Answers: `LUMA_E_ABSENT` this game's cooker cannot cook at run time; `LUMA_E_BUSY` `LUMA_ASSETS_COOKS_MOST` cooks wait or run, or the bytes of the mod's waiting cooks and these pass `LUMA_ASSETS_PROVIDE_MOST` (every mod's: four times it). Reported: `LUMA_E_ARGUMENT` a null or too long path, null fn or request, null data or 0 bytes; `LUMA_E_TOO_LARGE` over `LUMA_ASSETS_PROVIDE_MOST` bytes. A mod's stop cancels its cooks (no event).
+A file as the disc has it (a model, a texture, an archive, compressed or not; the name `path` ends with decides how it is read, as at install) cooked by the game's cooker on its own thread, then provided at `path` as provide does. The bytes are copied. `LUMA_PENDING` and *request (not null): a COOKED event follows, to fn(user, event) on a later frame, with handle *request; the request is closed after its event. Answers: `LUMA_E_ABSENT` this game's cooker cannot cook at run time; `LUMA_E_BUSY` `LUMA_ASSETS_COOKS_MOST` cooks wait or run, or the bytes of the mod's waiting cooks and these pass `LUMA_ASSETS_PROVIDE_MOST` (every mod's: four times it). Reported: `LUMA_E_ARGUMENT` a null or too long path, null fn or request, null data or 0 bytes; `LUMA_E_TOO_LARGE` over `LUMA_ASSETS_PROVIDE_MOST` bytes. A mod's stop cancels its cooks (no event). 1.2: a modern source, by the ending of `path`, cooked as an install cooks a mod's file, from these bytes alone: &lt;p&gt;/&lt;name&gt;.glb or .gltf a new model, provided as the archive &lt;p&gt;/&lt;name&gt; (draw.mesh "&lt;p&gt;/&lt;name&gt;"); a .gltf holds its data in data: URIs &lt;p&gt;/&lt;name&gt;.kcl.glb collision, &lt;name&gt;.kcl and &lt;name&gt;.pa in the archive &lt;p&gt;/&lt;name&gt;, beside its model &lt;p&gt;/&lt;name&gt;.png a texture, &lt;p&gt;/&lt;name&gt;.bti (under a layout archive's timg/: &lt;name&gt;.tpl) &lt;p&gt;/&lt;name&gt;.wav a sound effect, &lt;p&gt;/&lt;name&gt;.nsfx (under AudioRes/Stream/: a stream, &lt;name&gt;.ast) A model whose material needs a shader program the game was not built with has it built first, which takes a moment longer; where it cannot be built, `LUMA_E_FORMAT`. The texture is asked for by its file's name (draw.texture "&lt;p&gt;/&lt;name&gt;.bti"), a sound effect by its name alone (audio.play "&lt;name&gt;"). A file the cooker refuses (cut, too large, not of its kind, naming a file outside itself) is `LUMA_E_FORMAT` with its words; nothing is provided.
 
 In a task, `wait` gives the `COOKED` event's result instead of calling a closure.
 

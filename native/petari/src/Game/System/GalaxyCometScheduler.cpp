@@ -275,6 +275,32 @@ void GalaxyCometTimeTable::advance() {
 }
 
 static bool sSchedulerMade = false;
+static GalaxyCometScheduler* sScheduler = nullptr;
+
+const GalaxyCometTimePaper* GalaxyCometScheduler::timePaper(s32 dome) {
+    return sScheduler != nullptr && dome >= 0 && dome < sScheduler->mTimeTables.size() ? sScheduler->mTimeTables[dome]->mTimePaper : nullptr;
+}
+
+void GalaxyCometScheduler::replaceTimePaper(s32 dome, const GalaxyCometTimePaper* pPaper) {
+    if (sScheduler == nullptr || dome < 0 || dome >= sScheduler->mTimeTables.size()) {
+        return;
+    }
+    GalaxyCometTimeTable* const pTable = sScheduler->mTimeTables[dome];
+    pTable->mTimePaper = pPaper;
+    pTable->mTimePaperPos = 0;
+    pTable->checkIsReady();
+}
+
+void GalaxyCometScheduler::keepTimePaper(s32 dome, const GalaxyCometTimePaper* pPaper) {
+    if (sScheduler == nullptr || dome < 0 || dome >= sScheduler->mTimeTables.size()) {
+        return;
+    }
+    GalaxyCometTimeTable* const pTable = sScheduler->mTimeTables[dome];
+    pTable->mTimePaper = pPaper;
+    if (pTable->mTimePaperPos >= pTable->calcTimePaperLength()) {
+        pTable->mTimePaperPos = 0;
+    }
+}
 
 bool GalaxyCometScheduler::hasTimePaper(s32 dome) {
     return dome >= 0 && dome < sTimePaperCount && sTimePaperSet[dome] != nullptr;
@@ -300,6 +326,7 @@ void GalaxyCometScheduler::setTimePaper(s32 dome, const GalaxyCometTimePaper* pP
 
 GalaxyCometScheduler::GalaxyCometScheduler() : mTimeTables(), mEnabled(true) {
     sSchedulerMade = true;
+    sScheduler = this;
     // The game's six and any more a mod gave a schedule, one after another.
     s32 domes = 6;
     while (domes < sTimePaperCount && sTimePaperSet[domes] != nullptr) {

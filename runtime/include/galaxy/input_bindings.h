@@ -370,6 +370,9 @@ bool apply_controls_setting(ControlsConfig& config, std::string_view key, std::s
 [[nodiscard]] std::string format_controls_settings(const ControlsConfig& config);
 [[nodiscard]] ControlsConfig sanitize_controls_config(ControlsConfig config) noexcept;
 
+// The Windows virtual key a key's name stands for ("A", "F5", "Space", "LShift"), as a key option takes it.
+[[nodiscard]] std::optional<std::uint8_t> key_from_name(std::string_view name) noexcept;
+
 // What a scheme's physical inputs ask of the Wii Remote + Nunchuk this report.
 struct LogicalInput {
     std::uint32_t pressed = 0;  // game_input_bit per active target

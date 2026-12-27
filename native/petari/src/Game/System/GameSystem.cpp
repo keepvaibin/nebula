@@ -86,6 +86,7 @@ extern "C" void nebula_game_main(void) {
     // Mods start here and hooks change only here (LumaCore.game_thread, docs/modding/concepts/how-nebula-loads-mods.md).
     luma::markGameThread();
     NebulaArena::create(nullptr)->setName("root");
+    (void)NebulaArena::kept();  // svc.state: made before any other thread can ask for it
     Ui::LytInit();
     Arenas::create();
     Arenas::permanent()->makeCurrent();

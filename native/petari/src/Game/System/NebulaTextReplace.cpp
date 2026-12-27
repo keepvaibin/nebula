@@ -72,9 +72,9 @@ namespace {
 
     Slot* freeSlot() {
         if (sSlots == nullptr) {
-            sSlots = new (NebulaArena::root(), 0) Slot[NebulaTextReplace::cRulesMost]();
-            sBuckets = new (NebulaArena::root(), 0) Entry*[cBuckets]();
-            sScratch = new (NebulaArena::root(), 0) TextRunBuffer();
+            sSlots = new (NebulaArena::kept(), 0) Slot[NebulaTextReplace::cRulesMost]();
+            sBuckets = new (NebulaArena::kept(), 0) Entry*[cBuckets]();
+            sScratch = new (NebulaArena::kept(), 0) TextRunBuffer();
         }
         for (u32 i = 0; i < NebulaTextReplace::cRulesMost; i++) {
             if (sSlots[i].mOwner == nullptr) {
@@ -143,8 +143,8 @@ namespace {
                 return pVariant;
             }
         }
-        Variant* const pVariant = new (NebulaArena::root(), 0) Variant();
-        pVariant->mRuns = new (NebulaArena::root(), 0) TextRunBuffer();
+        Variant* const pVariant = new (NebulaArena::kept(), 0) Variant();
+        pVariant->mRuns = new (NebulaArena::kept(), 0) TextRunBuffer();
         pVariant->mRuns->assign(*sScratch);
         pVariant->mNext = pEntry->mVariants;
         pEntry->mVariants = pVariant;
@@ -279,7 +279,7 @@ namespace NebulaTextReplace {
         }
         const u64 hash = hashOf(rText, 0xCBF29CE484222325ull);
         if (pEntry == nullptr) {
-            pEntry = new (NebulaArena::root(), 0) Entry();
+            pEntry = new (NebulaArena::kept(), 0) Entry();
             pEntry->mGeneration = sGeneration - 1;
             pEntry->mNext = sBuckets[bucket];
             sBuckets[bucket] = pEntry;

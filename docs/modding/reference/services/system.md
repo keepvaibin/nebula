@@ -9,11 +9,11 @@ contentType: reference
 
 | | `system` | `system.clipboard` | `system.links` |
 |---|---|---|---|
-| What it does | Facts about the platform and the game, the window's display, and the live pause | Reads and writes text and pictures on the clipboard | Opens web pages in the player's browser |
-| Version | 1.2 | 1.0 | 1.0 |
+| What it does | Facts about the platform and the game, the window's display, the live pause, the player's settings, random bytes, counters and screenshots | Reads and writes text and pictures on the clipboard | Opens web pages in the player's browser |
+| Version | 1.3 | 1.0 | 1.0 |
 | Header | `luma_system.h` | `luma_system.h` | `luma_system.h` |
 | Permission | None | `system.clipboard` | `system.links` |
-| C import | `LUMA_SERVICE(slot, "system", "1.2")` | `LUMA_SERVICE(slot, "system.clipboard", "1.0")` | `LUMA_SERVICE(slot, "system.links", "1.0")` |
+| C import | `LUMA_SERVICE(slot, "system", "1.3")` | `LUMA_SERVICE(slot, "system.clipboard", "1.0")` | `LUMA_SERVICE(slot, "system.links", "1.0")` |
 | LumaScript | `use svc.system` | `use svc.system.clipboard`, then `clipboard.get_text(...)` | `use svc.system.links`, then `links.open(...)` |
 
 The clipboard and links never make the game wait. Each call copies what you give it and returns at once. The work runs on the thread the platform needs, and the answer arrives as an event at a frame's start.
@@ -81,6 +81,211 @@ Your mod's hold ends when your mod stops, crashes or is taken out, and every mod
 
 The game's log notes each mod that holds or lets go of it.
 
+### settings
+
+1.3. Reads the player's settings that a mod may follow. Read only: nothing here changes a setting.
+
+```c
+int32_t (*settings)(const LumaMod* mod, LumaSystemSettings* out);
+```
+
+```lumascript
+system.settings() -> system.Settings
+```
+
+Any thread. Returns `LUMA_OK`. A null `out`, or an `out->size` below 84, is `LUMA_E_ARGUMENT`, reported. See [LumaSystemSettings](#lumasystemsettings).
+
+Use it to follow the player's accessibility choices: skip a camera shake when `screen_shake` is 0, or a sliding animation when `reduce_motion` is 1.
+
+### watch_settings
+
+1.3. Tells you when a setting changes.
+
+```c
+int32_t (*watch_settings)(const LumaMod* mod, LumaEventFn fn, void* user, LumaHandle* out);
+```
+
+```lumascript
+system.watch_settings(fn(e: system.Event)) -> system.Request?
+```
+
+Game thread. `fn` gets a `SETTINGS` event each time a field of `settings()` changes. The game looks 10 times a second, so changes made between two looks give one event. The watch goes on until you cancel it or your mod ends. Returns `LUMA_OK` with the watch.
+
+| Status | When |
+|---|---|
+| `LUMA_E_ARGUMENT` (reported) | A null `fn` or `out`. |
+| `LUMA_E_LIMIT` (reported) | A fifth watch of your mod's. |
+
+### random_bytes
+
+1.3. Fills a buffer from the system's cryptographic random number generator. In LumaScript it gives the bytes back.
+
+```lumascript
+system.random_bytes(bytes: u32) -> bytes?
+```
+
+```c
+int32_t (*random_bytes)(const LumaMod* mod, uint8_t* buf, uint32_t bytes);
+```
+
+Any thread. `bytes` is 1 to 65536. Returns `LUMA_OK`.
+
+In a test run's deterministic mode the bytes are a fixed sequence for your mod instead, the same every run, so never make a secret there.
+
+| Status | When |
+|---|---|
+| `LUMA_E_ARGUMENT` (reported) | `bytes` is 0 or over 65536, or `buf` is null or cannot be written. |
+| `LUMA_E_IO` | The system gave no bytes. `buf` is untouched. |
+
+### random
+
+1.3. Gives 64 random bits from the same source as `random_bytes`.
+
+```c
+int32_t (*random)(const LumaMod* mod, uint64_t* out);
+```
+
+```lumascript
+system.random() -> u64?
+```
+
+Any thread. Returns `LUMA_OK`, or `LUMA_E_IO` when the system gave none. A null `out` is `LUMA_E_ARGUMENT`, reported.
+
+For random numbers that play the same way twice, such as a randomizer's, use `game.seed_random`, not this.
+
+### online
+
+1.3. Asks whether the system has a network connection.
+
+```c
+int32_t (*online)(const LumaMod* mod, uint32_t* out);
+```
+
+```lumascript
+system.online() -> u32
+```
+
+Any thread. `out` is 1 when the system says it is connected, which does not mean that a given site can be reached. The system is asked at most once a second. In a test run it is always 1. Returns `LUMA_OK`. A null `out` is `LUMA_E_ARGUMENT`, reported.
+
+### stats_add
+
+1.3. Adds to one of your mod's own all-time counters. They are kept across save files and sessions.
+
+```c
+int32_t (*stats_add)(const LumaMod* mod, const char* name, uint32_t delta);
+```
+
+```lumascript
+system.stats_add(name: text, delta: u32) -> bool
+```
+
+Game thread. A name is 1 to 20 characters of `a` to `z`, `0` to `9` and `_`. A mod has at most 32 counters. A benchmark counts nothing. Returns `LUMA_OK`.
+
+The game's own counters are read only, because the achievements count from them: `jumps`, `spins`, `coins`, `star_bits`, `lives_lost`, `game_overs`, `one_ups` and `play_seconds`.
+
+| Status | When |
+|---|---|
+| `LUMA_E_ARGUMENT` (reported) | The name breaks the rules above. |
+| `LUMA_E_DENIED` (reported) | The name is one of the game's counters. |
+| `LUMA_E_LIMIT` (reported) | A 33rd counter. |
+| `LUMA_E_ABSENT` | The program keeps no counters (the headless host). |
+
+### stats_get
+
+1.3. Reads a counter: one of the game's, else one of your mod's own.
+
+```c
+int32_t (*stats_get)(const LumaMod* mod, const char* name, uint64_t* out);
+```
+
+```lumascript
+system.stats_get(name: text) -> u64?
+```
+
+Game thread. Your mod's counter is 0 before its first `stats_add`. Returns `LUMA_OK`. A bad name or a null `out` is `LUMA_E_ARGUMENT`, reported. A program that keeps no counters (the headless host) returns `LUMA_E_ABSENT`.
+
+### screenshot
+
+1.3. Takes the game's next picture and gives it to your mod, for a photo mode or a thumbnail.
+
+```c
+int32_t (*screenshot)(const LumaMod* mod, uint32_t flags, LumaEventFn fn, void* user, LumaHandle* out);
+```
+
+```lumascript
+system.screenshot(flags: u32, fn(e: system.PictureEvent)) -> system.Request?
+wait system.screenshot(flags: u32) -> bytes?
+```
+
+Game thread. The picture has the size the F2 key's screenshot has, and no window frame or system overlay. Returns `LUMA_PENDING` with the request, and a `PICTURE` event follows.
+
+With `flags` `LUMA_SYSTEM_SCREENSHOT_SAVE` (1), the picture is also written to the player's screenshots folder, as F2 does, and the game says so on screen. With 0, nothing is written and nothing is said.
+
+| Status | When |
+|---|---|
+| `LUMA_E_ABSENT` | The program draws nothing. |
+| `LUMA_E_BUSY` | Your mod's last one is still open, it saved one less than a second ago, or the game has four unfinished. An answer, not reported. |
+| `LUMA_E_ARGUMENT` (reported) | An unknown flag, or a null `fn` or `out`. |
+
+### take_screenshot
+
+1.3. Copies the pixels inside the `PICTURE` event's call. C only: LumaScript takes them for you, in `data`.
+
+```c
+int32_t (*take_screenshot)(const LumaMod* mod, LumaHandle request, uint8_t* rgba, uint64_t size);
+```
+
+Call it once, inside the event's call. The pixels are RGBA, 8 bits a channel, top row first, alpha 255. The event's `value` is `width << 32 | height`, and `size` must be at least `width * height * 4`, else it returns `LUMA_E_ARGUMENT` naming `size`, reported. Returns `LUMA_OK`. Outside the call, or a second time, it returns `LUMA_E_HANDLE`, reported.
+
+### cancel
+
+1.3. Ends a settings watch or an open screenshot request. No event for it is delivered after this returns.
+
+```c
+int32_t (*cancel)(const LumaMod* mod, LumaHandle handle);
+```
+
+```lumascript
+system.cancel(handle: system.Request)
+```
+
+Game thread. Returns `LUMA_OK`. Another handle is `LUMA_E_HANDLE`, reported.
+
+### take_launch_payload
+
+1.3. The oldest invitation or link that started Nebula, or reached it while it ran, and that no mod has taken yet.
+
+```c
+int64_t (*take_launch_payload)(const LumaMod* mod, char* out, uint64_t size);
+```
+
+```lumascript
+system.take_launch_payload() -> text?
+```
+
+A payload is what followed `--invite`, a `nebula://` link as it was, or a Discord join's secret: 4096 bytes at most, 8 waiting at most. It returns the length in bytes and copies the text and a NUL into `out` when `size` holds it whole. That takes it: each payload is given once, to one mod. A smaller `size` (with a null `out`, 0) only asks the length. With none waiting it returns `LUMA_E_NOT_FOUND`, not reported, and LumaScript gets `none`. A null `out` with a size is `LUMA_E_ARGUMENT`, reported.
+
+The text comes from another program or another player. Check that it is what your mod expects before you use it.
+
+```lumascript
+use svc.system
+
+on start {
+    if let invite = system.take_launch_payload() {
+        log "invited: {invite}"
+    }
+}
+```
+
+## system events
+
+The kinds are the header's `LumaSystemEvent`:
+
+| Kind | Value | LumaScript record | Description |
+|---|---|---|---|
+| `LUMA_SYSTEM_EVENT_SETTINGS` | 1 | `system.Event` | A setting changed. `value` is `settings().changes`. |
+| `LUMA_SYSTEM_EVENT_PICTURE` | 2 | `system.PictureEvent`, with `data: bytes` | `status` is `LUMA_OK` with `value` `width << 32 \| height`, or `LUMA_E_IO` when no picture could be taken. |
+
 ## system structs
 
 ### LumaSystemFacts
@@ -108,6 +313,34 @@ The game's log notes each mod that holds or lets go of it.
 Its size in version 1.0 is 320 bytes, and in version 1.2, 328 bytes.
 
 `clipboard_images` is 1 on Windows, macOS, iOS, Android and Linux, except a Linux session whose clipboard offers no data types.
+
+### LumaSystemSettings
+
+`system.Settings` in LumaScript. Every field is a `uint32_t` (`u32`). Switches are 0 or 1. Version 1.3, 84 bytes.
+
+| Field | Description |
+|---|---|
+| `size` | `sizeof(LumaSystemSettings)` as the mod was built. |
+| `changes` | 1 at the first reading. Grows by 1 each time any field below changes. |
+| `reduce_motion` | Menus fade and change pages at once, nothing slides. |
+| `high_contrast` | Menus in darker inks. |
+| `screen_shake` | How much the camera shakes, in percent of the game's own, 0 to 100. |
+| `subtitle_scale` | Dialogue text size in percent, 80 to 180. |
+| `subtitle_backing` | The dark background behind story scene text, in percent. 0 is off. |
+| `speaker_names` | Who speaks is shown above their lines. |
+| `colour_filter` | The color filter: `LUMA_SYSTEM_FILTER_OFF` (0), `PROTANOPIA` (1), `DEUTERANOPIA` (2) or `TRITANOPIA` (3). |
+| `colour_strength` | The color filter's strength in percent. |
+| `mono_audio` | Both sides play the same sound. |
+| `hud_scale` | The size of the corner displays in percent, 70 to 160. |
+| `hud_margin` | How far in from the edges they are, in percent of the picture's height, 0 to 15. |
+| `hud_shape` | `LUMA_SYSTEM_HUD_MATCH` (0), `16X9` (1) or `21X9` (2). |
+| `button_icons` | The button icons setting: `AUTO` (0), `GAME` (1), `XBOX` (2), `NINTENDO` (3), `PLAYSTATION` (4) or `KEYBOARD` (5). |
+| `button_icons_shown` | The family the hints show now, never `AUTO`. `TOUCH` (6) while the player plays by touch. |
+| `look` | The Visual Look chosen: `LUMA_SYSTEM_LOOK_ORIGINAL` (0), `ENHANCED` (1) or `RAY_TRACED` (2). |
+| `hdr` | The HDR setting is on. |
+| `paper_white` | The brightness of the picture's white in HDR, in nits. |
+| `fps_cap` | The most frames presented a second. 0 means no cap, or the display's own rate. |
+| `fps_unlimited` | 1 when **Unlimited** is chosen. |
 
 ### LumaSystemDisplay
 
@@ -391,6 +624,28 @@ task copy_code(code: text) {
 
 The mod's `luma.json` lists the `system.clipboard` permission.
 
+### Following the player's settings
+
+This mod keeps its own effect still when the player asks for less motion, and counts how often it was used.
+
+```lumascript
+use svc.system
+
+var still = false
+
+fn follow() {
+    let settings = system.settings()
+    still = settings.reduce_motion == 1 or settings.screen_shake == 0
+}
+
+on start {
+    follow()
+    system.watch_settings(fn(e: system.Event) { follow() })
+    system.stats_add("starts", 1)
+    log "started {system.stats_get("starts") ?? 0} times, {system.stats_get("jumps") ?? 0} jumps in all"
+}
+```
+
 ## Mod log messages
 
 | Code | ID | Level | Message |
@@ -398,7 +653,7 @@ The mod's `luma.json` lists the `system.clipboard` permission.
 | 140 | `System.LinkOpened` | Note | `{mod} opened a page on {site} in your browser.` |
 | 141 | `System.ClipboardRead` | Note | `{mod} read your clipboard.` |
 
-The services also use the common messages: `Service.Argument` (`out`, `on`, `url`, `text`, `width`, `height`, `size`, `fn`), `Service.Limit`, `Service.Handle`, `Service.Thread` and `Service.StructSize` (`LumaSystemFacts` 320 bytes, `LumaSystemDisplay` 56). For more information, see [Calling services](calling-services.md#mod-log-messages).
+The services also use the common messages: `Service.Argument` (`out`, `on`, `url`, `text`, `width`, `height`, `size`, `fn`, `name`, `bytes`, `buf`, `flags`, `rgba`), `Service.Limit`, `Service.Handle`, `Service.Thread` and `Service.StructSize` (`LumaSystemFacts` 320 bytes, `LumaSystemDisplay` 56, `LumaSystemSettings` 84). For more information, see [Calling services](calling-services.md#mod-log-messages).
 
 ## Further reading
 

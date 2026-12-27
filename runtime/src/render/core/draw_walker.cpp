@@ -2829,12 +2829,23 @@ void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
             scene_mip_bias_ += static_cast<float>(std::log2(static_cast<double>(render_width) / output_width));
         }
     }
-    motion_scene_ = renderer_.begin_motion_scene();
+    // Several views in one list (NEBULA_FRAME_SPLIT_VIEWS): no ray tracing, whose histories and structures follow one
+    // camera (the views show the raster looks), and nothing of one view's history in another.
+    const bool split = (list.flags & NEBULA_FRAME_SPLIT_VIEWS) != 0u;
+    bool traces = false;
+#if defined(NEBULA_RT_HOST)
+    traces = rt::rt_active();
+#endif
+    motion_scene_ = !(split && traces) && renderer_.begin_motion_scene();
     traced_picture_ = motion_scene_ && renderer_.vis_scene();
     // F5: the temporal histories start over on a shot's first picture alone (core/temporal_continuity.h), not on each
     // picture of its list (four at 240 Hz).
     walk_resets_ = continuity_.picture(walk_.now->list->game_frame, walk_.time.t, walk_.now->cut || walk_.time.reset,
                                        walk_.now->cut ? CutReason::GameCut : CutReason::Resume);
+    if (split) {
+        walk_resets_.upscaler = true;
+        walk_resets_.rt = true;
+    }
     if (walk_resets_.upscaler) {
         renderer_.reset_temporal_history();
     }
@@ -3536,6 +3547,11 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
             const bool starts_scene = !target_open_ && (pass.clear_channels & 5u) == 5u &&
                 p + 1u < list.pass_count && list.passes[p + 1u].kind == NEBULA_PASS_SCENE_BEGIN;
             const bool starts_hdr = starts_scene && wide_scene_ && !renderer_.temporal_mode();
+            if (starts_scene && (list.flags & NEBULA_FRAME_SPLIT_VIEWS) != 0u && renderer_.output_scene_active()) {
+                // svc.viewport: the next view's scene after the last one's end. Its clear is the scene's targets', not
+                // the finished picture's (walk_scene_begin would leave them holding the last view's depth).
+                renderer_.end_output_scene();
+            }
             if (starts_scene) {
                 // The scene's pass opens with this clear: in dynamic resolution's rectangle.
                 renderer_.begin_scene_rectangle();
@@ -3571,6 +3587,9 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
                 before_frame = list.passes[q].kind == NEBULA_PASS_COPY_FRAME;
             }
             walk_copy_frame(pass.target, pass.channels, before_frame);
+            if ((pass.arg0 & NEBULA_COPY_XR_EYE) != 0u && !walk_.between) {
+                renderer_.xr_eye(pass.target, (pass.arg0 >> NEBULA_COPY_XR_EYE_SHIFT) & 1u, pass.arg1);
+            }
             auto& unmade = unmade_copies_[walk_.between ? 1u : 0u];
             unmade.erase(std::remove_if(unmade.begin(), unmade.end(), [&](const auto& u) { return u.first == pass.target; }),
                          unmade.end());
@@ -3713,7 +3732,20 @@ void RenderCore::walk_post(const NebulaFrameList& list, const NebulaFramePass& p
     if (!picture) {
         return;
     }
-    renderer_.record_mod_post(*program, constants, picture, depth);
+    // The pass's pictures (draw.post 1.1): four texture ids in the row after the params.
+    TextureHandle images[kModPostImages]{};
+    if (pass.item_count >= 5u && list.instance_row_count - pass.first_item >= 5u) {
+        std::uint32_t ids[kModPostImages];
+        static_assert(sizeof(ids) == sizeof(*list.instance_rows));
+        std::memcpy(ids, list.instance_rows + pass.first_item + 4u, sizeof(ids));
+        for (std::uint32_t i = 0; i < kModPostImages; ++i) {
+            if (ids[i] != 0u && !TextureStore::is_target(ids[i])) {
+                images[i] = texture_store_.handle(drawn_picture(ids[i]));
+                texture_store_.touch(drawn_picture(ids[i]));
+            }
+        }
+    }
+    renderer_.record_mod_post(*program, constants, picture, depth, images, texture_store_);
     display_pictures_.release_texture(std::move(picture), width, height);
 }
 

@@ -9,6 +9,7 @@
 #include "galaxy/input_bindings.h"
 #include "galaxy/native_input.h"
 #include "galaxy/input/co_star.h"
+#include "galaxy/luma_input_service.h"
 #include "galaxy/input/controls_engine.h"
 #include "galaxy/input/device_presence.h"
 #include "galaxy/input/extension_devices.h"
@@ -770,6 +771,15 @@ std::size_t collect_hid_pads(const galaxy::input::ControlsConfig& config, HidRea
         live.touch_live = pads[i].touch_live;
         live.touch_dx = pads[i].touch_dx;
         live.touch_dy = pads[i].touch_dy;
+        live.raw_motion = pads[i].imu_sampled;
+        for (std::size_t axis = 0; axis < 3u; ++axis) {
+            live.gyro_rad[axis] = pads[i].imu_sample.gyro[axis];
+            live.accel_g[axis] = pads[i].imu_sample.accel[axis];
+        }
+        live.touch_surface = pads[i].touch_live;
+        live.touch_held = pads[i].touch_down;
+        live.touch_at[0] = pads[i].touch_x;
+        live.touch_at[1] = pads[i].touch_y;
         live.gravity_valid = pads[i].gravity_valid && pads[i].imu_live;
         live.gravity = pads[i].gravity;
         live.device_slot = pads[i].slot;
@@ -1160,6 +1170,21 @@ galaxy::input::PlayerInput build_live_input(
         co_star = take_co_star(live_pads, arrivals.newest(live_pads), {allowed, given.given ? &extension_mouse_attached : &mouse_attached});
     }
     const bool mouse_for_co_star = co_star.by == PlayerTwo::Mouse;
+    // input 1.6: players 3 and 4 (and 2 without co-star) take their controllers out of player 1's, when a mod asked.
+    static Seats seats;
+    static PadArrivals seat_arrivals;
+    static std::vector<LivePad> every_pad;  // as sampled, for the mods' hardware reads
+    every_pad.clear();
+    SeatPads seat_pads{};
+    const std::size_t seats_wanted = galaxy::luma_input::seats_wanted();
+    if (galaxy::luma_input::hardware_wanted()) every_pad.assign(live_pads.begin(), live_pads.end());
+    if (co_star.by == PlayerTwo::Controller && !every_pad.empty()) every_pad.push_back(co_star.pad);
+    if (controller_mode_polls && !capturing && (seats_wanted >= 2u || seats.gave[1] || seats.gave[2] || seats.gave[3])) {
+        (void)seat_arrivals.newest(live_pads);
+        const bool menu = galaxy::render::native_settings_overlay_visible() || galaxy::render::home_menu_visible();
+        if (!menu) seat_pads = take_seats(live_pads, seat_arrivals.order(), seats_wanted,
+                                          co_star.by == PlayerTwo::Controller, seats);
+    }
     // Before the overlay takes the pads: the controller the player is using, for the CONTROLS page. A gyro counts at a
     // hand's turn (gyro_takes_icons: 1 rad/s), not a resting pad's drift; its motion is summed since the last read.
     static std::uint64_t last_icon_read_us = 0u;
@@ -1229,6 +1254,25 @@ galaxy::input::PlayerInput build_live_input(
     WindowLiveControlsHost host(focused_window, window_focused, given.given ? &given.pointer : nullptr);
     auto result = engine.sample(frame, host);
     play_co_star(co_star, controls.config, mouse_for_co_star ? host.pointer(true, false) : PointerSample{});
+    {
+        PublishFrame publish{};
+        publish.pads = every_pad;
+        publish.co_star = &co_star;
+        publish.seats = &seat_pads;
+        publish.config = &controls.config;
+        publish.keys = &keyboard_levels;
+        static std::array<input::ControllerInfo, input::kMaxControllers> infos;
+        if (galaxy::luma_input::hardware_wanted()) {
+            publish.infos = std::span<const input::ControllerInfo>(infos.data(), connected_controllers(infos));
+        }
+        const std::optional<input::DeviceKey> last = last_input_device();
+        if (last && last->scheme != input::ControlScheme::Keyboard) publish.main = last;
+        publish.focused = window_focused;
+        publish.menu = host_menu;
+        publish.motors = !rumble_output_disabled();
+        publish.lights = true;
+        publish_players(publish, seats);
+    }
     g_gestures_by_motion.store(result.gestures_by_motion, std::memory_order_relaxed);
     hold_mouse_for_look(focused_window, result.mouse_look && window_focused);
     g_rumble_host = {};
@@ -1281,7 +1325,39 @@ void publish_rumble_for_mode(std::uint8_t strength, std::optional<std::uint32_t>
     const bool menu = mode.has_value() && (*mode == 0u || *mode == 2u || *mode == 7u);
     const NativeSettingsVisibleProvider overlay = g_native_settings_visible.load(std::memory_order_acquire);
     request.paused = menu || (overlay != nullptr && overlay());
+    // input.rumble_ex: a mod's two motors, while they are at least as strong as what the game asks.
+    const auto apart = [](RumbleRequest& motor, std::uint32_t player, std::uint8_t level) {
+        const galaxy::luma_input::SplitRumble split = galaxy::luma_input::split_rumble(player);
+        const std::uint8_t strongest = std::max(split.low, split.high);
+        if (strongest == 0u || strongest < level) return;
+        motor.low = split.low;
+        motor.high = split.high;
+        motor.low_hz = split.low_hz;
+        motor.high_hz = split.high_hz;
+    };
+    apart(request, 0u, strength);
     publish_rumble_request(request);
+    // input.seats: players 3 and 4, on their own controllers.
+    for (std::uint32_t player = 2u; player < 4u; ++player) {
+        RumbleRequest seat{};
+        galaxy::input::DeviceKey device{};
+        std::uint8_t percent = 0;
+        if (seat_motor(player, &device, &percent)) {
+            if (device.scheme == galaxy::input::ControlScheme::Xbox && device.slot < XUSER_MAX_COUNT) {
+                seat.target = {RumbleTarget::Kind::XInput, device.slot};
+            } else if (galaxy::input::scheme_uses_hid(device.scheme) && device.slot < kMaxHidPads) {
+                seat.target = {RumbleTarget::Kind::Hid, device.slot, device.scheme};
+            }
+            const std::uint8_t level = galaxy::luma_input::mod_rumble(player);
+            seat.motor_on = level != 0u;
+            seat.level = galaxy::input::rumble::quantize_level(static_cast<float>(level) / 255.0f);
+            seat.strength = percent;
+            apart(seat, player, level);
+        }
+        seat.focused = request.focused;
+        seat.paused = request.paused;
+        publish_seat_rumble_request(player, seat);
+    }
     // Player 2 (co-star) at the same moment, held by the same menus and focus, on its own controller and strength.
     const CoStarRumble co_star = co_star_rumble();
     RumbleRequest second{};
@@ -1298,6 +1374,7 @@ void publish_rumble_for_mode(std::uint8_t strength, std::optional<std::uint32_t>
     }
     second.focused = request.focused;
     second.paused = request.paused;
+    if (co_star.on) apart(second, 1u, co_star.level);
     publish_co_star_rumble_request(second);
 }
 

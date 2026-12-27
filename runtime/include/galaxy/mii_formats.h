@@ -39,6 +39,8 @@ struct MiiFileContents {
 
 // A Wii Mii record's fields as numbers (its bitfields, names in host byte order, create ID as stored).
 [[nodiscard]] MiiFields decode_wii_mii(const MiiRecord& record) noexcept;
+// The record of `fields`: decode_wii_mii's inverse (each value cut to its bits).
+[[nodiscard]] MiiRecord encode_wii_mii(const MiiFields& fields) noexcept;
 // What the console fixes before it keeps a Mii: a birthday it does not take cleared, a special Mii kept local, a
 // favourite colour out of range reset, no name "no name".
 void fix_wii_mii(MiiRecord& record) noexcept;

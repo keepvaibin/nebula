@@ -48,6 +48,18 @@ std::int32_t ask_offer(const OfferFacts& facts, std::string_view asker,
     return hooks != nullptr ? hooks->ask_offer(facts, asker, std::move(done)) : LUMA_E_ABSENT;
 }
 
+std::int32_t ask_host(std::string_view asker, std::string_view host, std::string_view why,
+                      std::function<void(std::int32_t status)> done) {
+    const ScreenHooks* hooks = g_hooks.load(std::memory_order_acquire);
+    return hooks != nullptr && hooks->ask_host != nullptr ? hooks->ask_host(asker, host, why, std::move(done))
+                                                          : LUMA_E_ABSENT;
+}
+
+std::int32_t ask_stack(std::string_view proposal, std::string_view asker, std::function<void(std::int32_t status)> done) {
+    const ScreenHooks* hooks = g_hooks.load(std::memory_order_acquire);
+    return hooks != nullptr && hooks->ask_stack != nullptr ? hooks->ask_stack(proposal, asker, std::move(done)) : LUMA_E_ABSENT;
+}
+
 void close_asks(std::string_view asker) {
     if (const ScreenHooks* hooks = g_hooks.load(std::memory_order_acquire)) hooks->close_asks(asker);
 }

@@ -12,6 +12,35 @@ bool ZoneSwitch::get(int index) const {
     return word < mWords && (mFlags[word] & (1u << (index % 32))) != 0;
 }
 
+int ZoneSwitch::next(int from) const {
+    for (u32 i = from < 0 ? 0u : static_cast< u32 >(from); i < mWords * 32u; i++) {
+        if ((mFlags[i / 32] & (1u << (i % 32))) != 0) {
+            return static_cast< int >(i);
+        }
+    }
+    return -1;
+}
+
+s32 StageSwitchContainer::getZoneNum() const {
+    return mSwitches.size();
+}
+
+s32 StageSwitchContainer::getZoneId(s32 index) const {
+    return mSwitches[index].mZoneId;
+}
+
+const ZoneSwitch* StageSwitchContainer::findZone(s32 zoneId) const {
+    if (zoneId < 0) {
+        return mGlobalSwitches;
+    }
+    for (s32 i = 0; i < mSwitches.size(); i++) {
+        if (mSwitches[i].mZoneId == zoneId) {
+            return mSwitches[i].mSwitch;
+        }
+    }
+    return nullptr;
+}
+
 void ZoneSwitch::reserve(int index) {
     // A switch number past a million bits (a placement with a wild number) is not stored.
     if (index < 0 || index >= (1 << 20)) {

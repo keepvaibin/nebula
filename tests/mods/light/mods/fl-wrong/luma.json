@@ -1,0 +1,14 @@
+{
+  "format": "1.0",
+  "id": "fl-wrong",
+  "name": "fl-wrong",
+  "version": "1.0.0",
+  "summary": "FB's test mod fl-wrong.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "nebula": ">=2.0.1"
+}

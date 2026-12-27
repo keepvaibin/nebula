@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "ach-a",
+  "name": "ach-a",
+  "summary": "ach-a (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

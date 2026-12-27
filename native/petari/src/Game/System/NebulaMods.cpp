@@ -1,4 +1,6 @@
+#include "Game/System/LumaGameMore.hpp"
 #include "Game/System/NebulaMods.hpp"
+#include "Game/System/LumaPlayer.hpp"
 #include "nebula_text_tags.h"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/LumaEvents.hpp"
@@ -165,7 +167,7 @@ namespace {
     List< NebulaPowerUpClass > sPowerUps;
 
     // A mod's text kept: for the run (the root arena: tables, and names the next scene reads), or with pArena.
-    const char* copyText(const char* pText, NebulaArena* pArena = NebulaArena::root()) {
+    const char* copyText(const char* pText, NebulaArena* pArena = NebulaArena::kept()) {
         if (pText == nullptr) {
             return nullptr;
         }
@@ -383,7 +385,7 @@ namespace {
 
     // UTF-8 with the game's message tags written in brackets (nebula_text_tags.h) built in runs, kept for the run (the
     // message API serves them, MessageHolder).
-    const TextRunBuffer* wordsOf(const char* pUtf8, NebulaArena* pArena = NebulaArena::root()) {
+    const TextRunBuffer* wordsOf(const char* pUtf8, NebulaArena* pArena = NebulaArena::kept()) {
         TextRunBuffer* const pRuns = new (pArena, 0) TextRunBuffer();
         TextRunSink sink = {pRuns};
         nebula_text::parse(pUtf8, sink);
@@ -394,7 +396,7 @@ namespace {
         if (pId == nullptr || pUtf8 == nullptr) {
             return -1;
         }
-        ModText text = {copyText(pId), wordsOf(pUtf8, NebulaArena::root()), nullptr};
+        ModText text = {copyText(pId), wordsOf(pUtf8, NebulaArena::kept()), nullptr};
         sTexts.add(text);
         return 0;
     }
@@ -636,23 +638,29 @@ namespace NebulaMods {
             const bool swing = player && MR::isPlayerSwingAction();
             const bool ground = player && MR::isOnGroundPlayer();
             const bool rising = player && MR::isPlayerJumpRising();
+            void* const pPlayer = player ? MarioAccess::getPlayerActor() : nullptr;
             if (swing && !sSwingBefore) {
-                fire(NEBULA_MOD_EVENT_PLAYER_SPIN);
+                fire(NEBULA_MOD_EVENT_PLAYER_SPIN, 0, pPlayer);
             }
             if (rising && !sRisingBefore) {
-                fire(NEBULA_MOD_EVENT_PLAYER_JUMP);
+                fire(NEBULA_MOD_EVENT_PLAYER_JUMP, 0, pPlayer);
             }
             if (ground && !sGroundBefore) {
-                fire(NEBULA_MOD_EVENT_PLAYER_LAND);
+                fire(NEBULA_MOD_EVENT_PLAYER_LAND, 0, pPlayer);
             }
             sSwingBefore = swing;
             sGroundBefore = ground;
             sRisingBefore = rising;
         }
         fire(NEBULA_MOD_EVENT_STAGE_FRAME);
+        luma::player::stageFrame();
     }
 
     const char* objectBecomes(s32 where, const char* pName) {
+        // A change made during play (svc.game 1.2) covers one made at the start.
+        if (const char* pBecomes = nullptr; luma::game::runtimeObjectChange(where, pName, &pBecomes)) {
+            return pBecomes;
+        }
         // The last said is the mod highest on the list's.
         for (int i = sObjectChanges.mCount - 1; i >= 0; i--) {
             const ObjectChange& rChange = sObjectChanges.mItems[i];

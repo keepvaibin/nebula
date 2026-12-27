@@ -29,6 +29,7 @@
 #include "Game/System/NebulaMods.hpp"
 #include "Game/System/LumaClasses.hpp"
 #include "Game/System/LumaEvents.hpp"
+#include "Game/System/LumaGameMore.hpp"
 #include "Game/Mii/MiiHead.hpp"
 #include <nebula_format.h>
 #include <nebula_module.h>
@@ -248,6 +249,7 @@ void GameSystemSceneController::destroyScene() {
     // there are none.
     luma::classes::sceneGone();
     luma::text::sceneGone();
+    luma::game::sceneGone();  // runtime colliders were the scene's
     luma::events::sceneGone();  // an actor a mod's event names from the scene is given as 0 from now
 }
 

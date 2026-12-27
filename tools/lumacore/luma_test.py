@@ -161,7 +161,7 @@ MENU_LIMIT_MOST_MS = 10000
 # Where a menu step can wait for the menu to be (menu_steps.cpp kWindows, kScreens, kPages).
 MENU_SCREENS = {"leave", "joy_con", "arrange", "keep_display", "restart", "download", "mod_question", "benchmark", "calibration",
                 "capture", "text", "mod_offer", "mod_install", "import_result", "mod_crash", "mod_common", "consent", "mod_log",
-                "mod_page", "importing", "save_ask", "save_writing"} | set(SETTINGS_PAGES)
+                "mod_page", "importing", "save_ask", "save_writing", "mod_stack"} | set(SETTINGS_PAGES)
 # Nebula's own words (localization/NebulaText.tsv), where a test names a row or a button by its id.
 TEXT_TABLE = pathlib.Path(__file__).resolve().parents[2] / "localization" / "NebulaText.tsv"
 # Revision 6: a mod's own fact is mod.<id>.<key>; the id is luma.md's (3 to 64 of a-z 0-9 - .,
@@ -461,7 +461,8 @@ GPU = None
 TEST_HOOKS = ("GALAXY_TEST_VRAM_BUDGET_MB", "GALAXY_TEST_DISC_DELAY_US", "GALAXY_TEST_READ_DELAY_STEPS", "GALAXY_TEST_SAVE_DELAY_US",
               "GALAXY_TEST_MODS_SCREEN", "GALAXY_TEST_MODS_CHANGED", "GALAXY_TEST_REMAKE_TARGETS",
               "GALAXY_TEST_REBUILD_DELAY_MS", "GALAXY_TEST_CPU_LOAD", "GALAXY_TEST_WORKERS", "GALAXY_TEST_RUN_ALL",
-              "GALAXY_TEST_EXTRA_SERVICES", "GALAXY_TEST_UNREADABLE", "GALAXY_TEST_STATE_BUDGET_MB")
+              "GALAXY_TEST_EXTRA_SERVICES", "GALAXY_TEST_UNREADABLE", "GALAXY_TEST_STATE_BUDGET_MB",
+              "GALAXY_TEST_XR_RUNTIME")
 
 
 def setting_names():

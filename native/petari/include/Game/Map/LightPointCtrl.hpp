@@ -14,6 +14,10 @@ struct PointLightInfo {
     f32 mRefDistance;
     f32 mRefBrightness;
     LightFalloff mDistAttnFn;
+    // A mod's spotlight (draw.light 1.1): its axis (unit, world) and the angle to its edge; 0 degrees all round, as
+    // every light of the game's.
+    f32 mAxis[3];
+    f32 mCone;
 };
 
 // One asker's point light (its key: an actor, or a mod's light of draw.light). It fades in over its blend time when its
@@ -52,7 +56,8 @@ public:
     void requestPointLight(const LiveActor* pActor, Vec3f pos, Color8 color, f32 intensity, s32 duration);
     // A request by any owner (`pKey`: an actor, or a mod's light of draw.light), `distance` from it to the player now.
     // Every owner asking is lit, each fading on its own; of an owner's requests since the last choice the nearest is taken.
-    void requestPointLightBy(const void* pKey, f32 distance, Vec3f pos, Color8 color, f32 intensity, s32 duration);
+    void requestPointLightBy(const void* pKey, f32 distance, Vec3f pos, Color8 color, f32 intensity, s32 duration,
+                             const f32* pAxis = nullptr, f32 cone = 0.0f);
     // Whether the owner's light is lit now.
     bool isLit(const void* pKey) const;
 

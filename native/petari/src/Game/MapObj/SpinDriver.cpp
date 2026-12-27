@@ -1,3 +1,4 @@
+#include "Game/System/NebulaMods.hpp"
 #include "Game/MapObj/SpinDriver.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
@@ -450,6 +451,7 @@ void SpinDriver::exeShootStart() {
     }
 
     if (MR::isFirstStep(this)) {
+        NebulaMods::fire(NEBULA_MOD_EVENT_LAUNCH_STAR, 0, this, mName);
         mCaptureStartPos = mBindPos;
 
         MR::deleteEffect(this, ::cLightEffect);

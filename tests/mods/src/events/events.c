@@ -102,6 +102,78 @@ static const LumaImport imports[] = {
 
 LT_START({ lt_fact("watch", ev->watch(lt_mod, 1u << LUMA_EVENTS_EVENT_COIN, told, 0)); })
 LUMA_MOD(imports, start, 0);
+#elif CASE == 4
+/* ev-kinds (6903): watch_kinds at 1.1. At run step MR::getRandom(0, 6903) it calls the game's own: MR::incPurpleCoin
+   (PURPLE_COIN), MR::setPlayerRestartIdInfo with a new place (CHECKPOINT, value 7) and again with the same (no second),
+   setPlayerMode (POWER_UP) and decLife (PLAYER_DAMAGE) on the player; at 6904 forceKill (PLAYER_MISS). "actor_*": the
+   event's actor is the player's. "old_bits": watch still refuses bit 29; "bad_kinds": watch_kinds refuses bit 37. */
+#include <luma_player.h>
+static const LumaFunction *f_player, *f_purple, *f_restart, *f_mode, *f_hurt, *f_kill;
+static int32_t restarts_told;
+
+static void* game_player(void) {
+    void* actor = 0;
+    void* args[1] = {0};
+    f_player->invoke(args, &actor);
+    return actor;
+}
+
+static void told(void* user, const LumaEvent* event) {
+    (void)user;
+    const LumaEventsGame* game = (const LumaEventsGame*)event->data;
+    const long long mine = (void*)game->actor == game_player();
+    switch (event->kind) {
+    case LUMA_EVENTS_EVENT_PURPLE_COIN: lt_fact("purple", game->value); break;
+    case LUMA_EVENTS_EVENT_CHECKPOINT: lt_fact("checkpoint", game->value); restarts_told++; break;
+    case LUMA_EVENTS_EVENT_POWER_UP: lt_fact("actor_power", mine); break;
+    case LUMA_EVENTS_EVENT_PLAYER_DAMAGE: lt_fact("actor_damage", mine); break;
+    case LUMA_EVENTS_EVENT_PLAYER_MISS: lt_fact("actor_miss", mine); break;
+    default: break;
+    }
+}
+
+static int32_t trigger(LumaCall* call, void* user) {
+    (void)user;
+    if (LUMA_ARG(call, 1, int32_t) != 0) return 0;
+    if (LUMA_ARG(call, 2, int32_t) == 6903) {
+        void* none[1] = {0};
+        f_purple->invoke(none, 0);
+        static const int32_t place[2] = {7, 0};
+        void* restart[2] = {0, (void*)place};
+        f_restart->invoke(restart, 0);
+        f_restart->invoke(restart, 0);
+        uint16_t mode = 4;
+        _Bool morph = 0;
+        void* form[3] = {game_player(), &mode, &morph};
+        f_mode->invoke(form, 0);
+        uint16_t damage = 0; /* a hit: decLife(n) only counts down to one */
+        void* hurt[2] = {game_player(), &damage};
+        f_hurt->invoke(hurt, 0);
+    } else if (LUMA_ARG(call, 2, int32_t) == 6904) {
+        uint32_t type = 0;
+        void* kill[2] = {game_player(), &type};
+        f_kill->invoke(kill, 0);
+    }
+    return 0;
+}
+
+static const LumaImport imports[] = {
+    LUMA_SERVICE(ev, LUMA_EVENTS_NAME, "1.1"),
+    LUMA_FUNCTION(f_player, "MarioAccess::getPlayerActor", "MarioActor *()"),
+    LUMA_FUNCTION(f_purple, "MR::incPurpleCoin", "void()"),
+    LUMA_FUNCTION(f_restart, "MR::setPlayerRestartIdInfo", "void(const PlacementId &)"),
+    LUMA_FUNCTION(f_mode, "MarioActor::setPlayerMode", "void(u16, bool)"),
+    LUMA_FUNCTION(f_hurt, "MarioActor::decLife", "void(u16)"),
+    LUMA_FUNCTION(f_kill, "MarioActor::forceKill", "void(u32)"),
+    LUMA_HOOK_ON("MR::getRandom", "s32(s32, s32)", LUMA_AFTER, trigger),
+};
+
+LT_START({
+    lt_fact("old_bits", ev->watch(lt_mod, 1u << 29, told, 0));
+    lt_fact("bad_kinds", ev->watch_kinds(lt_mod, 1ull << 37, told, 0));
+    lt_fact("watch", ev->watch_kinds(lt_mod, LUMA_EVENTS_ALL_KINDS, told, 0));
+})
+LUMA_MOD(imports, start, 0);
 #else
 static void told(void* user, const LumaEvent* event) {
     (void)user;

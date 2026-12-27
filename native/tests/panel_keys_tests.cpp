@@ -36,6 +36,22 @@ int main() {
     expect(!valid("key:a/b"), "a key naming a mod");
     expect(!valid("action:go,"), "a comma at the end");
     expect(!valid("button:a"), "another kind");
+    // ui 1.5: raw pad inputs and chords.
+    expect(valid("pad:a"), "a pad input");
+    expect(valid("pad:dpad_up,pad:z"), "pad inputs");
+    expect(valid("minus+plus"), "a bare chord");
+    expect(valid("key:lctrl+key:f5"), "a key chord");
+    expect(valid("pad:z+pad:a,mouse:left"), "a pad chord then a button");
+    expect(valid("action:qa.pack+qa.member/go+key:f7"), "a member's action in a chord");
+    expect(valid("action:go+plus"), "an action and a pad input");
+    expect(valid("a+b+c+z"), "four parts");
+    expect(!valid("a+b+c+z+plus"), "five parts");
+    expect(!valid("plus"), "a bare input alone");
+    expect(!valid("pad:x"), "no such input");
+    expect(!valid("pad:a+"), "a chord with no end");
+    expect(!valid("+pad:a"), "a chord with no start");
+    expect(!valid("a++b"), "two joins");
+    expect(!valid("minus+turbo"), "no such bare input");
 
     const char* const pOwn = "fc_forward";
     const NebulaPanelKeys::Action own = NebulaPanelKeys::action(pOwn, 10);

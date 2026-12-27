@@ -222,6 +222,8 @@ public:
     [[nodiscard]] bool draw_depth_pass(std::uint64_t key, TextureStore& textures) {
         return publish_scene_depth_copy(key, textures);
     }
+    // svc.xr: picture `key` into the headset's eye `eye`, drawn from located frame `serial` (galaxy/render/xr_bridge.h).
+    void xr_eye(std::uint64_t key, std::uint32_t eye, std::uint32_t serial);
     [[nodiscard]] bool draw_frame_pass(const FramePassRequest& params, TextureStore& textures,
                                        d3d11::Texture* source = nullptr);
     // A frame copy made before the list writes the frame: the frame is still the picture shown last (`shown`), as a
@@ -235,7 +237,7 @@ public:
     // draw.post (mod_post.h, mod_post_d3d11.cpp): `program` full screen over `picture` (the frame so far, from
     // take_frame_picture) into the scene target; `depth_known` the walker could give the depth terms. No motion here.
     void record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
-                         bool depth_known);
+                         bool depth_known, const TextureHandle* images, const TextureStore& store);
     // draw.native (luma_draw_native.h): `call` with the device and the immediate context between passes, the scene
     // target (with its depth at a scene point), on a context state of its own (the renderer's comes back after it).
     void record_native_call(const NebulaCall& call, LumaDrawNativeFrame& frame, bool scene_point);

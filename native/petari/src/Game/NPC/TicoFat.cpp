@@ -1,3 +1,4 @@
+#include "Game/System/NebulaMods.hpp"
 #include "Game/NPC/TicoFat.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Camera/CameraTargetArg.hpp"
@@ -441,6 +442,7 @@ void TicoFat::receiveStarPiece(s32 num) {
     mCurrentFed -= taken;
     mStarPieceLeft -= taken;
     addStarPieceSaveData(taken);
+    NebulaMods::fire(NEBULA_MOD_EVENT_HUNGRY_LUMA, mStarPieceLeft, this, mName);
     setScale(calcScale());
     mMeter->setNumber(mStarPieceNeed - mStarPieceLeft);
     MR::tryRumblePadVeryWeak(this, PLAYER_1);

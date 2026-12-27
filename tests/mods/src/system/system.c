@@ -34,6 +34,14 @@
    sys-live-title     (19) 2240: set_live_pause 1 in its start (at boot); the title ends every hold.
                             2241: set_live_pause 1 again at k 1, at the title; the settings menu's Run benchmark is
                             then refused.
+   sys-more           (20) 2242 (system 1.3): at k 1 settings (and with a short struct), random_bytes (two calls, a
+                            bad length, a wrong buf), online and the counters: a game counter read, not written; the
+                            mod's own added to and read; a 33rd.
+   sys-shot           (21) 2243: at k 1 a screenshot to the mod and a second one at once (BUSY); the PICTURE event
+                            takes it (a short buffer first, then twice). At k 2 one only saved, one with neither flag
+                            nor fn.
+   sys-watch          (22) 2244: at k 1 watch_settings; the run turns Reduce motion on in the settings; at k 2 the
+                            events and what they said, cancel twice, then five watches.
    Run steps call MR::getRandom(0, 4240 + k) and the hook gives 1. Facts are numbers (lt.h); texts are compared here. */
 #include "../loader/lt.h"
 #include "../loader/lt_bad.h"
@@ -86,7 +94,12 @@ __attribute__((unused)) static const char kText[] = "Luma \xE2\x9C\x93 \xE6\x98\
 __attribute__((unused)) static const uint8_t kPixels[24] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255,
                                                            255, 255, 255, 128, 0, 0, 0, 0, 10, 20, 30, 40};
 __attribute__((unused)) static LumaHandle handle, last_handle;
+__attribute__((unused)) static uint64_t first_changes;
 __attribute__((unused)) static int32_t events;
+
+#if CASE == 21
+static uint8_t picture[4096u * 2304u * 4u];
+#endif
 
 __attribute__((unused)) static void on_event(void* user, const LumaEvent* event) {
     (void)user;
@@ -102,6 +115,30 @@ __attribute__((unused)) static void on_event(void* user, const LumaEvent* event)
         lt_fact("take_head", small[0] == 'L' && small[1] == 'u' && small[2] == 'm' && small[3] == 'a' && small[4] == 0);
         char again[32];
         lt_fact("take_again", clip->take_text(lt_mod, event->handle, again, sizeof(again)));
+    }
+#elif CASE == 21
+    if (event->kind == LUMA_SYSTEM_EVENT_PICTURE && event->status == LUMA_OK) {
+        const uint32_t width = (uint32_t)(event->value >> 32), height = (uint32_t)event->value;
+        const uint64_t bytes = (uint64_t)width * height * 4u;
+        lt_fact("wide", width >= 640u && height >= 360u && bytes <= sizeof(picture));
+        lt_fact("take_small", sys->take_screenshot(lt_mod, event->handle, picture, bytes - 1u));
+        lt_fact("take", sys->take_screenshot(lt_mod, event->handle, picture, sizeof(picture)));
+        lt_fact("take_again", sys->take_screenshot(lt_mod, event->handle, picture, sizeof(picture)));
+        uint64_t lit = 0, opaque = 0;
+        for (uint64_t i = 0; i < bytes; i += 4u) {
+            lit += picture[i] > 24u || picture[i + 1u] > 24u || picture[i + 2u] > 24u;
+            opaque += picture[i + 3u] == 255u;
+        }
+        lt_fact("lit", lit > bytes / 4u / 20u);
+        lt_fact("opaque", opaque == bytes / 4u);
+    }
+#elif CASE == 22
+    if (event->kind == LUMA_SYSTEM_EVENT_SETTINGS) {
+        LumaSystemSettings now = {.size = sizeof(LumaSystemSettings)};
+        lt_fact("ev_settings", sys->settings(lt_mod, &now));
+        lt_fact("ev_reduce_motion", now.reduce_motion);
+        lt_fact("ev_changed", event->value > first_changes && now.changes >= event->value);
+        lt_fact("ev_handle", event->handle == handle);
     }
 #elif CASE == 14
     if (event->kind == LUMA_SYSTEM_CLIPBOARD_EVENT_TEXT && event->status == LUMA_OK) {
@@ -290,6 +327,104 @@ static int32_t trigger(LumaCall* call, void* user) {
     if (k == 3) lt_fact("stick_after", stick_frames - stick_at);
 #elif CASE == 19
     if (k == 1) lt_fact("held_at_title", sys->set_live_pause(lt_mod, 1));
+#elif CASE == 20
+    if (k == 1) {
+        LumaSystemSettings set = {.size = sizeof(LumaSystemSettings)};
+        lt_fact("settings", sys->settings(lt_mod, &set));
+        lt_fact("changes", set.changes);
+        lt_fact("reduce_motion", set.reduce_motion);
+        lt_fact("screen_shake", set.screen_shake);
+        lt_fact("subtitle_scale", set.subtitle_scale);
+        lt_fact("hud_scale", set.hud_scale);
+        lt_fact("hud_shape", set.hud_shape);
+        lt_fact("button_icons", set.button_icons);
+        lt_fact("icons_shown", set.button_icons_shown);
+        lt_fact("look", set.look);
+        lt_fact("hdr", set.hdr);
+        LumaSystemSettings small = {.size = 8u};
+        lt_fact("settings_small", sys->settings(lt_mod, &small));
+        lt_fact("settings_null", sys->settings(lt_mod, 0));
+        uint8_t a[11] = {0}, b[11] = {0};
+        lt_fact("random", sys->random_bytes(lt_mod, a, sizeof(a)));
+        lt_fact("random_2", sys->random_bytes(lt_mod, b, sizeof(b)));
+        int32_t differ = 0;
+        for (int i = 0; i < 11; i++) differ |= a[i] != b[i];
+        lt_fact("random_differs", differ);
+        lt_fact("random_word", (long long)(a[0] | (uint32_t)a[1] << 8 | (uint32_t)a[2] << 16 | (uint32_t)a[3] << 24));
+        lt_fact("random_none", sys->random_bytes(lt_mod, a, 0));
+        lt_fact("random_huge", sys->random_bytes(lt_mod, a, 65537u));
+        uint64_t bits = 0, more = 0;
+        lt_fact("bits", sys->random(lt_mod, &bits));
+        lt_fact("bits_2", sys->random(lt_mod, &more));
+        lt_fact("bits_differ", bits != more);
+        lt_fact("random_null", sys->random_bytes(lt_mod, 0, 4));
+        lt_fact("random_unmapped", sys->random_bytes(lt_mod, (uint8_t*)LT_UNMAPPED, 4));
+        /* A run started with no invitation and no link: none waits. */
+        {
+            char payload[16] = {0};
+            lt_fact("payload_length", sys->take_launch_payload(lt_mod, 0, 0));
+            lt_fact("payload", sys->take_launch_payload(lt_mod, payload, sizeof(payload)));
+            lt_fact("payload_head", payload[0]);
+            lt_fact("payload_null", sys->take_launch_payload(lt_mod, 0, 4));
+        }
+        uint32_t online = 7;
+        lt_fact("online", sys->online(lt_mod, &online));
+        lt_fact("online_value", online);
+        uint64_t value = 999;
+        lt_fact("jumps", sys->stats_get(lt_mod, "jumps", &value));
+        lt_fact("jumps_value", value);
+        lt_fact("jumps_add", sys->stats_add(lt_mod, "jumps", 5));
+        lt_fact("jumps_after", sys->stats_get(lt_mod, "jumps", &value) == LUMA_OK ? (long long)value : -1);
+        lt_fact("own_first", sys->stats_get(lt_mod, "taps", &value) == LUMA_OK ? (long long)value : -1);
+        lt_fact("own_add", sys->stats_add(lt_mod, "taps", 3));
+        lt_fact("own_add_2", sys->stats_add(lt_mod, "taps", 4));
+        lt_fact("own", sys->stats_get(lt_mod, "taps", &value) == LUMA_OK ? (long long)value : -1);
+        lt_fact("bad_name", sys->stats_add(lt_mod, "Taps!", 1));
+        lt_fact("long_name", sys->stats_add(lt_mod, "abcdefghijklmnopqrstu", 1));
+        lt_fact("null_name", sys->stats_get(lt_mod, 0, &value));
+        char name[4] = {'c', '0', '0', 0};
+        int32_t added = 0;
+        for (int i = 0; i < 31; i++) {
+            name[1] = (char)('0' + i / 10);
+            name[2] = (char)('0' + i % 10);
+            added += sys->stats_add(lt_mod, name, 1) == LUMA_OK;
+        }
+        lt_fact("added", added);
+        lt_fact("one_too_many", sys->stats_add(lt_mod, "more", 1));
+    }
+#elif CASE == 21
+    if (k == 1) {
+        lt_fact("shot", sys->screenshot(lt_mod, 0, on_event, 0, &handle));
+        LumaHandle again = 0;
+        lt_fact("shot_busy", sys->screenshot(lt_mod, 0, on_event, 0, &again));
+        lt_fact("take_outside", sys->take_screenshot(lt_mod, handle, picture, sizeof(picture)));
+    }
+    if (k == 2) {
+        lt_fact("save", sys->screenshot(lt_mod, LUMA_SYSTEM_SCREENSHOT_SAVE, on_event, 0, &handle));
+        lt_fact("cancel", sys->cancel(lt_mod, handle));
+        LumaHandle again = 0;
+        lt_fact("save_again", sys->screenshot(lt_mod, LUMA_SYSTEM_SCREENSHOT_SAVE, on_event, 0, &again));
+        lt_fact("no_fn", sys->screenshot(lt_mod, 0, 0, 0, &again));
+        lt_fact("unknown_flag", sys->screenshot(lt_mod, 2u, on_event, 0, &again));
+        lt_fact("events", events);
+    }
+#elif CASE == 22
+    if (k == 1) {
+        LumaSystemSettings now = {.size = sizeof(LumaSystemSettings)};
+        lt_fact("reduce_motion", sys->settings(lt_mod, &now) == LUMA_OK ? (long long)now.reduce_motion : -1);
+        first_changes = now.changes;
+        lt_fact("watch", sys->watch_settings(lt_mod, on_event, 0, &handle));
+    }
+    if (k == 2) {
+        lt_fact("events", events);
+        lt_fact("cancel", sys->cancel(lt_mod, handle));
+        lt_fact("cancel_again", sys->cancel(lt_mod, handle));
+        LumaHandle more = 0;
+        int32_t made = 0;
+        for (int i = 0; i < 4; i++) made += sys->watch_settings(lt_mod, on_event, 0, &more) == LUMA_OK;
+        lt_fact("made", made);
+        lt_fact("fifth", sys->watch_settings(lt_mod, on_event, 0, &more));
+    }
 #elif CASE == 16
     if (k == 1) lt_fact("held", sys->set_live_pause(lt_mod, 1));
     if (k == 5) {
@@ -306,6 +441,8 @@ static int32_t trigger(LumaCall* call, void* user) {
 static const LumaImport imports[] = {
 #if CASE == 1 || CASE == 2
     LUMA_SERVICE(sys, LUMA_SYSTEM_NAME, "1.0"),
+#elif CASE >= 20 && CASE <= 22
+    LUMA_SERVICE(sys, LUMA_SYSTEM_NAME, "1.3"),
 #elif CASE == 15 || CASE == 16 || CASE == 19
     LUMA_SERVICE(sys, LUMA_SYSTEM_NAME, "1.1"),
 #elif CASE == 17 || CASE == 18

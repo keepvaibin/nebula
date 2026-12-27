@@ -194,6 +194,31 @@ void planted_faults(const std::filesystem::path& path) {
     std::filesystem::remove(backup_of(path));
     std::filesystem::remove(state);
 }
+// Who gave an unlock (set_unlocked_by): kept with the file as a line of its own, the first answer stands, nothing for an
+// id not unlocked or a text that would break the file, and the unlock's own line is as it was.
+void who_gave(const std::filesystem::path& path) {
+    namespace ach = galaxy::achievements;
+    ach::set_path_for_tests(path);
+    std::filesystem::remove(backup_of(path));
+    { std::ofstream(path, std::ios::binary | std::ios::trunc) << "gateway=2026-01-01T00:00:00Z\n"; }
+    ach::set_path_for_tests(path);
+    ach::set_unlocked_by("comets", "my-mod");  // not unlocked
+    ach::set_unlocked_by("gateway", "two\nlines");
+    ach::set_unlocked_by("gateway", "");
+    expect(ach::unlocked_by("gateway").empty() && ach::unlocked_by("comets").empty(), "by: nothing kept yet");
+    ach::set_unlocked_by("gateway", "my-mod in room 7");
+    ach::set_unlocked_by("gateway", "another");
+    expect(ach::unlocked_by("gateway") == "my-mod in room 7", "by: the first answer stands");
+    ach::flush();
+    const std::string text = read_file(path);
+    expect(text.find("gateway=2026-01-01T00:00:00Z\n") != std::string::npos &&
+               text.find("#by gateway=my-mod in room 7\n") != std::string::npos,
+           "by: a comment line beside the unlock");
+    ach::set_path_for_tests(path);
+    expect(ach::unlocked("gateway") && ach::unlocked_by("gateway") == "my-mod in room 7", "by: read back");
+    expect(!ach::unlocked("comets"), "by: the line unlocks nothing");
+}
+
 }  // namespace
 
 int main() {
@@ -359,6 +384,7 @@ int main() {
     expect(ach::unlocked("gateway") && !ach::unlocked("luigi_play"), "after load the unlocks are read from memory");
 
     planted_faults(path);
+    who_gave(path);
     ach::set_path_for_tests({});
     std::error_code ignored;
     std::filesystem::remove_all(folder, ignored);

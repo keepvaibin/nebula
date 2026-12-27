@@ -9,6 +9,7 @@
 
 class MarioActor;
 class NameObj;
+class PlayerInput;
 
 namespace luma {
     namespace player {
@@ -26,6 +27,13 @@ namespace luma {
         MarioActor* at(u32 index);
         // The extra player an object holds (a ride, a launch star, a pipe); null: none.
         MarioActor* heldBy(const NameObj* pObj);
+        // A controller number from here on is one a mod fills (set_input); null: none.
+        const s32 cVirtualChannel = 16;
+        PlayerInput* virtualInput(s32 channel);
+        // PlayerInputs::update, once a frame: the mods' controllers take their state. One load while none does.
+        void updateInputs();
+        // NebulaMods::stageFrame, before the objects move: players touch as set_pvp says. One load while no mod asks.
+        void stageFrame();
         // The service's provider, registered by luma::services::provideOwn.
         const LumaServiceProvider* provider();
     }

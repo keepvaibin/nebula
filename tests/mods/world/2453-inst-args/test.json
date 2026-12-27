@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2453-inst-args",
-  "about": "fi-args: draw.inst's refusals: of a null actor or into a null out (-1, Service.Argument); of the player twice is one handle; a parameter name not of the list, a value of 2, a material of no such name (-7), a joint of no such name (-7), a scale of 0 (-1); set_texture (-6 in 1.0's game); release, then release and set_colour on the ended one (-3, Service.Handle)",
+  "about": "fi-args: draw.inst's refusals: of a null actor or into a null out (-1, Service.Argument); of the player twice is one handle; a parameter name not of the list, a value of 2, a material of no such name (-7), a joint of no such name (-7), a scale of 0 (-1); set_texture with texture 0 (0), map 8 (-1), texture 999 (-3), a material of no such name (-7); release, then release and set_colour on the ended one (-3, Service.Handle)",
   "proves": [
     "draw.inst.refusals"
   ],
@@ -70,7 +70,19 @@
     },
     {
       "fact": "mod.fi-args.texture",
-      "is": -6
+      "is": 0
+    },
+    {
+      "fact": "mod.fi-args.texture_map",
+      "is": -1
+    },
+    {
+      "fact": "mod.fi-args.texture_bad",
+      "is": -3
+    },
+    {
+      "fact": "mod.fi-args.texture_missing",
+      "is": -7
     },
     {
       "fact": "mod.fi-args.release",
@@ -90,7 +102,7 @@
         "mod": "fi-args",
         "code": 102
       },
-      "count": 2
+      "count": 3
     },
     {
       "fact": "draw.inst.end.1",

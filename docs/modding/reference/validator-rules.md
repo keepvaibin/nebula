@@ -409,7 +409,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 
 | Key | Words |
 |---|---|
-| `Perm.HostCount` | net.internet takes 1 to 32 hosts |
+| `Perm.HostCount` | net.internet takes at most 32 hosts |
 | `Perm.HostTwice` | a host is listed twice (upper and lower case count as the same) |
 | `Perm.HostsOnlyNet` | only net.internet takes hosts |
 | `Perm.NetHosts` | net.internet needs hosts, the servers it may reach |

@@ -13,6 +13,10 @@ namespace MR {
     struct GrowBuffer {
         T* mItems;
         u32 mRoom;
+        // svc.state: 1 for a global of a world file (a restore puts it back whole, items and room together). A buffer
+        // outside every arena is else in memory a restore leaves (Nebula's own files, the host's heap), and so are its
+        // items: kept memory.
+        u32 mWorld;
 
         T* room(u32 count) {
             if (count > mRoom) {
@@ -20,8 +24,11 @@ namespace MR {
                 while (room < count) {
                     room *= 2;
                 }
-                NebulaArena* const pHome = NebulaArena::findFromRoot(this);
-                T* const pNew = new (pHome != nullptr ? pHome : NebulaArena::root(), 0) T[room];
+                NebulaArena* pHome = NebulaArena::findFromRoot(this);
+                if (pHome == nullptr) {
+                    pHome = mWorld != 0 ? NebulaArena::root() : NebulaArena::outside();
+                }
+                T* const pNew = new (pHome, 0) T[room];
                 for (u32 i = 0; i < mRoom; i++) {
                     pNew[i] = mItems[i];
                 }

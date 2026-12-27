@@ -1,0 +1,700 @@
+{
+  "harness": 1,
+  "name": "2967-player-driven",
+  "about": "player 1.2: a mod drives an extra player (walk, jump), gives one a higher jump, turns pushing on, moves the respawn place; wrong players, numbers and names are refused",
+  "proves": [
+    "services.player"
+  ],
+  "mods": [
+    "../mods/pl-drive"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4360
+      ]
+    },
+    {
+      "at": 130,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4361
+      ]
+    },
+    {
+      "at": 170,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4362
+      ]
+    },
+    {
+      "at": 240,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4363
+      ]
+    },
+    {
+      "at": 243,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 247,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 250,
+      "picture": "jump"
+    },
+    {
+      "at": 251,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 255,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 259,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 263,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 267,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 271,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 275,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 279,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 283,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 287,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 291,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 295,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 299,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4364
+      ]
+    },
+    {
+      "at": 300,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4365
+      ]
+    },
+    {
+      "at": 330,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4366
+      ]
+    },
+    {
+      "at": 390,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4367
+      ]
+    },
+    {
+      "at": 430,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4368
+      ]
+    },
+    {
+      "at": 440,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4369
+      ]
+    },
+    {
+      "at": 700,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4370
+      ]
+    },
+    {
+      "at": 710,
+      "picture": "end"
+    },
+    {
+      "at": 740,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4371
+      ]
+    },
+    {
+      "at": 800,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4372
+      ]
+    },
+    {
+      "at": 830,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4373
+      ]
+    },
+    {
+      "at": 880,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4374
+      ]
+    },
+    {
+      "at": 910,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4375
+      ]
+    },
+    {
+      "at": 960,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4376
+      ]
+    },
+    {
+      "at": 962,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 965,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 968,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 971,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 974,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 977,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 980,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 983,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 986,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 989,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 992,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 995,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 998,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1001,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1004,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1007,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1010,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1013,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1016,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1019,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1022,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1025,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1028,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1031,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1034,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1037,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1040,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1043,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1046,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1049,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1052,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1055,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1058,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4377
+      ]
+    },
+    {
+      "at": 1070,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4378
+      ]
+    },
+    {
+      "at": 1080,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.pl-drive.made",
+      "is": 2
+    },
+    {
+      "fact": "mod.pl-drive.tune",
+      "is": 0
+    },
+    {
+      "fact": "mod.pl-drive.unknown",
+      "is": -7
+    },
+    {
+      "fact": "mod.pl-drive.many",
+      "is": -4
+    },
+    {
+      "fact": "mod.pl-drive.own",
+      "is": -3
+    },
+    {
+      "fact": "mod.pl-drive.nan",
+      "is": -1
+    },
+    {
+      "fact": "mod.pl-drive.go",
+      "is": 0
+    },
+    {
+      "fact": "mod.pl-drive.walked",
+      "is": 1
+    },
+    {
+      "fact": "mod.pl-drive.b_stayed",
+      "is": 1
+    },
+    {
+      "fact": "mod.pl-drive.jumped",
+      "is": 1
+    },
+    {
+      "fact": "mod.pl-drive.higher",
+      "is": 1
+    },
+    {
+      "fact": "mod.pl-drive.pvp",
+      "is": 0
+    },
+    {
+      "fact": "mod.pl-drive.pvp_bad",
+      "is": -1
+    },
+    {
+      "fact": "mod.pl-drive.pushed",
+      "is": 1
+    },
+    {
+      "fact": "mod.pl-drive.ff_set",
+      "is": 0
+    },
+    {
+      "fact": "mod.pl-drive.above",
+      "is": 0
+    },
+    {
+      "fact": "mod.pl-drive.bounced",
+      "is": 1
+    },
+    {
+      "fact": "mod.pl-drive.set_respawn",
+      "is": 0
+    },
+    {
+      "fact": "mod.pl-drive.back",
+      "is": 1
+    },
+    {
+      "fact": "mod.pl-drive.ff_off_hurt",
+      "is": 0
+    },
+    {
+      "fact": "mod.pl-drive.ff_on_hurt",
+      "is": 1
+    }
+  ]
+}

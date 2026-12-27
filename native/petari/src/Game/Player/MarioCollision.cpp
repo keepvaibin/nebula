@@ -177,8 +177,8 @@ void Mario::doSwimmingHitCheck(const HitInfo* pHit, u32 type) {
 }
 
 namespace {
-    MR::GrowBuffer< Triangle > sPunchTriangles;
-    MR::GrowBuffer< Triangle > sHeadHitTriangles;
+    MR::GrowBuffer< Triangle > sPunchTriangles{nullptr, 0, 1};
+    MR::GrowBuffer< Triangle > sHeadHitTriangles{nullptr, 0, 1};
 }  // namespace
 
 void Mario::doSpinPunchAroundPolygons() {

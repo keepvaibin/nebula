@@ -10,6 +10,7 @@
     "3207-model-player-parts",
     "3209-model-dies",
     "3210-model-limit",
-    "3211-model-scene"
+    "3211-model-scene",
+    "3215-model-pose"
   ]
 }

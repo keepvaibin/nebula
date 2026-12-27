@@ -1,0 +1,236 @@
+{
+  "harness": 1,
+  "name": "2617-audio-12",
+  "about": "audio 1.2: a stream placed far and near, its volume and pitch, the speaker bus apart from the mix, a game sound replaced at run time, music layers; refusals",
+  "proves": [
+    "services.audio"
+  ],
+  "mods": [
+    "../mods/audio-12"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4801
+      ]
+    },
+    {
+      "at": 40,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4802
+      ]
+    },
+    {
+      "at": 70,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4803
+      ]
+    },
+    {
+      "at": 82,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4804
+      ]
+    },
+    {
+      "at": 90,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4805
+      ]
+    },
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4806
+      ]
+    },
+    {
+      "at": 150,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4807
+      ]
+    },
+    {
+      "at": 180,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4808
+      ]
+    },
+    {
+      "at": 210,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4809
+      ]
+    },
+    {
+      "at": 220,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.audio-12.tap",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-12.place",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-12.bad_place",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.place_stray",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.set_5",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.set_pitch_9",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.set_stray",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.slot_8",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.layer_loud",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.replace_null",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.replace_missing",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.replace_bad",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.bus_5",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.far",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-12.near",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-12.faster",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.quiet",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-12.speaker_open",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.speaker_bus",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-12.speaker_silent",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.replace",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-12.restore_sound",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-12.layer_0",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-12.layer_1",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-12.layer_again",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-12.layered",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-12.end_0",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-12.end_1",
+      "is": 0
+    },
+    {
+      "fact": "audio.replaced",
+      "has": {
+        "name": "SE_PM_JUMP_M",
+        "mod": "audio-12"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "audio.music",
+      "has": {
+        "mod": "audio-12",
+        "name": "beep"
+      },
+      "when": "any"
+    }
+  ]
+}

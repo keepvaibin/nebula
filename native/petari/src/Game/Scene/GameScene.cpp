@@ -80,6 +80,7 @@
 #include "Game/Screen/NebulaAchievementBoard.hpp"
 #include "Game/Screen/NebulaAchievementToast.hpp"
 #include "Game/Screen/NebulaModLogNotice.hpp"
+#include "Game/Screen/NebulaModToast.hpp"
 #include "Game/Screen/NebulaModPanels.hpp"
 #include "Game/System/NebulaAchievements.hpp"
 #include "Game/Util/MessageUtil.hpp"
@@ -94,6 +95,7 @@
 #include "Game/System/LumaDrawPost.hpp"
 #include <luma_draw_post.h>
 #include "Game/System/LumaDrawView.hpp"
+#include "Game/System/LumaViewport.hpp"
 #include "Game/LiveActor/MirrorCamera.hpp"
 
 namespace {
@@ -392,6 +394,7 @@ void GameScene::update() {
     if (MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder)) {
         NebulaModPanels::update();
         NebulaModLogNotice::update();
+        NebulaModToast::update();
     }
 }
 
@@ -399,6 +402,7 @@ void GameScene::draw() const {
     // DLSS Frame Generation while the scene shows play: its own play, its openings and star demos, and no menu,
     // map, staff roll, movie or settings over it, nor the title and file select.
     NebulaFrameGen::report(!MR::isStageFileSelect() && !MR::isActiveMoviePlayer() && !NebulaSettingsMenu::isShown() &&
+                           !luma::viewport::on() &&
                            (isNerve(GET_NERVE(GameScene, GameSceneAction)) ||
                             isNerve(GET_NERVE(GameScene, GameSceneScenarioOpeningCamera)) ||
                             isNerve(GET_NERVE(GameScene, GameSceneScenarioStarter)) ||
@@ -411,7 +415,9 @@ void GameScene::draw() const {
     CategoryList::execute(MR::DrawType_MiiFaceIcon);
     CategoryList::execute(MR::DrawType_MiiFaceNew);
     luma::mii::prepare();  // the mods' Mii heads and faces that wait to be made
-    drawMirror();
+    if (!luma::viewport::on()) {
+        drawMirror();  // each view draws its own (drawView)
+    }
     draw3D();
     draw2D();
     MR::resetDrawState();
@@ -622,6 +628,20 @@ void GameScene::draw3D() const {
     }
 
     luma::draw::view::render();  // the mods' views (draw.view) into their textures, before the scene (one load with none)
+    if (luma::viewport::on()) {
+        // svc.viewport: the scene once for each view, under its camera (one load with none).
+        luma::viewport::render([](const void* pScene) { static_cast< const GameScene* >(pScene)->drawView(); }, this);
+        return;
+    }
+    drawScene();
+}
+
+void GameScene::drawView() const {
+    drawMirror();
+    drawScene();
+}
+
+void GameScene::drawScene() const {
     f32 sceneCamera[4][4];
     MotionSignal::sceneCamera(sceneCamera);
     NebulaHost::gameStage(MR::getCurrentStageName());
@@ -685,13 +705,30 @@ void GameScene::draw3D() const {
 }
 
 void GameScene::draw2D() const {
+    if (luma::viewport::stereo()) {
+        // svc.xr: the 2D once over each eye's picture.
+        luma::viewport::stereoCompose([](const void* pScene) { static_cast< const GameScene* >(pScene)->draw2DLayer(); }, this);
+        return;
+    }
+    draw2DLayer();
+}
+
+void GameScene::draw2DLayer() const {
     Frame::scene2D(true);
     luma::draw::point(LUMA_DRAW_HUD_BEFORE);  // the mods' hud.before, under the game's HUD (one load with none)
     if (isPlayMovie()) {
         SceneFunction::executeDrawList2DMovie();
         luma::movie::drawSubtitles();  // a mod's lines (<movie>.subs) over the movie
     } else {
+        f32 window[4];
+        const bool inView = luma::viewport::hudWindow(&window[0], &window[1], &window[2], &window[3]);
+        if (inView) {
+            Frame::window(window[0], window[1], window[2], window[3]);  // svc.viewport set_hud
+        }
         SceneFunction::executeDrawList2DNormal();
+        if (inView) {
+            Frame::windowEnd();
+        }
     }
 
     CategoryList::execute(MR::DrawType_CameraCover);
@@ -703,6 +740,7 @@ void GameScene::draw2D() const {
     if (MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder)) {
         NebulaModPanels::draw();  // the mods' corner panels, under the notice
         NebulaModLogNotice::draw();
+        NebulaModToast::draw();
     }
     CategoryList::execute(MR::DrawType_LayoutOnPause);
     mPauseSeq->draw();

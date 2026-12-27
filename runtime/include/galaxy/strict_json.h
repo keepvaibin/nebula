@@ -46,5 +46,8 @@ struct Member {
 
 // The whole of `text` as one value; false (and `out` unspecified) for anything else.
 [[nodiscard]] bool parse(std::string_view text, Value& out);
+// For what another program sends (Discord's answers): the same limits, but texts may hold any UTF-8 (a player's name
+// in any script) and the escapes of control characters. A text that is not UTF-8 is refused.
+[[nodiscard]] bool parse_utf8(std::string_view text, Value& out);
 
 }  // namespace galaxy::json

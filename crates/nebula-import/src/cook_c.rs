@@ -5,7 +5,9 @@
 //! One file at a time under the importer's cook lock (cook::COOK_LOCK, which the store's and the mods' cooks hold too),
 //! so the cook's shared lists (the pipeline list, the texture names) are never met half-written; the validator and the
 //! table patch calls share nothing with it. A file whose models or particles draw with a program the game was not
-//! built with is refused with words: that program comes only with an install (pipeline_list::unshipped).
+//! built with is refused with words: that program comes only with an install (pipeline_list::unshipped). A modern
+//! source (assets 1.2) hands such programs' texts back instead, as items under "%shader/" (their headers and flags.tsv
+//! with them), and the game builds them before the files are provided.
 
 use crate::cook::{self, pipeline_list, refuse, Stats};
 use std::ffi::{c_char, CStr, CString};
@@ -60,7 +62,16 @@ unsafe fn cook_one(name: *const c_char, bytes: *const u8, size: u64) -> LumaCook
     let reading = refuse::reading();
     let _budget = cook::budget::scope(cook::budget::MOD_FILE);
     let _from_a_mod = refuse::mod_cook();
-    let result = cook::cook_entry(name, data, &mut stats);
+    let modern = cook::overlay::runtime_source(name);
+    let mut texts = Default::default();
+    let result = if modern {
+        let noted = Noted::begin();
+        let result = cook::overlay::cook_runtime(name, data, &mut stats);
+        texts = noted.take();
+        result
+    } else {
+        cook::cook_entry(name, data, &mut stats)
+    };
     let added = std::mem::take(&mut stats.pipelines).into_records();
     // What the cook noted for an install's report is not this call's.
     refuse::take_facts();
@@ -70,13 +81,55 @@ unsafe fn cook_one(name: *const c_char, bytes: *const u8, size: u64) -> LumaCook
         Ok(items) => items,
         Err(error) => return LumaCooked::failed(&words_of(&error)),
     };
-    if let Some((vertex, pixel)) = pipeline_list::unshipped(&added).first() {
+    if let Some((vertex, pixel)) = pipeline_list::unshipped(&added).first().filter(|_| !modern) {
         return LumaCooked::failed(&format!(
             "{name} draws with a program the game was not built with ({vertex:016x}, {pixel:016x}); it comes only with an install of the mod"
         ));
     }
     items.sort_by_key(|i| i.order);
-    LumaCooked { error: None, items: items.into_iter().map(|i| (cstring(&i.path), i.bytes)).collect() }
+    let mut out: Vec<(CString, Option<Vec<u8>>)> = items.into_iter().map(|i| (cstring(&i.path), i.bytes)).collect();
+    out.extend(shader_items(&texts).into_iter().map(|(path, bytes)| (cstring(&path), Some(bytes))));
+    LumaCooked { error: None, items: out }
+}
+
+/// The program texts one cook writes (programs::MOD_TEXTS), noted while it runs; the caller holds cook::COOK_LOCK.
+struct Noted;
+
+impl Noted {
+    fn begin() -> Noted {
+        *cook::programs::MOD_TEXTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Default::default());
+        Noted
+    }
+
+    fn take(&self) -> std::collections::BTreeMap<String, String> {
+        cook::programs::MOD_TEXTS.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default()
+    }
+}
+
+impl Drop for Noted {
+    fn drop(&mut self) {
+        *cook::programs::MOD_TEXTS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+/// What the game needs to build the programs of `texts` it was not built with: each text, the headers and flags.tsv, as
+/// "%shader/<file>". Nothing when it has them all.
+fn shader_items(texts: &std::collections::BTreeMap<String, String>) -> Vec<(String, Vec<u8>)> {
+    let missing: Vec<(&String, &String)> = texts.iter().filter(|(name, _)| !pipeline_list::shipped(name)).collect();
+    if missing.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut flags = String::new();
+    for (name, text) in missing {
+        let pixel = name.starts_with('p');
+        let coords = if pixel { 0 } else { cook::programs::text_coords(text) };
+        flags.push_str(&format!("{}\t{}\t{coords}\n", name.trim_end_matches(".hlsl"), cook::programs::text_flags(pixel, text)));
+        out.push((format!("%shader/{name}"), text.clone().into_bytes()));
+    }
+    out.extend(cook::programs::HEADERS.iter().map(|(name, text)| (format!("%shader/{name}"), text.as_bytes().to_vec())));
+    out.push(("%shader/flags.tsv".to_string(), flags.into_bytes()));
+    out
 }
 
 /// One file as the disc has it (compressed or not, an archive or one file), cooked as the store holds it. `name` is
@@ -186,5 +239,22 @@ mod tests {
             luma_cooked_free(c);
             luma_cooked_free(ptr::null_mut());
         }
+    }
+
+    // A modern source's programs the game lacks go back as "%shader/" items; its own are not sent.
+    #[test]
+    fn shader_items_for_what_the_game_lacks_only() {
+        let table = include_str!("../../../runtime/src/render/programs/table.tsv");
+        let have = table.lines().find_map(|l| l.strip_prefix("v\t")).and_then(|l| l.split('\t').next()).unwrap();
+        let mut texts = std::collections::BTreeMap::new();
+        texts.insert(format!("v{have}.hlsl"), "// shipped".to_string());
+        assert!(super::shader_items(&texts).is_empty());
+        texts.insert("p0123456789abcdef.hlsl".to_string(), "// new".to_string());
+        let out = super::shader_items(&texts);
+        let names: Vec<&str> = out.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(names.contains(&"%shader/p0123456789abcdef.hlsl") && names.contains(&"%shader/flags.tsv"));
+        assert!(!names.iter().any(|n| n.ends_with(&format!("v{have}.hlsl"))));
+        let flags = &out.iter().find(|(n, _)| n == "%shader/flags.tsv").unwrap().1;
+        assert!(flags.starts_with(b"p0123456789abcdef\t"));
     }
 }

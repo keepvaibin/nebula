@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "mii-show",
+  "name": "mii-show",
+  "version": "1.0.0",
+  "summary": "Test mod of svc.mii 1.1.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

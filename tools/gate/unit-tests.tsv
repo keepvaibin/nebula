@@ -94,6 +94,7 @@ unit/windows	galaxy_live_controls_engine_tests
 unit/windows	galaxy_live_pause_tests
 unit/windows	galaxy_log_groups_tests
 unit/windows	galaxy_luma_capture_tests
+unit/windows	galaxy_luma_input_tests
 unit/windows	galaxy_luma_fs_tests
 unit/windows	galaxy_luma_guard_walk_tests
 unit/windows	galaxy_luma_guard_words_tests
@@ -307,6 +308,7 @@ unit/windows	galaxy_windows_power_tests
 unit/windows	galaxy_work_cpu_tests
 unit/windows	galaxy_worker_pool_tests
 unit/windows	galaxy_world_lights_tests
+unit/windows	galaxy_xr_bridge_tests
 unit/game	native_alias_names_tests
 unit/game	native_arena_tests
 unit/game	native_benchmark_summary_tests
@@ -324,6 +326,7 @@ unit/game	native_cut_hold_tests
 unit/game	native_cutscene_skip_bound_tests
 unit/game	native_display_shape_tests
 unit/game	native_drawn_parts_tests
+unit/game	native_view_clipping_tests
 unit/game	native_effect_scale_tests
 unit/game	native_font_code_points_tests
 unit/game	native_formatted_name_tests
@@ -423,3 +426,5 @@ unit/game	native_view_policy_tests
 unit/game	native_widen_line_tests
 unit/game	native_win7_imports_check
 unit/game	native_window_coords_tests
+unit/windows	galaxy_launch_payload_tests
+unit/windows	galaxy_session_saves_tests

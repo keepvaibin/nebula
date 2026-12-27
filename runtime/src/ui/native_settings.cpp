@@ -58,7 +58,9 @@
 #include "galaxy/mod_consent.h"
 #include "galaxy/luma_mods_service.h"
 #include "galaxy/mod_log.h"
+#include "galaxy/launch_payload.h"
 #include "galaxy/mod_screens.h"
+#include "galaxy/mod_stack.h"
 #include "galaxy/luma_fs_service.h"
 #include "galaxy/input/key_positions.h"
 #include "galaxy/input/mod_actions.h"
@@ -3111,6 +3113,19 @@ bool persist_mod_option_writes(bool save, std::chrono::steady_clock::time_point 
             std::erase_if(s_mods_unsaved, [&](const galaxy::luma_mods::OptionWrite& w) { return w.mod == write.mod && w.key == write.key; });
             s_mods_unsaved.push_back(std::move(write));
         }
+        // The choices a mod gave its options since the last call (mods.set_option_choices), into every list, before the
+        // values that may name one of them.
+        static std::uint64_t given = 0;  // under `writer`
+        if (const std::uint64_t now = galaxy::mods::given_choices_count(); now != given) {
+            given = now;
+            const auto rebuild = [](std::vector<galaxy::mods::ModInfo>& list) {
+                for (galaxy::mods::ModInfo& mod : list) galaxy::mods::apply_given_choices(mod);
+            };
+            rebuild(s_mods);
+            rebuild(s_mods_saved);
+            if (s_mods_staged) rebuild(s_mods_staged->list);
+            if (s_mods_at_start) rebuild(*s_mods_at_start);
+        }
         if (s_mods_unsaved.empty()) return true;
         s_mods_unsaved_any.store(true, std::memory_order_release);
         apply_option_writes(s_mods);
@@ -3146,7 +3161,12 @@ void start_mod_option_writer() {
         std::chrono::steady_clock::time_point saved{};
         for (;;) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            if (!galaxy::luma_mods::option_writes_waiting() && !s_mods_unsaved_any.load(std::memory_order_acquire)) continue;
+            static std::uint64_t given = 0;
+            const std::uint64_t now_given = galaxy::mods::given_choices_count();
+            if (!galaxy::luma_mods::option_writes_waiting() && !s_mods_unsaved_any.load(std::memory_order_acquire) && now_given == given) {
+                continue;
+            }
+            given = now_given;
             const auto time = std::chrono::steady_clock::now();
             const bool due = time - saved >= std::chrono::milliseconds(500);
             (void)persist_mod_option_writes(due, time + std::chrono::seconds(5));
@@ -3636,6 +3656,25 @@ struct OfferAsk {
     std::uint32_t picked = 0;  // 1-6: the file the confirm asks about; 0: the files to pick from
 };
 std::optional<OfferAsk> s_offer_ask;
+struct HostAsk {  // net.internet's request_host
+    std::string asker;
+    std::string host;
+    std::string why;
+    std::function<void(std::int32_t)> done;
+    bool focus = false;  // set once the screen is open: the focus goes to NOT NOW, so a press meant for the game allows nothing
+};
+std::optional<HostAsk> s_host_ask;
+constexpr const char* kHostAnswer = "net.host:";  // ModInfo::permission_answers' name of an allowed server
+
+struct StackAsk {
+    std::string asker;
+    std::function<void(std::int32_t)> done;
+    galaxy::mods::StackPlan plan;
+    std::vector<galaxy::mods::ModInfo> now;  // the list the plan changes
+    bool restore = true;                     // the player's list comes back at the start after the next
+    bool focus = false;                      // as HostAsk's: the focus goes to NOT NOW once the screen is open
+};
+std::optional<StackAsk> s_stack_ask;
 
 // With s_ask_mutex held: the install request's answer, its screen closed.
 void answer_install_locked(std::int32_t status) {
@@ -3644,6 +3683,15 @@ void answer_install_locked(std::int32_t status) {
         if (done) done(status);
     });
     s_install_ask.reset();
+}
+
+// With s_ask_mutex held: the proposal's answer, its screen closed.
+void answer_stack_locked(std::int32_t status) {
+    if (!s_stack_ask) return;
+    galaxy::mods::post_screen_answer([done = std::move(s_stack_ask->done), status] {
+        if (done) done(status);
+    });
+    s_stack_ask.reset();
 }
 
 // With s_ask_mutex held: the offer's answer, its screen closed.
@@ -3655,10 +3703,20 @@ void answer_offer_locked(std::int32_t status, std::uint32_t file) {
     s_offer_ask.reset();
 }
 
+// With s_ask_mutex held: request_host's answer, its screen closed.
+void answer_host_locked(std::int32_t status) {
+    if (!s_host_ask) return;
+    galaxy::mods::post_screen_answer([done = std::move(s_host_ask->done), status] {
+        if (done) done(status);
+    });
+    s_host_ask.reset();
+}
+
 // A request's screen showing (an install whose import runs shows the lists, then the import's result).
 bool request_screen_up() {
     const std::lock_guard<std::mutex> lock(s_ask_mutex);
-    return s_offer_ask.has_value() || (s_install_ask && !s_install_ask->importing);
+    return s_offer_ask.has_value() || s_host_ask.has_value() || s_stack_ask.has_value() ||
+           (s_install_ask && !s_install_ask->importing);
 }
 
 // Escape, B, NO or the menu closed: an unanswered request is the player's no. An import already running answers by
@@ -3667,6 +3725,8 @@ void deny_asks() {
     const std::lock_guard<std::mutex> lock(s_ask_mutex);
     if (s_install_ask && !s_install_ask->importing) answer_install_locked(LUMA_E_DENIED);
     answer_offer_locked(LUMA_E_DENIED, 0u);
+    answer_host_locked(LUMA_E_DENIED);
+    answer_stack_locked(LUMA_E_DENIED);
 }
 
 // The import thread's end: an install request's import answers it by its outcome (J-SM2: it starts at the next start).
@@ -3878,6 +3938,42 @@ private:
         }
     }
     std::string id_;
+};
+
+// The player's ALLOW for a server a mod asked for during play: a transaction of its own with that one answer, as
+// InstallAnswerPart. The mod's page takes it back.
+class HostAnswerPart final : public ui::SettingsPart {
+public:
+    HostAnswerPart(std::string id, const std::string& host) : id_(std::move(id)), name_(kHostAnswer + host) {}
+    unsigned changes() const override {
+        const std::lock_guard<std::mutex> lock(s_mods_mutex);
+        (void)mods_list();
+        return std::any_of(s_mods_saved.begin(), s_mods_saved.end(), [&](const galaxy::mods::ModInfo& m) {
+                   const auto found = m.permission_answers.find(name_);
+                   return m.id == id_ && (found == m.permission_answers.end() || !found->second.granted);
+               }) ? 1u : 0u;
+    }
+    void revert() override {}
+    bool stage(std::vector<galaxy::settings::StagedFile>& files) const override {
+        const std::lock_guard<std::mutex> lock(s_mods_mutex);
+        galaxy::mods::ModSettings next = s_mods_base;
+        answer(next.list);
+        return galaxy::mods::mod_settings_files(next, s_mods_base, files);
+    }
+    void publish(const ui::CommitToken&) override {
+        const std::lock_guard<std::mutex> lock(s_mods_mutex);
+        answer(s_mods);
+        answer(s_mods_saved);
+    }
+
+private:
+    void answer(std::vector<galaxy::mods::ModInfo>& mods) const {
+        for (galaxy::mods::ModInfo& mod : mods) {
+            if (mod.id == id_) mod.permission_answers[name_] = {true, "1"};
+        }
+    }
+    std::string id_;
+    std::string name_;
 };
 
 const char* import_outcome_word(const galaxy::mods::ImportResult& result) {
@@ -4466,7 +4562,9 @@ std::vector<SettingsRow> consent_page(const std::vector<galaxy::mods::ModInfo*>&
             if (label.empty()) label = permission.name;
             // The aside as the language writes one (full-width brackets in Japanese and Chinese; F-C27-3).
             if (fresh) label = words("SettingsJoinAside", {{"0", label}, {"1", words("Consent.New")}});
-            const std::string hosts = permission.hosts == "*" ? words("Permission.net.internet.Any") : permission.hosts;
+            const std::string hosts = permission.hosts == "*" ? words("Permission.net.internet.Any")
+                                      : permission.hosts.empty() ? words("Permission.net.internet.Asked")
+                                                                 : permission.hosts;
             std::string help = words(permission.text_row.c_str(), {{"hosts", hosts}});
             if (!permission.roots.empty()) help += ' ' + words("Consent.Roots", {{"roots", permission.roots}});
             if (!permission.why.empty()) {
@@ -5102,6 +5200,7 @@ void add_option_row(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo&
                            }
                        },
                        other_region ? std::string("MADE FOR ANOTHER REGION'S DISC: IT MAY NOT WORK WITH THIS ONE")
+                       : option.gone != 0u && option.selected == option.gone ? std::string("THIS CHOICE IS NO LONGER OFFERED")
                                     : mods_ui_text(option.section, kOptionNameRoom)};
     choice.names = option.selected != 0u && !toggle ? 3u : 1u;
     rows.push_back(std::move(choice));
@@ -5323,7 +5422,9 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
             if (name.empty()) name = permission.name;
             if (!granted) declined += (declined.empty() ? "" : ", ") + name;
             const std::string hosts = permission.hosts == "*" ? galaxy::modlog::row_words("Permission.net.internet.Any", id, {})
-                                                              : permission.hosts;
+                                      : permission.hosts.empty()
+                                          ? galaxy::modlog::row_words("Permission.net.internet.Asked", id, {})
+                                          : permission.hosts;
             std::string help = galaxy::modlog::row_words(permission.text_row.c_str(), id, {{"hosts", hosts}});
             if (!permission.roots.empty()) {
                 help += ' ' + galaxy::modlog::row_words("Consent.Roots", id, {{"roots", permission.roots}});
@@ -5350,6 +5451,23 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
             not_allowed.names = 1u;
             rows.push_back(std::move(not_allowed));
         }
+    }
+    // The servers the player allowed it through request_host, each turned off (and on again) like a permission.
+    for (const auto& [name, answer] : mod.permission_answers) {
+        if (!name.starts_with(kHostAnswer)) continue;
+        const std::string host = name.substr(std::strlen(kHostAnswer));
+        const bool granted = answer.granted;
+        SettingsRow row{galaxy::modlog::row_words("Permission.net.host", id, {{"host", host}}),
+                        galaxy::modlog::row_words(granted ? "Consent.Allowed" : "Consent.Denied", id, {}),
+                        [id, name, granted](RenderConfig&, int delta) {
+                            if (delta == 0) return;
+                            const std::lock_guard<std::mutex> change_lock(s_mods_mutex);
+                            galaxy::mods::ModInfo* const found = mod_by_id_locked(id);
+                            if (found != nullptr) found->permission_answers[name].granted = !granted;
+                        },
+                        galaxy::modlog::row_words("Permission.net.host.Text", id, {})};
+        row.names = 1u | 2u | 4u;
+        rows.push_back(std::move(row));
     }
     const std::string kinds = galaxy::mods::change_kinds(mod);
     rows.push_back({"CHANGES", kinds.empty() ? std::string("NOTHING THIS GAME USES") : kinds, nullptr, mod_details(mod)});
@@ -5969,6 +6087,145 @@ std::vector<SettingsRow> offer_page_locked() {
     return rows;
 }
 
+// request_host's screen (services/net.md): who asks, the server as it will be contacted, the mod's reason marked as
+// the mod's words, then ALLOW / NOT NOW. With s_ask_mutex held.
+std::vector<SettingsRow> host_page_locked() {
+    const HostAsk& ask = *s_host_ask;
+    std::vector<SettingsRow> rows;
+    SettingsRow who{galaxy::modlog::row_words("Mods.HostAsks", ask.asker, {}), {}, nullptr, {}, true};
+    who.names = 1u;
+    rows.push_back(std::move(who));
+    SettingsRow server{"SERVER", ask.host, nullptr, {}};
+    server.names = 2u;
+    rows.push_back(std::move(server));
+    SettingsRow why{galaxy::modlog::row_words("Consent.Why", ask.asker, {}) + " \u201C" + mods_ui_text(ask.why, 200u) +
+                        "\u201D",
+                    {}, nullptr, {}, true};
+    why.names = 1u;
+    rows.push_back(std::move(why));
+    SettingsRow buttons = button_row(
+        {}, {"ALLOW", "NOT NOW"},
+        [](RenderConfig&, unsigned button) {
+            std::string asker;
+            std::string host;
+            {
+                const std::lock_guard<std::mutex> lock(s_ask_mutex);
+                if (!s_host_ask) return;
+                asker = s_host_ask->asker;
+                host = s_host_ask->host;
+            }
+            if (button == 0u) {
+                settle_settings_apply(true);  // an Apply being written has the same file
+                HostAnswerPart allow(asker, host);
+                if (!ui::SettingsTransaction::apply_alone(allow, render_config_file().parent_path())) {
+                    show_controls_message("COULD NOT SAVE THE SETTINGS. YOUR PREVIOUS SETTINGS WERE KEPT");
+                }
+            }
+            const std::lock_guard<std::mutex> lock(s_ask_mutex);
+            answer_host_locked(button == 0u ? LUMA_OK : LUMA_E_DENIED);
+        },
+        galaxy::modlog::row_words("Mods.HostAsksSeen", ask.asker, {}));
+    buttons.names |= 4u;
+    rows.push_back(std::move(buttons));
+    if (std::exchange(s_host_ask->focus, false)) {  // as the consent question
+        s_native_settings_row.store(static_cast<unsigned>(rows.size() - 1u), std::memory_order_relaxed);
+        select_settings_button(1u);
+    }
+    return rows;
+}
+
+// APPLY AND RESTART: the proposal written as the player's list, the lists in memory made it too (a write of them later
+// keeps it), and Nebula started again. Not written: the list is as it was, and the asker hears it.
+void apply_stack_ask() {
+    galaxy::mods::StackPlan plan;
+    std::vector<galaxy::mods::ModInfo> now;
+    bool restore = true;
+    {
+        const std::lock_guard<std::mutex> lock(s_ask_mutex);
+        if (!s_stack_ask) return;
+        plan = s_stack_ask->plan;
+        now = s_stack_ask->now;
+        restore = s_stack_ask->restore;
+    }
+    settle_settings_apply(true);  // an Apply being written has the same file
+    bool written = false;
+    {
+        const std::lock_guard<std::mutex> lock(s_mods_mutex);
+        written = galaxy::mods::apply_stack(plan, now, restore);
+        if (written) {
+            s_mods_base.list = plan.list;
+            s_mods = plan.list;
+        }
+    }
+    {
+        const std::lock_guard<std::mutex> lock(s_ask_mutex);
+        answer_stack_locked(written ? LUMA_OK : LUMA_E_IO);
+    }
+    if (!written) {
+        show_controls_message("COULD NOT SAVE THE SETTINGS. YOUR PREVIOUS SETTINGS WERE KEPT");
+    } else if (!host_window::restart_game(host_window::Restart::Start)) {
+        show_controls_message("COULD NOT RESTART");
+    }
+}
+
+// mods.install 1.1's screen: who asks, each change, the restore switch and the answers. With s_ask_mutex held.
+std::vector<SettingsRow> stack_page_locked() {
+    const StackAsk& ask = *s_stack_ask;
+    std::vector<SettingsRow> rows;
+    SettingsRow who{galaxy::modlog::row_words("Mods.StackAsks", ask.asker, {}), {}, nullptr, {}, true};
+    who.names = 1u;
+    rows.push_back(std::move(who));
+    for (const galaxy::mods::StackChange& change : ask.plan.changes) {
+        using Kind = galaxy::mods::StackChange::Kind;
+        const char* const what = change.kind == Kind::kOn     ? "TURN ON"
+                                 : change.kind == Kind::kOff  ? "TURN OFF"
+                                 : change.kind == Kind::kMove ? "MOVE"
+                                                              : "NOT INSTALLED";
+        SettingsRow row{mods_ui_text(change.name, kOptionNameRoom), what, nullptr, {}};
+        row.names = 1u;
+        rows.push_back(std::move(row));
+    }
+    SettingsRow restore{"BRING MY LIST BACK AFTER", ask.restore ? "ON" : "OFF",
+                        [](RenderConfig&, int delta) {
+                            if (delta == 0) return;
+                            const std::lock_guard<std::mutex> lock(s_ask_mutex);
+                            if (s_stack_ask) s_stack_ask->restore = !s_stack_ask->restore;
+                        },
+                        galaxy::modlog::row_words("Mods.StackRestore", ask.asker, {})};
+    rows.push_back(std::move(restore));
+    SettingsRow buttons = button_row(
+        {}, {"APPLY AND RESTART", "NOT NOW", "DON'T ASK AGAIN"},
+        [](RenderConfig&, unsigned button) {
+            if (button == 0u) {
+                apply_stack_ask();
+                return;
+            }
+            std::string asker;
+            {
+                const std::lock_guard<std::mutex> lock(s_ask_mutex);
+                if (!s_stack_ask) return;
+                asker = s_stack_ask->asker;
+            }
+            if (button == 2u) {
+                settle_settings_apply(true);
+                InstallAnswerPart never(asker);
+                if (!ui::SettingsTransaction::apply_alone(never, render_config_file().parent_path())) {
+                    show_controls_message("COULD NOT SAVE THE SETTINGS. YOUR PREVIOUS SETTINGS WERE KEPT");
+                }
+            }
+            const std::lock_guard<std::mutex> lock(s_ask_mutex);
+            answer_stack_locked(LUMA_E_DENIED);
+        },
+        galaxy::modlog::row_words("Mods.StackKept", ask.asker, {}));
+    buttons.names |= 4u;
+    rows.push_back(std::move(buttons));
+    if (std::exchange(s_stack_ask->focus, false)) {  // as the consent question
+        s_native_settings_row.store(static_cast<unsigned>(rows.size() - 1u), std::memory_order_relaxed);
+        select_settings_button(1u);
+    }
+    return rows;
+}
+
 // ---- The hooks the services call (galaxy/mod_screens.h) ----
 
 bool screens_screen_up() {
@@ -5978,7 +6235,7 @@ bool screens_screen_up() {
     }
     {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
-        if (s_install_ask || s_offer_ask) return true;
+        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask) return true;
     }
     const std::lock_guard<std::mutex> lock(s_mods_mutex);
     const bool on_mods = s_native_settings_visible.load(std::memory_order_relaxed) &&
@@ -5992,6 +6249,8 @@ ui::SettingsScreen mods_screen() {
     {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
         if (s_offer_ask) return Screen::ModOffer;
+        if (s_host_ask) return Screen::ModInstall;  // the same kind of question: ALLOW or NOT NOW
+        if (s_stack_ask) return Screen::ModStack;
         if (s_install_ask && !s_install_ask->importing) return Screen::ModInstall;
     }
     if (s_import_page_open.load(std::memory_order_acquire)) return Screen::ModImportResult;
@@ -6048,6 +6307,7 @@ bool settings_subflow_locked() {
 void cancel_screen(ui::SettingsScreen screen) {
     switch (screen) {
     case ui::SettingsScreen::ModOffer:
+    case ui::SettingsScreen::ModStack:
     case ui::SettingsScreen::ModInstall: deny_asks(); break;
     case ui::SettingsScreen::ModCrash: answer_crash(CrashAnswer::Closed); break;
     case ui::SettingsScreen::ModCommon: answer_common(CommonAnswer::Closed); break;
@@ -6099,6 +6359,8 @@ void fill_screen_view(NativeSettingsView& view) {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
         if (flow.screen == ui::SettingsScreen::ModOffer && s_offer_ask) id = s_offer_ask->asker;
         if (flow.screen == ui::SettingsScreen::ModInstall && s_install_ask) id = s_install_ask->asker;
+        if (flow.screen == ui::SettingsScreen::ModInstall && s_host_ask) id = s_host_ask->asker;
+        if (flow.screen == ui::SettingsScreen::ModStack && s_stack_ask) id = s_stack_ask->asker;
     }
     std::string name;
     {
@@ -6135,13 +6397,13 @@ std::int32_t screens_ask_install(const std::filesystem::path& file, std::string_
     if (screens_screen_up()) return LUMA_E_BUSY;
     {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
-        if (s_install_ask || s_offer_ask) return LUMA_E_BUSY;
+        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask) return LUMA_E_BUSY;
     }
     // The file's manifest and the installed mod of its id, read before the screen shows (the import reads it again).
     galaxy::mods::ImportPeek peek = galaxy::mods::peek_import(file, galaxy::mods::mods_folder());
     {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
-        if (s_install_ask || s_offer_ask) return LUMA_E_BUSY;
+        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask) return LUMA_E_BUSY;
         s_install_ask = InstallAsk{file, std::string(asker), std::move(done), false, std::move(peek)};
     }
     open_request_screen(2u);  // the buttons (who, file, buttons; the versions line under them)
@@ -6162,7 +6424,7 @@ std::int32_t screens_ask_offer(const galaxy::mods::OfferFacts& facts, std::strin
     if (screens_screen_up()) return LUMA_E_BUSY;
     {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
-        if (s_install_ask || s_offer_ask) return LUMA_E_BUSY;
+        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask) return LUMA_E_BUSY;
         s_offer_ask = OfferAsk{facts, std::string(asker), std::move(done), 0u};
     }
     open_request_screen(3u);  // file 1 (title, offered, heading, files)
@@ -6172,11 +6434,59 @@ std::int32_t screens_ask_offer(const galaxy::mods::OfferFacts& facts, std::strin
 void screens_close_asks(std::string_view asker) {
     const std::lock_guard<std::mutex> lock(s_ask_mutex);
     if (s_install_ask && !s_install_ask->importing && s_install_ask->asker == asker) s_install_ask.reset();
+    if (s_stack_ask && s_stack_ask->asker == asker) s_stack_ask.reset();
     if (s_offer_ask && s_offer_ask->asker == asker) s_offer_ask.reset();
+    if (s_host_ask && s_host_ask->asker == asker) s_host_ask.reset();
+}
+
+std::int32_t screens_ask_host(std::string_view asker, std::string_view host, std::string_view why,
+                              std::function<void(std::int32_t)> done) {
+    if (screens_screen_up()) return LUMA_E_BUSY;
+    {
+        const std::lock_guard<std::mutex> lock(s_ask_mutex);
+        s_host_ask = HostAsk{std::string(asker), std::string(host), std::string(why), std::move(done)};
+    }
+    open_request_screen(3u);  // the buttons (who, server, why, buttons)
+    {
+        const std::lock_guard<std::mutex> lock(s_ask_mutex);
+        if (s_host_ask) s_host_ask->focus = true;  // after the screen's own reset of the selected button
+    }
+    return LUMA_PENDING;
+}
+
+std::int32_t screens_ask_stack(std::string_view proposal, std::string_view asker, std::function<void(std::int32_t)> done) {
+    // A platform where Nebula cannot start itself again cannot take a new list in play.
+    if (!host_window::can_restart()) return LUMA_E_ABSENT;
+    const std::optional<std::vector<galaxy::mods::StackEntry>> entries = galaxy::mods::parse_stack(proposal);
+    if (!entries) return LUMA_E_ARGUMENT;
+    if (screens_screen_up()) return LUMA_E_BUSY;
+    std::vector<galaxy::mods::ModInfo> now;
+    {
+        const std::lock_guard<std::mutex> lock(s_mods_mutex);
+        (void)mods_list();
+        if (!s_mods_scanned || std::any_of(s_mods_saved.begin(), s_mods_saved.end(),
+                                           [](const galaxy::mods::ModInfo& mod) { return mod.choices_unread; })) {
+            return LUMA_E_BUSY;  // the list is not the player's yet
+        }
+        now = s_mods_saved;
+    }
+    galaxy::mods::StackPlan plan = galaxy::mods::plan_stack(now, *entries);
+    if (!plan.changes_anything()) return LUMA_E_EXISTS;
+    {
+        const std::lock_guard<std::mutex> lock(s_ask_mutex);
+        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask) return LUMA_E_BUSY;
+        s_stack_ask = StackAsk{std::string(asker), std::move(done), std::move(plan), std::move(now), true};
+    }
+    open_request_screen(0u);  // then to the buttons, their row known once the page is made (focus)
+    {
+        const std::lock_guard<std::mutex> lock(s_ask_mutex);
+        if (s_stack_ask) s_stack_ask->focus = true;  // as screens_ask_host
+    }
+    return LUMA_PENDING;
 }
 
 const galaxy::mods::ScreenHooks kScreenHooks = {screens_screen_up, screens_ask_install, screens_install_ask_allowed,
-                                                screens_ask_offer, screens_close_asks};
+                                                screens_ask_offer, screens_close_asks, screens_ask_host, screens_ask_stack};
 // Given before main: the services ask only once mods start.
 [[maybe_unused]] const bool s_screen_hooks_given = (galaxy::mods::set_screen_hooks(&kScreenHooks), true);
 
@@ -6379,6 +6689,16 @@ std::vector<SettingsRow> mods_page_rows(const RenderConfig&) {
         if (s_offer_ask) {
             rows = offer_page_locked();
             modscreen_facts_locked(s_offer_ask->asker, "offer", rows.data(), rows.size());
+            return rows;
+        }
+        if (s_host_ask) {
+            rows = host_page_locked();
+            modscreen_facts_locked(s_host_ask->asker, "host", rows.data(), rows.size());
+            return rows;
+        }
+        if (s_stack_ask) {
+            rows = stack_page_locked();
+            modscreen_facts_locked(s_stack_ask->asker, "stack", rows.data(), rows.size());
             return rows;
         }
         if (s_install_ask && !s_install_ask->importing) {
@@ -9096,8 +9416,10 @@ DroppedFiles sort_dropped_files(std::vector<std::filesystem::path> files) {
     const std::string code = galaxy::save_transfer::game_code();  // empty without a save folder: no save import
     for (std::filesystem::path& path : files) {
         std::error_code error;
-        if (galaxy::path_text(path).rfind("nebula:", 0) == 0) {
-            sorted.link = true;
+        if (const std::string given = galaxy::path_text(path); galaxy::launch_payload::is_link(given)) {
+            // Kept for a mod (system.take_launch_payload); a link also opens MODS, an --invite opens nothing.
+            (void)galaxy::launch_payload::keep(given);
+            if (given.rfind(galaxy::launch_payload::kInvitePrefix, 0) != 0) sorted.link = true;
             continue;
         }
         if (!code.empty()) {
@@ -9285,7 +9607,7 @@ void native_settings_display_mode_changed(unsigned mode) {
 
 NativeSettingsView native_settings_view() {
     s_settings_drawn_by_game.store(true, std::memory_order_release);
-    if (galaxy::luma_mods::option_writes_waiting()) start_mod_option_writer();
+    if (galaxy::luma_mods::option_writes_waiting() || galaxy::mods::given_choices_count() != 0u) start_mod_option_writer();
     return host_window::build_native_settings_view();
 }
 

@@ -1,0 +1,61 @@
+{
+  "harness": 1,
+  "name": "3903-ui-toast-stage-change",
+  "about": "A toast posted as its stage is left for the Observatory: it goes on there, shown once; pictures.",
+  "proves": [
+    "ui.open"
+  ],
+  "mods": [
+    "../mods/ju-toast-warp"
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3901
+      ]
+    },
+    {
+      "at": 160,
+      "picture": "before"
+    },
+    {
+      "at": 600,
+      "picture": "after"
+    },
+    {
+      "at": 640,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ju-toast-warp.kept",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast-warp.warp",
+      "is": 0
+    },
+    {
+      "fact": "ui.toast_shown",
+      "has": {
+        "mod": "ju-toast-warp",
+        "title": "Still here"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "ui.toast_shown",
+      "count": 1
+    }
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  }
+}

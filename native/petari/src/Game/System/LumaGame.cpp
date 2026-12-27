@@ -1,3 +1,4 @@
+#include "Game/System/LumaGameMore.hpp"
 #include "Game/System/ModGalaxyChunk.hpp"
 #include "Game/System/LumaGame.hpp"
 
@@ -493,6 +494,7 @@ namespace luma {
 
             void modGone(void*, const LumaMod* pMod) {
                 NebulaTextReplace::removeOwner(pMod);
+                luma::game::modGone(pMod);
             }
 
             const LumaGameService cTable = {
@@ -507,6 +509,27 @@ namespace luma {
                 svcAddTextReplacement,
                 svcRemoveTextReplacement,
                 svcSetPlayerNameReplacement,
+                more::changeObject,
+                more::objectChange,
+                more::changeEventFlag,
+                more::eventFlag,
+                more::changeCometSchedule,
+                more::cometSchedule,
+                more::progress,
+                more::powerStar,
+                more::setPowerStar,
+                more::setGrandStar,
+                more::setGreenStar,
+                more::setOpenDomes,
+                more::storyFlag,
+                more::setStoryFlag,
+                more::setLuigiUnlocked,
+                more::warp,
+                more::seedRandom,
+                more::randomState,
+                more::addCollider,
+                more::moveCollider,
+                more::removeCollider,
             };
 
             const LumaServiceRow cRows[] = {
@@ -515,11 +538,13 @@ namespace luma {
                 {kDomeGap, "Game.DomeGap", {"where", "dome", nullptr, nullptr}},
                 {kNoScenario, "Game.NoScenario", {"where", "galaxy", nullptr, nullptr}},
                 {kNameTaken, "Game.NameTaken", {"where", "name", nullptr, nullptr}},
+                {725u, "Game.SaveDenied", {"where", nullptr, nullptr, nullptr}},
             };
 
             void registered(void* pUser, const LumaServiceKernel* pKernel) {
                 (void)pUser;
                 sKernel = pKernel;
+                luma::game::setKernel(pKernel);
             }
 
             const LumaServiceProvider cProvider = {

@@ -42,6 +42,8 @@ public:
     PlayerInputReader();
 
     void read(s32 chan);
+    // A mod's controller's state for this frame (player.set_input): held buttons, the move stick, new shakes.
+    void inject(u32 hold, f32 stickX, f32 stickY, u32 spins);
     void requestReset();
     u32 takeSpinPresses(s32 hand);
     PlayerInputSample* getSample();

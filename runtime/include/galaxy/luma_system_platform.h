@@ -13,6 +13,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <string>
+#include <string_view>
 #include <span>
 #include <string>
 #include <string_view>
@@ -85,5 +87,29 @@ std::int32_t decode(Image& image) noexcept;
 // `log` writes a line to the game's log (the whole URL of each link opened); `monotonic_ns` is the game's steady clock
 // as the module reads it (luma_services_facts.h: frames in deterministic mode); either may be null.
 std::span<const LumaServiceProvider* const> providers(void (*log)(const char*), std::uint64_t (*monotonic_ns)()) noexcept;
+
+// What the host's program gives `system` 1.3 (native/host/luma_system_host.h): the player's settings as the renderer
+// and the settings hold them, and its screenshots. A program without a renderer gives none (a zeroed table).
+struct HostHooks {
+    void (*settings)(LumaSystemSettings& out) = nullptr;  // every field but size and changes; any thread
+    // A picture for `done` (render/screenshot.h), `save`: also the player's file. Null: the program takes none.
+    bool (*screenshot)(std::function<void(std::uint32_t, std::uint32_t, std::vector<std::uint8_t>)> done,
+                       bool save) = nullptr;  // false: refused (four unfinished)
+    bool (*benchmark_running)() = nullptr;
+    // The program's connectivity and its statistics (connectivity.h, stats.h); a program without them (the headless
+    // host) leaves them null: online answers 1, the counters are absent.
+    bool (*online)() = nullptr;
+    bool (*stat_valid)(std::string_view name) = nullptr;
+    void (*stat_add)(std::string_view name, std::uint64_t delta) = nullptr;
+    std::uint64_t (*stat_get)(std::string_view name) = nullptr;
+    std::string (*stat_text)() = nullptr;
+    // A watch was opened: the loop that calls poll_settings may be asleep until the next second.
+    void (*watched)() = nullptr;
+};
+void set_host_hooks(const HostHooks& hooks) noexcept;
+// The host's loop, every turn: the watches' events. Costs one atomic read while nothing watches.
+void poll_settings() noexcept;
+// Whether any watch is open: the loop that calls poll_settings then wakes often enough for it.
+bool watching_settings() noexcept;
 
 }  // namespace galaxy::luma_system

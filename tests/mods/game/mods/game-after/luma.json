@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "game-after",
+  "name": "game-after",
+  "version": "1.0.0",
+  "summary": "game-after (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

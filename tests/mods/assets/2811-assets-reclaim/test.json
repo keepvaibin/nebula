@@ -1,0 +1,71 @@
+{
+  "harness": 1,
+  "name": "2811-assets-reclaim",
+  "about": "assets 1.2: withdraw and a second provide of a path give a mod's bytes back (1 GiB provided in turn under a 256 MiB cap); bytes whose address was asked for stay, readable and counted",
+  "proves": [
+    "services.assets.return"
+  ],
+  "mods": [
+    "../mods/assets-reclaim"
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4801
+      ]
+    },
+    {
+      "at": 40,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.assets-reclaim.alloc",
+      "is": 1
+    },
+    {
+      "fact": "mod.assets-reclaim.rounds",
+      "is": 5
+    },
+    {
+      "fact": "mod.assets-reclaim.over",
+      "is": 5
+    },
+    {
+      "fact": "mod.assets-reclaim.over_withdraw",
+      "is": 0
+    },
+    {
+      "fact": "mod.assets-reclaim.kept",
+      "is": 0
+    },
+    {
+      "fact": "mod.assets-reclaim.seen",
+      "is": 0
+    },
+    {
+      "fact": "mod.assets-reclaim.kept_withdraw",
+      "is": 0
+    },
+    {
+      "fact": "mod.assets-reclaim.still_there",
+      "is": 1
+    },
+    {
+      "fact": "mod.assets-reclaim.next",
+      "is": 0
+    },
+    {
+      "fact": "mod.assets-reclaim.past",
+      "is": -4
+    },
+    {
+      "no_log": "GUARD"
+    }
+  ]
+}

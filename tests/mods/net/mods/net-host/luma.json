@@ -1,0 +1,22 @@
+{
+  "format": "1.0",
+  "id": "net-host",
+  "name": "net-host",
+  "summary": "net-host (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  },
+  "permissions": [
+    {
+      "name": "net.internet",
+      "why": "The net test asks for it.",
+      "hosts": [
+        "api.example.org"
+      ]
+    }
+  ]
+}

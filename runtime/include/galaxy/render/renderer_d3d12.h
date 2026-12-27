@@ -510,7 +510,7 @@ public:
     // draw.post (mod_post.h, mod_post_d3d12.cpp): `program` full screen over `picture` (the frame so far, from
     // take_frame_picture) into the scene target; `depth_known` the walker could give the depth terms.
     void record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
-                         bool depth_known);
+                         bool depth_known, const TextureHandle* images, const TextureStore& store);
     // draw.native (luma_draw_native.h): `call` with the device, the open list and the scene target (with its depth at
     // a scene point); the scene's state is set again after it.
     void record_native_call(const NebulaCall& call, LumaDrawNativeFrame& frame, bool scene_point);
@@ -656,6 +656,8 @@ public:
     [[nodiscard]] bool draw_depth_pass(std::uint64_t key, TextureStore& textures) {
         return publish_scene_depth_copy(key, textures);
     }
+    // svc.xr: picture `key` into the headset's eye `eye`, drawn from located frame `serial` (galaxy/render/xr_bridge.h).
+    void xr_eye(std::uint64_t key, std::uint32_t eye, std::uint32_t serial);
     [[nodiscard]] bool draw_frame_pass(
         const FramePassRequest& params,
         TextureStore& textures,
@@ -1321,6 +1323,7 @@ private:
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>,
         kSwapChainBuffers> backbuffers_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> blit_pipeline_;
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> xr_rtv_heap_;  // svc.xr's eye image
     // rt_apply's multiply blend, rt_add's add and rt_over's alpha over, two scene colour formats each (made at the first use).
     enum class RtBlit : unsigned { Multiply, Add, Over, Count };
     void rt_blit(void* texture, unsigned width, unsigned height, RtBlit mode);

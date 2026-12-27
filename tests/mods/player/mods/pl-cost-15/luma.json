@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "pl-cost-15",
+  "name": "pl-cost-15",
+  "summary": "pl-cost-15 (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

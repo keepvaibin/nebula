@@ -7,15 +7,42 @@ contentType: reference
 
 ## About the draw.inst service
 
-The `draw.inst` service puts overrides on one actor's drawn model: a color over every material, one material's color, a hidden part, or a scale. Other actors of the same model draw as the game made them.
+The `draw.inst` service puts overrides on one actor's drawn model: a color over every material, one material's color, a picture on a map (1.1), a hidden part, or a scale. Other actors of the same model draw as the game made them.
 
 An override applies only to the actor's own model, not to models attached to it ([content.model](content-model.md) has its own calls for those). On Mario and Luigi it is on whichever model is drawn: a power-up that changes their model keeps the change, and so does going back. A material or a part the other model does not have is left as the game made it. Their hands and face are models of their own: the color and the scale go to them too, and hiding `HandL`, `HandR` or `Face0` (or a part that holds one) hides that hand or the face. Their materials take their color from the light they stand in, so the color is put on that light, and `set_material_param`'s `material0` and `ambient0` do not show on their body. It is applied each frame after the game animates the model and before the model is drawn. It lasts until you release it, your mod stops, the actor dies or its scene ends; then the model draws as the game made it.
 
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
-| `draw.inst` | 1.0 | None | `LUMA_SERVICE(slot, "draw.inst", "1.0")` | `use svc.draw.inst` |
+| `draw.inst` | 1.1 | None | `LUMA_SERVICE(slot, "draw.inst", "1.1")` | `use svc.draw.inst` |
 
 The header is `native/include/luma_draw_inst.h`. In LumaScript, a service is called by the last part of its name, such as `inst.` for `draw.inst`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
+
+### Example
+
+The player's model reads a picture of the mod's on the base map of its materials (draw.inst 1.1).
+
+```lumascript
+// The player's own model reads a red picture on the base map of every material.
+use svc.draw
+use svc.draw.inst
+
+var done = false
+
+on frame {
+    guard holds("player"), not done else {
+        return
+    }
+    guard let who = MR::getPlayerDemoActor() else {
+        return
+    }
+    var red: bytes = b"\xFF\x20\x20\xFF"
+    if let picture = draw.texture_from_pixels(1, 1, red, 0) {
+        let mine = inst.of(who)
+        inst.set_texture(mine, none, 0, picture)
+        done = true
+    }
+}
+```
 
 ## Limits and constants
 
@@ -23,6 +50,7 @@ The header is `native/include/luma_draw_inst.h`. In LumaScript, a service is cal
 |---|---|---|
 | `LUMA_DRAW_INSTS_MOST` | `64` | Overrides one mod has at once, and all mods together. One actor has at most one of each mod. |
 | `LUMA_DRAW_INSTS_ALL_MOST` | `512` | Overrides all mods have at once, together. |
+| `LUMA_DRAW_INST_TEXTURES_MOST` | `8` | 1.1. Textures one override holds on maps at once. |
 | `LUMA_DRAW_INST_SCALE_MOST` | `100.0f` | A scale's component: above 0, at most this. |
 | `LUMA_DRAW_INST_PARAM_MATERIAL0` | `"material0"` | `set_material_param`'s names: a material's colors as its data has them (GX's): the material and ambient colors of channels 0 and 1, the four constant colors (0 to 1 each, RGBA), and the four color registers (-4 to 4 each). |
 | `LUMA_DRAW_INST_PARAM_MATERIAL1` | `"material1"` | A `set_material_param` name: the material color of channel 1. |
@@ -80,14 +108,14 @@ Call it on the game thread. The color `name` (`LUMA_DRAW_INST_PARAM_`*) of the m
 ### `set_texture`
 
 ```lumascript
-inst.set_texture(inst: inst.Inst, material: text, map: u32, texture: draw.Texture) -> bool
+inst.set_texture(inst: inst.Inst, material: text?, map: u32, texture: draw.Texture) -> bool
 ```
 
 ```c
 int32_t set_texture(const LumaMod* mod, LumaDrawInst inst, const char* material, uint32_t map, LumaDrawTexture texture);
 ```
 
-Call it on the game thread. Not in 1.0's game: a texture of the draw service on a material's map. `LUMA_E_ABSENT` after the handle's checks (the call is the contract's; a later 1.x fills it).
+Call it on the game thread. From 1.1 (the slot is 1.0's, which answered `LUMA_E_ABSENT`): the material named `material` (null: every material that reads the map) reads `texture` (a texture of the draw service that is this mod's; a draw.view picture too) in map `map`, 0 to 7 (0: the base color of most materials), on this actor's model only; texture 0: the game's own again for that material and map. A clip that moves that map's picture wins while it plays another. The override keeps the texture alive, also past draw.texture_free, and lets it go at its end. With several overrides of one model the newest override's holds. `LUMA_OK`. No material of that name, or none that reads the map: `LUMA_E_NOT_FOUND` (reported); a map above 7: `LUMA_E_ARGUMENT` (reported); a texture that is not the mod's: `LUMA_E_HANDLE` (reported); `LUMA_DRAW_INST_TEXTURES_MOST` held: `LUMA_E_LIMIT` (reported). In 1.0's game: `LUMA_E_ABSENT`.
 
 ### `set_visible`
 

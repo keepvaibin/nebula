@@ -202,6 +202,7 @@ namespace ModelSys {
     u32 mViewRole;
     u32 mEntryNum;
     const f32 (*mViewOverride)[4] = nullptr;
+    u32 mViewOverrideRole = NEBULA_CAMERA_OTHER;
 
     u32 currentCamera() {
         return Frame::camera(mViewMtx, mViewRole);
@@ -584,7 +585,7 @@ void Model::calcAnmMtx() {
 // has no calc callback, no joint has a callback, only joint 0 has a calculator of its own (the animation's, set for this
 // call) and that calculator reads and writes only itself. What the walk reads of the model is kept now.
 bool Model::waitPose(const Vec& rScale, const Mtx& rBase) {
-    if (mPoseWatched || mCalcCallBack != nullptr) {
+    if (mPoseWatched || mCalcCallBack != nullptr || mModCallBack != nullptr) {
         return false;
     }
     settlePose();  // posed twice in a pass: the first as the game thread would have made it
@@ -707,6 +708,9 @@ void Model::update() {
 
 void Model::calc() {
     calcAnmMtx();
+    if (mModCallBack != nullptr) {
+        mModCallBack(this, 0);
+    }
     if (mCalcCallBack != nullptr) {
         mCalcCallBack(this, 0);
     }
@@ -859,7 +863,7 @@ u32 Model::addPoseBlock(ModelPose* pPose, const f32* pNormalScale) {
     block.flags = NEBULA_BLOCK_WORLD_ROWS;
     block.camera = ModelSys::mViewOverride != nullptr && pPose->mRole != NEBULA_CAMERA_MIRROR &&
                            pPose->mRole != NEBULA_CAMERA_SHADOW
-                       ? Frame::camera(ModelSys::mViewOverride, NEBULA_CAMERA_OTHER)
+                       ? Frame::camera(ModelSys::mViewOverride, ModelSys::mViewOverrideRole)
                        : Frame::camera(pPose->mView, pPose->mRole);
     block.calc_mode = pPose->mCalcMode;
     block.normals_from = pPose->mNormalFrom != nullptr ? poseBlock(pPose->mNormalFrom) : NEBULA_NONE32;

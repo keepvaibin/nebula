@@ -1,0 +1,192 @@
+{
+  "harness": 1,
+  "name": "2242-settings-random-counters",
+  "about": "system 1.3: the player's settings read (a run's own defaults), random bytes (the test run's fixed ones), online, and the counters: the game's read only, the mod's own kept, 32 at most",
+  "proves": [
+    "services.system"
+  ],
+  "mods": [
+    "../mods/sys-more"
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 40,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.sys-more.payload_length",
+      "is": -7
+    },
+    {
+      "fact": "mod.sys-more.payload",
+      "is": -7
+    },
+    {
+      "fact": "mod.sys-more.payload_head",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.payload_null",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-more.settings",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.changes",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-more.reduce_motion",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.screen_shake",
+      "is": 100
+    },
+    {
+      "fact": "mod.sys-more.subtitle_scale",
+      "is": 100
+    },
+    {
+      "fact": "mod.sys-more.hud_scale",
+      "is": 100
+    },
+    {
+      "fact": "mod.sys-more.hud_shape",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.button_icons",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.hdr",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.settings_small",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-more.settings_null",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-more.random",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.random_2",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.random_differs",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-more.random_word",
+      "is": 1451172747
+    },
+    {
+      "fact": "mod.sys-more.random_none",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-more.random_huge",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-more.random_null",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-more.random_unmapped",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-more.online",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.online_value",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-more.jumps",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.jumps_value",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.jumps_add",
+      "is": -5
+    },
+    {
+      "fact": "mod.sys-more.jumps_after",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.own_first",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.own_add",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.own_add_2",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.own",
+      "is": 7
+    },
+    {
+      "fact": "mod.sys-more.bad_name",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-more.long_name",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-more.null_name",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-more.added",
+      "is": 31
+    },
+    {
+      "fact": "mod.sys-more.one_too_many",
+      "is": -4
+    },
+    {
+      "fact": "mod.sys-more.bits",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.bits_2",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.bits_differ",
+      "is": 1
+    }
+  ]
+}

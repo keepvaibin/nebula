@@ -35,6 +35,14 @@ public:
     static void initFixedLights();
     // The record holds the point light `rInfo` (in the world).
     static void recordPointLight(Frame::LightRecord* pRecord, const PointLightInfo& rInfo);
+    // A spotlight's angle terms, by the cosine off its axis; `cone` degrees from the axis to the edge, 1 to 89.
+    static void spotAttn(f32 cone, f32 pOut[3]);
+    // draw.light set_sun (1.1): while set, every actor light load takes its light 0 and ambient from it.
+    struct ModSun {
+        const Frame::LightRecord* light;
+        NebulaColor8 ambient;
+    };
+    static void setModSun(const ModSun* pSun);
     static void loadAllLightWhite();
     static void calcLightWorldPos(Vec3f*, const LightInfo&);
 };

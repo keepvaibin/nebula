@@ -1422,3 +1422,13 @@ fn three_hundred_mods_are_planned_and_checked_against_what_they_share() {
     assert_eq!(all.findings, some.findings);
     assert!(read.len() < 30 && pairs < 301 * 300 / 4, "{} read, {pairs} pairs", read.len());
 }
+
+/// net.internet may name no server: each is then asked for in play (net 1.5, request_host). The key itself stays
+/// required.
+#[test]
+fn net_internet_hosts_may_be_empty() {
+    let r = check(&luma(&[("permissions", r#"[{"name": "net.internet", "why": "Plays with friends.", "hosts": []}]"#)], &[]), &NO_GAME);
+    assert!(r.findings.iter().all(|f| f.code != 211), "{:?}", r.findings);
+    let r = check(&luma(&[("permissions", r#"[{"name": "net.internet", "why": "Plays with friends."}]"#)], &[]), &NO_GAME);
+    assert_eq!(r.findings.iter().filter(|f| f.code == 211).count(), 1, "{:?}", r.findings);
+}

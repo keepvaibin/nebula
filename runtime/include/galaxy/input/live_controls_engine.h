@@ -32,6 +32,13 @@ struct LivePad {
     galaxy::input::tilt::Vec3 gravity{0.0f, 1.0f, 0.0f};
     // XInput user index or Switch worker slot (with the scheme: identity).
     std::uint32_t device_slot = galaxy::input::kKeyboardSlot;
+    // input 1.6 (mods): the sensors as the controller gives them, and the finger on its touch surface.
+    bool raw_motion = false;       // gyro_rad and accel_g hold the last report's
+    float gyro_rad[3] = {};        // rad/s: about right, up, toward the player
+    float accel_g[3] = {};         // g, the same axes
+    bool touch_surface = false;
+    bool touch_held = false;
+    float touch_at[2] = {};        // 0..1 from the left and the top
 };
 
 

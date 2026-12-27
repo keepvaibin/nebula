@@ -1,0 +1,14 @@
+{
+  "format": "1.0",
+  "id": "session-a",
+  "name": "session-a",
+  "summary": "session-a (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  },
+  "code": { "platforms": ["windows-x64", "linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "android-arm64", "android-x64"] }
+}

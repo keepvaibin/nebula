@@ -4,6 +4,7 @@
 #include "Game/System/LumaContentFx.hpp"
 #include "Game/System/LumaContentModel.hpp"
 #include "Game/System/LumaDrawInst.hpp"
+#include "Game/System/LumaGameMore.hpp"
 #include "Game/System/LumaMii.hpp"
 #include "Game/System/LumaModLog.hpp"
 #include "Game/System/LumaNumbers.hpp"
@@ -42,6 +43,7 @@ namespace luma {
                 u64 heads;
                 u64 overrides;
                 u64 weak;  // the newest LumaCore.weak reference
+                u64 colliders;
                 void* players[LUMA_PLAYER_MOST_EXTRA];
                 u32 playerCount;
                 u64 playersMade;
@@ -211,6 +213,7 @@ namespace luma {
                 pMarks->heads = luma::mii::stateMark();
                 pMarks->overrides = luma::draw::inst::stateMark();
                 pMarks->weak = luma::weak::stateMark();
+                pMarks->colliders = luma::game::stateMark();
                 luma::player::stateMark(pMarks->players, &pMarks->playerCount, &pMarks->playersMade);
             }
 
@@ -249,6 +252,7 @@ namespace luma {
                 luma::content::model::stateRewinding(rMarks.models);
                 luma::ui::stateRewinding(rMarks.screens);
                 luma::player::stateRewinding(rMarks.playersMade);
+                luma::game::stateRewinding(rMarks.colliders);
                 // A reference made since the capture may name a block that is another object's again after the restore.
                 luma::weak::stateRewinding(rMarks.weak);
                 stateLift();
@@ -258,6 +262,7 @@ namespace luma {
                 luma::ui::stateRewound();
                 luma::player::stateRewound(rMarks.players, rMarks.playerCount);
                 luma::numbers::stateRewound();
+                luma::game::stateRewound();
                 stateLay();
                 return done;
             }

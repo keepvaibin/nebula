@@ -1456,7 +1456,8 @@ namespace luma {
                     return LUMA_E_BUSY;
                 }
                 SaveDataHandler* const pHandler = pSequence->mSaveDataHandler;
-                if ((sOffer != nullptr && sOffer->mStage != Offer_None) || luma::time::isWorldHeld() ||
+                // Not while a session save is (save.session): the offer replaces one of the player's files.
+                if (sessionChanging() || (sOffer != nullptr && sOffer->mStage != Offer_None) || luma::time::isWorldHeld() ||
                     (MR::isExistSceneObj(SceneObj_DemoDirector) && MR::isDemoActive())) {
                     return LUMA_E_BUSY;
                 }
@@ -1607,6 +1608,10 @@ namespace luma {
 
         void fileLoaded() {
             sLoaded = true;
+        }
+
+        void fileUnloaded() {
+            sLoaded = false;
         }
 
         void setFacts(const LumaServicesFacts* pFacts) {

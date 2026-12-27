@@ -7,6 +7,7 @@
 #include "galaxy/render/vk/renderer_vk.h"
 
 #include "galaxy/render/mod_post.h"
+#include "galaxy/render/texture_store.h"
 #include "native_call_vk.h"
 #include "renderer_vk_internal.h"
 
@@ -37,17 +38,17 @@ bool RendererVk::ensure_mod_post_layout() {
     bool made = vkCreateSampler(device, &sampler, nullptr, &mod_post_samplers_[0]) == VK_SUCCESS;
     sampler.magFilter = sampler.minFilter = VK_FILTER_NEAREST;
     made = made && vkCreateSampler(device, &sampler, nullptr, &mod_post_samplers_[1]) == VK_SUCCESS;
-    VkDescriptorSetLayoutBinding bindings[5]{};
-    for (std::uint32_t i = 0; i < 5u; ++i) {
+    VkDescriptorSetLayoutBinding bindings[5 + kModPostImages]{};
+    for (std::uint32_t i = 0; i < 5u + kModPostImages; ++i) {
         bindings[i].binding = i;
         bindings[i].descriptorCount = 1u;
         bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-        bindings[i].descriptorType = i < 3u ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
+        bindings[i].descriptorType = i < 3u || i >= 5u ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
     }
     bindings[3].pImmutableSamplers = &mod_post_samplers_[0];
     bindings[4].pImmutableSamplers = &mod_post_samplers_[1];
     VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    set.bindingCount = 5u;
+    set.bindingCount = 5u + kModPostImages;
     set.pBindings = bindings;
     made = made && vkCreateDescriptorSetLayout(device, &set, nullptr, &mod_post_set_layout_) == VK_SUCCESS;
     const VkPushConstantRange block{VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof(ModPostConstants)};
@@ -217,7 +218,7 @@ VkPipeline RendererVk::mod_post_pipeline(const ModPostProgram& program, VkFormat
 }
 
 void RendererVk::record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
-                                 bool depth_known) {
+                                 bool depth_known, const TextureHandle* images, const TextureStore& store) {
     if (!picture || !live_->color || !ensure_mod_post_layout()) {
         return;
     }
@@ -288,6 +289,11 @@ void RendererVk::record_mod_post(const ModPostProgram& program, ModPostConstants
     if (motion != nullptr) {
         constants.flags |= kModPostHasMotion;
     }
+    for (std::uint32_t i = 0; i < kModPostImages; ++i) {
+        if (images[i].resource != nullptr) {
+            constants.flags |= kModPostHasImage << i;
+        }
+    }
 
     const VkCommandBuffer commands = commands_;
     const VkImageAspectFlags aspects = depth_aspects(depth_format_);
@@ -306,19 +312,34 @@ void RendererVk::record_mod_post(const ModPostProgram& program, ModPostConstants
     // The inputs; one without its source reads the frame (a valid image of the kind; the flags keep the program
     // from reading it).
     const VkDescriptorSet set = allocate_frame_set(mod_post_set_layout_);
-    VkDescriptorImageInfo images[3]{};
-    images[0] = {VK_NULL_HANDLE, picture->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    images[1] = depth != nullptr ? VkDescriptorImageInfo{VK_NULL_HANDLE, depth->view, kDepthSampleLayout} : images[0];
-    images[2] = motion != nullptr ? VkDescriptorImageInfo{VK_NULL_HANDLE, motion->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
-                                  : images[0];
+    VkDescriptorImageInfo images_frame[3]{};
+    images_frame[0] = {VK_NULL_HANDLE, picture->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    images_frame[1] = depth != nullptr ? VkDescriptorImageInfo{VK_NULL_HANDLE, depth->view, kDepthSampleLayout} : images_frame[0];
+    images_frame[2] = motion != nullptr ? VkDescriptorImageInfo{VK_NULL_HANDLE, motion->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
+                                  : images_frame[0];
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     write.dstSet = set;
     write.dstBinding = 0u;
     write.descriptorCount = 3u;
     write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    write.pImageInfo = images;
+    write.pImageInfo = images_frame;
     const VkDevice device = vk::Context::get().device();
     vkUpdateDescriptorSets(device, 1u, &write, 0u, nullptr);
+    // The pass's pictures at 5 to 8; a slot without one reads the frame (the flags keep the program from reading it).
+    VkDescriptorImageInfo pictures[kModPostImages]{};
+    for (std::uint32_t i = 0; i < kModPostImages; ++i) {
+        pictures[i] = images[i].resource != nullptr
+                          ? VkDescriptorImageInfo{VK_NULL_HANDLE, store.backend().view(images[i].srv_index),
+                                                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
+                          : images_frame[0];
+        VkWriteDescriptorSet one{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        one.dstSet = set;
+        one.dstBinding = 5u + i;
+        one.descriptorCount = 1u;
+        one.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        one.pImageInfo = &pictures[i];
+        vkUpdateDescriptorSets(device, 1u, &one, 0u, nullptr);
+    }
 
     // The framebuffer over this target, gone after the frames in flight (the scene's colour changes with every post).
     const VkImageView views[2] = {samples > 1u ? live_->ms_color->target_view : live_->color->target_view,

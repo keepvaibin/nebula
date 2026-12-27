@@ -13,6 +13,8 @@ public:
 
     bool get(int index) const;
     void set(int index, bool isOn);
+    // The first switch at `from` or above that is on, or -1.
+    int next(int from) const;
     // Room for the switch `index` (a placement's), so setting it later never grows the bits in a step (P-240).
     void reserve(int index);
 
@@ -47,6 +49,10 @@ public:
     }
     ZoneSwitch* getZoneSwitch(const SwitchIdInfo& rInfo);
     ZoneSwitch* findZoneSwitchFromTable(const SwitchIdInfo& rInfo);
+    // For the inspect service: the zones that have switches, and a zone's set (-1: the shared ones), or null.
+    s32 getZoneNum() const;
+    s32 getZoneId(s32 index) const;
+    const ZoneSwitch* findZone(s32 zoneId) const;
 
 private:
     MR::InlineVector< ContainerSwitch, 20 > mSwitches;
