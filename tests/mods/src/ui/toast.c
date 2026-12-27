@@ -8,13 +8,19 @@
           and an ended handle refused.
      k 5: the layout's own picture back ("unset_texture"), then set again and left to the mod's stop.
      k 6: a corner panel with pad inputs and chords ("chord_rows"); a chord of five and a lone bare name refused.
+   CASE 3 (ju-toast-title): a toast at start, before any scene: it shows on the title screen.
+   CASE 4 (ju-toast-warp): k 1: a toast of 15 s and a warp to the Observatory: the toast goes on over the new stage.
    CASE 2 (ju-toast-b): start: the mod hides the lives counter; k 1: three toasts, between ju-toast's. */
 #include "../loader/lt.h"
 #include <luma_draw.h>
+#include <luma_game.h>
 #include <luma_ui.h>
 
 static const LumaUiService* ui;
 static const LumaDrawService* draw;
+#if CASE == 4
+static const LumaGameService* game;
+#endif
 
 #ifndef CASE
 #error CASE
@@ -121,7 +127,12 @@ static int32_t trigger(LumaCall* call, void* user) {
         bad.keys = "plus";
         lt_fact("bare_alone", ui->panel_rows(lt_mod, panel, &bad, 1u));
     }
-#else
+#elif CASE == 4
+    if (k == 1) {
+        lt_fact("kept", ui->toast(lt_mod, "Still here", "Posted before the stage was left.", 0, 15.0f));
+        lt_fact("warp", game->warp(lt_mod, "AstroGalaxy", 1, 0));
+    }
+#elif CASE == 2
     if (k == 1) {
         lt_fact("b1", ui->toast(lt_mod, "B1", "From the second mod.", 0, 2.0f));
         lt_fact("b2", ui->toast(lt_mod, "B2", "From the second mod.", 0, 2.0f));
@@ -135,11 +146,16 @@ static int32_t trigger(LumaCall* call, void* user) {
 static const LumaImport imports[] = {
     LUMA_SERVICE(ui, LUMA_UI_NAME, "1.5"),
     LUMA_SERVICE(draw, LUMA_DRAW_NAME, "1.0"),
+#if CASE == 4
+    LUMA_SERVICE(game, LUMA_GAME_NAME, "1.2"),
+#endif
     LUMA_HOOK_ON("MR::getRandom", "s32(s32, s32)", LUMA_AFTER, trigger),
 };
 
-#if CASE == 1
+#if CASE == 1 || CASE == 4
 LT_START({})
+#elif CASE == 3
+LT_START(lt_fact("title", ui->toast(lt_mod, "Welcome back", "A banner over the title screen.", 0, 15.0f)))
 #else
 LT_START(lt_fact("hide_lives", ui->set_vanilla_hud_visible(lt_mod, LUMA_UI_HUD_LIVES, false)))
 #endif
