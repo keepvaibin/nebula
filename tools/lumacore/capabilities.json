@@ -286,6 +286,8 @@
     "draw.line3": "draw.line3 draws a line between two points of the world at a draw point, in the scene's view and projection",
     "draw.tri3": "draw.tri3 draws a coloured or textured triangle in the world at a draw point",
     "draw.billboard": "draw.billboard draws a textured rectangle at a point of the world that faces the camera",
+    "draw.world_to_screen": "draw.world_to_screen (1.2) gives the screen place of a world point from the picture's own camera, on any screen shape; a point behind the camera is NOT_FOUND",
+    "draw.screen_to_ray": "draw.screen_to_ray (1.2) gives the ray from the camera through a screen point, the inverse of world_to_screen",
     "draw.world_depth": "The 3-D primitives are tested against the scene's depth: what stands in front of them hides them",
     "draw.world_refusals": "Every wrong argument of line3, tri3 and billboard (a value that is no number, a draw point that takes no 3-D drawing, an ended texture) is refused and reported by name",
     "draw.inst.of": "draw.inst.of gives a handle to how one live actor is drawn; a dead or modelless actor is refused",
