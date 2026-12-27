@@ -149,7 +149,7 @@
     "fact": "mod.w7-stereo.shot",
     "is": "third"
    },
-   "key": "esc",
+   "settings": "controls",
    "timeout": 7200
   },
   {
@@ -426,9 +426,9 @@
     140
    ],
    "mean_rgb": [
-    63,
-    81,
-    108
+    53,
+    62,
+    68
    ],
    "within": 20
   },
