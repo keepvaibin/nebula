@@ -9,7 +9,7 @@ contentType: reference
 
 The `draw.light` service adds your mod's own lights to the world. A light has a place, a color and an intensity in candela. From 1.1 a light can be a spotlight with a direction and a cone, and your mod can replace the scene's sun and fog while it runs.
 
-The cone and the sun change the raster picture: with ray tracing on, a spotlight shines all round, and the sun and the sky are the tracer's own. The fog is drawn over the finished 3-D picture, so it shows with or without ray tracing. The `LUMA_DRAW_LIGHT_CASTS` flag adds no shadows without ray tracing, because the game's lamps cast none.
+The cone and the sun change the raster picture: with ray tracing on, a spotlight shines all round, and the sun and the sky are the tracer's own. Without ray tracing, your lights reach what the game's own lamps light, such as the player, and not the stage's ground and walls, so a cone shows only faintly there. The fog is drawn over the finished 3-D picture, so it shows with or without ray tracing. The `LUMA_DRAW_LIGHT_CASTS` flag adds no shadows without ray tracing, because the game's lamps cast none.
 
 Your lights join the game's own light set, the way a Luma's glow or a fireball's light does. A light fades in over half a second when you add it and fades out when you remove it. It lasts until you remove it or your mod stops, in whatever scene is running, and lights nothing while the game loads a scene. Places are in the game's world units (centimeters). A color is 0 to 1 per channel, in sRGB, as the game's own lights give it.
 
@@ -87,7 +87,7 @@ on frame {
 | `float radius` | Its body's radius: 0 for the default, else LEAST to MOST. Kept for a renderer that draws a lamp's body; the game's lamps are points, so today it changes nothing. |
 | `uint32_t flags` | `LUMA_DRAW_LIGHT_`*. |
 | `float direction[3]` | 1.1, read when `size` covers them. a spotlight's axis, the way it shines, in the world: any length above 0. |
-| `float cone` | Degrees from the axis to the edge: 0 for a light all round (direction then unread), else CONE_LEAST to CONE_MOST. Brightest on the axis, dark from the edge out. Surfaces the game lights with distance falloff show it; with ray tracing the light shines all round. |
+| `float cone` | Degrees from the axis to the edge: 0 for a light all round (direction then unread), else CONE_LEAST to CONE_MOST. Brightest on the axis, dark from the edge out. Surfaces the game lights with distance falloff show it (the player, not the ground of the stage); with ray tracing the light shines all round. |
 
 ### `LumaDrawSun`
 
