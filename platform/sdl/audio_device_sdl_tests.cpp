@@ -101,7 +101,9 @@ std::unique_ptr<AudioDevice> open_null_audio_device(std::uint32_t rate) { return
 
 int main() {
     (void)SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
-    (void)SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
+    // Above what the device asks for: its third way names Android's OpenSL ES, which is not here, and would then take the
+    // machine's own sound, which a build machine does not have.
+    (void)SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "FAILED: SDL does not start: %s\n", SDL_GetError());
         return 1;
