@@ -448,6 +448,8 @@ typedef enum NebulaPassKind {
    frame whose serial is arg1. */
 #define NEBULA_COPY_XR_EYE 2u
 #define NEBULA_COPY_XR_EYE_SHIFT 2u
+/* The picture keeps the frame's light past white where the frame has it (a view of svc.viewport under HDR output). */
+#define NEBULA_COPY_WIDE 16u
 
 /* A NEBULA_ITEM_FAR item's flags, bits NEBULA_ITEM_FAR_NEAR_SHIFT and up (4 bits, above the category's): the share of
    the drawn-whole it still keeps, in steps of 1 / NEBULA_ITEM_FAR_NEAR_STEPS, 0 none (its far share alone). A model

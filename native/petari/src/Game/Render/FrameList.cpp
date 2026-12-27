@@ -582,6 +582,9 @@ namespace {
     // before it: closed, a draw pass of its own open, or as it found it (it opened and closed nothing).
     enum : u8 { cEndsClosed = 0, cEndsOpen = 1, cEndsThrough = 2 };
 
+    // NebulaFramePass.reserved: a pass that marks a layer drawn twice (Frame::layerBegin).
+    enum : u8 { cLayerBegin = 1, cLayerEnd = 2, cLayerAgain = 3 };
+
     // Where a chunk's records go in the list that holds it (G3.6 part 2c): its store, the main store's pass, item and
     // category-run counts when it began, how the main writer's stretch before it ends, and how the chunk ends.
     struct ChunkMark {
@@ -1855,6 +1858,70 @@ namespace Frame {
         setObject(0, 0);
     }
 
+    // The passes between the last layerBegin and its layerEnd once more, right after layerAgain. A pass is a record that
+    // names its items: the items are drawn again, not made again.
+    static void repeatLayer(Store* pStore) {
+        u32 begin = NEBULA_NONE32;
+        u32 end = NEBULA_NONE32;
+        u32 again = NEBULA_NONE32;
+        for (u32 i = 0; i < pStore->mPasses.mCount; i++) {
+            const u8 mark = pStore->mPasses.mData[i].reserved;
+            if (mark == cLayerBegin) {
+                begin = i;
+            } else if (mark == cLayerEnd) {
+                end = i;
+            } else if (mark == cLayerAgain) {
+                again = i;
+            }
+        }
+        if (begin == NEBULA_NONE32 || end == NEBULA_NONE32 || again == NEBULA_NONE32 || begin > end || end > again) {
+            return;
+        }
+        const u32 count = end - begin - 1u;
+        const u32 after = pStore->mPasses.mCount - again - 1u;
+        if (count == 0) {
+            return;
+        }
+        (void)pStore->mPasses.addRun(count);
+        NebulaFramePass* const pPasses = pStore->mPasses.mData;
+        memmove(pPasses + again + 1u + count, pPasses + again + 1u, after * sizeof(NebulaFramePass));
+        memcpy(pPasses + again + 1u, pPasses + begin + 1u, count * sizeof(NebulaFramePass));
+        // The sort runs name passes by number and stay in pass order: the layer's runs once more for its second
+        // drawing, then those of the passes that moved up.
+        const u32 runs = pStore->mSortRuns.mCount;
+        u32 head = 0;
+        while (head < runs && pStore->mSortRuns.mData[head].pass <= again) {
+            head++;
+        }
+        u32 repeated = 0;
+        for (u32 r = 0; r < head; r++) {
+            const u32 pass = pStore->mSortRuns.mData[r].pass;
+            if (pass > begin && pass < end) {
+                repeated++;
+            }
+        }
+        if (repeated != 0) {
+            (void)pStore->mSortRuns.addRun(repeated);
+        }
+        NebulaFrameSortRun* const pRuns = pStore->mSortRuns.mData;
+        if (repeated != 0) {
+            memmove(pRuns + head + repeated, pRuns + head, (runs - head) * sizeof(NebulaFrameSortRun));
+        }
+        for (u32 r = head + repeated; r < runs + repeated; r++) {
+            if (pRuns[r].pass != NEBULA_NONE32) {
+                pRuns[r].pass += count;
+            }
+        }
+        u32 to = head;
+        for (u32 r = 0; r < head && to < head + repeated; r++) {
+            if (pRuns[r].pass > begin && pRuns[r].pass < end) {
+                pRuns[to] = pRuns[r];
+                pRuns[to].pass = again + (pRuns[r].pass - begin);
+                to++;
+            }
+        }
+    }
+
     void end() {
         if (sChunk != nullptr) {
             chunkEnd();
@@ -1867,6 +1934,7 @@ namespace Frame {
         if (pStore->mMarks.mCount != 0) {
             joinChunks(pStore);
         }
+        repeatLayer(pStore);
         NebulaFrameList& rList = pStore->mList;
         rList.passes = pStore->mPasses.mData;
         rList.items = pStore->mItems.mData;
@@ -2861,6 +2929,32 @@ namespace Frame {
         rPass.target = texture;
         rPass.arg0 = NEBULA_COPY_XR_EYE | (eye & 1u) << NEBULA_COPY_XR_EYE_SHIFT;
         rPass.arg1 = serial;
+    }
+
+    void copyFrameWide(const void* pKey) {
+        const u32 texture = RenderTexture::idOf(pKey);
+        NebulaFramePass& rPass = addPass(NEBULA_PASS_COPY_FRAME);
+        rPass.target = texture;
+        rPass.arg0 = NEBULA_COPY_WIDE;
+    }
+
+    // The layer's ends are marks on passes (NebulaFramePass.reserved), so that they hold through the chunks' join.
+    static void layerMark(u8 mark) {
+        NebulaFramePass& rPass = addPass(NEBULA_PASS_DRAW);
+        rPass.first_item = store()->mItems.mCount;
+        rPass.reserved = mark;
+    }
+
+    void layerBegin() {
+        layerMark(cLayerBegin);
+    }
+
+    void layerEnd() {
+        layerMark(cLayerEnd);
+    }
+
+    void layerAgain() {
+        layerMark(cLayerAgain);
     }
 
     void copyDepth(const void* pKey) {

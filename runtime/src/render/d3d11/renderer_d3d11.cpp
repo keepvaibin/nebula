@@ -198,6 +198,10 @@ bool RendererD3D11::create_device() {
     program_use_bound_tables(true);
     draw_layout_ = d3d11::RenderLayout{};
     draw_layout_.max_samples = std::clamp(caps.max_samples, 1u, 8u);
+    galaxy::xr::Graphics graphics;  // what svc.xr's start holds the headset's runtime against
+    graphics.api = galaxy::xr::Api::D3D11;
+    graphics.device = context.device();
+    galaxy::xr::set_device(graphics);
     return true;
 }
 

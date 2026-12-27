@@ -20,8 +20,8 @@ While views are open:
 * Ray tracing is not drawn. The views show the Enhanced or Original picture.
 * Frame generation and in-between pictures are off.
 * A temporal upscaler gets no history, so fine edges can shimmer.
-* HDR highlights end at the paper white.
-* The lens flare is not drawn: it belongs to one camera over one screen.
+
+HDR and the lens flare stay: each view's picture keeps its highlights, and each view measures and draws the flare for its own camera.
 
 All of these come back when the last view is removed. While a [xr](xr.md) session runs, the eyes are the screen and no view can be opened. The views belong to one mod at a time, and they end when that mod stops. They stay open when a scene ends or the player is defeated. A camera that followed an actor of the old scene stays where it last was, so set the rig again when the player starts.
 

@@ -11,6 +11,7 @@
 #include "Game/Util/MtxUtil.hpp"
 #include "Game/MapObj/BrightObj.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
+#include "Game/Scene/SceneFunction.hpp"
 #include "Game/Screen/ImageEffectLocalUtil.hpp"
 #include "Game/Util/AreaObjUtil.hpp"
 #include "Game/Util/CameraUtil.hpp"
@@ -24,6 +25,10 @@
 #include "Game/System/LumaCore.hpp"
 #include "Game/System/NebulaHost.hpp"
 #include "Game/Screen/ScreenLens.hpp"
+#include "Game/System/LumaViewport.hpp"
+#include <nebula_math.h>
+#include "Game/System/LumaModLog.hpp"
+#include <nebula_format.h>
 
 namespace {
     NEW_NERVE(LensFlareModelNrvKill, LensFlareModel, Kill);
@@ -49,6 +54,36 @@ namespace {
         bool mDrawn;
     };
     SightDrawn sSight = {0u, 0u, false};
+    SightDrawn sViewSight[4] = {};  // each view's, beside the screen's own
+    u32 sFlareSaid = 0u;  // views that have drawn a flare, a bit each
+
+    // The place and strength of the flare for a bright object `center` from the middle of a picture whose corner is
+    // `radius` screen lines from it.
+    struct FlarePlace {
+        Vec3f mPosition;
+        Vec3f mRotation;
+        f32 mStrength;
+        f32 mRingFrame;
+    };
+
+    void placeFlare(FlarePlace* pOut, const Vec2f& rCenter, f32 radius) {
+        const Vec2f position(rCenter);
+        pOut->mPosition.set< f32 >(position.x, -position.y, 0.0f);
+        // The place is from the centre already (getNowCenter); the picture's offset scales it by the two fields of view,
+        // and the ring's turn is read from the place alone, the same on every screen. Its strength is the picture's.
+        Vec2f direction(-position.x, -position.y);
+        const f32 scale = MR::tanDegree(MR::getFovy() * 0.5f) / MR::tanDegree(MR::getRenderFovy() * 0.5f);
+        const Vec2f offset(direction.x * scale, direction.y * scale);
+        const f32 distanceRate = offset.length() / radius;
+
+        pOut->mRotation.set< f32 >(0.0f, 0.0f, 0.0f);
+        if (!MR::isNearZero(direction)) {
+            MR::normalize(&direction);
+            pOut->mRotation.z = MR::calcRotateY(direction.x, direction.y);
+        }
+        pOut->mRingFrame = distanceRate > 1.0f ? 1.0f : distanceRate;
+        pOut->mStrength = MR::clamp(1.0f - distanceRate, 0.0f, 1.0f);
+    }
 
     bool isModelShown(const LensFlareModel* pModel) {
         return !MR::isDead(pModel) && !MR::isHiddenModel(pModel);
@@ -232,7 +267,7 @@ void LensFlareLine::controlAnim() {
 
 LensFlareDirector::LensFlareDirector()
     : NameObj("レンズフレア管理"), mRing(), mGlow(), mLine(), mBrightObjCount(), mSightObj(-1), mNowCenter(0.0f, 0.0f), mSightTargets(), mDepthKey(),
-      mWithoutKey(), mWithKey() {
+      mWithoutKey(), mWithKey(), mViewSightTargets(), mViewSightObj() {
     lumacore::setClass(this, lumacore::kClassId< LensFlareDirector >);
 }
 
@@ -309,45 +344,18 @@ void LensFlareDirector::controlFlare(s32 area, bool hasBrightObj) {
         return;
     }
 
-    const Vec2f position(mNowCenter);
-    Vec3f flarePos(position.x, -position.y, 0.0f);
-    mRing->mPosition.set(flarePos);
-    mGlow->mPosition.set(flarePos);
-    mLine->mPosition.set(flarePos);
+    const Vec2f screenCenter(MR::getScreenWidth() / 2.0f, static_cast< s32 >(NebulaFrameClock::cScreenLines) / 2.0f);
+    FlarePlace place;
+    ::placeFlare(&place, mNowCenter, screenCenter.length());
 
-    Vec2f screenCenter(MR::getScreenWidth() / 2.0f, static_cast< s32 >(NebulaFrameClock::cScreenLines) / 2.0f);
-
-    f32 screenRadius = screenCenter.length();
-    Vec2f offset(screenCenter - position);
-    Vec2f direction(offset.x, offset.y);
-    {
-        // The place is from the centre already (getNowCenter); the picture's offset scales it by the two fields of view, and
-        // the ring's turn is read from the place alone, the same on every screen. Its strength is the picture's.
-        direction.set(-position.x, -position.y);
-        const f32 scale = MR::tanDegree(MR::getFovy() * 0.5f) / MR::tanDegree(MR::getRenderFovy() * 0.5f);
-        offset.set(direction.x * scale, direction.y * scale);
-    }
-    f32 distanceRate = offset.length() / screenRadius;
-
-    Vec3f rotation(0.0f, 0.0f, 0.0f);
-
-    if (MR::isNearZero(direction)) {
-        rotation.z = 0.0f;
-    } else {
-        MR::normalize(&direction);
-        rotation.z = MR::calcRotateY(direction.x, direction.y);
-    }
-
-    mRing->mRotation.set(rotation);
-    f32 ringFrame = distanceRate;
-    if (ringFrame > 1.0f) {
-        ringFrame = 1.0f;
-    }
-
-    mRing->mRingFrame = ringFrame;
-    mRing->mFlareStrength = MR::clamp(1.0f - distanceRate, 0.0f, 1.0f);
-    mGlow->mFlareStrength = MR::clamp(1.0f - distanceRate, 0.0f, 1.0f);
-    mLine->mFlareStrength = MR::clamp(1.0f - distanceRate, 0.0f, 1.0f);
+    mRing->mPosition.set(place.mPosition);
+    mGlow->mPosition.set(place.mPosition);
+    mLine->mPosition.set(place.mPosition);
+    mRing->mRotation.set(place.mRotation);
+    mRing->mRingFrame = place.mRingFrame;
+    mRing->mFlareStrength = place.mStrength;
+    mGlow->mFlareStrength = place.mStrength;
+    mLine->mFlareStrength = place.mStrength;
 }
 
 bool LensFlareDirector::isFlareShown() const {
@@ -360,13 +368,19 @@ void LensFlareDirector::drawSight() const {
     if (mSightObj < 0 || !isFlareShown() || !ScreenLens::lensFlareCopies(NebulaHost::option(NEBULA_OPTION_LOOK), GameLightSignal::pictureTakes())) {
         return;
     }
+    drawSightInto(mSightTargets, 0xFFFFFFFFu);
+}
 
+// The sight pass of the screen's flare (slot none) or of a view's, under the camera set now.
+void LensFlareDirector::drawSightInto(GameTexture* const* pTargets, u32 slot) const {
+    SightDrawn& rSight = slot < cViews ? sViewSight[slot] : sSight;
+    const s32 obj = slot < cViews ? mViewSightObj[slot] : mSightObj;
     const u32 frame = Frame::number();
-    const bool hasLast = sSight.mDrawn && sSight.mFrame + 1u == frame;
-    const u32 target = hasLast ? 1u - sSight.mTarget : 0u;
+    const bool hasLast = rSight.mDrawn && rSight.mFrame + 1u == frame;
+    const u32 target = hasLast ? 1u - rSight.mTarget : 0u;
 
     BrightSample samples[BrightObjBase::cSampleCount];
-    const BrightObjBase* pObj = mBrightObjArray[mSightObj];
+    const BrightObjBase* pObj = mBrightObjArray[obj];
     if (pObj->isShining()) {
         pObj->calcSamples(samples);
     } else {
@@ -376,13 +390,13 @@ void LensFlareDirector::drawSight() const {
     }
 
     ImageEffectLocalUtil::setupDrawTexture();
-    GameTexture* pTarget = mSightTargets[target];
+    GameTexture* pTarget = pTargets[target];
     Frame::targetBeginPixelsOverFrame(pTarget->image(), 1, 1, 0, nullptr, NEBULA_TARGET_RGBA, mDepthKey->image());
     SiteMaterial material;
     material.init(NEBULA_SHADER_FLARE_SIGHT, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
     material.setTexture(0, mDepthKey);
     if (hasLast) {
-        material.setTexture(1, mSightTargets[sSight.mTarget]);
+        material.setTexture(1, pTargets[rSight.mTarget]);
     }
     material.constants[0] = hasLast ? 1.0f : 0.0f;
     material.constants[1] = ::cSightStep;
@@ -398,9 +412,9 @@ void LensFlareDirector::drawSight() const {
     MR::loadProjectionMtx();
     MR::loadViewMtx();
 
-    sSight.mFrame = frame;
-    sSight.mTarget = target;
-    sSight.mDrawn = true;
+    rSight.mFrame = frame;
+    rSight.mTarget = target;
+    rSight.mDrawn = true;
 }
 
 // The frame before the flare's models are drawn.
@@ -431,6 +445,135 @@ void LensFlareDirector::endFlareDraw() const {
     MR::drawInitFor2DModel();
 }
 
+// The flare's parts the player's place asks for, as movement() reads them.
+s32 LensFlareDirector::areaBits() {
+    return checkArea();
+}
+
+void LensFlareDirector::drawViewSight(u32 slot) {
+    mViewSightObj[slot] = -1;
+    if (areaBits() == 0 || !ScreenLens::lensFlareCopies(NebulaHost::option(NEBULA_OPTION_LOOK), GameLightSignal::pictureTakes())) {
+        return;
+    }
+    // checkBrightObj's choice, from this view's camera.
+    for (u32 i = 0; i < mBrightObjCount; i++) {
+        if (mBrightObjArray[i]->isShining() && mBrightObjArray[i]->countSeenSamples() != 0) {
+            mViewSightObj[slot] = static_cast< s32 >(i);
+            break;
+        }
+    }
+    if (mViewSightObj[slot] < 0) {
+        return;
+    }
+    for (u32 i = 0; i < 2; i++) {
+        if (mViewSightTargets[slot][i] == nullptr) {
+            mViewSightTargets[slot][i] = GameTexture::createPixelTarget(1, 1);
+        }
+    }
+    drawSightInto(mViewSightTargets[slot], slot);
+}
+
+void LensFlareDirector::drawViewFlare(u32 slot, f32 aspect) {
+    const s32 area = areaBits();
+    const s32 obj = mViewSightObj[slot];
+    if (area == 0 || obj < 0 || sViewSight[slot].mFrame != Frame::number()) {
+        return;
+    }
+    Vec2f center;
+    mBrightObjArray[obj]->getNowCenter(&center);
+    const f32 lines = static_cast< f32 >(static_cast< s32 >(NebulaFrameClock::cScreenLines));
+    const Vec2f corner(lines * aspect * 0.5f, lines * 0.5f);
+    FlarePlace place;
+    ::placeFlare(&place, center, corner.length());
+
+    // The models as this view has them, then as the step had them.
+    LensFlareModel* const models[3] = {mRing, mGlow, mLine};
+    struct Kept {
+        Vec3f mPosition;
+        Vec3f mRotation;
+        f32 mStrength;
+        f32 mFade;
+        f32 mRingFrame;
+        bool mHidden;
+        bool mDrawn;
+    } kept[3];
+    const f32 ringFrame = mRing->mRingFrame;
+    for (u32 i = 0; i < 3; i++) {
+        LensFlareModel* const pModel = models[i];
+        Kept& rKept = kept[i];
+        rKept.mDrawn = (area >> (i + 1) & 1) != 0 && !MR::isDead(pModel);
+        if (!rKept.mDrawn) {
+            continue;
+        }
+        rKept.mPosition.set(pModel->mPosition);
+        rKept.mRotation.set(pModel->mRotation);
+        rKept.mStrength = pModel->mFlareStrength;
+        rKept.mFade = pModel->mFadeLevel;
+        rKept.mHidden = MR::isHiddenModel(pModel);
+        pModel->mPosition.set(place.mPosition);
+        if (pModel == mRing) {
+            pModel->mRotation.set(place.mRotation);
+            mRing->mRingFrame = place.mRingFrame;
+        }
+        pModel->mFlareStrength = place.mStrength;
+        pModel->mFadeLevel = 1.0f;  // how much shows is the view's sight's
+        if (rKept.mHidden) {
+            MR::showModel(pModel);
+        }
+    }
+
+    // The 2D list's projection, squeezed across as the view's picture will be when it is placed: a circle stays one.
+    const f32 squeeze = MR::getScreenAspect() / aspect;
+    const f32 middle = MR::getScreenWidth() * 0.5f;
+    MR::drawInitFor2DModel();
+    for (u32 i = 0; i < 3; i++) {
+        if (kept[i].mDrawn) {
+            models[i]->controlAnim();
+            models[i]->calcAnim();
+            models[i]->calcViewAndEntry();
+        }
+    }
+    Mtx44 projection;
+    NebulaMtxOrtho(projection, 0.0f, -MR::getScreenHeight(), middle - middle / squeeze, middle + middle / squeeze, -1000.0f, 1000.0f);
+    MR::useOrthographic(projection);
+    mWithoutKey->copyFrame();
+    CategoryList::drawOpa(MR::DrawBufferType_Model3DFor2D);
+    CategoryList::drawXlu(MR::DrawBufferType_Model3DFor2D);
+    // endFlareDraw with this view's sight.
+    const SightDrawn last = sSight;
+    GameTexture* const lastTargets[2] = {mSightTargets[0], mSightTargets[1]};
+    sSight = sViewSight[slot];
+    mSightTargets[0] = mViewSightTargets[slot][0];
+    mSightTargets[1] = mViewSightTargets[slot][1];
+    endFlareDraw();
+    sSight = last;
+    mSightTargets[0] = lastTargets[0];
+    mSightTargets[1] = lastTargets[1];
+
+    for (u32 i = 0; i < 3; i++) {
+        LensFlareModel* const pModel = models[i];
+        const Kept& rKept = kept[i];
+        if (!rKept.mDrawn) {
+            continue;
+        }
+        pModel->mPosition.set(rKept.mPosition);
+        pModel->mRotation.set(rKept.mRotation);
+        pModel->mFlareStrength = rKept.mStrength;
+        pModel->mFadeLevel = rKept.mFade;
+        if (rKept.mHidden) {
+            MR::hideModel(pModel);
+        }
+    }
+    mRing->mRingFrame = ringFrame;
+    // The tests' word that a view drew its flare: once for each view.
+    if (luma::modlog::facts() && (sFlareSaid & (1u << slot)) == 0u) {
+        sFlareSaid |= 1u << slot;
+        char number[16];
+        nebula_snprintf(number, sizeof(number), "%u", slot);
+        luma::modlog::fact("viewport.flare", number);
+    }
+}
+
 namespace MR {
     void addBrightObj(BrightObjBase* pBrightObj) {
         if (!MR::isExistSceneObj(SceneObj_LensFlareDirector)) {
@@ -447,7 +590,18 @@ namespace MR {
 
     void drawLensFlareSight() {
         if (MR::isExistSceneObj(SceneObj_LensFlareDirector)) {
-            ::getLensFlareDirector()->drawSight();
+            const s32 slot = luma::viewport::currentSlot();
+            if (slot >= 0) {
+                ::getLensFlareDirector()->drawViewSight(static_cast< u32 >(slot));
+            } else {
+                ::getLensFlareDirector()->drawSight();
+            }
+        }
+    }
+
+    void drawViewLensFlare(u32 slot, f32 aspect) {
+        if (MR::isExistSceneObj(SceneObj_LensFlareDirector)) {
+            ::getLensFlareDirector()->drawViewFlare(slot, aspect);
         }
     }
 

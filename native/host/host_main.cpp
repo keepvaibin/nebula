@@ -7043,6 +7043,39 @@ std::vector<std::string> gGameLanguages;
 // The mods' disc files, cooked once into a store the game reads over its own (cook/overlay.rs): by the cooker beside
 // this program, again when what they change has changed. A failure leaves the game as it is and says why in the log.
 void cook_mod_files(const galaxy::mods::ModPlan& plan, const fs::path& settings_folder, const std::string& game_id);
+// Whether a mod that is on imports LumaCore's `xr` service: its library's table (luma_mod) is read, and no code of
+// the library runs on Windows. Only a mod whose code the player allowed is looked at.
+bool imports_xr(const galaxy::mods::ModInfo& mod) {
+    if (!mod.enabled || !mod.code_allowed || !mod.luma) return false;
+    const std::string entry = galaxy::luma::code_entry(galaxy::luma::plugin_target());
+    if (entry.empty()) return false;
+    const fs::path library = mod.path / fs::path(entry);
+    std::error_code error;
+    if (!fs::is_regular_file(library, error)) return false;
+#if defined(_WIN32)
+    const HMODULE loaded = LoadLibraryExW(library.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+    if (loaded == nullptr) return false;
+    const auto* info = reinterpret_cast<const LumaModInfo*>(GetProcAddress(loaded, "luma_mod"));
+#else
+    void* const loaded = dlopen(library.c_str(), RTLD_LAZY | RTLD_LOCAL);
+    if (loaded == nullptr) return false;
+    const auto* info = static_cast<const LumaModInfo*>(dlsym(loaded, "luma_mod"));
+#endif
+    bool found = false;
+    if (info != nullptr && info->size >= offsetof(LumaModInfo, start) && info->imports != nullptr) {
+        for (std::uint32_t i = 0; i < info->import_count && i < 65536u && !found; ++i) {
+            const LumaImport& row = info->imports[i];
+            found = row.kind == LUMA_IMPORT_SERVICE && row.name != nullptr && std::strcmp(row.name, "xr") == 0;
+        }
+    }
+#if defined(_WIN32)
+    FreeLibrary(loaded);
+#else
+    dlclose(loaded);
+#endif
+    return found;
+}
+
 // `mods`: the start's scan (scan_mods(game_id) with the played language set).
 void prepare_mod_files(const fs::path& settings_folder, const std::string& game_id, std::vector<galaxy::mods::ModInfo> mods) {
     const std::string language =
@@ -8667,6 +8700,8 @@ int main(int argc, char** argv) {
             galaxy::render::set_texture_pack_mod_folders(galaxy::mods::texture_folders(mods),
                                                          galaxy::mods::texture_folder_categories_off(mods));
             galaxy::render::set_movie_mod_folders(galaxy::mods::movie_folders(mods));
+            // svc.xr: with a mod on that uses it, the device is made with what the headset's runtime asks for.
+            if (std::any_of(mods.begin(), mods.end(), imports_xr)) galaxy::xr::expect();
             prepare_mod_files(settings_folder, game_id, std::move(mods));
         }
 #if defined(NEBULA_HOST_RENDERER)

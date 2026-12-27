@@ -3,6 +3,7 @@
 // The settings menu and HOME Menu on every platform: their state, keys and what they show. The window's own side is the
 // interface in host_window.h (host_window_win32.cpp, the SDL host).
 
+#include "galaxy/render/xr_bridge.h"
 #include "galaxy/input/device_motion.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/content_viewport.h"
@@ -9485,7 +9486,11 @@ std::int32_t take_pointer_wheel() noexcept {
 std::string galaxy::ui::device_sign(unsigned index) {
     if (index == NEBULA_SIGN_SCREENSHOT) {
         const auto notice = galaxy::render::screenshot::notice();
-        if (!notice) return {};
+        if (!notice) {
+            // Else why the headset could not be used (svc.xr's start).
+            const std::string xr = galaxy::xr::notice();
+            return xr.empty() ? std::string() : galaxy::modlog::row_words(xr.c_str(), {}, {});
+        }
         return notice->saved ? galaxy::modlog::row_words("Screenshot.Saved", {}, {{"file", notice->file}})
                              : galaxy::modlog::row_words("Screenshot.Failed", {}, {});
     }

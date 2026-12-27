@@ -40,6 +40,10 @@ extern "C" {
 #define LUMA_XR_SCALE_LEAST 0.001f /* the least meters per game unit */
 #define LUMA_XR_SCALE_MOST 1.0f    /* the most meters per game unit */
 #define LUMA_XR_SCALE_FIRST 0.01f  /* the meters per game unit a session starts with */
+/* Where set_hud's panel hangs: in the room, following the head only when it turns far away, or on the head. */
+#define LUMA_XR_HUD_WORLD 0u
+#define LUMA_XR_HUD_HEAD 1u
+#define LUMA_XR_HUD_FOLLOW_LEAST 10.0f /* the least follow_angle, in degrees; 180 is never */
 /* The longest haptic pulse, in seconds. */
 #define LUMA_XR_HAPTIC_MOST 5.0f
 
@@ -84,7 +88,7 @@ typedef struct LumaXrService {
     int32_t (*stop)(const LumaMod* mod);
     /* 1.0. LUMA_OK while this mod's session runs; LUMA_E_ABSENT when none does (stopped, or lost by the runtime). */
     int32_t (*running)(const LumaMod* mod);
-    /* 1.0. The head's place and heading now become the game camera's. LUMA_OK; no session: LUMA_E_STATE, not reported. */
+    /* 1.0. The head's place and heading now become the game camera's, and the panel comes before them. LUMA_OK; no session: LUMA_E_STATE, not reported. */
     int32_t (*recenter)(const LumaMod* mod);
     /* 1.0. Metres a game unit stands for, LUMA_XR_SCALE_LEAST to LUMA_XR_SCALE_MOST: larger makes the world bigger to the
        player. LUMA_OK; out of range: LUMA_E_ARGUMENT, reported; no session: LUMA_E_STATE. */
@@ -92,10 +96,13 @@ typedef struct LumaXrService {
     /* 1.0. A comfort vignette: each eye's edges darkened by `strength`, 0 (none, as at start) to 1. LUMA_OK; out of
        range: LUMA_E_ARGUMENT, reported; no session: LUMA_E_STATE. */
     int32_t (*set_vignette)(const LumaMod* mod, float strength);
-    /* 1.0. The HUD's panel: `distance` metres before the head (0.5 to 10) and `width` metres wide (0.2 to 10); it starts
-       2 and 1.6. A panel wider than an eye sees is drawn as wide as it sees. LUMA_OK; out of range: LUMA_E_ARGUMENT,
+    /* 1.0. The panel that shows the game's 2D (HUD, menus, maps, loading screens, movies) in the headset: `distance`
+       metres away (0.5 to 10) and `width` metres wide (0.2 to 10), bent by `curve` (0 flat, 1 a cylinder around the
+       player), hung in the room (LUMA_XR_HUD_WORLD) or on the head (LUMA_XR_HUD_HEAD). In the room it follows smoothly
+       once the head turns more than `follow_angle` degrees from it (LUMA_XR_HUD_FOLLOW_LEAST to 180, which is never) or
+       moves half a metre. A session starts with 2, 1.6, 0.5, world, 40. LUMA_OK; out of range: LUMA_E_ARGUMENT,
        reported; no session: LUMA_E_STATE. */
-    int32_t (*set_hud)(const LumaMod* mod, float distance, float width);
+    int32_t (*set_hud)(const LumaMod* mod, float distance, float width, float curve, uint32_t anchor, float follow_angle);
     /* 1.0. The head's pose. LUMA_OK and *out; no session: LUMA_E_ABSENT, not reported, *out zeroed; a null out:
        LUMA_E_ARGUMENT, reported. */
     int32_t (*head)(const LumaMod* mod, LumaXrPose* out);

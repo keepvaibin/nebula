@@ -11,13 +11,23 @@ The `xr` service drives a virtual reality headset through the player's OpenXR ru
 
 It works on Windows with each of Nebula's renderers, and on Linux with Vulkan. On macOS, iPad and Android, or with no OpenXR runtime installed, `available` and `start` answer that there is none. Nothing of OpenXR is loaded until a mod asks.
 
-Each eye is the whole game picture drawn for that eye, as a [viewport](viewport.md) view is: the map, objects, players, particles, shadows, lights, water, sky and screen effects, with that eye's own off-center field of view. The game's HUD and screens are a flat panel in front of the head, seen by both eyes. The window shows the left eye on the left and the right eye on the right.
+Each eye is the whole game picture drawn for that eye, as a [viewport](viewport.md) view is: the map, objects, players, particles, shadows, lights, water, sky and screen effects, with that eye's own off-center field of view. The game's HUD and screens are a panel in the room, seen by both eyes: see [The panel](#the-panel). The window shows the left eye on the left and the right eye on the right.
 
-The same things are off as while views are open: ray tracing, frame generation, in-between pictures and the lens flare are not drawn, and HDR highlights end at the paper white. A session and viewport views cannot be open at once.
+The same things are off as while views are open: ray tracing is not drawn, and frame generation and in-between pictures are off. Each eye has its own lens flare. The headset's picture is SDR. A session and viewport views cannot be open at once.
 
 The game's frame rate and VSync settings still pace the game. For a smooth picture in the headset, set the frame rate to the headset's or higher and turn VSync off. Each eye is drawn at the game's own resolution.
 
 The controllers are read through `hand`. They do not play the game by themselves: a mod can turn them into the game's buttons with [input](input.md).
+
+### The panel
+
+Everything the game draws over its 3D picture is on the panel: the HUD, the pause, Settings and HOME menus, loading screens, movies and cutscene text. Where a scene has no 3D picture, the eyes are black around it. Frames go on to the headset while a stage loads.
+
+The panel stands before the player and stays there while the head looks around it. When the head has turned further than the follow angle from it, or moved half a meter, it comes after the head. `recenter` puts it before the player again. With the anchor `LUMA_XR_HUD_HEAD` it stays in front of the head at all times. A curve of 0 is a flat panel, 1 a part of a cylinder around the player. `set_hud` sets all of these.
+
+### Vulkan
+
+A runtime asks for Vulkan extensions before Nebula makes its graphics device. Nebula asks it then only when a mod that uses `xr` is on as the game starts, so turn such a mod on and restart. When the headset cannot be used, `start` returns `LUMA_E_ABSENT` and a notice says why: it is on another graphics card, the graphics card lacks something it needs, or Nebula must be restarted.
 
 ### Example
 
@@ -63,6 +73,9 @@ The header is `native/include/luma_xr.h`. In LumaScript, a service is called by 
 | `LUMA_XR_SCALE_MOST` | `1.0f` | The most meters per game unit. |
 | `LUMA_XR_SCALE_FIRST` | `0.01f` | The meters per game unit a session starts with. |
 | `LUMA_XR_HAPTIC_MOST` | `5.0f` | The longest haptic pulse, in seconds. |
+| `LUMA_XR_HUD_WORLD` | `0` | The panel stands in the room and follows the head when it turns far. |
+| `LUMA_XR_HUD_HEAD` | `1` | The panel is fixed to the head. |
+| `LUMA_XR_HUD_FOLLOW_LEAST` | `10.0f` | The least follow angle, in degrees. |
 
 ## Structures
 
@@ -131,7 +144,7 @@ xr.start() -> bool
 int32_t start(const LumaMod* mod);
 ```
 
-Starts the session (`LUMA_OK`; already this mod's: `LUMA_OK`). No runtime: `LUMA_E_ABSENT`, not reported; another mod's session, or viewport views open: `LUMA_E_STATE`, not reported.
+Starts the session (`LUMA_OK`; already this mod's: `LUMA_OK`). No runtime, or one that cannot use Nebula's graphics device: `LUMA_E_ABSENT`, not reported; another mod's session, or viewport views open: `LUMA_E_STATE`, not reported.
 
 ### `stop`
 
@@ -167,7 +180,7 @@ xr.recenter() -> bool
 int32_t recenter(const LumaMod* mod);
 ```
 
-The head's place and heading now become the game camera's. `LUMA_OK`; no session: `LUMA_E_STATE`, not reported.
+The head's place and heading now become the game camera's, and the panel is put before the player. `LUMA_OK`; no session: `LUMA_E_STATE`, not reported.
 
 ### `set_world_scale`
 
@@ -196,14 +209,14 @@ A comfort vignette: each eye's edges darkened by `strength`, 0 (none, as at star
 ### `set_hud`
 
 ```lumascript
-xr.set_hud(distance: f32, width: f32) -> bool
+xr.set_hud(distance: f32, width: f32, curve: f32, anchor: u32, follow_angle: f32) -> bool
 ```
 
 ```c
-int32_t set_hud(const LumaMod* mod, float distance, float width);
+int32_t set_hud(const LumaMod* mod, float distance, float width, float curve, uint32_t anchor, float follow_angle);
 ```
 
-The HUD's panel: `distance` meters before the head (0.5 to 10) and `width` meters wide (0.2 to 10); it starts 2 and 1.6. A panel wider than an eye sees is drawn as wide as it sees. `LUMA_OK`; out of range: `LUMA_E_ARGUMENT` (reported); no session: `LUMA_E_STATE`.
+The HUD's panel: `distance` meters away (0.5 to 10), `width` meters wide (0.2 to 10) along its curve, `curve` 0 (flat) to 1 (a cylinder around the player), `anchor` `LUMA_XR_HUD_WORLD` or `LUMA_XR_HUD_HEAD`, and `follow_angle` in degrees (`LUMA_XR_HUD_FOLLOW_LEAST` to 180; 180: it never follows). It starts 2, 1.6, 0.5, world and 40. `LUMA_OK`; out of range: `LUMA_E_ARGUMENT` (reported); no session: `LUMA_E_STATE`.
 
 ### `head`
 

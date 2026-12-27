@@ -462,7 +462,9 @@ TEST_HOOKS = ("GALAXY_TEST_VRAM_BUDGET_MB", "GALAXY_TEST_DISC_DELAY_US", "GALAXY
               "GALAXY_TEST_MODS_SCREEN", "GALAXY_TEST_MODS_CHANGED", "GALAXY_TEST_REMAKE_TARGETS",
               "GALAXY_TEST_REBUILD_DELAY_MS", "GALAXY_TEST_CPU_LOAD", "GALAXY_TEST_WORKERS", "GALAXY_TEST_RUN_ALL",
               "GALAXY_TEST_EXTRA_SERVICES", "GALAXY_TEST_UNREADABLE",
-              "GALAXY_TEST_XR_RUNTIME")
+              # Read by the host itself: the stand-in OpenXR runtime (xr_bridge.cpp) and the wide scene targets of HDR
+              # output on a display without it (renderer_common.cpp).
+              "GALAXY_TEST_XR_RUNTIME", "GALAXY_TEST_XR_FAKE", "GALAXY_TEST_WIDE_SCENE")
 
 
 def setting_names():

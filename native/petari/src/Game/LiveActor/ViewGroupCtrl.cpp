@@ -1,4 +1,5 @@
 #include "Game/LiveActor/ViewGroupCtrl.hpp"
+#include "Game/LiveActor/ViewGroupViews.hpp"
 #include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/AreaObj/AreaObj.hpp"
 #include "Game/LiveActor/ClippingActorInfo.hpp"
@@ -86,34 +87,18 @@ void ViewGroupCtrl::update() {
         }
     }
 
-    // svc.viewport: every view's player counts too, so a group is hidden only where each of them is in a hiding cube.
     if (luma::viewport::on()) {
+        struct Cubes {
+            AreaObjMgr* mMgr;
+            const luma::viewport::ClipView* mViews;
+            s32 count() const { return mMgr->getNumAreaObj(); }
+            s32 group(s32 i) const { return mMgr->getAreaObj(i)->mObjArg0; }
+            s32 level(s32 i) const { return mMgr->getAreaObj(i)->mObjArg1; }
+            bool holds(s32 i, u32 v) const { return mMgr->getAreaObj(i)->isInVolume(mViews[v].place); }
+        };
         luma::viewport::ClipView views[LUMA_VIEWPORTS_MOST];
         const u32 count = luma::viewport::clipViews(views, LUMA_VIEWPORTS_MOST);
-        for (u32 v = 0; v < count; v++) {
-            for (s32 group = 0; group < mMaxViewGroupId; group++) {
-                if (!mViewGroupData[group].mIsHidden) {
-                    continue;
-                }
-                bool hides = false;
-                for (s32 i = 0; i < mViewCubeMgr->getNumAreaObj(); i++) {
-                    AreaObj* area = mViewCubeMgr->getAreaObj(i);
-                    hides = hides || (area->mObjArg0 == group && area->mObjArg1 == 4 && area->isInVolume(views[v].place));
-                }
-                if (!hides) {
-                    mViewGroupData[group].mIsHidden = false;
-                }
-            }
-            for (s32 i = 0; i < mViewCubeMgr->getNumAreaObj(); i++) {
-                AreaObj* area = mViewCubeMgr->getAreaObj(i);
-                if (area->mObjArg0 >= 0 && area->mObjArg1 != 4 && area->isInVolume(views[v].place)) {
-                    ViewGroupCtrlDataEntry* entry = &mViewGroupData[area->mObjArg0];
-                    entry->mIsPlayerInside = true;
-                    entry->mIsNear = entry->mIsNear || area->mObjArg1 == 1;
-                    entry->mIsFar = entry->mIsFar || area->mObjArg1 == 3;
-                }
-            }
-        }
+        countViewGroupViews(mViewGroupData, mMaxViewGroupId, count, Cubes{mViewCubeMgr, views});
     }
 
     // A player on a cube's edge (or a platform carrying it across) leaves and re-enters every few steps; each time the

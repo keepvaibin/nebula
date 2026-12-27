@@ -305,6 +305,16 @@ namespace Frame {
     void copyFrame(const void* pKey, bool listOnly = false);
     // copyFrame, the picture also the headset's eye's (svc.xr; NEBULA_COPY_XR_EYE), drawn from located frame `serial`.
     void copyEye(const void* pKey, u32 eye, u32 serial);
+    // copyFrame, the picture keeping the scene's light past white where the frame has it (NEBULA_COPY_WIDE): a view of
+    // svc.viewport with HDR output.
+    void copyFrameWide(const void* pKey);
+    // A layer recorded once and drawn twice (svc.xr's 2D panel). The caller clears the frame to the layer's first
+    // background and calls layerBegin; records the layer; layerEnd; keeps that picture; clears to the second background
+    // and calls layerAgain: the passes between layerBegin and layerEnd are drawn again there, as they were recorded
+    // (no game code runs twice).
+    void layerBegin();
+    void layerEnd();
+    void layerAgain();
     // The frame's depth so far as `pKey`'s picture, at full precision in the host's encoding (reversed: 1 nearest).
     void copyDepth(const void* pKey);
     void takeFrame(const void* pKey);
