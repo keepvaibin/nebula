@@ -1796,7 +1796,8 @@ private:
     };
     CardRecord mCards[64];
     u32 mCardNext;
-    const u8* cardRecord(const u8* pFrom, u32 width, u32 height);
+    // `corner`: the radius its corners are rounded with, in the picture's own texels.
+    const u8* cardRecord(const u8* pFrom, u32 width, u32 height, f32 corner);
     f32 mRowHeight;
     f32 mRowButton;  // a row's button's height
     f32 mKnob;       // a row's slider's
@@ -5955,7 +5956,8 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
         const bool face = rData.mii != nullptr && rData.mii[0] != 0;
         RowChip* pFace = (face || rData.thumb != nullptr) && rRow.mButtonCount > 0 ? useRowChip(i, ChipSwatch, 0, u"") : nullptr;
         if (pFace != nullptr) {
-            const f32 side = mRowHeight - 4.0f;
+            // A card's box stays inside the row, clear of its edge and focus ring.
+            const f32 side = rData.thumb != nullptr ? mRowHeight - cRowGap - cRowCardInset * 2.0f : mRowHeight - 4.0f;
             placeRowBox(*pFace, x - side * 0.5f, y, side, side, cRowButtonRadius, false, false);
             paint(pFace->mFace, cRowButtonOff, cFrameRing);
             pFace->mEdge->SetVisible(false);
@@ -5965,18 +5967,27 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
                 placePicture(*pFace, pFace->mOver, pFace->mOverMap, nullptr, 0, 0, 0.0f, 0.0f, 0.0f);
             } else {
                 const f32 inner = side - cRowGap;
+                const f32 longest = static_cast< f32 >(rData.thumb_width > rData.thumb_height ? rData.thumb_width : rData.thumb_height);
                 placePicture(*pFace, pFace->mThumb, pFace->mThumbMap,
-                             cardRecord(rData.thumb, rData.thumb_width, rData.thumb_height), rData.thumb_width, rData.thumb_height,
-                             inner, inner, 0.0f);
+                             cardRecord(rData.thumb, rData.thumb_width, rData.thumb_height, cRowButtonRadius * longest / inner),
+                             rData.thumb_width, rData.thumb_height, inner, inner, 0.0f);
                 placePicture(*pFace, pFace->mOver, pFace->mOverMap, pMii != nullptr ? pMii->image() : nullptr,
                              NebulaMiiIcons::cSide * 2, NebulaMiiIcons::cSide * 2, inner * 0.45f, inner * 0.45f, inner * 0.27f);
+            }
+            // A shut card's pictures are dimmed with its text and button, the focus on it or not.
+            const f32 lit = (rData.flags & NEBULA_SETTINGS_ROW_OFF) != 0 ? 0.4f : 1.0f;
+            if (pFace->mThumb != nullptr) {
+                pFace->mThumb->SetAlpha(lit);
+            }
+            if (pFace->mOver != nullptr) {
+                pFace->mOver->SetAlpha(lit);
             }
         }
     }
 }
 
 // A card's picture as a texture record; null without memory.
-const u8* NebulaSettingsScreen::cardRecord(const u8* pFrom, u32 width, u32 height) {
+const u8* NebulaSettingsScreen::cardRecord(const u8* pFrom, u32 width, u32 height, f32 corner) {
     for (u32 i = 0; i < 64; i++) {
         if (mCards[i].mFrom == pFrom) {
             return mCards[i].mRecord;
@@ -5994,6 +6005,19 @@ const u8* NebulaSettingsScreen::cardRecord(const u8* pFrom, u32 width, u32 heigh
     if (rCard.mRecord != nullptr) {
         nebula_texture_init(rCard.mRecord, width, height, 1, NEBULA_TEXTURE_RGBA8, 0);
         memcpy(rCard.mRecord + NEBULA_TEXTURE_HEADER, pFrom, static_cast< size_t >(width) * height * 4);
+        // Round corners, as the box behind it has: a texel's alpha by how much of it is inside the corner's circle.
+        u8* const pTexels = rCard.mRecord + NEBULA_TEXTURE_HEADER;
+        for (u32 y = 0; y < height; y++) {
+            const f32 dy = corner - (static_cast< f32 >(y < height - 1 - y ? y : height - 1 - y) + 0.5f);
+            for (u32 x = 0; dy > 0.0f && x < width; x++) {
+                const f32 dx = corner - (static_cast< f32 >(x < width - 1 - x ? x : width - 1 - x) + 0.5f);
+                if (dx > 0.0f) {
+                    const f32 inside = clamp(corner + 0.5f - __builtin_sqrtf(dx * dx + dy * dy), 0.0f, 1.0f);
+                    u8& rAlpha = pTexels[(y * width + x) * 4 + 3];
+                    rAlpha = static_cast< u8 >(static_cast< f32 >(rAlpha) * inside);
+                }
+            }
+        }
         RenderTexture::rewritten(rCard.mRecord, room);
     }
     return rCard.mRecord;
