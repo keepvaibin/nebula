@@ -7,7 +7,7 @@
 
 use super::celestial::{Kind, Stage};
 use super::debake::{cross, dot, luma, srgb_to_linear, unit, V3};
-use super::debake_map::{Art, At, Laid};
+use super::debake_map::{Art, At, Laid, TOGETHER};
 use super::art_split::{self, Cover};
 
 /// The cells a side of a cube's face the stars are listed by (celestial_sky.hlsl kStarCells).
@@ -87,21 +87,48 @@ pub fn texel_angle(side: usize, x: usize, y: usize) -> f64 {
     at(x1, y1) - at(x0, y1) - at(x1, y0) + at(x0, y0)
 }
 
-/// Where a ray from the middle meets a triangle: how far, and the corners' shares.
-fn meet(d: V3, p: [V3; 3]) -> Option<(f64, V3)> {
+/// `texel_angle` of every texel of a face, its rows on end.
+fn texel_angles(side: usize) -> Vec<f64> {
+    if side >= 1024 {
+        return (0..side * side).map(|n| texel_angle(side, n % side, n / side)).collect();
+    }
+    // Four texels share a corner, and all six faces a texel's angle.
+    let c = |n: usize| 2.0 * n as f64 / side as f64 - 1.0;
+    let row = |y: f64| -> Vec<f64> { (0..=side).map(c).map(|x| (x * y).atan2((x * x + y * y + 1.0).sqrt())).collect() };
+    let mut over = row(c(0));
+    let mut angles = Vec::with_capacity(side * side);
+    for y in 0..side {
+        let under = row(c(y + 1));
+        angles.extend((0..side).map(|x| under[x + 1] - under[x] - over[x + 1] + over[x]));
+        over = under;
+    }
+    angles
+}
+
+/// Where rays from the middle meet a triangle: whether they do, how far, and the corners' shares.
+struct Meets {
+    meets: [bool; TOGETHER],
+    far: [f64; TOGETHER],
+    shares: [[f64; TOGETHER]; 3],
+}
+
+#[inline(always)]
+fn meet(d: &[V3; TOGETHER], p: [V3; 3]) -> Meets {
     let sub = |a: V3, b: V3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let (e1, e2) = (sub(p[1], p[0]), sub(p[2], p[0]));
-    let h = cross(d, e2);
-    let det = dot(e1, h);
-    if det.abs() < 1e-12 {
-        return None;
-    }
     let s = p[0].map(|v| -v);
-    let u = dot(s, h) / det;
     let q = cross(s, e1);
-    let v = dot(d, q) / det;
-    let t = dot(e2, q) / det;
-    (u >= -1e-9 && v >= -1e-9 && u + v <= 1.0 + 1e-9 && t > 0.0).then_some((t, [1.0 - u - v, u, v]))
+    let along = dot(e2, q);
+    let mut out = Meets { meets: [false; TOGETHER], far: [0.0; TOGETHER], shares: [[0.0; TOGETHER]; 3] };
+    for n in 0..TOGETHER {
+        let h = cross(d[n], e2);
+        let det = dot(e1, h);
+        let (u, v, t) = (dot(s, h) / det, dot(d[n], q) / det, along / det);
+        out.meets[n] = (det.abs() >= 1e-12) & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1.0 + 1e-9) & (t > 0.0);
+        out.far[n] = t;
+        (out.shares[0][n], out.shares[1][n], out.shares[2][n]) = (1.0 - u - v, u, v);
+    }
+    out
 }
 
 /// A triangle's texels on a face: the bounds of what of it lies in front of the face's plane.
@@ -134,8 +161,8 @@ fn bounds(face: usize, side: usize, p: [V3; 3]) -> Option<[usize; 4]> {
     (lo[0] < hi[0]).then(|| [held(lo[0].floor()), held(hi[0].ceil()), held(lo[1].floor()), held(hi[1].ceil())]).filter(|b| b[0] < b[1] && b[2] < b[3])
 }
 
-/// How many rows of a face are drawn or halved at once.
-const BAND: usize = 64;
+/// How many rows of a face are drawn or halved at once: each worker holds as many, at twice the side.
+const BAND: usize = 16;
 
 /// A cube's texels in bands of rows, each with its face and its first row: every worker writes its own.
 fn bands<'a>(side: usize, light: &'a mut [Texel], own: &'a mut [bool]) -> Vec<(usize, usize, &'a mut [Texel], &'a mut [bool])> {
@@ -172,7 +199,7 @@ impl<'a> Drawn<'a> {
                 let mut maps = std::collections::BTreeSet::new();
                 split.art.iter().for_each(|&id| split.full.maps(id, &mut maps));
                 let (mesh, posed) = (&laid.meshes[k], &laid.posed[k]);
-                let art = Art { laid, m, split };
+                let art = Art::new(laid, m, split);
                 for t in posed.indices.chunks_exact(3) {
                     let corner = [0, 1, 2].map(|c: usize| t[c] as usize);
                     let p = corner.map(|c| posed.positions[c]);
@@ -209,6 +236,23 @@ impl<'a> Drawn<'a> {
     /// Some rows of a face, from where the models all stand: the camera. `stage` says which painted bodies go and which
     /// stay marked.
     fn band(&self, stage: &Stage, face: usize, side: usize, rows: std::ops::Range<usize>) -> (Vec<Texel>, Vec<bool>) {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx") {
+            // SAFETY: the processor has it.
+            return unsafe { self.band_avx(stage, face, side, rows) };
+        }
+        self.band_of(stage, face, side, rows)
+    }
+
+    /// The same code, compiled for lanes twice as wide: no operation is fused or left out, so it gives the same bits.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx")]
+    unsafe fn band_avx(&self, stage: &Stage, face: usize, side: usize, rows: std::ops::Range<usize>) -> (Vec<Texel>, Vec<bool>) {
+        self.band_of(stage, face, side, rows)
+    }
+
+    #[inline(always)]
+    fn band_of(&self, stage: &Stage, face: usize, side: usize, rows: std::ops::Range<usize>) -> (Vec<Texel>, Vec<bool>) {
         let count = rows.len() * side;
         let (mut light, mut own) = (vec![[0.0; 3]; count], vec![false; count]);
         for (name, laid, splits) in &self.models {
@@ -229,18 +273,28 @@ impl<'a> Drawn<'a> {
                 if body.is_some_and(|b| !in_the_picture(b.kind)) {
                     continue;
                 }
-                let art = Art { laid, m, split };
+                let art = Art::new(laid, m, split);
                 let posed = &laid.posed[k];
                 for t in posed.indices.chunks_exact(3) {
                     let corner = [0, 1, 2].map(|c: usize| t[c] as usize);
                     let p = corner.map(|c| posed.positions[c]);
                     let Some([x0, x1, y0, y1]) = bounds(face, side, p) else { continue };
-                    for y in y0.max(rows.start)..y1.min(rows.end) {
-                        for x in x0..x1 {
-                            let d = direction(face, (x as f64 + 0.5) / side as f64, (y as f64 + 0.5) / side as f64);
-                            let n = (y - rows.start) * side + x;
-                            let Some((far, share)) = meet(d, p).filter(|m| m.0 <= depth[n]) else { continue };
-                            let [r, g, b, a] = art.show(k, &At { corner, share }, false);
+                    let mut triangle = None;
+                    for (y, x) in (y0.max(rows.start)..y1.min(rows.end)).flat_map(|y| (x0..x1).step_by(TOGETHER).map(move |x| (y, x))) {
+                        // A row's texels some at a time: no triangle has a texel twice.
+                        let ways = std::array::from_fn(|n| direction(face, ((x + n) as f64 + 0.5) / side as f64, (y as f64 + 0.5) / side as f64));
+                        let mut met = meet(&ways, p);
+                        let at = (y - rows.start) * side + x;
+                        for n in 0..TOGETHER {
+                            met.meets[n] = met.meets[n] && x + n < x1 && met.far[n] <= depth[at + n];
+                        }
+                        if met.meets == [false; TOGETHER] {
+                            continue;
+                        }
+                        let triangle = triangle.get_or_insert_with(|| art.triangle(k, corner));
+                        let shown = art.shown_together(triangle, &met.shares);
+                        for (n, ([r, g, b, a], _)) in shown.into_iter().enumerate().filter(|(n, _)| met.meets[*n]) {
+                            let (n, far) = (at + n, met.far[n]);
                             let a = a.clamp(0.0, 1.0);
                             let c = [r, g, b].map(|v| srgb_to_linear(v.clamp(0.0, 1.0)));
                             let under = wide(light[n]);
@@ -436,8 +490,9 @@ impl Sky {
     /// The mean light of the sky without the bodies the record shines for.
     pub fn fill(&self) -> V3 {
         let (mut sum, mut over) = ([0.0; 3], 0.0);
+        let angles = texel_angles(self.side);
         for (n, c) in self.light.iter().enumerate() {
-            let a = self.angle(n);
+            let a = angles[n % angles.len()];
             over += a;
             if !self.own[n] {
                 (0..3).for_each(|k| sum[k] += f64::from(c[k]) * a);
@@ -509,11 +564,13 @@ impl Sky {
         }
         let height = dot(middle, up).clamp(-1.0, 1.0).asin();
         let (mut sum, mut over) = (0.0, 0.0);
+        let angles = texel_angles(self.side);
         for n in open() {
             let d = at(n);
             if (dot(d, up).clamp(-1.0, 1.0).asin() - height).abs() <= SKY_SUN_RING.to_radians() && dot(d, middle) < near {
-                sum += light(n) * self.angle(n);
-                over += self.angle(n);
+                let angle = angles[n % angles.len()];
+                sum += light(n) * angle;
+                over += angle;
             }
         }
         let ring = if over > 0.0 { sum / over } else { 0.0 };
@@ -521,7 +578,7 @@ impl Sky {
         for n in open() {
             let d = at(n);
             if light(n) >= 0.5 * most && dot(d, middle) >= near && dot(d, up) >= least {
-                (0..3).for_each(|k| way[k] += d[k] * light(n) * self.angle(n));
+                (0..3).for_each(|k| way[k] += d[k] * light(n) * angles[n % angles.len()]);
             }
         }
         // A glow alone at its height (the ring all dark) stands out as far as a measure can say.
@@ -534,13 +591,14 @@ impl Sky {
     pub fn mean_way_open(&self, up: V3, least: f64) -> Option<(V3, f64)> {
         let half = 0.5 / self.side as f64;
         let (mut way, mut sum) = ([0.0; 3], 0.0);
+        let angles = texel_angles(self.side);
         for n in (0..self.light.len()).filter(|&n| !self.own[n]) {
             let on = n % (self.side * self.side);
             let d = direction(n / (self.side * self.side), (on % self.side) as f64 / self.side as f64 + half, (on / self.side) as f64 / self.side as f64 + half);
             if dot(d, up) < least {
                 continue;
             }
-            let w = luma(wide(self.light[n])) * self.angle(n);
+            let w = luma(wide(self.light[n])) * angles[n % angles.len()];
             if w > 0.0 {
                 (0..3).for_each(|k| way[k] += d[k] * w);
                 sum += w;
@@ -582,10 +640,11 @@ impl Sky {
     pub fn mean(&self, weight: &dyn Fn(V3) -> f64) -> Option<V3> {
         let (mut sum, mut over) = ([0.0; 3], 0.0);
         let half = 0.5 / self.side as f64;
+        let angles = texel_angles(self.side);
         for (n, c) in self.light.iter().enumerate().filter(|n| !self.own[n.0]) {
             let on = n % (self.side * self.side);
             let d = direction(n / (self.side * self.side), (on % self.side) as f64 / self.side as f64 + half, (on / self.side) as f64 / self.side as f64 + half);
-            let w = weight(d) * self.angle(n);
+            let w = weight(d) * angles[n % angles.len()];
             if w > 0.0 {
                 over += w;
                 (0..3).for_each(|k| sum[k] += f64::from(c[k]) * w);
@@ -663,6 +722,15 @@ impl Random {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_faces_angles_are_its_texels_own() {
+        for side in [1, 2, 8, 64, 256, 1024] {
+            for (n, angle) in texel_angles(side).into_iter().enumerate() {
+                assert_eq!(angle.to_bits(), texel_angle(side, n % side, n / side).to_bits(), "texel {n} of {side}");
+            }
+        }
+    }
 
     fn dark(side: usize) -> Sky {
         Sky { side, light: vec![[0.01, 0.012, 0.02]; 6 * side * side], own: vec![false; 6 * side * side], stars: Vec::new() }
@@ -853,6 +921,120 @@ mod tests {
         let mut bodies = dark(8);
         bodies.own.fill(true);
         assert!(bodies.brightest_open(up, -1.0).is_none(), "a sky that is all bodies has no light of its own");
+    }
+
+    /// `Drawn::band` a texel at a time: the rule the wide one is held to.
+    fn band_by_texels(drawn: &Drawn, stage: &Stage, face: usize, side: usize, rows: std::ops::Range<usize>) -> (Vec<Texel>, Vec<bool>) {
+        let (mut light, mut own) = (vec![[0.0; 3]; rows.len() * side], vec![false; rows.len() * side]);
+        for (name, laid, splits) in &drawn.models {
+            let mut depth = vec![f64::MAX; light.len()];
+            for late in [false, true] {
+                for (k, shape) in laid.ir.shapes.iter().enumerate() {
+                    let index = shape.material as usize;
+                    let (m, split) = (&laid.ir.materials[index], splits[index].as_ref().unwrap());
+                    let body = stage.bodies.iter().find(|b| b.painted.as_ref().is_some_and(|p| p.model == *name && p.material == m.name));
+                    if late == matches!(split.cover, Cover::Opaque | Cover::Cutout) || body.is_some_and(|b| !in_the_picture(b.kind)) {
+                        continue;
+                    }
+                    let art = Art::new(laid, m, split);
+                    for t in laid.posed[k].indices.chunks_exact(3) {
+                        let corner = [0, 1, 2].map(|c: usize| t[c] as usize);
+                        let p = corner.map(|c| laid.posed[k].positions[c]);
+                        let Some([x0, x1, y0, y1]) = bounds(face, side, p) else { continue };
+                        for (y, x) in (y0.max(rows.start)..y1.min(rows.end)).flat_map(|y| (x0..x1).map(move |x| (y, x))) {
+                            let d = direction(face, (x as f64 + 0.5) / side as f64, (y as f64 + 0.5) / side as f64);
+                            let sub = |a: V3, b: V3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+                            let (e1, e2, s) = (sub(p[1], p[0]), sub(p[2], p[0]), p[0].map(|v| -v));
+                            let (h, q) = (cross(d, e2), cross(s, e1));
+                            let det = dot(e1, h);
+                            let (u, v, far) = (dot(s, h) / det, dot(d, q) / det, dot(e2, q) / det);
+                            let n = (y - rows.start) * side + x;
+                            let meets = det.abs() >= 1e-12 && u >= -1e-9 && v >= -1e-9 && u + v <= 1.0 + 1e-9 && far > 0.0;
+                            if !meets || far > depth[n] {
+                                continue;
+                            }
+                            let [r, g, b, a] = art.shown_on(&art.triangle(k, corner), [1.0 - u - v, u, v], false, None).0;
+                            let (a, under) = (a.clamp(0.0, 1.0), wide(light[n]));
+                            let c = [r, g, b].map(|v| srgb_to_linear(v.clamp(0.0, 1.0)));
+                            let shown = match split.cover {
+                                Cover::Cutout if a < 0.5 => continue,
+                                Cover::Opaque | Cover::Cutout => c,
+                                Cover::Blend => [0, 1, 2].map(|k: usize| under[k] + (c[k] - under[k]) * a),
+                                Cover::Add => [0, 1, 2].map(|k: usize| under[k] + c[k] * if m.blend_src == 1 { 1.0 } else { a }),
+                                Cover::Modulate => [0, 1, 2].map(|k: usize| under[k] * c[k]),
+                            };
+                            light[n] = shown.map(|v| v as f32);
+                            if !late {
+                                (depth[n], own[n]) = (far, body.is_some());
+                            } else if a > 0.5 && body.is_some() {
+                                own[n] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (light, own)
+    }
+
+    /// Balls about the camera, each with another picture, another way to repeat it, another matrix and another cover, two of
+    /// them painted bodies: the rows are those drawn a texel at a time, on this processor and on any.
+    #[test]
+    fn a_sky_drawn_some_texels_at_a_time_is_the_one_drawn_a_texel_at_a_time() {
+        use super::super::celestial::{Body, Painted, Toward};
+        use super::super::debake_map::{tests::ball, Picture};
+        use super::super::model_ir::{ModelIr, CoordMatrixIr};
+        let mut random = Random(5);
+        // The blend's kind, source and destination; an alpha test.
+        let covers = [((0, 0, 0), false), ((0, 0, 0), true), ((1, 4, 5), false), ((1, 1, 1), false), ((1, 4, 1), false), ((1, 0, 3), false), ((1, 4, 5), false)];
+        let made: Vec<(String, ModelIr)> = covers
+            .iter()
+            .enumerate()
+            .map(|(n, &((kind, from, to), tested))| {
+                let paint = |up: [f64; 3]| 0.6 + 0.4 * up[n % 3];
+                let mut ir = ball(5 + n, 7 + 2 * n, &|up| 0.5 + 0.5 * up, (n % 2 == 1).then_some(&paint));
+                // Not a ball: a dent in its side has a texel meet it more than once.
+                for (i, p) in ir.arrays.positions.iter_mut().enumerate() {
+                    *p = p.map(|v| v * (1.0 - 0.1 * n as f32) * if i % 5 == 0 { 0.6 } else { 1.0 });
+                }
+                let m = &mut ir.materials[0];
+                (m.name, m.blend_type, m.blend_src, m.blend_dst) = (format!("Shell{n}"), kind, from, to);
+                m.stages[0].alpha_in = [7, 7, 7, 4];
+                if tested {
+                    (m.alpha_comp0, m.alpha_ref0, m.alpha_op, m.alpha_comp1) = (4, 128, 0, 7);
+                }
+                if n % 3 != 0 {
+                    m.coords[0].matrix = 0;
+                    m.matrices.push(CoordMatrixIr { slot: 0, projection: 0, info: 0, center: [0.5; 3], scale: [2.5, -1.5], rotation: 0.4 * n as f32, translation: [0.3, -1.7], effect: [[0.0; 4]; 4] });
+                }
+                (ir.textures[0].wrap_s, ir.textures[0].wrap_t) = (n as u8 % 3, (n as u8 / 2) % 3);
+                (format!("Shell{n}"), ir)
+            })
+            .collect();
+        let laid: Vec<(&str, Laid)> = made
+            .iter()
+            .enumerate()
+            .map(|(n, (name, ir))| {
+                let mut laid = Laid::new(ir).unwrap();
+                let (w, h) = [(64, 32), (24, 20), (5, 7)][n % 3];
+                laid.pictures[0] = Some(Picture::new(w, h, (0..w * h).map(|_| (random.next() as u32).to_le_bytes()).collect()));
+                (name.as_str(), laid)
+            })
+            .collect();
+        let drawn = Drawn::new(&laid.iter().map(|(name, laid)| (*name, laid)).collect::<Vec<_>>());
+        assert_eq!(drawn.models.iter().map(|m| m.2[0].as_ref().unwrap().cover).collect::<std::collections::BTreeSet<_>>().len(), 5, "every cover");
+        let body = |n: usize, kind| Body { kind, toward: Toward::Sky, radius: 1.0, light: [1.0; 3], painted: Some(Painted { model: format!("Shell{n}"), material: format!("Shell{n}") }), line: 0 };
+        let stage = Stage {
+            name: String::new(), sky: Vec::new(), turn: [0.0; 3], scale: 1.0, lighting: 0.0, exposure: [1.0; 2], interior: false, portals: Vec::new(), phases: Vec::new(), line: 0,
+            bodies: vec![body(2, Kind::PlanetShine), body(6, Kind::Sun), body(1, Kind::LavaSun)],
+        };
+        let bits = |(light, own): (Vec<Texel>, Vec<bool>)| (light.into_iter().map(|c| c.map(f32::to_bits)).collect::<Vec<_>>(), own);
+        for (face, side, rows) in (0..6).flat_map(|face| [(face, 53, 0..53), (face, 64, 16..48), (face, 4, 1..3)]) {
+            let rule = bits(band_by_texels(&drawn, &stage, face, side, rows.clone()));
+            assert!(side < 50 || (rule.1.contains(&true) && rule.1.contains(&false)));
+            assert!(rule == bits(drawn.band(&stage, face, side, rows.clone())), "face {face} of {side}");
+            assert!(rule == bits(drawn.band_of(&stage, face, side, rows)), "face {face} of {side}: without the wide lanes");
+        }
     }
 
     #[test]

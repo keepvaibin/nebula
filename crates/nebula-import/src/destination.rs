@@ -4,6 +4,7 @@ use anyhow::{bail, Context, Result};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// A file an import is to write, held against every other import until this goes.
 pub(crate) struct Destination<'a> {
@@ -32,7 +33,7 @@ impl<'a> Destination<'a> {
     /// Runs `write` on the temporary file and puts it in the output's place when it succeeded; it is gone when not.
     pub(crate) fn write<T>(&self, write: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
         let written = write(&self.temporary).and_then(|value| {
-            fs::rename(&self.temporary, self.output).with_context(|| format!("{} cannot be replaced", self.output.display()))?;
+            put_in_place(&self.temporary, self.output).with_context(|| format!("{} cannot be replaced", self.output.display()))?;
             flush_folder_of(self.output);
             Ok(value)
         });
@@ -41,6 +42,31 @@ impl<'a> Destination<'a> {
         }
         written
     }
+}
+
+/// How long a file that another program has open is waited for.
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
+
+/// Moves a finished file to its place. Windows refuses that while another program has one of the two open, and a virus scanner opens a
+/// file as soon as it is written: the move is tried again until `PATIENCE` is over. Every other error is said at once.
+pub(crate) fn put_in_place(from: &Path, to: &Path) -> std::io::Result<()> {
+    let (mut pause, mut left) = (Duration::from_millis(20), PATIENCE);
+    loop {
+        match fs::rename(from, to) {
+            Err(error) if is_held(&error) && !left.is_zero() && !to.is_dir() => {
+                let now = pause.min(left);
+                std::thread::sleep(now);
+                left -= now;
+                pause = (pause * 2).min(Duration::from_millis(500));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Whether the system says that another has the file: access denied, sharing violation, lock violation.
+fn is_held(error: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
 }
 
 /// Flushes the folder that `file` was put in by a rename: without it a machine that loses power can come back without the new name,
@@ -248,6 +274,83 @@ mod tests {
         drop(next);
         assert_eq!(fs::read(&output).unwrap(), b"second");
         assert_eq!(left(folder.path()), ["game.pak"]);
+    }
+
+    /// `path`, opened so that no other program can open, move or replace it.
+    #[cfg(windows)]
+    fn hold(path: &Path) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+        OpenOptions::new().read(true).share_mode(0).open(path).unwrap()
+    }
+
+    /// A virus scanner has the new file, or a backup the old one, for a moment just as the import ends.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_is_held_for_a_moment_is_waited_for() {
+        let folder = tempfile::tempdir().unwrap();
+        let output = folder.path().join("game.pak");
+        fs::write(&output, b"known good").unwrap();
+        let claimed = Destination::claim(&output, 1).unwrap();
+        for of_the_new in [true, false] {
+            let bytes = vec![u8::from(of_the_new); 100_000];
+            let holder = claimed
+                .write(|path| {
+                    fs::write(path, &bytes)?;
+                    let held = hold(if of_the_new { path } else { &output });
+                    Ok(std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(300));
+                        drop(held);
+                    }))
+                })
+                .unwrap();
+            holder.join().unwrap();
+            assert!(fs::read(&output).unwrap() == bytes);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_stays_held_is_named_and_the_one_before_it_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let output = folder.path().join("game.pak");
+        fs::write(&output, b"known good").unwrap();
+        let held = hold(&output);
+        let began = std::time::Instant::now();
+        let claimed = Destination::claim(&output, 1).unwrap();
+        let error = claimed.write(|path| Ok(fs::write(path, b"new")?)).unwrap_err();
+        assert!(began.elapsed() >= PATIENCE);
+        assert_eq!(error.to_string(), format!("{} cannot be replaced", output.display()));
+        assert_eq!(error.root_cause().downcast_ref::<std::io::Error>().and_then(std::io::Error::raw_os_error), Some(5));
+        drop((held, claimed));
+        assert_eq!(fs::read(&output).unwrap(), b"known good");
+        assert_eq!(left(folder.path()), ["game.pak"]);
+        // What no waiting mends is said at once.
+        let began = std::time::Instant::now();
+        assert!(put_in_place(&folder.path().join("none"), &output).is_err());
+        assert!(put_in_place(&output, folder.path()).is_err());
+        assert!(began.elapsed() < PATIENCE);
+    }
+
+    /// Every finished file goes to its place through `put_in_place`: a plain rename gives up at the first refusal.
+    #[test]
+    fn nothing_else_moves_files() {
+        fn walk(folder: &Path, files: &mut usize, found: &mut Vec<PathBuf>) {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, files, found);
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("destination.rs") {
+                    *files += 1;
+                    let source = fs::read_to_string(&path).unwrap();
+                    found.extend(["rename(", "fs::rename", "MoveFile", "ReplaceFile"].iter().any(|call| source.contains(call)).then_some(path));
+                }
+            }
+        }
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let (mut files, mut found) = (0, Vec::new());
+        walk(&here.join("src"), &mut files, &mut found);
+        walk(&here.join("../luma-validate/src"), &mut files, &mut found);
+        assert!(files > 100 && found.is_empty(), "move files by destination.rs `put_in_place`: {found:?} of {files}");
     }
 
     #[test]

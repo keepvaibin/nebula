@@ -303,7 +303,7 @@ pub fn hue_kept(held: [f64; 3], open: [f64; 3]) -> [f64; 3] {
     if from <= 1.0 || to <= 0.0 { held } else { open.map(|v| v * to / from) }
 }
 
-fn wrapped(v: f64) -> f64 {
+pub(super) fn wrapped(v: f64) -> f64 {
     v - (v * 255.0 / 256.0).floor() * 256.0 / 255.0
 }
 
@@ -1199,7 +1199,12 @@ impl Split {
         }
         let less = [0, 1, 2].map(|c: usize| self.run(&self.glow[c], &NoPicture(inputs)).min(0.0));
         let alike = less[0].max(less[1]).max(less[2]);
-        [0, 1, 2].map(|c| (less[c] - alike).max(self.run(&self.glow[c], inputs).min(0.0)) * (1.0 / SEEN_LIGHT - 1.0))
+        [0, 1, 2].map(|c| Split::taken_of(less[c], alike, self.run(&self.glow[c], inputs)))
+    }
+
+    /// A channel of `taken`: what it loses with every picture black, what the three lose alike, and its glow as it is.
+    pub(super) fn taken_of(less: f64, alike: f64, glow: f64) -> f64 {
+        (less - alike).max(glow.min(0.0)) * (1.0 / SEEN_LIGHT - 1.0)
     }
 
     /// A sum's value.

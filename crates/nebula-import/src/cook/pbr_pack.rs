@@ -443,7 +443,12 @@ impl Pack {
         let mut bytes = Vec::with_capacity(sky.light.len() * 16 / 3 + 16 * levels.len());
         for level in levels {
             let at = bytes.len();
-            level.light.iter().for_each(|c| bytes.extend(shared_exponent(*c).to_le_bytes()));
+            bytes.resize(at + level.light.len() * 4, 0);
+            // A share of the texels to each worker: the stream's bytes are the sky's own whoever writes them.
+            const SHARE: usize = 1 << 16;
+            super::workers::map(bytes[at..].chunks_mut(SHARE * 4).zip(level.light.chunks(SHARE)), |(bytes, light)| {
+                bytes.chunks_exact_mut(4).zip(light).for_each(|(to, c)| to.copy_from_slice(&shared_exponent(*c).to_le_bytes()));
+            });
             self.mips.push(Mip { at: at as u64, side: level.side as u32, bytes: (bytes.len() - at) as u32 });
             bytes.resize(bytes.len().next_multiple_of(16), 0);
         }
@@ -569,7 +574,7 @@ fn read_at_level(laid: &Laid, m: &model_ir::MaterialIr, material: usize, x: Spli
         return art_split::at_level(m, x, level);
     }
     let bright = |split: &Split| {
-        let art = Art { laid, m, split };
+        let art = Art::new(laid, m, split);
         let (points, _) = art.points(material, 256);
         points.iter().map(|(shape, at)| three_luma(art.shown_with(*shape, at, false, None).0)).sum::<f64>().max(1e-6)
     };
@@ -670,7 +675,7 @@ fn colour_over(art: &Art, others: &[model_ir::MaterialIr], material: usize, leve
 /// over the file's alone, a dark red one, the white egg of Good Egg's boss, which the game shows by another, was salmon.
 #[allow(clippy::too_many_arguments)]
 fn colour_over_forms(art: &Art, others: &[model_ir::MaterialIr], material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, made: Option<&FinishedMap>, corners: bool) -> Colour {
-    let arts: Vec<Art> = std::iter::once(art.m).chain(if made.is_some() { &[] } else { others }).map(|m| Art { laid: art.laid, m, split: art.split }).collect();
+    let arts: Vec<Art> = std::iter::once(art.m).chain(if made.is_some() { &[] } else { others }).map(|m| Art::new(art.laid, m, art.split)).collect();
     let (own, _) = art.points(material, FIT_POINTS);
     let points: Vec<(usize, super::debake_map::At, &Art)> = arts.iter().flat_map(|a| own.iter().map(move |(shape, at)| (*shape, *at, a))).collect();
     let first = |c: [f64; 4]| [c[0], c[1], c[2]];
@@ -900,7 +905,7 @@ fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materi
         if art.split.sunk { Some(read_at_level(laid, m, material, art_split::split(m).ok()?, level)) } else { art_split::split_under(m, level).ok() }
     });
     let split = under.as_ref().unwrap_or(art.split);
-    let cooks = Art { laid, m, split };
+    let cooks = Art::new(laid, m, split);
 
     let finished = named.filter(|n| n[1] & !0xFF == finished::MADE_MARK);
     if s.thick.is_some_and(|t| t.is_lava()) {
@@ -1302,7 +1307,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         let painted = paint_is_dark(&clean[i], model, &m.name);
         // A mask opened: its cleaning was worked out with the mask shut, so the art is taken as it is.
         let (level, over) = if opened.is_some() { (0.0, 1.0) } else { (clean[i].level, clean[i].over) };
-        let colour = colour_painted(&Art { laid, m, split }, &written.swapped(model, m, ir.textures.len()), i, level, over, based, albedo_range(substance).is_some(), shows_pictures(substance.family), painted, None);
+        let colour = colour_painted(&Art::new(laid, m, split), &written.swapped(model, m, ir.textures.len()), i, level, over, based, albedo_range(substance).is_some(), shows_pictures(substance.family), painted, None);
         // A row's own colour stands in the place of the art's gain and base. A review row's is a tint: the picture the art
         // draws stays under it (Gearmo's face, a window's frame), and an art with none is that one colour. A signature's
         // albedo= is a flat colour, its picture left out. The art lays its light out as it does its colour: one map is both.
@@ -1311,7 +1316,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             _ if flat => s.art,
             // Its art with the mask open is its colour, whole.
             _ if opened.is_some() => colour.art,
-            Some(_) => row_on_paint(&Art { laid, m, split }, i, s.art, &colour),
+            Some(_) => row_on_paint(&Art::new(laid, m, split), i, s.art, &colour),
             None => colour.art,
         };
         if row.set.f0_paint {
@@ -1356,7 +1361,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         // What its face shows of the light it gives: one number for the two (glow_face.rs).
         let glow = hit_record::glow_with_rule(model, &m.name, reading).0[3];
         let shines = s.emission != [0.0; 3];
-        super::glow_face::lay(&mut s, super::glow_face::Kin::of(substance), reading.class, glow, Art { laid, m, split }.points(i, 0).1);
+        super::glow_face::lay(&mut s, super::glow_face::Kin::of(substance), reading.class, glow, Art::new(laid, m, split).points(i, 0).1);
         let hashes = |slot: u32| -> Option<[u64; 2]> {
             let n = *m.textures.get((slot & NO_TEXTURE) as usize)? as usize;
             let record = ir.records.get(ir.textures.get(n)?.record).filter(|r| r.len() >= super::texture::HEADER)?;
@@ -1379,7 +1384,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         }
         // The heat about a rock's foot (place_light.rs): its light in place of an even glow over the whole of it. A thick liquid's light is
         // its own picture's.
-        if let Some((map, weight)) = Some(&s).filter(|s| s.thick.is_none()).and_then(|_| place_light::of(&Art { laid, m, split })) {
+        if let Some((map, weight)) = Some(&s).filter(|s| s.thick.is_none()).and_then(|_| place_light::of(&Art::new(laid, m, split))) {
             let own = s.emission.iter().copied().fold(0.0, f32::max);
             let whole = if own > 0.0 { own } else { place_light::PLACE_CD };
             s.emission = weight.map(|w| whole * srgb_to_linear(w) as f32);
@@ -1552,7 +1557,7 @@ impl Gathered {
                 continue;
             }
             let m = &ir.materials[i];
-            let art = Art { laid, m, split };
+            let art = Art::new(laid, m, split);
             let Some((cleaned_map, level, over)) = kept.get(i) else { continue };
             let (level, over) = (*level, *over);
             let cleaned = cleaned_map.as_ref().and_then(|(texture, texels)| {
@@ -1628,7 +1633,7 @@ impl Gathered {
                 continue;
             }
             let m = &ir.materials[i];
-            let art = Art { laid, m, split };
+            let art = Art::new(laid, m, split);
             let based = one.surface.metalness == 0.0 || one.surface.f0_from_art;
             let pictured = shows_pictures(substance.family);
             // A surface whose colour a row gives keeps it.
@@ -1831,15 +1836,13 @@ impl Gathered {
         let own = ir; // the model that is written: a part that comes on is read in a copy, which ends here
         let ir = &*written.turned_on(&model, own);
         let made = Laid::new(ir)
-            .and_then(|laid| made_of(&model, &laid, tables, written).map(|(made, stops)| { let wraps = wraps_of(&laid, &made); (made, stops, wraps) }))
+            .and_then(|laid| made_of(&model, &laid, tables, written).map(|(made, stops)| { let wraps = wraps_of(&laid, &made); (laid, made, stops, wraps) }))
             .with_context(|| file.to_string());
         match made {
-            Ok((mut made, mut stops, wraps)) => {
+            Ok((laid, mut made, mut stops, wraps)) => {
                 let key = model_key(&model, hash);
-                let (done, tints) = match Laid::new(ir) {
-                    Ok(laid) => self.finish(file, &model, key, &laid, tables, written, &mut made),
-                    Err(_) => (BTreeSet::new(), Vec::new()),
-                };
+                let (done, tints) = self.finish(file, &model, key, &laid, tables, written, &mut made);
+                drop(laid);
                 held_stops(ir, &made, &done, &tints, &mut stops);
                 if tints.iter().any(|t| !t.is_empty()) {
                     let _ = own.tints.set(tints);
@@ -1994,10 +1997,13 @@ fn skies_of(stages: &[Stage]) -> BTreeMap<Shared, Vec<&Stage>> {
     groups
 }
 
-/// Every sky's cube and every stage's record.
-/// The share of the skies' time their models' reading takes, before the first sky (one timed import, row 588).
-const SKY_PREPARATION: f64 = 0.2;
+/// The share of the skies' time their models' reading takes, before the first sky.
+const SKY_PREPARATION: f64 = 0.02;
 
+/// How many of the skies' models are read between two words to the bar, and two looks for the player's cancel.
+const READ_AT_ONCE: usize = 16;
+
+/// Every sky's cube and every stage's record.
 #[allow(clippy::too_many_arguments)]
 fn skies(
     pack: &mut Pack,
@@ -2009,19 +2015,23 @@ fn skies(
     tell: &mut Tell,
     report: &mut Report,
 ) -> Result<()> {
-    let read = |(name, bytes): (&String, &Vec<u8>)| -> Result<(String, ModelIr)> {
-        Ok((name.clone(), model_ir::read_file(bytes, model_ir::Source::of(bytes), &mut Stats::default()).with_context(|| name.clone())?))
-    };
     let steps = (2 * files.len()).max(1) as f64;
-    let mut models: BTreeMap<String, ModelIr> = BTreeMap::new();
-    for file in files {
-        let (name, ir) = read(file)?;
-        models.insert(name, ir);
+    let mut models: BTreeMap<&str, ModelIr> = BTreeMap::new();
+    for some in files.iter().collect::<Vec<_>>().chunks(READ_AT_ONCE) {
+        let read = super::workers::map(some, |(name, bytes)| {
+            let _work = super::memory::borrow(20 * bytes.len() as u64);
+            model_ir::read_file(bytes, model_ir::Source::of(bytes), &mut Stats::default()).with_context(|| name.to_string())
+        });
+        for ((name, _), ir) in some.iter().zip(read) {
+            models.insert(name, ir?);
+        }
         tell(SKY_PREPARATION * models.len() as f64 / steps)?;
     }
     let mut laid: BTreeMap<&str, Laid> = BTreeMap::new();
-    for (n, ir) in &models {
-        laid.insert(n.as_str(), Laid::new(ir).with_context(|| n.clone())?);
+    for some in models.iter().collect::<Vec<_>>().chunks(READ_AT_ONCE) {
+        for (&(name, _), one) in some.iter().zip(super::workers::map(some, |(name, ir)| Laid::new(ir).with_context(|| name.to_string()))) {
+            laid.insert(name, one?);
+        }
         tell(SKY_PREPARATION * (models.len() + laid.len()) as f64 / steps)?;
     }
     let model = |name: &str| laid.get(name).with_context(|| format!("the disc has no sky {name}"));
@@ -2280,7 +2290,7 @@ pub(super) mod tests {
                             continue;
                         }
                         let Ok(split) = art_split::split(m) else { continue };
-                        let art = Art { laid: &laid, m, split: &split };
+                        let art = Art::new(&laid, m, &split);
                         let share = super::super::pack_tables::debake_share(&model, &m.name);
                         let colour = |s: &materials_table::Surface| finished_colour(&art, i, s, &pack.maps, s.emission == [0.0; 3], &gains, share);
                         match (gathered.pictures.contains_key(&of[0]), colour(&shown), colour(&plain)) {
@@ -2454,7 +2464,7 @@ pub(super) mod tests {
             let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
             let m = &ir.materials[0];
             let split = art_split::split(m).unwrap();
-            let made = |pictured: bool| colour_over(&Art { laid: &laid, m, split: &split }, &[], 0, 0.0, 1.0, true, true, pictured, None);
+            let made = |pictured: bool| colour_over(&Art::new(&laid, m, &split), &[], 0, 0.0, 1.0, true, true, pictured, None);
             let (by_fit, by_rule) = (made(false), made(true));
             assert_eq!(by_fit.slot & NO_TEXTURE, NO_TEXTURE, "the fit alone leaves it out: {:?}", by_fit.fit);
             assert_eq!(by_rule.slot & NO_TEXTURE != NO_TEXTURE, kept, "{:?}", by_rule.fit);
@@ -2495,7 +2505,7 @@ pub(super) mod tests {
         let laid = Laid { ir: &ir, pictures: vec![Some(checks([110, 60, 55], [215, 60, 50])), Some(checks([235, 235, 225], [120, 120, 110]))], meshes: vec![mesh], posed: vec![posed] };
         let m = &ir.materials[0];
         let split = art_split::split(m).unwrap();
-        let art = Art { laid: &laid, m, split: &split };
+        let art = Art::new(&laid, m, &split);
         let others = written.swapped("egg", m, 2);
         assert_eq!((others.len(), others[0].textures[0], written.swapped("egg", m, 1).len(), written.swapped("nut", m, 2).len()), (1, 1, 0, 0));
         let white = |others: &[model_ir::MaterialIr]| {
@@ -2853,7 +2863,7 @@ pub(super) mod tests {
             assert!(x.sunk);
             let level = reflection_level(&laid, m, &x).unwrap();
             let light = |split: &Split| {
-                let art = Art { laid: &laid, m, split };
+                let art = Art::new(&laid, m, split);
                 let (points, _) = art.points(0, 256);
                 points.iter().map(|(shape, at)| three_luma(art.shown_with(*shape, at, false, None).0)).sum::<f64>() / points.len() as f64
             };

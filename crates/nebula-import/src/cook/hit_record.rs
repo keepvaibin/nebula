@@ -244,7 +244,7 @@ pub fn check_glow_table(text: &str, label: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Every model of the pak read before the cook: each model's materials (lower-case name, as read
+/// The models others follow (twins_asked), read before the cook: each model's materials (lower-case name, as read
 /// and finished) by its stem, and the materials of the game's bloom twins (`<model>bloom`, by `<model>`). Set by
 /// programs::prepare_written_files; None outside a game's cook.
 pub struct Twins {
@@ -271,6 +271,26 @@ pub fn twins_clear() {
     *TWINS.write().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// The stem a model goes by: its file's name without folder and extension, in lower case.
+pub fn model_stem(name: &str) -> String {
+    let file = name.rsplit('/').next().unwrap_or(name);
+    file.split('.').next().unwrap_or(file).to_ascii_lowercase()
+}
+
+/// Of the stems of a pak's models those whose readings another model's cook asks for: each near model of a far twin that
+/// is there (twin_of), which a far twin's own near model can be again, and the bloom twins (in_bloom).
+pub fn twins_asked<'a>(stems: impl IntoIterator<Item = &'a String>) -> std::collections::HashSet<String> {
+    let stems: std::collections::HashSet<&str> = stems.into_iter().map(String::as_str).collect();
+    let near = stems.iter().filter_map(|stem| near_stem(stem)).filter(|near| stems.contains(near));
+    near.chain(stems.iter().copied().filter(|stem| bloom_of(stem).is_some())).map(str::to_string).collect()
+}
+
+/// The model whose bloom twin this is.
+fn bloom_of(stem: &str) -> Option<&str> {
+    // C-13: the game's file convention: the model its bloom pass draws again.
+    stem.strip_suffix("bloom")
+}
+
 /// One model file read before the cook, on any thread. A file that does not read is left out here (its cook says why).
 pub fn twins_read(bytes: &[u8]) -> Option<ModelIr> {
     read_file(bytes, Source::of(bytes), &mut Stats::default()).ok()
@@ -279,8 +299,7 @@ pub fn twins_read(bytes: &[u8]) -> Option<ModelIr> {
 /// That model's readings, in the disc's order: a far twin's follow the near models put before it (follow_twin), so this
 /// part is never done out of turn.
 pub fn twins_put(name: &str, ir: &ModelIr) {
-    let stem = name.rsplit('/').next().unwrap_or(name);
-    let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
+    let stem = model_stem(name);
     let tables = super::rt_measure::table_surfaces(ir, &stem);
     let materials: Vec<(String, Reading)> = ir
         .materials
@@ -297,8 +316,7 @@ pub fn twins_put(name: &str, ir: &ModelIr) {
     let mut twins = TWINS.write().unwrap_or_else(|e| e.into_inner());
     let Some(twins) = twins.as_mut() else { return };
     twins.areas.entry(stem.clone()).or_insert(areas);
-    // C-13: the game's file convention: the model its bloom pass draws again.
-    if let Some(base) = stem.strip_suffix("bloom") {
+    if let Some(base) = bloom_of(&stem) {
         twins.bloom.entry(base.to_string()).or_default().extend(materials.iter().map(|(n, _)| n.clone()));
     }
     twins.near.entry(stem).or_insert(materials);
@@ -3192,6 +3210,22 @@ lake	Body	painted				0.24 0.51 0.68
         }
         // A crystal's painted highlight is no light.
         assert_eq!(glow_with_rule("crystalbox", "HiLightMat", &r).1, GLOW_NONE);
+    }
+
+    #[test]
+    fn a_model_is_read_before_the_cook_where_another_asks_for_it() {
+        let asked = |stems: &[&str]| {
+            let stems: Vec<String> = stems.iter().map(|s| model_stem(&format!("/ObjectData/{s}.arc/{s}.bdl"))).collect();
+            let mut asked: Vec<String> = twins_asked(&stems).into_iter().collect();
+            asked.sort();
+            asked
+        };
+        assert_eq!(asked(&["Ship", "ShipLow", "Rock", "Sun", "SunBloom"]), ["ship", "sunbloom"], "a far twin's near model and a bloom twin");
+        assert_eq!(asked(&["Ab", "AbLow", "AbLowBreak", "CMiddle"]), ["ab", "ablow"], "a near model that is a far twin itself; one that is not there");
+        // Whatever twin_of and in_bloom look a model up by is among them.
+        for far in ["shiplow", "shipmiddle", "shipbreak"] {
+            assert_eq!(asked(&["ship", far]), [near_stem(far).unwrap()]);
+        }
     }
 
     #[test]

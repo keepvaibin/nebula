@@ -126,7 +126,7 @@ pub fn export_pack(out: &Path, head: &str, members: &[(String, String, PathBuf, 
         zip.finish()?.into_inner().map_err(|e| e.into_error())?.sync_all()
     })();
     written.map_err(|e| format!("{}: {e}", part.display()))?;
-    fs::rename(&part, out).map_err(|e| format!("{}: {e}", out.display()))
+    crate::destination::put_in_place(&part, out).map_err(|e| format!("{}: {e}", out.display()))
 }
 
 fn clean(out: &Path, count: usize) {

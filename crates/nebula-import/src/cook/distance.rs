@@ -75,22 +75,22 @@ pub fn sheet(texels: &[[u8; 4]], width: u32, height: u32, cells: Cells, two: boo
                 }
                 c
             };
-            let outline = work.field(&coverage(3), rw, rh);
-            let fill = if two { Some(work.field(&coverage(0), rw, rh)) } else { None };
             // The cell's texels, with half the gap on each side.
             let half = s / 2;
             let (tx0, ty0) = ((x0 * s).saturating_sub(half), (y0 * s).saturating_sub(half));
             let (tx1, ty1) = (((x0 + cw) * s + half).min(ow), ((y0 + ch) * s + half).min(oh));
+            // The reference pixels whose centres are these texels'.
+            // (PAD added before the cell's place is taken away: the first cell starts inside the pad.)
             let step = REFERENCE / s;
-            let fw = rw * REFERENCE;
-            for ty in ty0..ty1 {
-                // The reference pixel whose centre is this texel's.
-                // (PAD added before the cell's place is taken away: the first cell starts inside the pad.)
-                let fy = ty * step + step / 2 + PAD * REFERENCE - y0 * REFERENCE;
-                for tx in tx0..tx1 {
-                    let fx = tx * step + step / 2 + PAD * REFERENCE - x0 * REFERENCE;
-                    let a = quantize(outline[fy * fw + fx]);
-                    let l = fill.as_ref().map_or(a, |f| quantize(f[fy * fw + fx]));
+            let at = |texels: std::ops::Range<usize>, first: usize| -> Vec<usize> { texels.map(|t| t * step + step / 2 + PAD * REFERENCE - first * REFERENCE).collect() };
+            let (xs, ys) = (at(tx0..tx1, x0), at(ty0..ty1, y0));
+            let outline = work.field(&coverage(3), rw, rh, &xs, &ys);
+            let fill = if two { Some(work.field(&coverage(0), rw, rh, &xs, &ys)) } else { None };
+            for (n, ty) in (ty0..ty1).enumerate() {
+                for (m, tx) in (tx0..tx1).enumerate() {
+                    let n = n * xs.len() + m;
+                    let a = quantize(outline[n]);
+                    let l = fill.as_ref().map_or(a, |f| quantize(f[n]));
                     out[ty * ow + tx] = [l, l, l, a];
                 }
             }
@@ -108,103 +108,90 @@ fn quantize(d: f32) -> u8 {
 #[derive(Default)]
 struct Work {
     rows: Vec<f32>,
-    surface: Vec<f32>,
-    inside: Vec<f32>,
-    outside: Vec<f32>,
-    line: Vec<f32>,
-    result: Vec<f32>,
+    /// Whether a reference pixel is in the shape.
+    shape: Vec<bool>,
     parabolas: Vec<usize>,
     bounds: Vec<f32>,
 }
 
 impl Work {
-    /// The signed distance (source pixels) of the shape `coverage` (rw x rh) makes, at every reference pixel.
-    fn field(&mut self, coverage: &[f32], rw: usize, rh: usize) -> Vec<f32> {
-        let (fw, fh) = (rw * REFERENCE, rh * REFERENCE);
+    /// The signed distance (source pixels) of the shape `coverage` (rw x rh) makes, at the reference pixels of the rows
+    /// `ys` and the columns `xs`: all the others are only looked at for whether they are in it.
+    fn field(&mut self, coverage: &[f32], rw: usize, rh: usize, xs: &[usize], ys: &[usize]) -> Vec<f32> {
+        let fw = rw * REFERENCE;
         self.spline(coverage, rw, rh);
         // Squared distances to the nearest pixel outside (for those in) and inside (for those out).
-        self.inside.clear();
-        self.outside.clear();
-        for &v in &self.surface {
-            let shape = v > 0.5;
-            self.inside.push(if shape { FAR } else { 0.0 });
-            self.outside.push(if shape { 0.0 } else { FAR });
+        let inside = self.down_and_up(fw, false, ys);
+        let outside = self.down_and_up(fw, true, ys);
+        let mut field = Vec::with_capacity(xs.len() * ys.len());
+        for (inside, outside) in inside.chunks_exact(fw).zip(outside.chunks_exact(fw)) {
+            let mut outside = self.across(outside, xs);
+            let inside = self.across(inside, xs);
+            for (o, i) in outside.iter_mut().zip(inside) {
+                *o = if i > 0.0 { (i.sqrt() - 0.5) / REFERENCE as f32 } else { -(o.sqrt() - 0.5) / REFERENCE as f32 };
+            }
+            field.append(&mut outside);
         }
-        let mut inside = std::mem::take(&mut self.inside);
-        let mut outside = std::mem::take(&mut self.outside);
-        self.transform(&mut inside, fw, fh);
-        self.transform(&mut outside, fw, fh);
-        let field = inside
-            .iter()
-            .zip(&outside)
-            .map(|(&i, &o)| if i > 0.0 { (i.sqrt() - 0.5) / REFERENCE as f32 } else { -(o.sqrt() - 0.5) / REFERENCE as f32 })
-            .collect();
-        self.inside = inside;
-        self.outside = outside;
         field
     }
 
-    /// The cubic B-spline surface of `coverage` at every reference pixel's centre, one axis at a time.
+    /// The cubic B-spline surface of `coverage` at every reference pixel's centre, one axis at a time, cut at one half.
     fn spline(&mut self, coverage: &[f32], rw: usize, rh: usize) {
         let (fw, fh) = (rw * REFERENCE, rh * REFERENCE);
         let taps: Vec<(isize, [f32; 4])> = (0..REFERENCE).map(weights).collect();
-        let sample = |line: &dyn Fn(isize) -> f32, q: usize| {
+        self.rows.clear();
+        for row in coverage.chunks_exact(rw) {
+            let at = |x: isize| if x >= 0 && (x as usize) < rw { row[x as usize] } else { 0.0 };
+            self.rows.extend((0..fw).map(|q| {
+                let (i, w) = taps[q % REFERENCE];
+                let i = i + (q / REFERENCE) as isize;
+                w[0] * at(i - 1) + w[1] * at(i) + w[2] * at(i + 1) + w[3] * at(i + 2)
+            }));
+        }
+        let none = vec![0.0; fw];
+        let row = |y: isize| if y >= 0 && (y as usize) < rh { &self.rows[y as usize * fw..][..fw] } else { &none[..] };
+        self.shape.clear();
+        for q in 0..fh {
             let (i, w) = taps[q % REFERENCE];
             let i = i + (q / REFERENCE) as isize;
-            w[0] * line(i - 1) + w[1] * line(i) + w[2] * line(i + 1) + w[3] * line(i + 2)
+            let four = row(i - 1).iter().zip(row(i)).zip(row(i + 1).iter().zip(row(i + 2)));
+            self.shape.extend(four.map(|((a, b), (c, d))| w[0] * a + w[1] * b + w[2] * c + w[3] * d > 0.5));
+        }
+    }
+
+    /// Of the rows `ys`, each pixel's squared distance to the nearest that is in the shape (or out of it) in its own
+    /// column; infinity where there is none. A sweep down and one up, a row at a time.
+    fn down_and_up(&self, fw: usize, to: bool, ys: &[usize]) -> Vec<f32> {
+        let rows = self.shape.len() / fw;
+        let mut out = vec![0.0f32; ys.len() * fw];
+        let mut sweep = |order: &mut dyn Iterator<Item = usize>, keep: fn(f32, f32) -> f32| {
+            let mut far = vec![f32::INFINITY; fw];
+            for y in order {
+                for (far, &shape) in far.iter_mut().zip(&self.shape[y * fw..][..fw]) {
+                    *far = if shape == to { 0.0 } else { *far + 1.0 };
+                }
+                if let Ok(n) = ys.binary_search(&y) {
+                    out[n * fw..][..fw].iter_mut().zip(&far).for_each(|(out, &far)| *out = keep(*out, far));
+                }
+            }
         };
-        self.rows.clear();
-        self.rows.resize(rh * fw, 0.0);
-        for y in 0..rh {
-            let row = &coverage[y * rw..(y + 1) * rw];
-            let at = |x: isize| if x >= 0 && (x as usize) < rw { row[x as usize] } else { 0.0 };
-            for q in 0..fw {
-                self.rows[y * fw + q] = sample(&at, q);
-            }
-        }
-        self.surface.clear();
-        self.surface.resize(fh * fw, 0.0);
-        for x in 0..fw {
-            let rows = &self.rows;
-            let at = |y: isize| if y >= 0 && (y as usize) < rh { rows[y as usize * fw + x] } else { 0.0 };
-            for q in 0..fh {
-                self.surface[q * fw + x] = sample(&at, q);
-            }
-        }
+        sweep(&mut (0..rows), |_, far| far);
+        sweep(&mut (0..rows).rev(), f32::min);
+        out.iter_mut().for_each(|d| *d *= *d);
+        out
     }
 
-    /// Squared Euclidean distance transform in place (0 at the targets, FAR elsewhere): columns, then rows.
-    fn transform(&mut self, grid: &mut [f32], w: usize, h: usize) {
-        for x in 0..w {
-            self.line.clear();
-            self.line.extend((0..h).map(|y| grid[y * w + x]));
-            self.pass(h);
-            for y in 0..h {
-                grid[y * w + x] = self.result[y];
-            }
-        }
-        for y in 0..h {
-            self.line.clear();
-            self.line.extend_from_slice(&grid[y * w..(y + 1) * w]);
-            self.pass(w);
-            grid[y * w..(y + 1) * w].copy_from_slice(&self.result[..w]);
-        }
-    }
-
-    /// One dimension of the transform: the lower envelope of the parabolas rooted at `line` (Felzenszwalb and
-    /// Huttenlocher, "Distance Transforms of Sampled Functions").
-    fn pass(&mut self, n: usize) {
-        let f = &self.line;
-        self.result.clear();
-        self.result.resize(n, FAR);
+    /// The least of a row's squared distances with the way along the row, at the pixels `xs`: the lower envelope of the
+    /// parabolas rooted at `f` (Felzenszwalb and Huttenlocher, "Distance Transforms of Sampled Functions").
+    fn across(&mut self, f: &[f32], xs: &[usize]) -> Vec<f32> {
         self.parabolas.clear();
         self.bounds.clear();
-        let first = (0..n).find(|&q| f[q] < FAR);
-        let Some(first) = first else { return };
+        let first = f.iter().position(|&d| d < FAR);
+        let Some(first) = first else { return vec![FAR; xs.len()] };
         self.parabolas.push(first);
         self.bounds.push(f32::NEG_INFINITY);
         self.bounds.push(f32::INFINITY);
-        for q in first + 1..n {
+        for q in first + 1..f.len() {
             if f[q] >= FAR {
                 continue;
             }
@@ -230,14 +217,15 @@ impl Work {
             }
         }
         let mut k = 0;
-        for q in 0..n {
+        let least = |&q: &usize| {
             while self.bounds[k + 1] < q as f32 {
                 k += 1;
             }
             let v = self.parabolas[k];
             let d = q as f32 - v as f32;
-            self.result[q] = d * d + f[v];
-        }
+            d * d + f[v]
+        };
+        xs.iter().map(least).collect()
     }
 }
 
@@ -301,12 +289,43 @@ mod tests {
         assert_eq!((REFERENCE / SCALE as usize) % 2, 1);
     }
 
+    /// Bit for bit what the distances to every pixel say, on letters of every kind: slants, rings, dust, all ink and none.
     #[test]
-    fn the_transform_is_exact_on_a_line() {
+    fn the_field_is_the_nearest_pixels() {
+        let (rw, rh) = (9 + 2 * PAD, 7 + 2 * PAD);
+        let (fw, fh) = (rw * REFERENCE, rh * REFERENCE);
+        let xs: Vec<usize> = (0..fw).skip(3).step_by(17).collect();
+        let ys: Vec<usize> = (0..fh).skip(5).step_by(13).collect();
         let mut work = Work::default();
-        let mut grid = vec![FAR; 9];
-        grid[4] = 0.0;
-        work.transform(&mut grid, 9, 1);
-        assert_eq!(grid, vec![16.0, 9.0, 4.0, 1.0, 0.0, 1.0, 4.0, 9.0, 16.0]);
+        for letter in 0..7 {
+            let ink = |x: usize, y: usize| match letter {
+                0 => 0.0,
+                1 => 1.0,
+                2 => f32::from(u8::from(x > y)),
+                3 => ((x as f32 - 4.0).hypot(y as f32 - 3.0) - 2.0).abs().min(1.0),
+                4 => (x * 7919 + y * 104_729) as f32 % 97.0 / 96.0,
+                5 => f32::from(u8::from((x, y) == (4, 3))),
+                _ => x as f32 / 8.0,
+            };
+            let mut coverage = vec![0.0; rw * rh];
+            (0..7 * 9).for_each(|n| coverage[(n / 9 + PAD) * rw + n % 9 + PAD] = ink(n % 9, n / 9));
+            let at = |x: isize, y: isize| if (0..rw as isize).contains(&x) && (0..rh as isize).contains(&y) { coverage[y as usize * rw + x as usize] } else { 0.0 };
+            let four = |q: usize, of: &dyn Fn(isize) -> f32| {
+                let ((i, w), p) = (weights(q % REFERENCE), (q / REFERENCE) as isize);
+                w[0] * of(i + p - 1) + w[1] * of(i + p) + w[2] * of(i + p + 1) + w[3] * of(i + p + 2)
+            };
+            let shape: Vec<bool> = (0..fw * fh).map(|n| four(n / fw, &|y| four(n % fw, &|x| at(x, y))) > 0.5).collect();
+            let nearest = |x: usize, y: usize, to: bool| {
+                let off = |n: usize| (n % fw).abs_diff(x).pow(2) + (n / fw).abs_diff(y).pow(2);
+                (0..fw * fh).filter(|&n| shape[n] == to).map(off).min().map_or(FAR, |d| d as f32)
+            };
+            let field = work.field(&coverage, rw, rh, &xs, &ys);
+            for (n, got) in field.into_iter().enumerate() {
+                let (x, y) = (xs[n % xs.len()], ys[n / xs.len()]);
+                let inside = shape[y * fw + x];
+                let d = (nearest(x, y, !inside).sqrt() - 0.5) / REFERENCE as f32;
+                assert_eq!(got.to_bits(), if inside { d } else { -d }.to_bits(), "letter {letter}, pixel {x} {y}");
+            }
+        }
     }
 }

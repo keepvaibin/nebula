@@ -4,7 +4,7 @@
 
 use super::clip::{self, ClipIr, Track, KIND_REGISTERS};
 use super::model_ir::*;
-use super::{archive, pak_files, Stats};
+use super::{archive, in_turn, pak_files, Stats};
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -1942,111 +1942,134 @@ pub fn input_code(input: &Input) -> u8 {
 }
 
 /// What the game's own animations write, once the store's cook has walked them. Unset (a mod's conversion): anything.
-static WRITTEN: std::sync::Mutex<Option<Written>> = std::sync::Mutex::new(None);
+static WRITTEN: std::sync::Mutex<Option<std::sync::Arc<Written>>> = std::sync::Mutex::new(None);
 
-pub fn written_or_unknown() -> Written {
-    WRITTEN.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(Written::unknown)
+pub fn written_or_unknown() -> std::sync::Arc<Written> {
+    WRITTEN.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| Written::unknown().into())
 }
 
-/// Files read here, one after another, and worked on on every core at once (`find`), and what each holds taken here again
-/// (`take`), in the files' own order whichever was ready first. `tell` hears the share done after each file, and the same
-/// share again while none is ready; false ends it.
-/// A file that does not read or whose work fails ends it at its turn, with every file before it taken.
+/// Files read, looked through by the workers (`find`) and what each holds taken (`take`), in the files' own order. `tell`
+/// hears the share done after each file, and the same share again while none is ready; false ends it. A file that does not
+/// read or whose work fails ends it at its turn, with every file before it taken.
 fn each_in_order<F: Send>(
     order: &[&super::PakFile],
+    room: u64,
     read: &mut dyn FnMut(&super::PakFile) -> Result<Vec<u8>>,
     find: &(dyn Fn(&super::PakFile, Vec<u8>) -> Result<F> + Sync),
+    held: &dyn Fn(&F) -> u64,
     take: &mut dyn FnMut(F),
     tell: &mut dyn FnMut(f64) -> bool,
 ) -> Result<()> {
-    // What is read and not yet taken stays within this, the file whose turn it is always let in.
-    const IN_FLIGHT_BYTES: u64 = 32 << 20;
-    let whole: u64 = order.iter().map(|f| f.length).sum();
-    let find_job = |(index, file, bytes): (usize, &super::PakFile, Result<Vec<u8>>)| {
-        let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bytes.and_then(|b| find(file, b))))
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("{} could not be read", file.path)));
-        (index, found)
-    };
-    let mut done = 0u64;
-    let mut count = |more: u64| -> Result<()> {
-        done += more;
-        anyhow::ensure!(tell(done as f64 / whole.max(1) as f64), "the import was cancelled");
-        Ok(())
-    };
-    super::workers::run(find_job, |jobs, worked| {
-        let mut ready = std::collections::BTreeMap::new();
-        let (mut next_read, mut in_flight) = (0usize, 0u64);
-        // The first to be dropped, however this ends: the workers stop before what is ready is given up.
-        let jobs = jobs;
-        for (next_take, taken) in order.iter().enumerate() {
-            while next_read < order.len() && (next_read == next_take || in_flight < IN_FLIGHT_BYTES) {
-                in_flight += order[next_read].length;
-                let bytes = read(order[next_read]);
-                jobs.give((next_read, order[next_read], bytes))?;
-                next_read += 1;
-            }
-            let found = loop {
-                if let Some(found) = ready.remove(&next_take) {
-                    break found;
-                }
-                let (index, found) = super::workers::next(worked, &mut || count(0))?;
-                ready.insert(index, found);
-                // Told as each is read, in whatever order: one slow file does not hold the bar.
-                count(order[index].length)?;
-            };
-            take(found?);
-            in_flight -= taken.length;
+    struct Walk<'a, F> {
+        order: &'a [&'a super::PakFile],
+        read: &'a mut dyn FnMut(&super::PakFile) -> Result<Vec<u8>>,
+        held: &'a dyn Fn(&F) -> u64,
+        take: &'a mut dyn FnMut(F),
+        tell: &'a mut dyn FnMut(f64) -> bool,
+        done: u64,
+        whole: u64,
+    }
+    impl<F: Send> in_turn::Files for Walk<'_, F> {
+        type Job = (usize, Result<Vec<u8>>);
+        type Done = Result<F>;
+        fn share(&self, index: usize) -> u64 {
+            in_turn::walk_share(self.order[index].length, None)
         }
-        Ok(())
+        fn read(&mut self, index: usize) -> Result<in_turn::Read<Self::Job>> {
+            let file = self.order[index];
+            let bytes = (self.read)(file);
+            let share = in_turn::walk_share(file.length, bytes.as_deref().ok());
+            Ok(in_turn::Read::Work((index, bytes), share))
+        }
+        fn held(&self, done: &Result<F>) -> u64 {
+            done.as_ref().map_or(0, self.held)
+        }
+        fn tell(&mut self, done: Option<usize>) -> Result<()> {
+            self.done += done.map_or(0, |index| self.order[index].length);
+            anyhow::ensure!((self.tell)(self.done as f64 / self.whole as f64), "the import was cancelled");
+            Ok(())
+        }
+        fn take(&mut self, _: usize, done: Option<Result<F>>) -> Result<()> {
+            done.map_or(Ok(()), |found| found.map(&mut self.take))
+        }
+    }
+    let whole = order.iter().map(|f| f.length).sum::<u64>().max(1);
+    in_turn::run(order.len(), room, &mut Walk { order, read, held, take, tell, done: 0, whole }, |(index, bytes)| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bytes.and_then(|b| find(order[index], b))))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("{} could not be read", order[index].path)))
     })
 }
 
-/// Every animation that can write a register, for the store's whole cook.
+/// Every animation that can write a register, for the store's whole cook, and the readings of the models that others
+/// follow (hit_record.rs TWINS).
 ///
-/// A model's textures are encoded as it is read, most of the time this takes, so the files are worked on side by side
-/// (each_in_order); what they hold is taken in the disc's order, so the store is the same, byte for byte, as one whose files
-/// were walked one at a time.
+/// The files are gone through twice. First for the animations and the models' names; then those that hold a model another
+/// one asks for are read again, for its readings are of its textures as they are cooked, and to encode them takes many
+/// times what all the rest here does: of the game's models one in ten is asked for. Both times the files are worked on
+/// side by side (each_in_order) and what they hold is taken in the disc's order, so the store is the same, byte for byte,
+/// as one whose files were walked one at a time.
 pub fn prepare_written_files(
     files: &[super::PakFile],
+    room: u64,
     read: &mut dyn FnMut(&super::PakFile) -> Result<Vec<u8>>,
     tell: &mut dyn FnMut(f64) -> bool,
 ) -> Result<()> {
-    enum Found {
-        Writes(String, clip::ClipIr),
-        Moves(String, clip::ClipIr),
-        Model(String, Box<super::model_ir::ModelIr>),
+    use super::hit_record;
+    #[derive(Default)]
+    struct Found {
+        writes: Vec<(String, clip::ClipIr)>,
+        moves: Vec<(String, clip::ClipIr)>,
+        models: Vec<String>,
     }
-    let find = |file: &super::PakFile, bytes: Vec<u8>| -> Result<Vec<Found>> {
-        let mut found = Vec::new();
+    let find = |file: &super::PakFile, bytes: Vec<u8>| -> Result<Found> {
+        let mut found = Found::default();
         walk_file(&format!("/{}", file.path), bytes, &mut |name, bytes| {
             let lower = name.to_ascii_lowercase();
             if lower.ends_with(".brk") {
-                found.push(Found::Writes(name.to_string(), clip::read(&bytes).with_context(|| name.to_string())?));
+                found.writes.push((name.to_string(), clip::read(&bytes).with_context(|| name.to_string())?));
             } else if lower.ends_with(".btk") || lower.ends_with(".btp") {
-                found.push(Found::Moves(name.to_string(), clip::read(&bytes).with_context(|| name.to_string())?));
+                found.moves.push((name.to_string(), clip::read(&bytes).with_context(|| name.to_string())?));
             } else if super::native_data::is_model_file(&bytes) {
-                found.extend(super::hit_record::twins_read(&bytes).map(|ir| Found::Model(name.to_string(), Box::new(ir))));
+                found.models.push(hit_record::model_stem(name));
             }
             Ok(())
         })?;
         Ok(found)
     };
+    let order = walked_files(files);
     let mut written = Written::default();
-    // Every model read once before the cook (hit_record.rs TWINS: the near and far twins, the bloom twins).
-    super::hit_record::twins_begin();
-    let mut take = |found: Vec<Found>| {
-        for one in found {
-            match one {
-                Found::Writes(name, clip) => written.add(&name, &clip),
-                Found::Moves(name, clip) => written.add_moves(&name, &clip),
-                Found::Model(name, ir) => super::hit_record::twins_put(&name, &ir),
-            }
-        }
+    // The models of each file, in `order`.
+    let mut models: Vec<Vec<String>> = Vec::with_capacity(order.len());
+    let mut take = |found: Found| {
+        found.writes.iter().for_each(|(name, clip)| written.add(name, clip));
+        found.moves.iter().for_each(|(name, clip)| written.add_moves(name, clip));
+        models.push(found.models);
     };
-    each_in_order(&walked_files(files), read, &find, &mut take, tell)?;
-    *WRITTEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(written);
+    // What a file holds of these is next to nothing.
+    each_in_order(&order, room, read, &find, &|_| 0, &mut take, &mut |share| tell(share * NAMES_SHARE))?;
+    // Every asked model read once before the cook (hit_record.rs TWINS: the near and far twins, the bloom twins).
+    let asked = hit_record::twins_asked(models.iter().flatten());
+    let holding: Vec<_> = order.into_iter().zip(&models).filter(|(_, held)| held.iter().any(|m| asked.contains(m))).map(|(file, _)| file).collect();
+    let find = |file: &super::PakFile, bytes: Vec<u8>| -> Result<Vec<(String, super::model_ir::ModelIr)>> {
+        let mut found = Vec::new();
+        walk_file(&format!("/{}", file.path), bytes, &mut |name, bytes| {
+            if super::native_data::is_model_file(&bytes) && asked.contains(&hit_record::model_stem(name)) {
+                found.extend(hit_record::twins_read(&bytes).map(|ir| (name.to_string(), ir)));
+            }
+            Ok(())
+        })?;
+        Ok(found)
+    };
+    hit_record::twins_begin();
+    let held = |found: &Vec<(String, super::model_ir::ModelIr)>| found.iter().flat_map(|(_, ir)| &ir.records).map(|r| r.len() as u64).sum();
+    each_in_order(&holding, room, read, &find, &held, &mut |found| found.iter().for_each(|(name, ir)| hit_record::twins_put(name, ir)),
+        &mut |share| tell(NAMES_SHARE + share * (1.0 - NAMES_SHARE)))?;
+    *WRITTEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(written.into());
     Ok(())
 }
+
+/// How much of the time before the cook its first way through the files takes (prepare_written_files).
+const NAMES_SHARE: f64 = 0.4;
 
 /// A mod's conversion: the texts its models name, by file name (`v<hash>.hlsl`, `p<hash>.hlsl`), which the host builds when
 /// the mod didn't bring them; and pixel programs the mod wrote, by material name.
@@ -2616,6 +2639,7 @@ mod tests {
         // 120 files, the first of each ten the slowest to work on: whatever is ready first, the disc's order is kept.
         let files: Vec<PakFile> = (0..120).map(|n| PakFile { node: n, path: format!("f{n}.arc"), offset: 0, length: if n == 60 { 200 << 20 } else { 3 << 20 } }).collect();
         let order: Vec<&PakFile> = files.iter().collect();
+        const ROOM: u64 = 96 << 20;
         let (read_bytes, taken_bytes, at_once, most) = (AtomicU64::new(0), AtomicU64::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
         let work = |file: &PakFile, bytes: Vec<u8>| -> Result<usize> {
             most.fetch_max(at_once.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
@@ -2625,13 +2649,15 @@ mod tests {
             Ok(file.node)
         };
         let mut read = |file: &PakFile| {
-            // What is read and not yet taken is within 32 MB when another file is read, or it is that file's turn.
+            // What is read and not yet taken, three times its size with what its members take, leaves room for another
+            // file when one is read, or it is that file's turn.
             let ahead = read_bytes.fetch_add(file.length, Ordering::SeqCst) - taken_bytes.load(Ordering::SeqCst);
-            anyhow::ensure!(ahead < 32 << 20, "{ahead} bytes wait to be taken");
+            anyhow::ensure!(ahead == 0 || (ahead + file.length) * 3 <= ROOM, "{ahead} bytes wait to be taken");
             Ok(file.node.to_le_bytes().to_vec())
         };
         let (mut got, mut shares) = (Vec::new(), Vec::new());
-        each_in_order(&order, &mut read, &work, &mut |n| { got.push(n); taken_bytes.fetch_add(files[n].length, Ordering::SeqCst); }, &mut |s| { shares.push(s); true }).unwrap();
+        let held = |n: &usize| files[*n].length * 3;
+        each_in_order(&order, ROOM, &mut read, &work, &held, &mut |n| { got.push(n); taken_bytes.fetch_add(files[n].length, Ordering::SeqCst); }, &mut |s| { shares.push(s); true }).unwrap();
         assert_eq!(got, (0..120).collect::<Vec<_>>());
         shares.dedup();  // the same share again while no file is ready
         shares.retain(|&s| s > 0.0); // and nothing yet, where the first file took a while
@@ -2641,9 +2667,9 @@ mod tests {
         // A file that does not read, one whose work fails and one whose work panics: each ends it at its turn, in its words.
         let said = |reads: usize, fails: usize, panics: usize, stop: usize| {
             let mut got = Vec::new();
-            let error = each_in_order(&order, &mut |f| if f.node == reads { bail!("no bytes") } else { Ok(Vec::new()) },
+            let error = each_in_order(&order, ROOM, &mut |f| if f.node == reads { bail!("no bytes") } else { Ok(Vec::new()) },
                 &|f, _| if f.node == fails { bail!("not a file of the game") } else if f.node == panics { std::panic::resume_unwind(Box::new(())) } else { Ok(f.node) },
-                &mut |n| got.push(n), &mut |s| s < stop as f64 / 120.0).unwrap_err();
+                &|_| 0, &mut |n| got.push(n), &mut |s| s < stop as f64 / 120.0).unwrap_err();
             (got.len(), error.to_string())
         };
         assert_eq!(said(30, 200, 200, 999), (30, "no bytes".to_string()));
@@ -2666,7 +2692,7 @@ mod tests {
             Ok(())
         };
         let mut shares = Vec::new();
-        let error = each_in_order(&files.iter().collect::<Vec<_>>(), &mut |_| Ok(vec![0; 4]), &work, &mut |_| {}, &mut |share| {
+        let error = each_in_order(&files.iter().collect::<Vec<_>>(), 1 << 20, &mut |_| Ok(vec![0; 4]), &work, &|_| 0, &mut |_| {}, &mut |share| {
             shares.push(share);
             *cancelled.lock().unwrap() = true;
             heard.notify_all();

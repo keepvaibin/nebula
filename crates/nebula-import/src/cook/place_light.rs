@@ -202,7 +202,7 @@ mod tests {
         let laid = super::super::debake_map::Laid { ir: &ir, pictures: vec![Some(stripes()), Some(second)], meshes: Vec::new(), posed: Vec::new() };
         let m = &ir.materials[0];
         let split = art_split::split(m).unwrap();
-        of(&Art { laid: &laid, m, split: &split })
+        of(&Art::new(&laid, m, &split))
     }
 
     /// The heat about a rock: a constant's share of a ramp by the place added to its colour, or mixed over it, is its light, with that
@@ -280,7 +280,7 @@ mod tests {
         let laid = super::super::debake_map::Laid { ir: &ir, pictures: vec![Some(stripes()), Some(ramp())], meshes: Vec::new(), posed: Vec::new() };
         let m = &ir.materials[0];
         let split = art_split::split(m).unwrap();
-        assert!(is_no_colour(&Art { laid: &laid, m, split: &split }, &picture, Fetch { map: 1, coord: 1, warped: false, channel: 4 }));
+        assert!(is_no_colour(&Art::new(&laid, m, &split), &picture, Fetch { map: 1, coord: 1, warped: false, channel: 4 }));
     }
 
     /// The game's materials whose record's pictures lie by a later coordinate of the mesh (jumbodeathsandplanet's ridges, the pie

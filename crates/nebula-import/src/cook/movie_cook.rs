@@ -530,31 +530,36 @@ fn sound(bytes: &[u8], file: &str) -> Result<Sound> {
 
 /// The NMOV file: each frame's video and its share of the sound.
 fn nmov(frames: &[Vec<u8>], rate: f64, size: (u32, u32), colour: u32, flags: u32, audio: Option<&Sound>) -> Result<Vec<u8>> {
-    let mut out = super::thp::Writer::new(frames.len(), frames.iter().map(|f| f.len() + super::thp::FRAME_ALIGN).sum());
-    for (i, video) in frames.iter().enumerate() {
-        // Frame i's sound: from its start to the next one's, in stereo samples; past the sound, silence.
-        let Some(a) = audio else {
-            out.frame(video, 0, 0)?;
-            continue;
-        };
-        let at = |k: usize| ((k as f64) * f64::from(a.rate) / rate).round() as usize;
-        let (from, to) = (at(i), at(i + 1));
-        let room = out.frame(video, 4 + (to - from) * 4, 1)?;
-        room[..4].copy_from_slice(&((to - from) as u32).to_le_bytes());
-        for (j, target) in room[4..].chunks_exact_mut(2).enumerate() {
-            target.copy_from_slice(&a.samples.get(from * 2 + j).copied().unwrap_or(0).to_le_bytes());
+    let capacity = frames.iter().map(|f| f.len() + super::thp::FRAME_ALIGN).sum();
+    super::thp::whole(capacity, |put| {
+        let mut out = super::thp::Writer::new(frames.len(), put);
+        for (i, video) in frames.iter().enumerate() {
+            // Frame i's sound: from its start to the next one's, in stereo samples; past the sound, silence.
+            let Some(a) = audio else {
+                out.frame(video, 0, 0, |_| Ok(()))?;
+                continue;
+            };
+            let at = |k: usize| ((k as f64) * f64::from(a.rate) / rate).round() as usize;
+            let (from, to) = (at(i), at(i + 1));
+            out.frame(video, 4 + (to - from) * 4, 1, |room| {
+                room[..4].copy_from_slice(&((to - from) as u32).to_le_bytes());
+                for (j, target) in room[4..].chunks_exact_mut(2).enumerate() {
+                    target.copy_from_slice(&a.samples.get(from * 2 + j).copied().unwrap_or(0).to_le_bytes());
+                }
+                Ok(())
+            })?;
         }
-    }
-    out.finish(&super::thp::Header {
-        frame_rate: rate as f32,
-        width: size.0,
-        height: size.1,
-        tracks: u32::from(audio.is_some()),
-        aspect: size.0 as f32 / size.1 as f32,
-        codec: 1,
-        colour,
-        flags,
-        audio_rate: audio.map_or(0, |a| a.rate),
+        out.finish(&super::thp::Header {
+            frame_rate: rate as f32,
+            width: size.0,
+            height: size.1,
+            tracks: u32::from(audio.is_some()),
+            aspect: size.0 as f32 / size.1 as f32,
+            codec: 1,
+            colour,
+            flags,
+            audio_rate: audio.map_or(0, |a| a.rate),
+        })
     })
 }
 

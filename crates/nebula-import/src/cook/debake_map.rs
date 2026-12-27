@@ -8,8 +8,10 @@ use super::materials_table::encoded;
 use super::limits::NONE;
 use super::model_ir::{MaterialIr, ModelIr};
 use super::model_write::MeshStreams;
-use super::art_split::{self, Atom, Fetch, Inputs, Row, Split};
+use super::art_split::{self, Fetch, Row, Split};
+use super::art_tape::{Constants, Tape};
 use super::texture;
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Whether the stages read the corner colour one channel at a time, each as a whole colour (a swap table such as rrra):
@@ -112,6 +114,8 @@ pub fn unpaint_map(width: usize, height: usize, texels: &[[u8; 4]], wrap: [u8; 2
     if count == 0 || texels.len() < count {
         return out;
     }
+    // For the fit some twenty numbers a texel that is drawn (debake.rs light_in).
+    let _work = super::memory::borrow(count as u64 * 160);
     // Each texel's normals, openness, height and area, gathered from every triangle that draws it.
     #[derive(Clone, Copy, Default)]
     struct Cell {
@@ -218,10 +222,11 @@ pub fn unpaint_map(width: usize, height: usize, texels: &[[u8; 4]], wrap: [u8; 2
     let (open, rise) = (of(&|c| c.open), of(&|c| c.height));
     let area: f64 = at.iter().map(|&i| cells[i].area).sum();
     let weight: Vec<f64> = at.iter().map(|&i| cells[i].area / area).collect();
+    drop(cells);
     let paint: Vec<[f64; 3]> =
         at.iter().map(|&i| [0, 1, 2].map(|c: usize| srgb_to_linear(f64::from(texels[i][c]) / 255.0))).collect();
     let (mut found, painted) =
-        debake::light_in(&debake::Samples { paint: &paint, normals: &normals, height: &rise, open: &open, weight: &weight, places: at.len(), flat: false });
+        debake::light_in(&debake::Samples { paint: &paint, normals: &normals, height: &rise, open: &|| &open, weight: &weight, places: at.len(), flat: false });
     (out.before, out.after) = (found.before, found.after);
     if found.before < MAP_FOLLOWS {
         out.state = MapState::Art;
@@ -320,24 +325,49 @@ impl Picture {
     }
     /// The texel at a coordinate, wrapped as the texture is (0 clamp, 1 repeat, 2 mirror).
     pub fn at(&self, uv: [f64; 2], wrap: [u8; 2]) -> [f64; 4] {
-        let place = |v: f64, n: usize, mode: u8| -> usize {
-            let i = (v * n as f64).floor().clamp(-1e9, 1e9) as i64;
-            let n = n as i64;
-            (match mode {
-                1 => i.rem_euclid(n),
-                2 => {
-                    let k = i.rem_euclid(2 * n);
-                    if k < n { k } else { 2 * n - 1 - k }
-                }
-                _ => i.clamp(0, n - 1),
-            }) as usize
-        };
-        match self.texels.get(place(uv[1], self.height, wrap[1]) * self.width + place(uv[0], self.width, wrap[0])) {
-            Some(t) => t.map(|v| f64::from(v) / 255.0),
-            None => [1.0; 4],
-        }
+        let (Places([x]), Places([y])) = (Places::of(&[uv[0]], self.width, wrap[0]), Places::of(&[uv[1]], self.height, wrap[1]));
+        self.texel(x, y).map(|v| SHARE_OF_255[usize::from(v)])
+    }
+
+    #[inline(always)]
+    fn texel(&self, x: usize, y: usize) -> [u8; 4] {
+        self.texels.get(y * self.width + x).copied().unwrap_or([255; 4])
     }
 }
+
+/// n / 255.
+static SHARE_OF_255: [f64; 256] = {
+    let mut out = [0.0; 256];
+    let mut n = 0;
+    while n < 256 {
+        out[n] = n as f64 / 255.0;
+        n += 1;
+    }
+    out
+};
+
+/// Which texel along a side of `n` some coordinates fall on.
+struct Places<const N: usize>([usize; N]);
+
+impl<const N: usize> Places<N> {
+    #[inline(always)]
+    fn of(at: &[f64; N], n: usize, wrap: u8) -> Self {
+        let i = at.map(|v| (v * n as f64).floor().clamp(-1e9, 1e9) as i64);
+        let n = n as i64;
+        Places(match wrap {
+            1 if n & (n - 1) == 0 => i.map(|i| (i & (n - 1)) as usize),
+            1 => i.map(|i| i.rem_euclid(n) as usize),
+            2 => i.map(|i| {
+                let k = i.rem_euclid(2 * n);
+                (if k < n { k } else { 2 * n - 1 - k }) as usize
+            }),
+            _ => i.map(|i| i.clamp(0, n - 1) as usize),
+        })
+    }
+}
+
+/// How many points of a triangle the art is read at together (`Art::shown_together`).
+pub const TOGETHER: usize = 8;
 
 /// A model read for cleaning: its pictures, its meshes and their rest pose.
 pub struct Laid<'a> {
@@ -415,35 +445,153 @@ pub struct Art<'a> {
     pub laid: &'a Laid<'a>,
     pub m: &'a MaterialIr,
     pub split: &'a Split,
+    ready: OnceCell<Ready>,
 }
 
-struct ArtAt<'a> {
-    m: &'a MaterialIr,
-    maps: &'a dyn Fn(Fetch) -> [f64; 4],
-    ramp: &'a dyn Fn(u8) -> [f64; 4],
-    vertex: [[f64; 4]; 2],
+/// What is the same at every point the art is read at.
+struct Ready {
+    tape: Tape,
+    /// The coordinates the art's maps are read by.
+    coords: Vec<Coordinate>,
+    /// A coordinate's place among them, a read map each (the tape's order).
+    by: Vec<usize>,
+    /// Whether a read map is light laid by the place, and no colour (place_light.rs `is_no_colour`).
+    no_colour: OnceCell<Vec<bool>>,
+    /// One point's values, to write the next one's into; and those of `TOGETHER` points.
+    values: Cell<Vec<[f64; 1]>>,
+    many: Cell<Vec<[f64; TOGETHER]>>,
 }
 
-impl Inputs for ArtAt<'_> {
-    fn map(&self, fetch: Fetch) -> f64 {
-        (self.maps)(fetch)[fetch.channel as usize]
+/// Where a coordinate stands: whose numbers it takes, and the matrix over them.
+struct Coordinate {
+    coord: u8,
+    /// None: the material has no such coordinate.
+    source: Option<Source>,
+    matrix: Option<Matrix>,
+}
+
+#[derive(Clone, Copy)]
+enum Source {
+    /// The mesh's own of this number; a half where the mesh has none.
+    Mesh(usize),
+    /// The mesh's first, which holds the place where the cook laid it (place_light.rs), else the place itself.
+    Laid,
+    Place,
+    Half,
+}
+
+struct Matrix {
+    center: [f64; 2],
+    scale: [f64; 2],
+    /// Of its rotation.
+    sin: f64,
+    cos: f64,
+    translation: [f64; 2],
+}
+
+/// A coordinate at a triangle's corners, or the one value it has everywhere.
+#[derive(Clone, Copy)]
+enum Corners {
+    Of([[f64; 2]; 3]),
+    One([f64; 2]),
+}
+
+/// A triangle of a mesh, ready to be read at its points.
+pub struct Triangle {
+    vertex: [[[f64; 4]; 2]; 3],
+    coords: Vec<Corners>,
+}
+
+impl Coordinate {
+    fn new(m: &MaterialIr, coord: u8) -> Coordinate {
+        let c = m.coords.get(usize::from(coord));
+        let source = c.map(|c| match c.source {
+            4..=11 => Source::Mesh(usize::from(c.source - 4)),
+            0 if super::place_light::laid(m).is_some_and(|l| l.0 == coord) => Source::Laid,
+            0 => Source::Place,
+            _ => Source::Half,
+        });
+        let matrix = c.and_then(|c| m.matrices.iter().find(|x| c.matrix != NONE && u32::from(x.slot) == c.matrix && x.info & 0x3F == 0)).map(|x| {
+            let (sin, cos) = f64::from(x.rotation).sin_cos();
+            Matrix { center: [x.center[0], x.center[1]].map(f64::from), scale: x.scale.map(f64::from), sin, cos, translation: x.translation.map(f64::from) }
+        });
+        Coordinate { coord, source, matrix }
     }
-    fn ramp_top(&self, map: u8, channel: u8) -> f64 {
-        (self.ramp)(map)[channel as usize]
+
+    fn corners(&self, laid: &Laid, shape: usize, corner: [usize; 3]) -> Corners {
+        let (mesh, posed) = (&laid.meshes[shape], &laid.posed[shape]);
+        let own = |n: usize| Corners::Of(corner.map(|v| mesh.coord(v, n).map(f64::from)));
+        match self.source {
+            Some(Source::Mesh(n)) if mesh.has_coord(n) => own(n),
+            Some(Source::Laid) if mesh.has_coord(0) => own(0),
+            Some(Source::Laid | Source::Place) => Corners::Of(corner.map(|v| [posed.positions[v][0] / 1000.0, posed.positions[v][2] / 1000.0])),
+            Some(Source::Mesh(_) | Source::Half) => Corners::One([0.5; 2]),
+            None => Corners::One([0.0; 2]),
+        }
     }
+
+    fn at(&self, corners: &Corners, share: [f64; 3]) -> [f64; 2] {
+        let uv = match corners {
+            Corners::One(uv) => *uv,
+            Corners::Of(uv) => uv.iter().zip(share).fold([0.0; 2], |out, (uv, s)| [out[0] + uv[0] * s, out[1] + uv[1] * s]),
+        };
+        let [[u], [v]] = self.moved([uv[0]], [uv[1]]);
+        [u, v]
+    }
+
+    /// Places through the matrix, where there is one.
+    #[inline(always)]
+    fn moved<const N: usize>(&self, u: [f64; N], v: [f64; N]) -> [[f64; N]; 2] {
+        let Some(x) = &self.matrix else { return [u, v] };
+        let q = [u.map(|u| (u - x.center[0]) * x.scale[0]), v.map(|v| (v - x.center[1]) * x.scale[1])];
+        [
+            std::array::from_fn(|n| x.cos * q[0][n] - x.sin * q[1][n] + x.center[0] + x.translation[0]),
+            std::array::from_fn(|n| x.sin * q[0][n] + x.cos * q[1][n] + x.center[1] + x.translation[1]),
+        ]
+    }
+}
+
+impl Constants for Art<'_> {
     fn row(&self, row: Row) -> f64 {
         art_split::row_value(self.m, row)
     }
-    fn atom(&self, atom: Atom) -> f64 {
-        match atom {
-            Atom::Vertex(n, c) => self.vertex[usize::from(n & 1)][usize::from(c & 3)],
-            // At full light; nothing looked up by the view is left in the parts read here.
-            _ => 1.0,
-        }
+    fn ramp_top(&self, map: u8, channel: u8) -> f64 {
+        self.laid.picture(self.m, map).map_or(1.0, |(p, _)| {
+            let top = p.texels.iter().max_by_key(|t| u32::from(t[0]) + u32::from(t[1]) + u32::from(t[2])).copied().unwrap_or([255; 4]);
+            f64::from(top[usize::from(channel)]) / 255.0
+        })
     }
 }
 
-impl Art<'_> {
+impl<'a> Art<'a> {
+    pub fn new(laid: &'a Laid<'a>, m: &'a MaterialIr, split: &'a Split) -> Art<'a> {
+        Art { laid, m, split, ready: OnceCell::new() }
+    }
+
+    fn ready(&self) -> &Ready {
+        self.ready.get_or_init(|| {
+            let tape = Tape::new(self.split, self);
+            let mut coords: Vec<Coordinate> = Vec::new();
+            let by = tape
+                .reads
+                .iter()
+                .map(|(f, _)| {
+                    coords.iter().position(|c| c.coord == f.coord).unwrap_or_else(|| {
+                        coords.push(Coordinate::new(self.m, f.coord));
+                        coords.len() - 1
+                    })
+                })
+                .collect();
+            Ready { values: Cell::new(tape.values()), many: Cell::default(), tape, coords, by, no_colour: OnceCell::new() }
+        })
+    }
+
+    fn no_colour<'r>(&self, ready: &'r Ready) -> &'r [bool] {
+        ready.no_colour.get_or_init(|| {
+            ready.tape.reads.iter().map(|&(f, _)| self.laid.picture(self.m, f.map).is_some_and(|(p, _)| super::place_light::is_no_colour(self, p, f))).collect()
+        })
+    }
+
     pub fn colours(&self, mesh: &MeshStreams, v: usize) -> [[f64; 4]; 2] {
         let open = |c: Option<&u32>| c.map_or([1.0; 4], |c| [24, 16, 8, 0].map(|s| f64::from(c >> s & 255) / 255.0));
         [open(mesh.colors.get(v)), open(mesh.colors1.get(v))]
@@ -451,34 +599,8 @@ impl Art<'_> {
 
     /// Where a coordinate stands at a point: the mesh's own, through its matrix where that is a plain one.
     pub fn coordinate(&self, shape: usize, coord: u8, at: &At) -> [f64; 2] {
-        let (mesh, posed) = (&self.laid.meshes[shape], &self.laid.posed[shape]);
-        let Some(c) = self.m.coords.get(usize::from(coord)) else { return [0.0; 2] };
-        let of = |f: &dyn Fn(usize) -> [f64; 2]| -> [f64; 2] {
-            let mut out = [0.0; 2];
-            for (&v, s) in at.corner.iter().zip(at.share) {
-                let uv = f(v);
-                out = [out[0] + uv[0] * s, out[1] + uv[1] * s];
-            }
-            out
-        };
-        let uv = match c.source {
-            4..=11 if mesh.has_coord(usize::from(c.source - 4)) => of(&|v| mesh.coord(v, usize::from(c.source - 4)).map(f64::from)),
-            0 if super::place_light::laid(self.m).is_some_and(|l| l.0 == coord) && mesh.has_coord(0) => of(&|v| mesh.coord(v, 0).map(f64::from)),
-            0 => of(&|v| [posed.positions[v][0] / 1000.0, posed.positions[v][2] / 1000.0]),
-            _ => [0.5; 2],
-        };
-        match self.m.matrices.iter().find(|x| c.matrix != NONE && u32::from(x.slot) == c.matrix && x.info & 0x3F == 0) {
-            Some(x) => {
-                let (s, k) = (f64::from(x.rotation)).sin_cos();
-                let p = [uv[0] - f64::from(x.center[0]), uv[1] - f64::from(x.center[1])];
-                let q = [p[0] * f64::from(x.scale[0]), p[1] * f64::from(x.scale[1])];
-                [
-                    k * q[0] - s * q[1] + f64::from(x.center[0]) + f64::from(x.translation[0]),
-                    s * q[0] + k * q[1] + f64::from(x.center[1]) + f64::from(x.translation[1]),
-                ]
-            }
-            None => uv,
-        }
+        let c = Coordinate::new(self.m, coord);
+        c.at(&c.corners(self.laid, shape, at.corner), at.share)
     }
 
     /// The material's colour and alpha at a point of a shape, at full light. `neutral`: every map at its mean, its colour as one grey, so
@@ -501,50 +623,93 @@ impl Art<'_> {
     /// `shown` with one texture's texels changed (a map with its painted light taken out): `swap` is its number in the
     /// model and the texels in its place.
     pub fn shown_with(&self, shape: usize, at: &At, neutral: bool, swap: Option<(u32, &Picture)>) -> ([f64; 4], [f64; 3]) {
+        self.shown_on(&self.triangle(shape, at.corner), at.share, neutral, swap)
+    }
+
+    /// A triangle to be read at many points (`shown_on`).
+    pub fn triangle(&self, shape: usize, corner: [usize; 3]) -> Triangle {
         let mesh = &self.laid.meshes[shape];
+        Triangle {
+            vertex: corner.map(|v| self.colours(mesh, v)),
+            coords: self.ready().coords.iter().map(|c| c.corners(self.laid, shape, corner)).collect(),
+        }
+    }
+
+    /// `shown_with` at a point of a triangle.
+    pub fn shown_on(&self, triangle: &Triangle, share: [f64; 3], neutral: bool, swap: Option<(u32, &Picture)>) -> ([f64; 4], [f64; 3]) {
         let mut vertex = [[0.0; 4]; 2];
-        for (&v, s) in at.corner.iter().zip(at.share) {
-            let own = self.colours(mesh, v);
+        for (own, s) in triangle.vertex.iter().zip(share) {
             for n in 0..2 {
                 for c in 0..4 {
                     vertex[n][c] += own[n][c] * s;
                 }
             }
         }
-        let maps = |f: Fetch| -> [f64; 4] {
-            match self.laid.picture(self.m, f.map) {
-                Some((p, _)) if super::place_light::is_no_colour(self, p, f) => [0.0, 0.0, 0.0, p.mean[3]],
-                Some((p, _)) if neutral => {
-                    let grey = luma([p.mean[0], p.mean[1], p.mean[2]]);
-                    [grey, grey, grey, p.mean[3]]
-                }
-                Some((p, wrap)) => {
-                    let p = swap.filter(|s| self.m.textures.get(usize::from(f.map)) == Some(&s.0)).map_or(p, |s| s.1);
-                    p.at(self.coordinate(shape, f.coord, at), wrap)
-                }
-                None => [1.0; 4],
+        let ready = self.ready();
+        let no_colour = self.no_colour(ready);
+        self.run(vertex, |n, f| match self.laid.picture(self.m, f.map) {
+            Some((p, _)) if no_colour[n] => [0.0, 0.0, 0.0, p.mean[3]],
+            Some((p, _)) if neutral => {
+                let grey = luma([p.mean[0], p.mean[1], p.mean[2]]);
+                [grey, grey, grey, p.mean[3]]
             }
-        };
-        self.sample(&maps, vertex)
+            Some((p, wrap)) => {
+                let p = swap.filter(|s| self.m.textures.get(usize::from(f.map)) == Some(&s.0)).map_or(p, |s| s.1);
+                p.at(ready.coords[ready.by[n]].at(&triangle.coords[ready.by[n]], share), wrap)
+            }
+            None => [1.0; 4],
+        })
     }
 
-    /// The art with each map read as `maps` gives it and `vertex` for the two vertex colours: `shown`'s two colours.
+    /// The art with each map read as `maps` gives it (by its map and its coordinate) and `vertex` for the two vertex
+    /// colours: `shown`'s two colours.
     pub fn sample(&self, maps: &dyn Fn(Fetch) -> [f64; 4], vertex: [[f64; 4]; 2]) -> ([f64; 4], [f64; 3]) {
-        let ramp = |map: u8| -> [f64; 4] {
-            self.laid.picture(self.m, map).map_or([1.0; 4], |(p, _)| {
-                let top = p.texels.iter().max_by_key(|t| u32::from(t[0]) + u32::from(t[1]) + u32::from(t[2])).copied().unwrap_or([255; 4]);
-                top.map(|v| f64::from(v) / 255.0)
-            })
-        };
-        let inputs = ArtAt { m: self.m, maps, ramp: &ramp, vertex };
-        let taken = self.split.taken(&inputs);
-        let (mut held, mut open) = (self.split.art.map(|id| self.split.full.run(id, &inputs)), three(self.split.art).map(|id| self.split.full.run_open(id, &inputs)));
-        for c in 0..3 {
-            if taken[c] != 0.0 {
-                (held[c], open[c]) = ((held[c] + taken[c]).max(0.0), (open[c] + taken[c]).max(0.0));
-            }
+        self.run(vertex, |_, f| maps(f))
+    }
+
+    fn run(&self, vertex: [[f64; 4]; 2], maps: impl Fn(usize, Fetch) -> [f64; 4]) -> ([f64; 4], [f64; 3]) {
+        let ready = self.ready();
+        // `maps` may read the art as well: then the place is empty, and that point has values of its own.
+        let mut values = ready.values.take();
+        if values.is_empty() {
+            values = ready.tape.values();
         }
-        (held, open)
+        let [out] = ready.tape.run(&mut values, |n, f| maps(n, f).map(|v| [v]), |n, c| [vertex[n][c]]);
+        ready.values.set(values);
+        out
+    }
+
+    /// `shown_on` of `TOGETHER` points of a triangle, the first corner's shares, then the second's and the third's: the
+    /// same numbers by the same operations.
+    #[inline(always)]
+    pub fn shown_together(&self, triangle: &Triangle, shares: &[[f64; TOGETHER]; 3]) -> [([f64; 4], [f64; 3]); TOGETHER] {
+        use std::array::from_fn;
+        let ready = self.ready();
+        let no_colour = self.no_colour(ready);
+        let sum = |of: [f64; 3]| -> [f64; TOGETHER] { from_fn(|n| 0.0 + of[0] * shares[0][n] + of[1] * shares[1][n] + of[2] * shares[2][n]) };
+        let maps = |read: usize, f: Fetch| -> [[f64; TOGETHER]; 4] {
+            let (p, wrap) = match self.laid.picture(self.m, f.map) {
+                Some((p, _)) if no_colour[read] => return [0.0, 0.0, 0.0, p.mean[3]].map(|v| [v; TOGETHER]),
+                Some(picture) => picture,
+                None => return [[1.0; TOGETHER]; 4],
+            };
+            let of = ready.by[read];
+            let [u, v] = match &triangle.coords[of] {
+                Corners::One(uv) => uv.map(|v| [v; TOGETHER]),
+                Corners::Of(uv) => [0, 1].map(|k: usize| sum(uv.map(|uv| uv[k]))),
+            };
+            let places = ready.coords[of].moved(u, v);
+            let (x, y) = (Places::of(&places[0], p.width, wrap[0]), Places::of(&places[1], p.height, wrap[1]));
+            let texels: [[u8; 4]; TOGETHER] = from_fn(|n| p.texel(x.0[n], y.0[n]));
+            [0, 1, 2, 3].map(|c: usize| texels.map(|t| SHARE_OF_255[usize::from(t[c])]))
+        };
+        let mut values = ready.many.take();
+        if values.is_empty() {
+            values = ready.tape.values();
+        }
+        let out = ready.tape.run(&mut values, maps, |n, c| sum(triangle.vertex.map(|v| v[n][c])));
+        ready.many.set(values);
+        out
     }
 
     /// Points spread evenly over the material's area, `count` in all, the same on every run: (shape, point), and the
@@ -602,8 +767,8 @@ pub struct CleanMaterial {
     pub before: f64,
     pub after: f64,
     pub within: f64,
-    /// Each shape's gains in stops and cavity, a vertex each; empty where nothing was painted on the mesh.
-    pub shapes: Vec<(usize, Vec<f64>, Vec<f64>)>,
+    /// Each shape's gains in stops, a vertex each; empty where nothing was painted on the mesh.
+    pub shapes: Vec<(usize, Vec<f64>)>,
     /// The clean texels of a map that held light, by texture number.
     pub map: Option<(u32, Vec<[u8; 4]>)>,
     /// What those texels are over the map's own where each shape's vertices lie on it, in stops.
@@ -693,7 +858,7 @@ fn bright_of(shown: &[[f64; 3]]) -> f64 {
 /// is darker than its substance keeps, by the mean of its paint, which sees the maps as one grey. Where that lift takes
 /// the bright parts of its maps past white, it is taken back that far: the part every corner is lifted by (the least of
 /// the gains), never the light's own removal. Returns the stops taken back.
-fn level_held(shapes: &mut [(usize, Vec<f64>, Vec<f64>)], shown: &mut [[f64; 3]]) -> f64 {
+fn level_held(shapes: &mut [(usize, Vec<f64>)], shown: &mut [[f64; 3]]) -> f64 {
     let least = shapes.iter().flat_map(|s| s.1.iter().copied()).fold(debake::STOPS, f64::min);
     let back = (bright_of(shown) / ALBEDO_CHANNEL_MOST).log2().min(least);
     if back.is_nan() || back <= 0.0 {
@@ -742,7 +907,7 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
                 varies: false,
             };
             let Some(split) = splits.get(i).and_then(Option::as_ref) else { return out };
-            let art = Art { laid, m, split };
+            let art = Art::new(laid, m, split);
             let (points, _) = art.points(i, MEAN_POINTS);
             let lit = range(i);
             // Art that is light keeps the console's white-hot clamp; a surface keeps its hue.
@@ -789,10 +954,10 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
                     out.before = out.before.max(found.before);
                     out.after = out.after.max(found.after);
                     out.within = out.within.max(found.within);
-                    out.shapes.push((shape, found.stops, found.cavity));
+                    out.shapes.push((shape, found.stops));
                 }
                 for ((shape, at), c) in points.iter().zip(&mut shown) {
-                    if let Some((_, stops, _)) = out.shapes.iter().find(|s| s.0 == *shape) {
+                    if let Some((_, stops)) = out.shapes.iter().find(|s| s.0 == *shape) {
                         let g = 2f64.powf(at.corner.iter().zip(at.share).map(|(&v, s)| stops[v] * s).sum());
                         *c = c.map(|v| v * g);
                     }
@@ -856,7 +1021,7 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::model_ir::{ArraysIr, CoordIr, Corner, GroupIr, MaterialIr, ModelIr, ShapeIr, StageIr, ATTR_COLOR0, ATTR_NORMAL};
     use super::super::texture::{cook, Format, Image};
     use super::*;
@@ -885,7 +1050,7 @@ mod tests {
 
     /// A ball of radius 100 as a model has it, unwrapped over one tile (u round, v from pole to pole) that its material
     /// draws and nothing else. `paint`: a vertex colour by the normal, which the material then reads as its light.
-    fn ball(rings: usize, segments: usize, map: &dyn Fn(f64) -> f64, paint: Option<&dyn Fn([f64; 3]) -> f64>) -> ModelIr {
+    pub fn ball(rings: usize, segments: usize, map: &dyn Fn(f64) -> f64, paint: Option<&dyn Fn([f64; 3]) -> f64>) -> ModelIr {
         let byte = |v: f64| (255.0 * v).round() as u8;
         let mut m = MaterialIr { name: "Ground_m".into(), channel_count: 1, textures: vec![0], pixel_stage_count: 1, swaps: [[0, 1, 2, 3]; 4], alpha_comp0: 7, alpha_comp1: 7, ..Default::default() };
         m.channels[0].material_source = u8::from(paint.is_some());
@@ -1041,7 +1206,7 @@ mod tests {
     #[test]
     fn a_corner_level_that_takes_the_maps_past_white_is_taken_back() {
         // Every corner lifted three stops by the level, the lit half one more by the light taken out.
-        let gains = vec![(0, vec![3.0, 4.0], Vec::new())];
+        let gains = vec![(0, vec![3.0, 4.0])];
         let mut shapes = gains.clone();
         let mut shown = vec![[3.6, 1.0, 0.5]; 4];
         assert_eq!(level_held(&mut shapes, &mut shown), 2.0, "back to white");
@@ -1049,7 +1214,7 @@ mod tests {
         let mut far = vec![[30.0; 3]; 4];
         assert_eq!(level_held(&mut gains.clone(), &mut far), 3.0, "no further than the level itself");
         assert_eq!(level_held(&mut gains.clone(), &mut vec![[0.5; 3]]), 0.0);
-        assert_eq!(level_held(&mut [(0, vec![-1.0, 2.0], Vec::new())], &mut vec![[2.0; 3]]), 0.0, "a level that darkens is left");
+        assert_eq!(level_held(&mut [(0, vec![-1.0, 2.0])], &mut vec![[2.0; 3]]), 0.0, "a level that darkens is left");
     }
 
     /// Dusty Dune's sand reads its corner colour as red alone (how dark the pit goes) and as green alone (which sand):
@@ -1099,11 +1264,11 @@ mod tests {
     /// show is none.
     #[test]
     fn each_shape_takes_the_stops_of_what_held_its_light() {
-        let material = |shapes: Vec<(usize, Vec<f64>, Vec<f64>)>, by_map: Vec<(usize, Vec<f64>)>| CleanMaterial {
+        let material = |shapes: Vec<(usize, Vec<f64>)>, by_map: Vec<(usize, Vec<f64>)>| CleanMaterial {
             how: How::Plain, before: 0.0, after: 0.0, within: 0.0, shapes, map: None, by_map, level: 0.0, held: 0.0, over: 1.0,
             painted: [0.5; 3], albedo: [0.5; 3], varies: true,
         };
-        let clean = [material(vec![(2, vec![0.5, -1.0], vec![1.0; 2])], Vec::new()), material(Vec::new(), vec![(0, vec![3.0]), (1, vec![0.001])])];
+        let clean = [material(vec![(2, vec![0.5, -1.0])], Vec::new()), material(Vec::new(), vec![(0, vec![3.0]), (1, vec![0.001])])];
         assert_eq!(vertex_stops(4, &clean), [vec![3.0], vec![], vec![0.5, -1.0], vec![]]);
     }
 }

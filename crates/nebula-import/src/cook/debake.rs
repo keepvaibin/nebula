@@ -8,6 +8,9 @@
 
 use std::collections::HashMap;
 
+#[path = "debake_rays.rs"]
+mod rays;
+
 /// A stop is this many steps of a gain's byte, which so holds four stops either way (rt_common.hlsli kRtGainSteps).
 pub const GAIN_STEPS: f64 = 31.0;
 
@@ -120,9 +123,8 @@ impl Overrides {
 //   T  the artist's tint: all that is left. Paint of different hues has a level each, so moss over dirt is a tint and
 //      not a light.
 //
-// The gain (2^stops, STOPS either way) is S and A taken out; `cavity` is A itself, for detail finer than the pictures'
-// own occlusion, and multiplies no direct light. A part passes when what is left does not follow the normal any more
-// (CORRELATION); the rest are listed.
+// The gain (2^stops, STOPS either way) is S and A taken out. A part passes when what is left does not follow the normal
+// any more (CORRELATION); the rest are listed.
 
 /// How far a gain goes either way, in stops, and the steps of its byte.
 pub const STOPS: f64 = 4.0;
@@ -287,6 +289,8 @@ pub struct Occluders {
     nodes: Vec<Node>,
     /// A corner and two edges.
     triangles: Vec<[V3; 3]>,
+    /// The same triangles as many rays at once find them (debake_rays.rs).
+    quick: rays::Quick,
     pub radius: f64,
 }
 
@@ -310,12 +314,13 @@ impl Occluders {
                 }
             }
         }
-        let mut out = Occluders { nodes: Vec::with_capacity(faces.len()), triangles: Vec::new(), radius: 0.0 };
+        let mut out = Occluders { nodes: Vec::with_capacity(faces.len()), triangles: Vec::new(), quick: Default::default(), radius: 0.0 };
         if !faces.is_empty() {
             out.build(&mut faces[..], 0);
             out.triangles = faces.into_iter().map(|f| f.0).collect();
             let d = sub(out.nodes[0].high, out.nodes[0].low);
             out.radius = 0.5 * dot(d, d).sqrt();
+            out.quick = rays::Quick::new(&out.nodes, &out.triangles);
         }
         out
     }
@@ -346,58 +351,6 @@ impl Occluders {
         self.build(right, first + middle);
     }
 
-    /// The nearest hit within `reach`.
-    fn nearest(&self, from: V3, to: V3, reach: f64) -> Option<f64> {
-        let inverse = to.map(|d| 1.0 / if d.abs() < 1e-12 { 1e-12f64.copysign(d) } else { d });
-        let mut best = reach;
-        let mut hit = false;
-        // The tree halves at each step: 64 levels hold more triangles than a model can have.
-        let mut stack = [0u32; 66];
-        let mut top = usize::from(!self.nodes.is_empty());
-        while top > 0 {
-            top -= 1;
-            let k = stack[top] as usize;
-            let node = &self.nodes[k];
-            let (mut near, mut far) = (0.0f64, best);
-            for a in 0..3 {
-                let (t0, t1) = ((node.low[a] - from[a]) * inverse[a], (node.high[a] - from[a]) * inverse[a]);
-                near = near.max(t0.min(t1));
-                far = far.min(t0.max(t1));
-            }
-            if near > far {
-                continue;
-            }
-            if node.count == 0 {
-                stack[top] = k as u32 + 1;
-                stack[top + 1] = node.at;
-                top += 2;
-                continue;
-            }
-            for &[a, e, f] in &self.triangles[node.at as usize..(node.at + node.count) as usize] {
-                let p = cross(to, f);
-                let det = dot(e, p);
-                if det.abs() < 1e-14 {
-                    continue;
-                }
-                let s = sub(from, a);
-                let u = dot(s, p) / det;
-                if !(0.0..=1.0).contains(&u) {
-                    continue;
-                }
-                let q = cross(s, e);
-                let v = dot(to, q) / det;
-                if v < 0.0 || u + v > 1.0 {
-                    continue;
-                }
-                let t = dot(f, q) / det;
-                if t > 0.0 && t < best {
-                    (best, hit) = (t, true);
-                }
-            }
-        }
-        hit.then_some(best)
-    }
-
     /// The share of the light of an even sky that reaches a point: 1 open, 0 closed in. What stands at the reach's end
     /// takes nothing, so that no edge shows there.
     pub fn open(&self, at: V3, normal: V3, seed: u32) -> f64 {
@@ -412,21 +365,27 @@ impl Occluders {
         let lift = self.radius * 1e-4;
         let from = [0, 1, 2].map(|k: usize| at[k] + normal[k] * lift);
         let turn = f64::from(seed.wrapping_mul(0x9E37_79B9) >> 8) / f64::from(1u32 << 24);
+        let to: [V3; RAYS] = std::array::from_fn(|i| {
+            let (r, c, s, z) = on_the_spiral(i, turn);
+            [0, 1, 2].map(|k: usize| t[k] * r * c + b[k] * r * s + normal[k] * z)
+        });
         let mut blocked = 0.0;
-        for i in 0..RAYS {
-            // Cosine-weighted, on a golden spiral turned by the vertex.
-            let r2 = (i as f64 + 0.5) / RAYS as f64;
-            let angle = std::f64::consts::TAU * (i as f64 * 0.618_033_988_749_895 + turn).fract();
-            let (s, c) = angle.sin_cos();
-            let (r, z) = (r2.sqrt(), (1.0 - r2).sqrt());
-            let to = [0, 1, 2].map(|k: usize| t[k] * r * c + b[k] * r * s + normal[k] * z);
-            if let Some(d) = self.nearest(from, to, reach) {
+        for d in rays::nearest(self, from, normal, &to, reach) {
+            if d < reach {
                 let left = 1.0 - d / reach;
                 blocked += left * left;
             }
         }
         1.0 - blocked / RAYS as f64
     }
+}
+
+/// Ray `i` of a point's RAYS, cosine-weighted, on a golden spiral turned by `turn`: how far it leans from the normal (a
+/// sine), the cosine and sine of its angle about it, and its height.
+fn on_the_spiral(i: usize, turn: f64) -> (f64, f64, f64, f64) {
+    let r2 = (i as f64 + 0.5) / RAYS as f64;
+    let (s, c) = (std::f64::consts::TAU * (i as f64 * 0.618_033_988_749_895 + turn).fract()).sin_cos();
+    (r2.sqrt(), c, s, (1.0 - r2).sqrt())
 }
 
 /// A part of a model as the split takes it.
@@ -459,7 +418,6 @@ pub enum Cleaned {
 pub struct Unpainted {
     /// A vertex's gain in stops.
     pub stops: Vec<f64>,
-    pub cavity: Vec<f64>,
     pub state: Cleaned,
     /// The correlation of luminance and normal before and after, and after with each tint's own level set aside.
     pub before: f64,
@@ -500,27 +458,52 @@ fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
     b.iter().all(|v| v.is_finite()).then_some(b)
 }
 
-/// Least squares of `y` over rows of `x`, weighted; the columns from `free` on carry a ridge, so a term the part's
-/// shape cannot tell from another (a ball's height and its normal) shares the work and neither runs away.
-pub fn least_squares(x: &[Vec<f64>], y: &[f64], w: &[f64], free: usize) -> Option<Vec<f64>> {
-    let n = x.first()?.len();
+/// The most terms of a fit beside the tints: a direction's harmonics, the height and the openness.
+const TERMS: usize = HARMONICS + 2;
+
+/// Least squares of `y` over the points, weighted. A point's row is a 1 in the column of its tint (of `tints`) and the
+/// first `terms` of `of` after them: made as it is needed, for a map has a million points. These terms carry a ridge, so
+/// one the part's shape cannot tell from another (a ball's height and its normal) shares the work and neither runs away.
+fn least_squares(tints: usize, terms: usize, tint: &dyn Fn(usize) -> usize, of: impl Fn(usize) -> [f64; TERMS], y: &[f64], w: &[f64]) -> Option<Vec<f64>> {
+    let n = tints + terms;
+    if n == 0 || y.is_empty() {
+        return None;
+    }
     let (mut a, mut b) = (vec![vec![0.0; n]; n], vec![0.0; n]);
-    for ((row, &y), &w) in x.iter().zip(y).zip(w) {
-        for i in 0..n {
+    let (mut own, mut own_b) = ([[0.0; TERMS]; TERMS], [0.0; TERMS]);
+    for (v, (&y, &w)) in y.iter().zip(w).enumerate() {
+        let (tint, row) = (tint(v), of(v));
+        let row = &row[..terms];
+        // The other tints' columns are 0 here, and add nothing.
+        b[tint] += w * y;
+        a[tint][tint] += w;
+        for (sum, r) in a[tint][tints..].iter_mut().zip(row) {
+            *sum += w * r;
+        }
+        for i in 0..terms {
             let wi = w * row[i];
-            b[i] += wi * y;
-            for j in i..n {
-                a[i][j] += wi * row[j];
+            own_b[i] += wi * y;
+            for j in i..terms {
+                own[i][j] += wi * row[j];
             }
         }
+    }
+    for i in 0..terms {
+        b[tints + i] = own_b[i];
+        a[tints + i][tints + i..].copy_from_slice(&own[i][i..terms]);
     }
     for i in 0..n {
         for j in 0..i {
             a[i][j] = a[j][i];
         }
-        a[i][i] += if i >= free { 1e-4 } else { 1e-9 };
+        a[i][i] += if i >= tints { 1e-4 } else { 1e-9 };
     }
     solve(a, b)
+}
+
+/// The sum of the first terms by their factors.
+fn sum_of(row: &[f64], factors: &[f64]) -> f64 {
+    row.iter().zip(factors).map(|(a, b)| a * b).sum()
 }
 
 /// The multiple correlation of a value and the normal's three components: how much of the value the facing explains,
@@ -537,9 +520,8 @@ pub fn facing_correlation(normals: &[V3], value: &[f64], weight: &[f64]) -> f64 
         return 0.0;
     }
     let w: Vec<f64> = weight.iter().map(|w| w / total).collect();
-    let rows: Vec<Vec<f64>> = normals.iter().map(|n| vec![1.0, n[0], n[1], n[2]]).collect();
-    let Some(c) = least_squares(&rows, value, &w, 1) else { return 0.0 };
-    let explained: f64 = rows.iter().zip(&w).map(|(r, w)| w * (c[0] + c[1] * r[1] + c[2] * r[2] + c[3] * r[3] - mean).powi(2)).sum();
+    let Some(c) = least_squares(1, 3, &|_| 0, |v| harmonic_terms(normals[v]), value, &w) else { return 0.0 };
+    let explained: f64 = normals.iter().zip(&w).map(|(r, w)| w * (c[0] + c[1] * r[0] + c[2] * r[1] + c[3] * r[2] - mean).powi(2)).sum();
     (explained / spread).clamp(0.0, 1.0).sqrt()
 }
 
@@ -646,30 +628,48 @@ pub fn harmonics(d: V3) -> [f64; HARMONICS] {
     [x, y, z, x * y, y * z, z * x, x * x - y * y, 3.0 * z * z - 1.0]
 }
 
+/// The same as a fit's terms, room for two more after them.
+fn harmonic_terms(d: V3) -> [f64; TERMS] {
+    let [a, b, c, d, e, f, g, h] = harmonics(d);
+    [a, b, c, d, e, f, g, h, 0.0, 0.0]
+}
+
 /// A part's painted light and occlusion taken out.
 pub fn unpaint(part: &Part, occluders: &Occluders) -> Unpainted {
     let n = part.posed.positions.len();
     let normals = &part.posed.normals;
     let weight = vertex_areas(part.posed);
-    // Each vertex's own openness; vertices at one place with one normal share it.
-    let mut known: HashMap<[i64; 6], f64> = HashMap::new();
+    // The first of the vertices at one place with one normal, for each.
+    let mut known: HashMap<[i64; 6], usize> = HashMap::new();
     let cell = 1e4 / occluders.radius.max(1e-9);
-    let cavity: Vec<f64> = (0..n)
+    let first: Vec<usize> = (0..n)
         .map(|v| {
             let (p, d) = (part.posed.positions[v], normals[v]);
             let key = [p[0] * cell, p[1] * cell, p[2] * cell, d[0] * 64.0, d[1] * 64.0, d[2] * 64.0].map(|x| x.round() as i64);
-            *known.entry(key).or_insert_with(|| occluders.open(p, d, v as u32))
+            *known.entry(key).or_insert(v)
         })
         .collect();
+    // Each vertex's own openness, that of the first at its place: the dearest thing a model's cook asks for, and even
+    // paint does without.
+    let open = std::cell::OnceCell::new();
+    let open = || {
+        open.get_or_init(|| {
+            let mut open = vec![0.0; n];
+            for (v, &first) in first.iter().enumerate() {
+                open[v] = if first == v { occluders.open(part.posed.positions[v], normals[v], v as u32) } else { open[first] };
+            }
+            open
+        })
+        .as_slice()
+    };
     let (bottom, top) = part.posed.positions.iter().fold((f64::MAX, f64::MIN), |(l, h), p| (l.min(p[1]), h.max(p[1])));
     let rise = (top - bottom).max(1e-9);
     let height: Vec<f64> = part.posed.positions.iter().map(|p| (p[1] - bottom) / rise - 0.5).collect();
     let (mut out, painted) =
-        light_in(&Samples { paint: &part.paint, normals, height: &height, open: &cavity, weight: &weight, places: known.len(), flat: true });
+        light_in(&Samples { paint: &part.paint, normals, height: &height, open: &open, weight: &weight, places: known.len(), flat: true });
     let light: Vec<f64> = part.paint.iter().map(|&c| luma(c)).collect();
     level(&mut out, part.albedo, part.range, &light, &weight, &painted);
-    deep_and_under(&mut out.stops, &light, normals, &cavity, &weight);
-    out.cavity = cavity;
+    deep_and_under(&mut out.stops, &light, normals, &open, &weight);
     out
 }
 
@@ -684,8 +684,9 @@ const CLOSED_IN: f64 = 0.8;
 /// there, the darkness is the drawing's mark of a depth (a sand pit, a trench) and goes far past what the shape's own
 /// shade gives back: only that shade is taken out of it. An open face turned down was painted for lamps from above:
 /// traced light reaches it, so it keeps a floor of the lit corners' light. And no dark corner ends darker beside the
-/// lit ones than it was painted. `stops`: `level`'s, moved in place; `open`: each corner's own openness.
-pub fn deep_and_under(stops: &mut [f64], light: &[f64], normals: &[V3], open: &[f64], weight: &[f64]) {
+/// lit ones than it was painted. `stops`: `level`'s, moved in place; `open`: each corner's own openness, asked for where a
+/// corner is near black.
+pub fn deep_and_under<'a>(stops: &mut [f64], light: &[f64], normals: &[V3], open: &dyn Fn() -> &'a [f64], weight: &[f64]) {
     let bright = quantile_of(light, weight, 0.9);
     let lit: Vec<usize> = (0..stops.len()).filter(|&v| light[v] >= 0.6 * bright).collect();
     if bright <= PAINT_LEAST || lit.is_empty() {
@@ -695,7 +696,11 @@ pub fn deep_and_under(stops: &mut [f64], light: &[f64], normals: &[V3], open: &[
         let (a, w): (Vec<f64>, Vec<f64>) = lit.iter().map(|&v| (values[v], weight[v])).unzip();
         quantile_of(&a, &w, 0.5)
     };
-    let (gain, clear) = (of_lit(stops), of_lit(open).max(1.0 / 16.0));
+    let gain = of_lit(stops);
+    let shades = std::cell::LazyCell::new(|| {
+        let clear = of_lit(open()).max(1.0 / 16.0);
+        open().iter().map(|open| open / clear).collect::<Vec<_>>()
+    });
     for v in 0..stops.len() {
         let share = light[v] / bright;
         if share >= 0.5 {
@@ -703,7 +708,7 @@ pub fn deep_and_under(stops: &mut [f64], light: &[f64], normals: &[V3], open: &[
         }
         let mut s = stops[v].max(gain);
         if share < NEAR_BLACK {
-            let shade = open[v] / clear;
+            let shade = shades[v];
             if shade < CLOSED_IN {
                 s = gain + (1.0 / shade.max(0.25)).log2();
             } else if normals[v][1] < -0.3 {
@@ -721,8 +726,8 @@ pub struct Samples<'a> {
     pub normals: &'a [V3],
     /// Minus a half at the bottom, a half at the top.
     pub height: &'a [f64],
-    /// The model's own openness there (Occluders::open).
-    pub open: &'a [f64],
+    /// The model's own openness there (Occluders::open), worked out when it is asked for.
+    pub open: &'a dyn Fn() -> &'a [f64],
     /// Shares of the area: their sum is 1.
     pub weight: &'a [f64],
     /// How many of the points stand apart.
@@ -733,7 +738,7 @@ pub struct Samples<'a> {
 }
 
 /// The light painted over a surface, in stops about its own mean (with its sign: lit is positive), and what the paint
-/// is like without it. `stops` and `cavity` are left empty.
+/// is like without it. `stops` is left empty.
 pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
     let &Samples { paint, normals, height, open, weight, places, flat } = samples;
     let n = paint.len();
@@ -741,7 +746,7 @@ pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
     let (low, high) = (quantile_of(&light, weight, 0.02).max(PAINT_LEAST), quantile_of(&light, weight, 0.98).max(PAINT_LEAST));
     let spread = (high / low).log2();
     let before = facing_correlation(normals, &light, weight);
-    let mut out = Unpainted { stops: Vec::new(), cavity: Vec::new(), state: Cleaned::Even, before, after: before, within: before, occlusion: 0.0, tints: 1, spread };
+    let mut out = Unpainted { stops: Vec::new(), state: Cleaned::Even, before, after: before, within: before, occlusion: 0.0, tints: 1, spread };
     // Nothing that varies by more than the 8-bit paint's own steps.
     if n < 3 || (spread < 1.0 / 30.0 && before < CORRELATION) {
         return (out, vec![0.0; n]);
@@ -756,34 +761,31 @@ pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
         _ => HARMONICS,
     };
     let with_height = places >= 12;
-    let rows: Vec<Vec<f64>> = (0..n)
-        .map(|v| {
-            let mut row = vec![0.0; count];
-            row[tint[v]] = 1.0;
-            row.extend_from_slice(&harmonics(normals[v])[..directions]);
-            if with_height {
-                row.push(height[v]);
-                row.push(open[v].max(0.05).log2());
-            }
-            row
-        })
-        .collect();
+    let open: Vec<f64> = if with_height { open().iter().map(|o| o.max(0.05).log2()).collect() } else { Vec::new() };
+    let terms_all = directions + if with_height { 2 } else { 0 };
+    let row = |v: usize| {
+        let mut row = harmonic_terms(normals[v]);
+        if with_height {
+            (row[directions], row[directions + 1]) = (height[v], open[v]);
+        }
+        row
+    };
+    let tint_of = |v: usize| tint[v];
     // Robust (Huber): a painted mark or a black seam is the artist's, and does not bend the light's fit.
     let mut w = weight.to_vec();
     let mut terms: Option<Vec<f64>> = None;
     for _ in 0..12 {
-        let Some(mut c) = least_squares(&rows, &log, &w, count) else { break };
+        let Some(mut c) = least_squares(count, terms_all, &tint_of, row, &log, &w) else { break };
         if with_height && c[c.len() - 1] < 0.0 {
             // Paint that brightens where the model closes in is not occlusion: fit without it.
             let last = c.len() - 1;
-            let without: Vec<Vec<f64>> = rows.iter().map(|r| r[..last].to_vec()).collect();
-            if let Some(d) = least_squares(&without, &log, &w, count) {
+            if let Some(d) = least_squares(count, terms_all - 1, &tint_of, row, &log, &w) {
                 c = d;
             }
             c.resize(last + 1, 0.0);
             c[last] = 0.0;
         }
-        let off: Vec<f64> = rows.iter().zip(&log).map(|(r, y)| (y - r.iter().zip(&c).map(|(a, b)| a * b).sum::<f64>()).abs()).collect();
+        let off: Vec<f64> = (0..n).map(|v| (log[v] - row(v)[..terms_all].iter().zip(&c[count..]).fold(c[tint_of(v)], |sum, (a, b)| sum + a * b)).abs()).collect();
         let scale = (1.4826 * quantile_of(&off, weight, 0.5)).max(0.02);
         for ((w, &own), off) in w.iter_mut().zip(weight).zip(&off) {
             *w = own * (1.345 * scale / off.max(1e-12)).min(1.0);
@@ -798,7 +800,7 @@ pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
         out.occlusion = terms[terms.len() - 1];
     }
     // The painted light in stops, against its own area mean: what comes out.
-    let mut painted: Vec<f64> = rows.iter().map(|r| r[count..].iter().zip(&terms[count..]).map(|(a, b)| a * b).sum()).collect();
+    let mut painted: Vec<f64> = (0..n).map(|v| sum_of(&row(v)[..terms_all], &terms[count..])).collect();
     let left = |painted: &[f64]| -> Vec<f64> { light.iter().zip(painted).map(|(l, p)| l * 2f64.powf(-p.clamp(-STOPS, STOPS))).collect() };
     // Each vertex against its tint's mean.
     let against_tint = |left: &[f64]| -> Vec<f64> {
@@ -822,10 +824,9 @@ pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
             break;
         }
         // On the luminance itself, as the test is, and not on its logarithm.
-        let plain: Vec<Vec<f64>> = rows.iter().map(|r| r[..count + directions].to_vec()).collect();
-        let Some(c) = least_squares(&plain, &now, weight, count) else { break };
-        for (p, row) in painted.iter_mut().zip(&plain) {
-            let lift: f64 = 1.0 + row[count..].iter().zip(&c[count..]).map(|(a, b)| a * b).sum::<f64>();
+        let Some(c) = least_squares(count, directions, &tint_of, row, &now, weight) else { break };
+        for (v, p) in painted.iter_mut().enumerate() {
+            let lift = 1.0 + sum_of(&row(v)[..directions], &c[count..]);
             *p += lift.clamp(0.25, 4.0).log2();
         }
         centre(&mut painted);
@@ -838,8 +839,6 @@ pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
     if out.after >= CORRELATION && out.within >= CORRELATION {
         // The tints were not what told the sides apart (a shade painted in another hue reads as a tint of its own): the
         // whole part as one paint, its luminance alone; the hues stay.
-        let plain: Vec<Vec<f64>> =
-            normals.iter().map(|&d| std::iter::once(1.0).chain(harmonics(d)[..directions].iter().copied()).collect()).collect();
         let mut one = painted.clone();
         for _ in 0..24 {
             let now = left(&one);
@@ -848,9 +847,9 @@ pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
             if facing_correlation(normals, &now, weight) < 0.25 * CORRELATION {
                 break;
             }
-            let Some(c) = least_squares(&plain, &now, weight, 1) else { break };
-            for (p, row) in one.iter_mut().zip(&plain) {
-                let lift: f64 = row.iter().zip(&c).map(|(a, b)| a * b).sum::<f64>();
+            let Some(c) = least_squares(1, directions, &|_| 0, row, &now, weight) else { break };
+            for (v, p) in one.iter_mut().enumerate() {
+                let lift = row(v)[..directions].iter().zip(&c[1..]).fold(c[0], |sum, (a, b)| sum + a * b);
                 *p = (*p + lift.clamp(0.25, 4.0).log2()).clamp(-STOPS, STOPS);
             }
             centre(&mut one);
@@ -927,7 +926,9 @@ mod tests {
         let open = [1.0, 1.0, 1.0, 0.4, 0.7, 1.0, 1.0, 1.0];
         // What the fit gave: the pit lifted by three stops, one face pushed down.
         let mut stops = [0.0, 0.0, 0.0, 3.0, 2.5, 0.5, -1.0, 0.0];
-        deep_and_under(&mut stops, &light, &normals, &open, &[0.125; 8]);
+        deep_and_under(&mut stops, &light, &normals, &|| &open, &[0.125; 8]);
+        // With no corner near black nobody asks how open the corners are.
+        deep_and_under(&mut [0.5; 8], &[1.0, 0.9, 0.5, 0.4, 1.0, 0.3, 0.26, 1.0], &normals, &|| panic!("asked for"), &[0.125; 8]);
         let after: Vec<f64> = (0..8).map(|v| light[v] * 2f64.powf(stops[v])).collect();
         assert!((after[3] - 0.05).abs() < 1e-6, "the floor of the pit keeps its dark but for the shape's own shade: {after:?}");
         assert!((after[4] - 0.1 / 0.7).abs() < 1e-6, "and the wall: {after:?}");
@@ -987,6 +988,55 @@ mod tests {
         assert!(out.stops.iter().any(|&s| s < 0.0) && out.stops.iter().any(|&s| s > 1.0));
     }
 
+    /// The sums over the points as they were made of whole rows, the tints' zeros and all.
+    fn of_whole_rows(x: &[Vec<f64>], y: &[f64], w: &[f64], free: usize) -> Option<Vec<f64>> {
+        let n = x.first()?.len();
+        let (mut a, mut b) = (vec![vec![0.0; n]; n], vec![0.0; n]);
+        for ((row, &y), &w) in x.iter().zip(y).zip(w) {
+            for i in 0..n {
+                let wi = w * row[i];
+                b[i] += wi * y;
+                for j in i..n {
+                    a[i][j] += wi * row[j];
+                }
+            }
+        }
+        for i in 0..n {
+            for j in 0..i {
+                a[i][j] = a[j][i];
+            }
+            a[i][i] += if i >= free { 1e-4 } else { 1e-9 };
+        }
+        solve(a, b)
+    }
+
+    /// Bit for bit: the game file is made of what these fits give.
+    #[test]
+    fn a_fit_gives_the_same_whether_its_rows_are_kept_or_not() {
+        let mut seed = 1u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        };
+        for (tints, terms) in [(1, 3), (1, 0), (1, 8), (3, 10), (5, 9), (2, 5), (6, 0)] {
+            let count = 500;
+            let of: Vec<usize> = (0..count).map(|v| if v < tints { v } else { (next().abs() * tints as f64) as usize % tints }).collect();
+            let rest: Vec<[f64; TERMS]> = (0..count).map(|_| std::array::from_fn(|_| next())).collect();
+            let (y, w): (Vec<f64>, Vec<f64>) = (0..count).map(|v| (next() * 5.0, if v % 17 == 0 { 0.0 } else { next().abs() })).unzip();
+            let rows: Vec<Vec<f64>> = (0..count).map(|v| (0..tints).map(|t| f64::from(u8::from(t == of[v]))).chain(rest[v][..terms].iter().copied()).collect()).collect();
+            let bits = |c: Option<Vec<f64>>| c.unwrap().iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(least_squares(tints, terms, &|v| of[v], |v| rest[v], &y, &w)), bits(of_whole_rows(&rows, &y, &w, tints)), "{tints} tints, {terms} terms");
+        }
+    }
+
+    /// Openness is most of a model's cook, and most vertex colours are one white: they do without.
+    #[test]
+    fn an_even_paint_asks_for_no_openness() {
+        let normals: Vec<V3> = (0..40).map(|n| unit([f64::from(n % 5) - 2.0, f64::from(n % 7) - 3.0, 1.0])).collect();
+        let samples = Samples { paint: &[[0.7, 0.6, 0.5]; 40], normals: &normals, height: &[0.0; 40], open: &|| panic!("asked for"), weight: &[1.0 / 40.0; 40], places: 40, flat: true };
+        assert_eq!(light_in(&samples).0.state, Cleaned::Even);
+    }
+
     #[test]
     fn a_tint_by_hue_is_kept() {
         // Moss over dirt, no light in it: green above, brown below, about the same brightness.
@@ -1038,7 +1088,6 @@ mod tests {
         let out = unpaint(&Part { posed: &plate, paint, albedo: 0.3, range: [0.02, 0.9] }, &occluders);
         assert!((out.occlusion - 1.0).abs() < 0.2, "{}", out.occlusion);
         assert!(out.stops[middle] > 1.0, "the closed-in middle is lifted");
-        assert!(out.cavity[middle] < 0.3, "and its occlusion kept apart");
     }
 
     #[test]

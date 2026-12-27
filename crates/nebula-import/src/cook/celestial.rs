@@ -267,7 +267,7 @@ const SEEN_POINTS: usize = 16384;
 pub fn seen(laid: &Laid, material: usize) -> Option<Seen> {
     let m = laid.ir.materials.get(material)?;
     let split = art_split::split(m).ok()?;
-    let art = Art { laid, m, split: &split };
+    let art = Art::new(laid, m, &split);
     let (points, area) = art.points(material, SEEN_POINTS);
     let each = area / points.len().max(1) as f64;
     let (mut toward, mut solid, mut mean) = ([0.0; 3], 0.0, [0.0; 3]);
