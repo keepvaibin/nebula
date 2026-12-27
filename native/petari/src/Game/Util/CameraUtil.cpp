@@ -1,4 +1,5 @@
 #include "Game/Util/CameraUtil.hpp"
+#include "Game/System/LumaViewport.hpp"
 #include "Game/Player/MarioAccess.hpp"
 #include "Game/Util/DemoUtil.hpp"
 #include "Game/LiveActor/ReferenceVolume.hpp"
@@ -152,6 +153,10 @@ namespace MR {
         f32 ballUp = 0.0f;
         ReferenceVolume::pictureTangents(pContext->mFovy, pContext->getAspect(), &across, &up);
         ReferenceVolume::pictureTangents(pContext->mFovy, ReferenceVolume::cWallBallAspect, &ballAcross, &ballUp);
+        if (luma::viewport::lensShifted()) {
+            across *= 1.0f + __builtin_fabsf(CameraContext::sViewShiftX);  // the near plane's far corner
+            up *= 1.0f + __builtin_fabsf(CameraContext::sViewShiftY);
+        }
         const f32 pictureNearZ = NebulaCameraFrame::pictureNear(nearZ, across, up, ballAcross, ballUp);
         if (pictureNearZ < nearZ && farZ > pictureNearZ) {
             Proj3f picture = pContext->mProjection;

@@ -77,7 +77,7 @@ namespace luma {
                 {"draw.view", 1, 4, nullptr, "draw"},
                 {"draw.post", 1, 1, nullptr, "draw"},
                 // svc.viewport
-                {"viewport", 1, 0, nullptr, "services-viewport"},
+                {"viewport", 1, 1, nullptr, "services-viewport"},
                 // svc.xr
                 {"xr", 1, 0, nullptr, "services-xr"},
                 {"draw.native", 1, 1, LUMA_DRAW_NATIVE_PERMISSION, "draw"},

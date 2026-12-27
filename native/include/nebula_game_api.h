@@ -268,6 +268,8 @@ typedef enum NebulaShaderId {
                                           targets, in the enhanced and traced looks (W4d) */
     NEBULA_SHADER_SNOW_SURFACE = 54,   /* a snow floor's layer lit as snow from its height field in the enhanced and traced
                                           looks (W4d) */
+    NEBULA_SHADER_VIEW_COMPOSE = 55,   /* svc.viewport 1.1: the views over black through their shapes, masks, borders and
+                                          opacities, in one pass */
     NEBULA_SHADER_COUNT
 } NebulaShaderId;
 

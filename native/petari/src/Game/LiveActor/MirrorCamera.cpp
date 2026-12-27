@@ -5,7 +5,9 @@
 #include "Game/Util/MtxUtil.hpp"
 #include "Game/Render/ModelData.hpp"
 #include <nebula_geometry.hpp>
+#include "Game/Camera/CameraContext.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/LumaViewport.hpp"
 #include "Game/Render/ObliqueClip.hpp"
 
 MirrorCamera::MirrorCamera(const char* pName) : NameObj(pName), mMirrorPos(0.0f, 0.0f, 0.0f), mMirrorNormal(0.0f, 1.0f, 0.0f), mPlaneD() {
@@ -62,6 +64,10 @@ void MirrorCamera::updateModelTexMtx() {
     mtx[3][1] = 0.0f;
     mtx[3][2] = 0.0f;
     mtx[3][3] = 1.0f;
+    if (luma::viewport::lensShifted()) {
+        // The mirrored picture is drawn with its shift across turned about (GameScene::drawMirror): its camera's x is.
+        mtx[0][2] += 2.0f * CameraContext::sViewShiftX;
+    }
     MR::multMtx(mModelTexMtx.mMtx, mViewMtx.mMtx, mtx);
 }
 

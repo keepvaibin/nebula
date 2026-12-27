@@ -11,10 +11,13 @@
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Screen/ImageEffectLocalUtil.hpp"
 #include "Game/Screen/LensFlare.hpp"
+#include "Game/System/DisplayShape.hpp"
+#include "Game/System/LumaDraw.hpp"
 #include "Game/System/LumaDrawView.hpp"
 #include "Game/System/LumaModLog.hpp"
 #include "Game/System/LumaXr.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
+#include "Game/System/ViewShape.hpp"
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/DrawUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
@@ -36,6 +39,7 @@
 // camera context (so the game's own code places particles, shadows, lights and effects for it) with the view's shape in
 // the projection, over the whole frame; the frame is then copied and, once every view is drawn, the copies are drawn into
 // the views' rects. So every screen effect works in a view as it does alone, and no renderer draws a part of a frame.
+// Views with a shape, mask or style (1.1) are put together in one pass (view_compose.hlsl) instead.
 //
 // No cost with no view: on() is one load.
 
@@ -54,7 +58,21 @@ namespace luma {
                 bool onPlayer;         // the rig's actor was the player: after a new scene makes him again, it is him still
                 GameTexture* picture;  // the frame as drawn for this view; made at its first frame
                 u32 drawn;
+                // 1.1.
+                shape::Shape shape;
+                LumaHandle mask;               // the mod's draw.Texture; 0: none
+                const GameTexture* maskShown;  // held while it is the mask
+                s32 order;
+                f32 opacity;
+                f32 bar;  // the border's width, px
+                LumaColor barColour;
+                f32 shiftX, shiftY;
+                bool newer;  // a 1.1 call reached it: over the whole screen it keeps the screen's own field of view
             };
+
+            static_assert(sizeof(LumaViewportStyle) == 20, "LumaViewportStyle 1.1 is 20 bytes");
+            static_assert(LUMA_VIEWPORT_POINTS_MOST == shape::cPointsMost, "the composite's corners");
+            static_assert(LUMA_VIEWPORT_BORDER_MOST == shape::cBorderMost, "the composite's border");
 
             const LumaServiceKernel* sKernel = nullptr;
             View sViews[LUMA_VIEWPORTS_MOST];
@@ -125,6 +143,30 @@ namespace luma {
                 return MR::getScreenAspect() * r.w / r.h;
             }
 
+            // A 1.1 view over the whole screen is the picture without views, the screen's own field of view and all, so
+            // that two cameras merge into one screen without a step (1.0's views keep theirs).
+            bool wholeScreen(const View& rView) {
+                return rView.newer && rView.rect.x <= shape::cSlack && rView.rect.y <= shape::cSlack &&
+                       rView.rect.w >= 1.0f - shape::cSlack && rView.rect.h >= 1.0f - shape::cSlack;
+            }
+
+            // Views of opacity 0 are not drawn; nor is a polygon of no area.
+            bool seen(const View& rView) {
+                return rView.opacity > 0.0f && !(rView.shape.kind == shape::Shape_Polygon && rView.shape.count == 0);
+            }
+
+            // Anything 1.0 has not: the views are then put together by view_compose.hlsl.
+            bool shaped(const View& rView) {
+                return rView.shape.kind != shape::Shape_Rect || rView.mask != 0 || rView.order != 0 || rView.opacity != 1.0f ||
+                       rView.bar > 0.0f;
+            }
+
+            void dropMask(View& rView) {
+                luma::draw::letGo(rView.maskShown);
+                rView.maskShown = nullptr;
+                rView.mask = 0;
+            }
+
             CameraContext* cameraContext() {
                 return MR::isExistSceneObj(SceneObj_CameraContext) ? MR::getSceneObj< CameraContext >(SceneObj_CameraContext)
                                                                   : nullptr;
@@ -154,6 +196,7 @@ namespace luma {
                     sHud = 0;
                 }
                 delete rView.picture;
+                dropMask(rView);
                 rView = View();
                 sCount--;
                 if (sCount == 0) {
@@ -238,6 +281,7 @@ namespace luma {
                         sViews[i] = View();
                         sViews[i].handle = ++sNext;
                         sViews[i].rect = rect;
+                        sViews[i].opacity = 1.0f;
                         sMod = pMod;
                         sCount++;
                         (void)luma_value_out(sKernel, pMod, pOut, sViews[i].handle);
@@ -374,6 +418,164 @@ namespace luma {
                 return LUMA_OK;
             }
 
+            // ---- 1.1 ----
+
+            int32_t svcSetClipPolygon(const LumaMod* pMod, LumaViewportRegion view, const LumaDrawVec2* pPoints, uint32_t count,
+                                      float feather) {
+                const char* const pWhere = "viewport.set_clip_polygon";
+                View* pView = nullptr;
+                if (const s32 status = enterView(pMod, pWhere, view, &pView); status != LUMA_OK) {
+                    return status;
+                }
+                if (count == 0) {
+                    pView->shape = shape::Shape();
+                    pView->newer = true;
+                    return LUMA_OK;
+                }
+                if (count < 3 || count > LUMA_VIEWPORT_POINTS_MOST) {
+                    return badArgument(pMod, pWhere, "count");
+                }
+                f32 points[LUMA_VIEWPORT_POINTS_MOST][2];
+                if (pPoints == nullptr || sKernel->copy_in(pMod, points, pPoints, count * sizeof(points[0])) != LUMA_OK) {
+                    return badArgument(pMod, pWhere, "points");
+                }
+                if (!finite(feather) || feather < 0.0f) {
+                    return badArgument(pMod, pWhere, "feather_px");
+                }
+                shape::Shape made;
+                if (!shape::polygon(points, count, feather, &made)) {
+                    return badArgument(pMod, pWhere, "points");
+                }
+                pView->shape = made;
+                pView->newer = true;
+                return LUMA_OK;
+            }
+
+            int32_t svcSetClipRounded(const LumaMod* pMod, LumaViewportRegion view, float radius, float feather) {
+                const char* const pWhere = "viewport.set_clip_rounded";
+                View* pView = nullptr;
+                if (const s32 status = enterView(pMod, pWhere, view, &pView); status != LUMA_OK) {
+                    return status;
+                }
+                shape::Shape made;
+                if (!shape::rounded(radius, feather, &made)) {
+                    return badArgument(pMod, pWhere, !finite(radius) || radius < 0.0f ? "radius_px" : "feather_px");
+                }
+                pView->shape = made;
+                pView->newer = true;
+                return LUMA_OK;
+            }
+
+            int32_t svcSetClipMask(const LumaMod* pMod, LumaViewportRegion view, LumaDrawTexture texture) {
+                const char* const pWhere = "viewport.set_clip_mask";
+                View* pView = nullptr;
+                if (const s32 status = enterView(pMod, pWhere, view, &pView); status != LUMA_OK) {
+                    return status;
+                }
+                const GameTexture* pShown = nullptr;
+                if (texture != 0) {
+                    pShown = luma::draw::hold(pMod, texture);
+                    if (pShown == nullptr) {
+                        return refuse(pMod, pWhere, 102u, nullptr, LUMA_E_HANDLE);
+                    }
+                }
+                dropMask(*pView);
+                pView->mask = texture;
+                pView->maskShown = pShown;
+                pView->newer = true;
+                return LUMA_OK;
+            }
+
+            int32_t svcSetStyle(const LumaMod* pMod, LumaViewportRegion view, const LumaViewportStyle* pGiven) {
+                const char* const pWhere = "viewport.set_style";
+                View* pView = nullptr;
+                if (const s32 status = enterView(pMod, pWhere, view, &pView); status != LUMA_OK) {
+                    return status;
+                }
+                u32 size = 0;
+                LumaViewportStyle style;
+                if (luma_struct_size(sKernel, pMod, pGiven, &size) != LUMA_OK || size < sizeof(LumaViewportStyle) ||
+                    luma_struct_in(sKernel, pMod, pGiven, size, &style) != LUMA_OK) {
+                    return badArgument(pMod, pWhere, "style");
+                }
+                if (!finite(style.opacity) || style.opacity < 0.0f || style.opacity > 1.0f) {
+                    return badArgument(pMod, pWhere, "opacity");
+                }
+                if (!finite(style.border_px) || style.border_px < 0.0f || style.border_px > LUMA_VIEWPORT_BORDER_MOST) {
+                    return badArgument(pMod, pWhere, "border_px");
+                }
+                pView->order = style.z_order;
+                pView->opacity = style.opacity;
+                pView->bar = style.border_px;
+                pView->barColour = style.border_color;
+                pView->newer = true;
+                return LUMA_OK;
+            }
+
+            int32_t svcSetLensShift(const LumaMod* pMod, LumaViewportRegion view, float x, float y) {
+                const char* const pWhere = "viewport.set_lens_shift";
+                View* pView = nullptr;
+                if (const s32 status = enterView(pMod, pWhere, view, &pView); status != LUMA_OK) {
+                    return status;
+                }
+                if (!finite(x) || fabsf(x) > LUMA_VIEWPORT_SHIFT_MOST) {
+                    return badArgument(pMod, pWhere, "shift_x");
+                }
+                if (!finite(y) || fabsf(y) > LUMA_VIEWPORT_SHIFT_MOST) {
+                    return badArgument(pMod, pWhere, "shift_y");
+                }
+                pView->shiftX = x;
+                pView->shiftY = y;
+                pView->newer = true;
+                return LUMA_OK;
+            }
+
+            // The views from the front: the higher z_order, and of equals the one opened later.
+            bool inFront(const View& rOne, const View& rOther) {
+                return rOne.order != rOther.order ? rOne.order > rOther.order : rOne.handle > rOther.handle;
+            }
+
+            // The views' pictures over black through their shapes, in one pass.
+            void compose() {
+                const View* list[LUMA_VIEWPORTS_MOST];
+                u32 count = 0;
+                for (u32 i = 0; i < LUMA_VIEWPORTS_MOST; i++) {
+                    View& rView = sViews[i];
+                    if (rView.handle == 0 || rView.picture == nullptr || !seen(rView)) {
+                        continue;
+                    }
+                    u32 at = count++;
+                    for (; at > 0 && inFront(rView, *list[at - 1]); at--) {
+                        list[at] = list[at - 1];
+                    }
+                    list[at] = &rView;
+                }
+                SiteMaterial material;
+                material.init(NEBULA_SHADER_VIEW_COMPOSE, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
+                f32 (*pRows)[4] = reinterpret_cast< f32 (*)[4] >(&material.constants[0]);
+                pRows[0][0] = static_cast< f32 >(count);
+                for (u32 i = 0; i < LUMA_VIEWPORTS_MOST; i++) {
+                    const View* const pView = i < count ? list[i] : nullptr;
+                    // Every texture of the table is bound, a view's own or the first's.
+                    const GameTexture* const pPicture = pView != nullptr ? pView->picture : count != 0 ? list[0]->picture : nullptr;
+                    if (pPicture == nullptr) {
+                        return;  // nothing to see: black
+                    }
+                    material.setTexture(i, pPicture);
+                    material.setTexture(LUMA_VIEWPORTS_MOST + i,
+                                        pView != nullptr && pView->maskShown != nullptr ? pView->maskShown : pPicture);
+                    if (pView != nullptr) {
+                        const shape::Rect rect = {pView->rect.x, pView->rect.y, pView->rect.w, pView->rect.h};
+                        shape::pack(&pRows[1 + i * shape::cViewRows], pView->shape, rect, pView->bar, pView->opacity,
+                                    pView->maskShown != nullptr, pView->barColour);
+                    }
+                }
+                material.mState.alpha_write = false;
+                MR::setDefaultViewportAndScissor();
+                ImageEffectLocalUtil::setupDrawTexture();
+                ImageEffectLocalUtil::drawQuad(material);
+            }
+
             const LumaViewportService cTable = {
                 {sizeof(LumaViewportService), LUMA_VIEWPORT_MAJOR, LUMA_VIEWPORT_MINOR},
                 svcAdd,
@@ -385,6 +587,11 @@ namespace luma {
                 svcArea,
                 svcCurrent,
                 svcRemove,
+                svcSetClipPolygon,
+                svcSetClipRounded,
+                svcSetClipMask,
+                svcSetStyle,
+                svcSetLensShift,
             };
 
             void modGone(void* pUser, const LumaMod* pMod) {
@@ -447,7 +654,11 @@ namespace luma {
                         pContext->mNearZ = rView.rig.near_z;
                     }
                 }
-                CameraContext::sViewAspect = aspect;
+                CameraContext::sViewAspect = !eyes && wholeScreen(rView) ? 0.0f : aspect;
+                if (!eyes) {
+                    CameraContext::sViewShiftX = 2.0f * rView.shiftX;
+                    CameraContext::sViewShiftY = -2.0f * rView.shiftY;
+                }
                 pContext->updateProjectionMtx();
                 if (MR::isExistMirrorCamera()) {
                     MR::getMirrorCamera()->movement();  // the mirror from this view's camera
@@ -481,6 +692,10 @@ namespace luma {
             return sCount != 0;
         }
 
+        bool lensShifted() {
+            return !sStereo && (CameraContext::sViewShiftX != 0.0f || CameraContext::sViewShiftY != 0.0f);
+        }
+
         s32 currentSlot() {
             for (u32 i = 0; sCurrent != 0 && i < LUMA_VIEWPORTS_MOST; i++) {
                 if (sViews[i].handle == sCurrent) {
@@ -500,6 +715,7 @@ namespace luma {
                 sViews[i].handle = ++sNext;
                 sViews[i].rect = halves[i];
                 sViews[i].kind = Camera_Stereo;
+                sViews[i].opacity = 1.0f;
                 sCount++;
             }
             sMod = pMod;
@@ -607,6 +823,17 @@ namespace luma {
                 if (rView.handle == 0 || sKernel->mod_live(sMod) == 0) {
                     continue;
                 }
+                if (rView.mask != 0) {
+                    // A freed mask is gone from the view (its picture was held until now).
+                    const GameTexture* const pNow = luma::draw::hold(sMod, rView.mask);
+                    luma::draw::letGo(pNow);
+                    if (pNow == nullptr) {
+                        dropMask(rView);
+                    }
+                }
+                if (!seen(rView)) {
+                    continue;
+                }
                 if (!first || sStereo) {
                     clearFrame();  // the frame starts with a clear (with eyes: a white one, frameBegin); so does each view
                 }
@@ -632,6 +859,20 @@ namespace luma {
             }
             // The views into their rects, black between them.
             clearFrame();
+            bool composed = false;
+            for (u32 i = 0; i < LUMA_VIEWPORTS_MOST; i++) {
+                composed = composed || (sViews[i].handle != 0 && shaped(sViews[i]));
+            }
+            if (composed) {
+                compose();
+                for (u32 i = 0; i < LUMA_VIEWPORTS_MOST; i++) {
+                    if (sViews[i].handle != 0 && luma::modlog::facts() && sViews[i].drawn <= 120) {
+                        fact(sViews[i], i);
+                    }
+                }
+                MR::setDefaultViewportAndScissor();
+                return;
+            }
             for (u32 i = 0; i < LUMA_VIEWPORTS_MOST; i++) {
                 const View& rView = sViews[i];
                 if (rView.handle == 0 || rView.picture == nullptr) {
@@ -684,6 +925,14 @@ namespace luma {
                     rOut.view.set(pContext->getViewMtx());
                     rOut.fovY = pContext->mFovy;
                     rOut.place = MR::getCamPos();
+                }
+                if (rView.kind != Camera_Stereo) {
+                    if (wholeScreen(rView)) {
+                        rOut.fovY = DisplayShape::drawnFovy(rOut.fovY, MR::getDisplay());
+                    }
+                    if (rView.shiftX != 0.0f || rView.shiftY != 0.0f) {
+                        shape::widen(rView.shiftX, rView.shiftY, &rOut.fovY, &rOut.aspect);
+                    }
                 }
                 count++;
             }

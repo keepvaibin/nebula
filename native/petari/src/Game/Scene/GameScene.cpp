@@ -97,6 +97,7 @@
 #include "Game/System/LumaDrawView.hpp"
 #include "Game/System/LumaViewport.hpp"
 #include "Game/LiveActor/MirrorCamera.hpp"
+#include "Game/Camera/CameraContext.hpp"
 
 namespace {
     CometRetryButton* getCometRetryButton() {
@@ -593,6 +594,14 @@ void GameScene::drawMirror() const {
     if (drawn) {
         ModelSys::mViewRole = NEBULA_CAMERA_MIRROR;
         NebulaMtxCopy(MR::getMirrorCameraViewMtx(), ModelSys::mViewMtx);
+        // A view's lens shift across is turned about for the mirrored camera, whose x is (MirrorCamera::updateModelTexMtx).
+        const f32 shift = luma::viewport::lensShifted() ? CameraContext::sViewShiftX : 0.0f;
+        CameraContext* pContext = nullptr;
+        if (shift != 0.0f) {
+            pContext = MR::getSceneObj< CameraContext >(SceneObj_CameraContext);
+            CameraContext::sViewShiftX = -shift;
+            pContext->updateProjectionMtx();
+        }
         MR::loadProjectionMtx();
         // The mirror's plane as the view's near plane (MirrorCamera::calcClipPlaneEye, ObliqueClip.hpp): nothing behind
         // the glass shows in it, whatever its own draw decides; the eye distance (w) fog reads is unchanged.
@@ -606,6 +615,10 @@ void GameScene::drawMirror() const {
         CategoryList::drawOpa(MR::DrawBufferType_MirrorMapObj);
         CategoryList::drawXlu(MR::DrawBufferType_MirrorMapObj);
         MR::endCaptureScreenTarget();
+        if (pContext != nullptr) {
+            CameraContext::sViewShiftX = shift;
+            pContext->updateProjectionMtx();
+        }
     }
     Frame::mirror(false);
     if (drawn) {

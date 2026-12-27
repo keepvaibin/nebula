@@ -58,4 +58,5 @@ static const unsigned char nebula_shader_rows[] = {
     2, /* SILHOUETTE_RIM */
     33, /* SNOW_FIELD */
     8, /* SNOW_SURFACE */
+    33, /* VIEW_COMPOSE */
 };
