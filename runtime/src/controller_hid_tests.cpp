@@ -40,6 +40,10 @@ bool real_wiimote_stop_rumble(std::uint32_t) noexcept {
 CoStarRumble co_star_rumble() noexcept {
     return {};
 }
+std::uint32_t seat_of(galaxy::input::DeviceKey, bool* in_use) noexcept {  // no third or fourth player
+    if (in_use != nullptr) *in_use = false;
+    return 0u;
+}
 }  // namespace galaxy::host
 #endif
 

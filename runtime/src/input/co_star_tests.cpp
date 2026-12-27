@@ -10,6 +10,7 @@
 #include "galaxy/input/controls_engine.h"
 #include "galaxy/input/host_input.h"
 #include "galaxy/input_bindings.h"
+#include "galaxy/luma_input_service.h"
 #include "galaxy/native_input.h"
 #include "galaxy/pointer_control.h"
 #include "galaxy/runtime_settings.h"
@@ -21,6 +22,18 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+// The input service (luma_input.cpp) is not linked here: no mod asks for anything.
+namespace galaxy::luma_input {
+void game_read(std::uint32_t, NebulaInputSample*, std::uint32_t, bool) noexcept {}
+bool hardware_wanted() noexcept { return false; }
+std::uint32_t seats_wanted() noexcept { return 0u; }
+void publish_hardware(std::uint32_t, const Hardware&) noexcept {}
+void publish_keys(const std::array<std::uint64_t, 4>&, bool) noexcept {}
+void player_gone(std::uint32_t) noexcept {}
+LightChoice light_choice(std::uint32_t) noexcept { return {}; }
+bool text_open() noexcept { return false; }
+}  // namespace galaxy::luma_input
 
 namespace {
 
