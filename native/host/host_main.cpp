@@ -7031,7 +7031,7 @@ std::string build_runtime_shaders(const galaxy::luma_assets::ShaderFiles& files)
     fs::create_directories(gRuntimeShaderWork, error);
     std::string why = galaxy::render::mod_shader_compiler_missing(gRuntimeShaderWork);
     for (const auto& [name, bytes] : files) {
-        if (why.empty() && fs::path(name).filename().string() == name) {
+        if (why.empty() && name.find_first_of("/\\:") == std::string::npos && name != "..") {
             std::ofstream out(gRuntimeShaderWork / name, std::ios::binary);
             out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
             if (!out) {
