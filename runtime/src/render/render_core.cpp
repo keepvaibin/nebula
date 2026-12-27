@@ -2,7 +2,6 @@
 // render_api.cpp exposes it through the galaxy::render API in render_api.h.
 
 #if defined(_WIN32)
-#include "galaxy/render/screenshot.h"
 #include "galaxy/windows_api.h"
 #pragma warning(push, 0)
 #include "galaxy/portable.h"
@@ -31,6 +30,7 @@
 
 #include "galaxy/render/display_wait.h"
 #include "galaxy/render/present_clock.h"
+#include "galaxy/render/screenshot.h"
 #include "galaxy/portable.h"
 #include "galaxy/render/render_core.h"
 #include "render/core/frame_plan.h"
