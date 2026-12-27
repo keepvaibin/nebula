@@ -55,6 +55,11 @@ public:
         return mStart;
     }
 
+    // The bytes of the blocks handed out and not given back.
+    u64 bytesInUse() const {
+        return mLive;
+    }
+
     void* getEndAddr() const {
         return mEnd;
     }

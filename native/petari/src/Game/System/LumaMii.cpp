@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include "Game/System/LumaMii.hpp"
 
 #include "Game/LiveActor/LiveActor.hpp"
@@ -91,9 +92,17 @@ namespace luma {
             u32 sGeneration = 0;
             u32 sStep = 0;
             u32 sSeed = 0x4D696921u;
-            // Faces a head let go, freed between frames (a list may still draw them).
-            GameTexture* sDropped[64];
+            // Faces a head let go, freed at the next step as draw.texture_free frees a mod's textures. The list grows with
+            // what is let go, so none is ever left behind.
+            GameTexture** sDropped = nullptr;
+            u32 sDroppedRoom = 0;
             u32 sDroppedCount = 0;
+            // For the run log, while facts are on: the heads' arena, and what it held the first time no head was left. A
+            // later time's `grown` above nothing says that heads leave memory behind.
+            NebulaArena* sArena = nullptr;
+            u64 sFirstIdle = 0;
+            u32 sIdles = 0;
+            bool sIdleDue = false;
 
             // ---- Calls ----
 
@@ -236,16 +245,23 @@ namespace luma {
                 if (pTexture == nullptr) {
                     return;
                 }
-                if (sDroppedCount < sizeof(sDropped) / sizeof(sDropped[0])) {
-                    sDropped[sDroppedCount++] = pTexture;
+                if (sDroppedCount == sDroppedRoom) {
+                    const u32 room = sDroppedRoom == 0 ? 64 : sDroppedRoom * 2;
+                    GameTexture** const pMore = static_cast< GameTexture** >(::realloc(sDropped, room * sizeof(GameTexture*)));
+                    if (pMore == nullptr) {
+                        // No memory for the list: freed now. The renderer holds its own picture until the lists are walked.
+                        ::Mii::freeFaceTexture(pTexture);
+                        return;
+                    }
+                    sDropped = pMore;
+                    sDroppedRoom = room;
                 }
+                sDropped[sDroppedCount++] = pTexture;
             }
 
             void freeDropped() {
                 for (u32 i = 0; i < sDroppedCount; i++) {
-                    const uintptr_t start = reinterpret_cast< uintptr_t >(sDropped[i]->image());
-                    RenderTexture::forget(start, start + RenderTexture::linearSize(NEBULA_TEXTURE_LINEAR_L8, 4, 4, 1));
-                    delete sDropped[i];
+                    ::Mii::freeFaceTexture(sDropped[i]);
                 }
                 sDroppedCount = 0;
             }
@@ -319,6 +335,10 @@ namespace luma {
                     char json[48];
                     nebula_snprintf(json, sizeof(json), "{\"why\":\"%s\"}", pWhy);
                     fact("end", rEntry.handle, json);
+                    if (alive) {
+                        sArena = NebulaArena::findFromRoot(rEntry.host);
+                        sIdleDue = true;
+                    }
                 }
                 if (alive) {
                     for (Face& rFace : rEntry.faces) {
@@ -873,6 +893,17 @@ namespace luma {
             if (sDroppedCount != 0) {
                 freeDropped();
             }
+            if (sIdleDue && sLive == 0) {
+                sIdleDue = false;
+                const u64 used = sArena != nullptr ? sArena->bytesInUse() : 0;
+                if (sIdles++ == 0) {
+                    sFirstIdle = used;
+                }
+                char json[96];
+                nebula_snprintf(json, sizeof(json), "{\"time\":%u,\"in_use\":%llu,\"grown\":%lld}", sIdles, static_cast< unsigned long long >(used),
+                                static_cast< long long >(used) - static_cast< long long >(sFirstIdle));
+                luma::modlog::fact("mii.idle", json);
+            }
             if (sLive == 0 && sWatching == 0) {
                 return;
             }
@@ -972,6 +1003,12 @@ namespace luma {
         }
 
         void released(const void* pStart, const void* pEnd) {
+            // A new scene's arena holds other things: the first idle time is counted anew.
+            if (sArena != nullptr && sArena->getStartAddr() >= pStart && sArena->getStartAddr() < pEnd) {
+                sArena = nullptr;
+                sIdleDue = false;
+                sIdles = 0;
+            }
             if (sLive == 0 && sDroppedCount == 0) {
                 return;
             }

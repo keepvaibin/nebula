@@ -5,6 +5,7 @@
 #include "Game/Mii/MiiParts.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/GameTexture.hpp"
+#include "Game/Render/RenderTexture.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Util/DrawUtil.hpp"
 #include <ModelFileNumbers.h>
@@ -184,10 +185,19 @@ namespace Mii {
         beginLayout(pLevels->image(), width, height, static_cast< f32 >(width), static_cast< f32 >(height));
         drawLevels(pDrawn, side);
         Frame::targetEnd(pLevels->image());
-        delete pDrawn;
+        freeFaceTexture(pDrawn);
 
         Frame::useViewId(before);
         return pLevels;
+    }
+
+    void freeFaceTexture(GameTexture* pTexture) {
+        if (pTexture == nullptr) {
+            return;
+        }
+        const uintptr_t start = reinterpret_cast< uintptr_t >(pTexture->image());
+        RenderTexture::forget(start, start + RenderTexture::linearSize(NEBULA_TEXTURE_LINEAR_L8, 4, 4, 1));
+        delete pTexture;
     }
 
     void initIconLight() {

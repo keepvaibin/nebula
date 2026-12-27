@@ -100,6 +100,10 @@ namespace Mii {
     // An icon of `rMii` drawn into the target pass named by `pKey`: the head lit from the front over `background`
     // (alpha 0), or over its favourite colour when `pBackground` is null.
     // `face`: an Expression or one of the faces past them.
+    // Frees a face's texture and forgets its target: the next image at the same address is not taken for it. The
+    // renderer keeps the target until the list after the next is walked, so a list that names it may still be in flight.
+    void freeFaceTexture(GameTexture* pTexture);
+
     void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground,
                   const Parts* pParts = nullptr, u32 face = ExpressionNormal, bool ownHair = false);
     // The icon's light record, made once at the game's start (GameSystem::init): an icon's draw only takes it.

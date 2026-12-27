@@ -92,7 +92,7 @@ namespace Mii {
             mParts[i].present = false;
         }
         for (u32 e = 0; e < ExpressionCount; e++) {
-            delete mFaceTextures[e];
+            freeFaceTexture(mFaceTextures[e]);
             mFaceTextures[e] = nullptr;
         }
         mBuilt = false;

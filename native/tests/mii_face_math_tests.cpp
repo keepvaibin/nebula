@@ -2,6 +2,7 @@
 // alters only the parts it names, a sum stops at its range's end and never wraps, no part number leaves its table, and
 // each part's quad stays on the face texture.
 
+#include "Game/NPC/NebulaMiiIcons.hpp"
 #include "Game/Mii/MiiFaceMath.hpp"
 
 #include <cmath>
@@ -192,6 +193,12 @@ int main() {
             reinterpret_cast< u8* >(&m)[rField.at] = static_cast< u8 >(roll(rField.least, rField.most));
         }
         all(m);
+    }
+    // A Mii's height and build as mii.Info gives them: the ends, the middle and past the end.
+    if (NebulaMiiIcons::bodyShare(0) != 0.0f || NebulaMiiIcons::bodyShare(127) != 1.0f || NebulaMiiIcons::bodyShare(255) != 1.0f ||
+        NebulaMiiIcons::bodyShare(64) < 0.503f || NebulaMiiIcons::bodyShare(64) > 0.505f) {
+        std::printf("bodyShare: height and build are not 0 to 1 over 0 to 127\n");
+        sFailures++;
     }
     if (sFailures != 0) {
         std::printf("%d failures\n", sFailures);

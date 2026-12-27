@@ -13,9 +13,14 @@ A head follows the actor's base or one of its joints (moving and turning as the 
 
 A Mii's ID is 16 lower-case hex digits and stays the same for as long as the Mii is in the library. `""` is no Mii. A head whose Mii is removed keeps its face until you detach it.
 
-| Service | Version | Permission | C import | LumaScript |
-|---|---|---|---|---|
-| `mii` | 1.0 | None | `LUMA_SERVICE(slot, "mii", "1.0")` | `use svc.mii` |
+| | |
+|---|---|
+| Name | `mii` |
+| Version | 1.0 |
+| Permission | None |
+| C import | `LUMA_SERVICE(slot, "mii", "1.0")` |
+| Header | `native/include/luma_mii.h` |
+| LumaScript | `use svc.mii` |
 
 ## Example
 
@@ -109,6 +114,189 @@ Eyes run from 0 to 49, eyebrows from 0 to 23 (23 is no eyebrow) and mouths from 
 Each head keeps up to 16 faces made, so changing back and forth shows in the same frame. Past 16, the face used longest ago is made again when you next show it.
 
 ## `mii` functions
+
+### `count`
+
+```lumascript
+mii.count() -> u32
+```
+
+```c
+int32_t (*count)(const LumaMod* mod, uint32_t* out);
+```
+
+How many Miis the library has now.
+
+### `at`
+
+```lumascript
+mii.at(index: u32) -> mii.Info?
+```
+
+```c
+int32_t (*at)(const LumaMod* mod, uint32_t index, LumaMiiInfo* out);
+```
+
+The Mii at `index`, from 0 to `count() - 1`, in the library's order. Past the end it is `none`.
+
+A `mii.Info` holds `id`, `name`, `is_female`, `favorite_color_rgba`, `favorite_color_hex` (`"#RRGGBB"`), `height` and `build`.
+
+### `find`
+
+```lumascript
+mii.find(id: text) -> mii.Info?
+```
+
+```c
+int32_t (*find)(const LumaMod* mod, const char* id, LumaMiiInfo* out);
+```
+
+The Mii with the ID `id`. `""`, or an ID no Mii has, is `none`.
+
+### `attach_head`
+
+```lumascript
+mii.attach_head(actor: LiveActor, id: text, joint: text, place: mii.Place?) -> mii.Head?
+```
+
+```c
+int32_t (*attach_head)(const LumaMod* mod, LumaActor actor, const char* id, const char* joint, const LumaPlace* place,
+                       LumaMiiHead* out);
+```
+
+Puts the Mii's head on the joint `joint` of `actor`; `""` is the actor's base. The head moves and turns with the joint, blinks by itself and is shown while its actor is, from the next frame on. An unknown ID or a joint the model lacks gives `none`. A mod has at most 32 heads at once.
+
+### `set_expression`
+
+```lumascript
+mii.set_expression(head: mii.Head, expr: mii.Expression)
+```
+
+```c
+int32_t (*set_expression)(const LumaMod* mod, LumaMiiHead head, LumaMiiExpression expr);
+```
+
+The head's expression from now on. See [Expressions](#expressions).
+
+### `set_face_override`
+
+```lumascript
+mii.set_face_override(head: mii.Head, face: mii.FaceOverride?)
+```
+
+```c
+int32_t (*set_face_override)(const LumaMod* mod, LumaMiiHead head, const LumaMiiFaceOverride* face);
+```
+
+Replaces parts of the face over every expression until set again; `none` gives the expression's own face back. See [Face parts](#face-parts).
+
+| Field | Values |
+|---|---|
+| `eye_type` | 0 to 49, or -1 to keep |
+| `eye_rotate_delta` | -7 to 7 |
+| `eyebrow_type` | 0 to 23, or -1 to keep |
+| `eyebrow_y_delta` | -15 to 15, positive is lower |
+| `eyebrow_rotate_delta` | -11 to 11 |
+| `mouth_type` | 0 to 24, or -1 to keep |
+| `mouth_scale_delta` | -8 to 8 |
+
+A value outside its range is refused and nothing changes.
+
+### `set_auto_blink`
+
+```lumascript
+mii.set_auto_blink(head: mii.Head, on: bool)
+```
+
+```c
+int32_t (*set_auto_blink)(const LumaMod* mod, LumaMiiHead head, bool on);
+```
+
+Blinking by itself, on (as attached) or off.
+
+### `show`
+
+```lumascript
+mii.show(head: mii.Head, on: bool)
+```
+
+```c
+int32_t (*show)(const LumaMod* mod, LumaMiiHead head, bool on);
+```
+
+Shows or hides the head.
+
+### `set_place`
+
+```lumascript
+mii.set_place(head: mii.Head, place: mii.Place)
+```
+
+```c
+int32_t (*set_place)(const LumaMod* mod, LumaMiiHead head, const LumaPlace* place);
+```
+
+Moves the head on its joint. See [Placing a head](#placing-a-head).
+
+### `set_scale`
+
+```lumascript
+mii.set_scale(head: mii.Head, scale: f32)
+```
+
+```c
+int32_t (*set_scale)(const LumaMod* mod, LumaMiiHead head, float scale);
+```
+
+The head's size, 1 as attached; above 0 and at most 100.
+
+### `detach_head`
+
+```lumascript
+mii.detach_head(head: mii.Head)
+```
+
+```c
+int32_t (*detach_head)(const LumaMod* mod, LumaMiiHead head);
+```
+
+Takes the head away. Its handle ends.
+
+### `icon`
+
+```lumascript
+mii.icon(id: text) -> draw.Texture?
+```
+
+```c
+int32_t (*icon)(const LumaMod* mod, const char* id, LumaDrawTexture* out);
+```
+
+The Mii's face, 256 by 256 over nothing, as a `draw` texture of your mod. Pictures are made a few a frame, so it can be `none` for a frame or two: ask again. The same Mii gives the same texture.
+
+### `icon_of`
+
+```lumascript
+mii.icon_of(id: text, expr: mii.Expression) -> draw.Texture?
+```
+
+```c
+int32_t (*icon_of)(const LumaMod* mod, const char* id, LumaMiiExpression expr, LumaDrawTexture* out);
+```
+
+`icon` with an expression.
+
+### `watch`
+
+```lumascript
+mii.watch(fn(e: mii.Event)?)
+```
+
+```c
+int32_t (*watch)(const LumaMod* mod, LumaEventFn fn, void* user);
+```
+
+`fn` is called on the game thread once after the library changes; `e.kind` is `Changed` and `e.value` the number of Miis. A mod has one such function; `none` stops it.
 
 ## Further reading
 
