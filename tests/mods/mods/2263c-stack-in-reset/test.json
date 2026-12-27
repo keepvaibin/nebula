@@ -1,0 +1,88 @@
+{
+  "harness": 1,
+  "name": "2263c-stack-in-reset",
+  "about": "propose_stack's question asked in the step a session save is begun: the game resets under it, the question can be seen and answered (Not now), and the game goes on to its title with the session on",
+  "proves": [
+    "services.mods.install"
+  ],
+  "mods": [
+    "../mods/stack-a",
+    {
+      "path": "../mods/stack-b",
+      "enabled": false
+    }
+  ],
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6205
+      ]
+    },
+    {
+      "wait": {
+        "screen": "mod_stack"
+      }
+    },
+    {
+      "at": 400,
+      "picture": "in-reset"
+    },
+    {
+      "press": "S.NOT_NOW"
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
+      "at": 900,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6206
+      ]
+    },
+    {
+      "at": 910,
+      "picture": "after"
+    },
+    {
+      "at": 920,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.stack-a.begin",
+      "is": 0
+    },
+    {
+      "fact": "mod.stack-a.ask",
+      "is": 1
+    },
+    {
+      "fact": "mod.stack-a.status",
+      "is": -5
+    },
+    {
+      "fact": "mod.stack-a.answers",
+      "is": 1
+    },
+    {
+      "fact": "mod.stack-a.session",
+      "is": 2
+    },
+    {
+      "no_log": "DEVICE REMOVED"
+    }
+  ]
+}

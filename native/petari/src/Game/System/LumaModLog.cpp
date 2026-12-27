@@ -984,6 +984,21 @@ namespace luma {
             }
         }
 
+        // The bytes of the UTF-8 character at p (galaxy/mod_log.h's utf8_length says which are none); 0 for none. The
+        // text's closing zero ends every form.
+        static u32 utf8Length(const unsigned char* p) {
+            const u32 first = p[0];
+            const u32 length = first < 0x80u ? 1 : first >= 0xC2u && first <= 0xDFu ? 2 : (first & 0xF0u) == 0xE0u ? 3 : first >= 0xF0u && first <= 0xF4u ? 4 : 0;
+            for (u32 i = 1; i < length; i++) {
+                if ((p[i] & 0xC0u) != 0x80u) {
+                    return 0;
+                }
+            }
+            const bool isNone = (first == 0xE0u && p[1] < 0xA0u) || (first == 0xEDu && p[1] > 0x9Fu) || (first == 0xF0u && p[1] < 0x90u) ||
+                                (first == 0xF4u && p[1] > 0x8Fu);
+            return isNone ? 0 : length;
+        }
+
         void jsonString(char* pDst, u32 size, const char* pText) {
             if (size < 3) {
                 if (size != 0) {
@@ -996,6 +1011,18 @@ namespace luma {
             for (const unsigned char* p = reinterpret_cast< const unsigned char* >(pText); *p != 0; p++) {
                 char escaped[8];
                 u32 n = 0;
+                // A mod can give any bytes: a character goes whole or not at all, and what is none as U+FFFD.
+                if (*p >= 0x80u) {
+                    const u32 length = utf8Length(p);
+                    if (at + (length != 0 ? length : 3) + 2 > size) {
+                        break;
+                    }
+                    for (u32 i = 0; i < (length != 0 ? length : 3); i++) {
+                        pDst[at++] = length != 0 ? static_cast< char >(p[i]) : "\xEF\xBF\xBD"[i];
+                    }
+                    p += length != 0 ? length - 1 : 0;
+                    continue;
+                }
                 if (*p == '"' || *p == '\\') {
                     escaped[n++] = '\\';
                     escaped[n++] = static_cast< char >(*p);
@@ -1005,17 +1032,8 @@ namespace luma {
                 } else {
                     escaped[n++] = static_cast< char >(*p);
                 }
-                // No room for this byte and the closing quote: the string ends at the last whole character (a
-                // continuation byte that does not fit takes its character's earlier bytes out too).
+                // No room for this and the closing quote: the string ends here.
                 if (at + n + 2 > size) {
-                    if ((*p & 0xC0u) == 0x80u) {
-                        while (at > 1 && (static_cast< unsigned char >(pDst[at - 1]) & 0xC0u) == 0x80u) {
-                            at--;
-                        }
-                        if (at > 1 && static_cast< unsigned char >(pDst[at - 1]) >= 0xC0u) {
-                            at--;
-                        }
-                    }
                     break;
                 }
                 for (u32 i = 0; i < n; i++) {

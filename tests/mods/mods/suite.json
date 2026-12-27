@@ -17,6 +17,7 @@
     "2262-bus",
     "2263-stack",
     "2263b-stack-refuse",
+    "2263c-stack-in-reset",
     "2264-stack-restart",
     "2265-stack-long",
     "2265b-stack-long-phone",

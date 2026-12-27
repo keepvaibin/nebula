@@ -4,11 +4,14 @@
      2 ask again at once after the player's no
      3 the list with stack-b on: a question in the first start, refused as the list there is once the player applied it and
        the game started again
-     4 a long list: eleven mods the player lacks among the changes, long names too */
+     4 a long list: eleven mods the player lacks among the changes, long names too
+     5 a session save is begun and, in the same step, the change of 1: the question comes up while the game resets */
 #include "../loader/lt.h"
 #include <luma_mods.h>
+#include <luma_save.h>
 
 static const LumaModsInstallService* install;
+static const LumaSaveSessionService* session;
 static int answers;
 
 static void done(void* user, const LumaEvent* event) {
@@ -48,6 +51,11 @@ static int32_t trigger(LumaCall* call, void* user) {
                                                          "+speedrun-timer\n"
                                                          "+winter-theme\n",
                                                done, 0, &request));
+    } else if (k == 5) {
+        lt_fact("begin", session->begin(lt_mod));
+        lt_fact("ask", install->propose_stack(lt_mod, "+stack-a\n+luma-test\n+stack-b\n+not-here\n", done, 0, &request));
+    } else if (k == 6) {
+        lt_fact("session", session->state(lt_mod));
     }
     LUMA_RESULT(call, int32_t) = 1;
     return 0;
@@ -55,6 +63,7 @@ static int32_t trigger(LumaCall* call, void* user) {
 
 static const LumaImport imports[] = {
     LUMA_SERVICE(install, "mods.install", "1.1"),
+    LUMA_SERVICE(session, "save.session", "1.0"),
     LUMA_HOOK_ON("MR::getRandom", "s32(s32, s32)", LUMA_AFTER, trigger),
 };
 

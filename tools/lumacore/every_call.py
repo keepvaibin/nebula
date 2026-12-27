@@ -234,6 +234,8 @@ def main():
             put("        " + line)
         if name == "LumaTimeService" and fn in AFTER:
             put("        %s->%s;" % (slot, AFTER[fn]))
+        if name == "LumaModsInstallService" and fn in ("request", "propose_stack"):  # nobody is there to answer the question
+            put("        if (status >= 0 && a4 != 0) %s->cancel(lt_mod, *(uint64_t*)a4);" % slot)
         put("        break;")
         put("    }")
     put("    default: break;")

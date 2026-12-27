@@ -266,6 +266,14 @@ void export_head_text() {
     expect(out == "\"My \\\"Pack\\\" C:\\\\mods\\u000a\\u0001\\u001f\x7f\xc3\xa9\"",
            "a pack's name in JSON: quotes and backslashes escaped, control bytes as \\u00xx, the rest as given");
     if (out.find("u000a") == std::string::npos) std::fprintf(stderr, "  JSON text was: %s\n", out.c_str());
+    // What is no UTF-8 (a mod's text can hold any byte): half a surrogate pair, a cut character, a long form of '/', a
+    // character past U+10FFFF, a stray byte; then two characters that are whole.
+    out.clear();
+    galaxy::modlog::append_json_text(out, "\xed\xa0\x80|\xe3\x81|\xc0\xaf|\xf4\x90\x80\x80|\x80|\xf0\x9f\x8d\x84|\xe3\x81\x82|\xe3");
+    const std::string none = "\xEF\xBF\xBD";
+    expect(out == "\"" + none + none + none + "|" + none + none + "|" + none + none + "|" + none + none + none + none + "|" + none +
+                      "|\xf0\x9f\x8d\x84|\xe3\x81\x82|" + none + "\"",
+           "bytes that are no UTF-8 in JSON: U+FFFD for each, whole characters as given");
 }
 
 // A mod with errors is red on the lists (MODQA-051): Not A Mod holds no mod; the toolkit has no error.

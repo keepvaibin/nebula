@@ -214,13 +214,36 @@ struct PageMod {
 void fact(const std::string& key, const std::string& json);
 // Whether this run has the harness, so a screen builds its facts' JSON only then.
 [[nodiscard]] bool facts_wanted();
-// `text` as a JSON string, quoted and escaped, appended to `out`. In the header: the Android launcher's import library
-// (libnebula_mods.so) has mod_check.cpp, whose modpack export writes JSON, without the rest of the log.
+// The bytes of the UTF-8 character at `text`'s start (1 to 4); 0 when it starts with none: a stray or missing byte, a
+// longer form than needed, half a surrogate pair, past U+10FFFF.
+[[nodiscard]] constexpr std::size_t utf8_length(std::string_view text) noexcept {
+    const auto at = [&](std::size_t i) { return i < text.size() ? static_cast<unsigned char>(text[i]) : 0u; };
+    const auto next = [&](std::size_t i, unsigned low, unsigned high) { return at(i) >= low && at(i) <= high; };
+    const unsigned first = at(0);
+    if (text.empty()) return 0;
+    if (first < 0x80u) return 1;
+    if (first >= 0xC2u && first <= 0xDFu) return next(1, 0x80u, 0xBFu) ? 2 : 0;
+    if (first >= 0xE0u && first <= 0xEFu)
+        return next(1, first == 0xE0u ? 0xA0u : 0x80u, first == 0xEDu ? 0x9Fu : 0xBFu) && next(2, 0x80u, 0xBFu) ? 3 : 0;
+    if (first >= 0xF0u && first <= 0xF4u)
+        return next(1, first == 0xF0u ? 0x90u : 0x80u, first == 0xF4u ? 0x8Fu : 0xBFu) && next(2, 0x80u, 0xBFu) && next(3, 0x80u, 0xBFu) ? 4 : 0;
+    return 0;
+}
+// `text` as a JSON string, quoted and escaped, appended to `out`; a byte that is no UTF-8 (a mod can give any) as
+// U+FFFD, or a reader stops at it. In the header: the Android launcher's import library (libnebula_mods.so) has
+// mod_check.cpp, whose modpack export writes JSON, without the rest of the log.
 inline void append_json_text(std::string& out, std::string_view text) {
     static constexpr char kHex[] = "0123456789abcdef";
     out += '"';
-    for (const char c : text) {
+    for (std::size_t i = 0; i < text.size(); i++) {
+        const char c = text[i];
         const auto byte = static_cast<unsigned char>(c);
+        if (byte >= 0x80u) {
+            const std::size_t length = utf8_length(text.substr(i));
+            out += length == 0 ? std::string_view("\xEF\xBF\xBD") : text.substr(i, length);
+            i += length == 0 ? 0 : length - 1;
+            continue;
+        }
         if (c == '"' || c == '\\') {
             out += '\\';
             out += c;

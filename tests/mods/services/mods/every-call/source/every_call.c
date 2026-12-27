@@ -3725,6 +3725,7 @@ static void one_call(unsigned which) {
         if (s_luma_mods_install == 0) { status = -1000; break; }
         status = (long long)s_luma_mods_install->request(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
+        if (status >= 0 && a4 != 0) s_luma_mods_install->cancel(lt_mod, *(uint64_t*)a4);
         break;
     }
     case 263: {
@@ -3739,6 +3740,7 @@ static void one_call(unsigned which) {
         if (s_luma_mods_install == 0) { status = -1000; break; }
         status = (long long)s_luma_mods_install->propose_stack(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
+        if (status >= 0 && a4 != 0) s_luma_mods_install->cancel(lt_mod, *(uint64_t*)a4);
         break;
     }
     case 265: {
