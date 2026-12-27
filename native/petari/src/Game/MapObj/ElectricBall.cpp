@@ -1,5 +1,6 @@
 #include "Game/MapObj/ElectricBall.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
+#include "Game/LiveActor/ClippingDirector.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/LiveActor/PartsModel.hpp"
@@ -78,6 +79,8 @@ void ElectricBall::init(const TableIter& rIter) {
 
     MR::setClippingTypeSphere(this, mRadius + ::sSensorRadius);
     MR::setGroupClipping(this, rIter, ::sNumBallsMax);
+    // Its balls are parts that ask for this actor: past the distance they stay, as any model does.
+    MR::setDrawnPastDistance(this);
 
     initNerve(GET_NERVE(ElectricBall, HostTypeWait));
 

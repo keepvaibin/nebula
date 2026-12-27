@@ -1,0 +1,221 @@
+{
+  "harness": 1,
+  "name": "7214-far-electric-rails-stay",
+  "about": "Nothing in the picture is taken out of it by its distance, over a full turn of the camera and after a second 600 m away: things that something else draws for them, the beams of the electric rails and the balls of the electric rings. In 2.0.0 the rails' posts stood in the picture with nothing between them, from 200 m on.",
+  "proves": [
+    "kernel.hook.before",
+    "kernel.hook.after",
+    "kernel.field",
+    "services.inspect",
+    "draw.view"
+  ],
+  "mods": [
+    "../mods/clip-back"
+  ],
+  "stage": {
+    "name": "BattleShipGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 300,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7610
+      ]
+    },
+    {
+      "at": 315,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7620
+      ]
+    },
+    {
+      "at": 316,
+      "picture": "look-0"
+    },
+    {
+      "at": 320,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7611
+      ]
+    },
+    {
+      "at": 335,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7620
+      ]
+    },
+    {
+      "at": 340,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7612
+      ]
+    },
+    {
+      "at": 355,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7620
+      ]
+    },
+    {
+      "at": 360,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7613
+      ]
+    },
+    {
+      "at": 375,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7620
+      ]
+    },
+    {
+      "at": 380,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7614
+      ]
+    },
+    {
+      "at": 395,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7620
+      ]
+    },
+    {
+      "at": 396,
+      "picture": "look-180"
+    },
+    {
+      "at": 400,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7615
+      ]
+    },
+    {
+      "at": 415,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7620
+      ]
+    },
+    {
+      "at": 420,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7616
+      ]
+    },
+    {
+      "at": 435,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7620
+      ]
+    },
+    {
+      "at": 440,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7617
+      ]
+    },
+    {
+      "at": 455,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7620
+      ]
+    },
+    {
+      "at": 460,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7618
+      ]
+    },
+    {
+      "at": 520,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7610
+      ]
+    },
+    {
+      "at": 535,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7620
+      ]
+    },
+    {
+      "at": 550,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.clip-back.in_view",
+      "at_least": 20,
+      "when": "any"
+    },
+    {
+      "fact": "mod.clip-back.left_out",
+      "is": 0,
+      "when": "all"
+    }
+  ]
+}

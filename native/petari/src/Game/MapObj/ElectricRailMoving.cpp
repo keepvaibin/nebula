@@ -6,6 +6,7 @@
 #include "Game/AudioLib/AudAnmSoundObject.hpp"
 #include "Game/Gravity/GravityInfo.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
+#include "Game/LiveActor/ClippingDirector.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/MapObj/ElectricRailHolder.hpp"
 #include "Game/Util.hpp"
@@ -71,6 +72,8 @@ void ElectricRailMoving::init(const TableIter& rIter) {
     initRail(rIter);
     initSensor();
     MR::setClippingFar200m(this);
+    // The holder draws its beam and asks for this actor: past the distance it stays, as its posts do.
+    MR::setDrawnPastDistance(this);
     MR::setGroupClipping(this, rIter, 16);
     initPoints();
     initMesh();

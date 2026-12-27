@@ -12,6 +12,10 @@ An actor that puts its parts to sleep with itself is seen by them. Past its dist
 (ClippingActorInfo::isDrawnWhileClipped); a host that draws nothing itself says MR::setDrawnPastDistance, or its parts
 vanish in plain view where a model beside them stays. PARTS names the hosts that draw something themselves.
 
+An actor that only moves, with no model, no draw pass and no effect of its own, is the same case when something else draws
+it: a holder that asks for it (the beam of an ElectricRail) or its PartsModels (the balls of an ElectricBall). It says
+MR::setDrawnPastDistance, or MR::invalidateClipping, or DRAWS_NOTHING has its line: there is nothing to see of it.
+
     python -X utf8 -I tools/verify/come_back_rules.py [TREE]
     python -X utf8 -I tools/verify/come_back_rules.py --self-test
 """
@@ -96,6 +100,21 @@ MapObj/MarblePlanet MapObj/RainCloud MapObj/Sandstorm
 """.split()
 PASSES_ON = re.compile(r"(->|\.)startClipped\(\)")
 
+# The actors that only move and of which there is nothing to see.
+DRAWS_NOTHING = """
+Enemy/MogucchiRefuseTerritory | MogucchiRefuseTerritory | a place, no thing
+Enemy/UnizoLauncher | UnizoLauncher | a place; the Unizos it sends out have their own model and distance
+MapObj/CoinSpot | CoinSpot | a place; its coins have their own model and distance
+MapObj/CollisionBlocker | CollisionBlocker | a wall nobody sees
+MapObj/GravityLight | GravityLight | moves the light, which is an actor of its own with a model and a distance
+MapObj/InvisiblePolygonObj | InvisiblePolygonObj | a wall nobody sees
+MapObj/MarioLauncher | MarioLauncherShell | what the player flies as, for the camera and the sensors; the player is seen
+MapObj/SoundEmitter | SoundEmitter | a sound
+"""
+MOVES_ONLY = re.compile(r"MR::connectToScene\w*(?<!No)Movement(CalcAnim)?\(this\b|MR::connectToScene\(this, *MR::MovementType_\w+, *"
+                        r"(MR::CalcAnimType_\w+, *MR::DrawBufferType_None, *MR::DrawType_None|-1, *-1, *-1)\)")
+SEEN_TO = re.compile(r"\binitModelManager\w*\(|\binitEffectKeeper\(|MR::setDrawnPastDistance\(this\)|MR::invalidateClipping\(this\)")
+
 
 def functions(text):
     """(name, body) of every function a file defines, comments and strings blanked."""
@@ -140,14 +159,49 @@ def silent_hosts(tree, parts):
         text = path.read_text(encoding="utf-8", errors="replace")
         if file.startswith("LiveActor/Clipping") or not PASSES_ON.search(text):
             continue
-        for name, body in functions(text):
+        bodies = list(functions(text))
+        for name, body in bodies:
             if name.endswith("::startClipped") and PASSES_ON.search(body):
                 there.add(file)
-                if file not in parts and "MR::setDrawnPastDistance(this)" not in text:
+                actor = name[:-len("startClipped")]
+                if file not in parts and not any(n.startswith(actor) and "MR::setDrawnPastDistance(this)" in b for n, b in bodies):
                     out.append("%s.cpp, %s puts parts to sleep with itself: a host that draws nothing calls "
                                "MR::setDrawnPastDistance(this), or they vanish in view past its distance; one that draws has its "
                                "name in PARTS" % (file, name))
     return out + ["%s is in PARTS and puts no parts to sleep" % f for f in parts if f not in there]
+
+
+def silent_movers(tree, table):
+    """The actors that only move, say nothing of being drawn by others and have no line, and the lines for none."""
+    game = pathlib.Path(tree) / "native/petari/src/Game"
+    base = {}
+    for path in pathlib.Path(tree, "native/petari").rglob("*.[hc]pp"):
+        base.update(re.findall(r"^\s*class\s+(\w+)(?:\s+final)?\s*:\s*public\s+(\w+)", path.read_text(encoding="utf-8", errors="replace"), re.M))
+
+    def is_actor(name):
+        while name in base and name != "LiveActor":
+            name = base[name]
+        return name == "LiveActor"
+
+    lines = {tuple(p.strip() for p in line.split("|", 2)[:2]) for line in table.strip().splitlines()}
+    out, there = [], set()
+    for path in sorted(game.rglob("*.cpp")):
+        file = path.relative_to(game).with_suffix("").as_posix()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if not MOVES_ONLY.search(text):
+            continue
+        bodies = {}
+        for name, body in functions(text):
+            if "::" in name:
+                bodies.setdefault(name.split("::")[-2], []).append((name, body))
+        for actor, of_it in bodies.items():
+            if not any(MOVES_ONLY.search(b) for n, b in of_it) or any(SEEN_TO.search(b) for n, b in of_it) or not is_actor(actor):
+                continue
+            there.add((file, actor))
+            if (file, actor) not in lines:
+                out.append("%s.cpp, %s only moves: if a holder or its parts draw it, it calls MR::setDrawnPastDistance(this), or it "
+                           "vanishes in view past its distance; if there is nothing to see it has its line in DRAWS_NOTHING" % (file, actor))
+    return out + ["%s.cpp, %s has a line in DRAWS_NOTHING and is none of that kind" % k for k in sorted(lines - there)]
 
 
 def rules(text=None):
@@ -160,7 +214,7 @@ def rules(text=None):
     return out
 
 
-def faults(tree, table=None, parts=None):
+def faults(tree, table=None, parts=None, nothing=None):
     table, there, out = table or rules(), found(tree), []
     for key, questions in there.items():
         name = "%s.cpp, %s" % key
@@ -175,6 +229,7 @@ def faults(tree, table=None, parts=None):
         if kind != "back" and "isOutOfPicture" in questions:
             out.append("%s asks MR::isOutOfPicture and its line says %s, not back" % (name, kind))
     out += silent_hosts(tree, PARTS if parts is None else parts)
+    out += silent_movers(tree, DRAWS_NOTHING if nothing is None else nothing)
     for key in table:
         if key not in there:
             out.append("%s.cpp, %s has a line in RULES and asks nothing any more: take the line out" % key)
@@ -193,6 +248,24 @@ void Nut::startClipped() {
     LiveActor::startClipped();
     MR::deleteEffect(this, "MR::isSeen(");
 }
+class NutRail : public LiveActor {};
+class NutPost : public LiveActor {};
+class NutPlace : public LiveActor {};
+class NutList : public NameObj {};
+void NutRail::init(const TableIter& rIter) {
+    MR::connectToSceneMapObjMovement(this);
+    MR::setDrawnPastDistance(this);
+}
+void NutPost::init(const TableIter& rIter) {
+    initModelManagerWithAnm("NutPost", nullptr, false);
+    MR::connectToSceneMapObjMovementCalcAnim(this);
+}
+void NutPlace::init(const TableIter& rIter) {
+    MR::connectToSceneMapObjMovement(this);
+}
+void NutList::init(const TableIter& rIter) {
+    MR::connectToSceneMapObjMovement(this);
+}
 """
     table = rules("MapObj/Nut | Nut::control | back | a broken nut stands again")
     planted = {
@@ -203,6 +276,8 @@ void Nut::startClipped() {
         "falling asleep kills it": clean.replace("    LiveActor::startClipped();", "    kill();"),
         "its parts vanish in view": clean.replace("    MR::deleteEffect(", "    mPart->startClipped();\n    MR::deleteEffect("),
         "a line for nothing": clean.replace("mGone && MR::isOutOfPicture(this)", "mGone"),
+        "drawn by its holder, and says nothing": clean.replace("    MR::setDrawnPastDistance(this);\n", ""),
+        "a line for a place that is gone": clean.replace("public LiveActor {};\nclass NutList", "public NameObj {};\nclass NutList"),
     }
     failed = 0
     with tempfile.TemporaryDirectory() as folder:
@@ -210,7 +285,7 @@ void Nut::startClipped() {
         file.parent.mkdir(parents=True)
         for name, text in {"clean": clean, **planted}.items():
             file.write_text(text, encoding="utf-8", newline="\n")
-            got = faults(folder, table, [])
+            got = faults(folder, table, [], "MapObj/Nut | NutPlace | a place")
             right = bool(got) == (name != "clean")
             failed += not right
             print("%s: %s" % (name, ("refused" if got else "passed") + ("" if right else ", WRONG")))
@@ -226,5 +301,6 @@ if __name__ == "__main__":
             print(file, "|", name, "|", ",".join(sorted(q)))
         sys.exit(0)
     wrong = faults(tree)
-    print("\n".join(wrong) or "%d rules on what is seen, each read and of its kind" % len(rules()))
+    print("\n".join(wrong) or "%d rules on what is seen, each read and of its kind; %d actors that only move, with nothing to see" %
+          (len(rules()), len(DRAWS_NOTHING.strip().splitlines())))
     sys.exit(1 if wrong else 0)
