@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-12-26 19:23. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-12-26 19:42. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 167 of 173 (97%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -548,7 +548,7 @@ No tool was mended.
 - 2026-12-17 D-28: Compressed shader programs (locked decision 6.1, miniz in runtime/src/render) are waived for v2: shader programs ship as they are built (because the owner's sign-off of 2026-12-17 (UNIFIED-DIRECTIVE-2026-12-17, item 4) waives the optional extra)
 - 2026-12-17 D-28: BC6H sky transcoding (locked decision 6.3) is waived for v2 (because the owner's sign-off of 2026-12-17 waives it; Agent 2's retirement of the dead sky (A-002, C-02) takes its place)
 
-## Checks changed during the run (504)
+## Checks changed during the run (495)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -1045,15 +1045,6 @@ No tool was mended.
 - 2026-12-24 nrd-plugin .github/workflows/release.yml: jobs added: denoiser-windows, denoiser, denoiser-check; no existing job is changed (allowed by the order of 2026-12-24 (the denoiser plug-in), point 6)
 - 2026-12-25 v2.0.0 installer/sign-release.ps1: a switch, -SkipEvidence, off unless it is given: tools/release_verdict.py's question whether each package was tested as it is, is left out, and the script says so for each package; one of -Evidence and -SkipEvidence has to be given (allowed by the owner's word of 2026-12-25 for v2.0.0)
 - 2026-12-25 v2.0.0 tools/gate/tests/sign_release_test.py: four cases more: -SkipEvidence signs a package no test is of and says so, signs nothing the release check refuses, nothing beside a manifest of another file, and is refused together with -Evidence or when both are missing (allowed by the owner's word of 2026-12-25 for v2.0.0)
-- 2026-12-26 v2.0.1 tools/verify/console_census.py: SKIP gains crates/nebula-import/src/cook/made_disc_tests.rs (allowed by Agent 1, 2026-12-26 (the join of v2.0.1))
-- 2026-12-26 v2.0.1 tools/gate/tests/gamedata_test.py: the stand-in importer returns its exit code and what it took, where it returned the exit code alone; two cases more: an import over its budget of processor time or memory is refused, and a program's own time and memory are what is read (allowed by Agent 1, 2026-12-26 (the rule of 12:46 for v2.0.1: a guard for each mended fault))
-- 2026-12-26 v2.0.1 .github/workflows/check.yml: the Windows job builds with the pinned dxc and fxc and stops when the build took others; LLVM and the archives come from a kept copy that is checked like a download; compiler caches are saved without what the build did not use; a step added: the SDL host's own tests (platform/sdl/*_tests.cpp) (allowed by the order of 2026-12-26, item 14, and Agent 1's word of 14:58 (the sound test))
-- 2026-12-26 v2.0.1 .github/workflows/release.yml: every package builds from the first minute: none waits for the LumaKit check or another system's packages; the one check job is four, one for each package, and each waits for its package and the LumaKit check; Android builds on Ubuntu as the check workflow does; the Windows programs take the pinned dxc and fxc; the denoiser plug-in is built only when something of it changed, its archives on the release are asked for every time (allowed by the order of 2026-12-26, item 14)
-- 2026-12-26 v2.0.1 tools/gate/tests/release_workflow_test.py: fitted to the four check jobs and their shared action; what waits for LumaKit moved to release_graph_test.py; two cases more for release_upload.sh (a file another job took away in the same moment, a stale signature that cannot be taken away) (allowed by the order of 2026-12-26, item 14)
-- 2026-12-26 v2.0.1 tools/gate/tests/release_graph_test.py: new: plays the release workflow's jobs through a release, a pre-release and a dry run with each job failing in turn; holds every check, gate and pin of the workflow in its place; refuses a cache written by a tag's run, wider permissions and a secret (allowed by the order of 2026-12-26, item 14)
-- 2026-12-26 v2.0.1 tools/gate/tests/pinned_downloads_test.py: the plant that dropped a digest check drops the LLVM source's, the one still fetched in a workflow's own step; kept downloads, tools/pinned_download.sh, tools/fetch_commit.sh and the kept LLVM's digests are held too (allowed by the order of 2026-12-26, item 14)
-- 2026-12-26 v2.0.1 tools/gate/tests/pinned_tools_test.py: new: the scripts behind the workflows' caches, each shown a damaged, a foreign and a missing copy (allowed by the order of 2026-12-26, item 14)
-- 2026-12-26 v2.0.1 .github/workflows/release-join.yml: new: a run by hand that joins the signed Android app from the unsigned one on the draft and its signature, holds it against the release PC's SHA-256 and apksigner, and adds it to the draft through tools/release_upload.sh (allowed by the order of 2026-12-26, item 14)
 
 ## Tool faults
 
