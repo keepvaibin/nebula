@@ -1358,6 +1358,11 @@ typedef struct NebulaHostServices {
        "MouseMiddle", "Minus+Plus"). Written with its 0 into `text`; returns its length, 0 when the mod has no such
        action, it has nothing on that controller, or it does not fit in `capacity` bytes. Game thread. */
     uint32_t (*mod_action_keys)(void* user, const char* mod_id, const char* action, char* text, uint32_t capacity);
+    /* A Wii Mii record (74 bytes, as a .mii file) and a NebulaMii, each made from the other (the mii service 1.1).
+       mii_decode takes any 74 bytes, applies what a Wii fixes before it keeps a Mii and checks nothing else: the game
+       checks the Mii (Mii::isValid) before it uses one. Any thread. */
+    void (*mii_decode)(void* user, const uint8_t* record, NebulaMii* mii);
+    void (*mii_encode)(void* user, const NebulaMii* mii, uint8_t* record);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

@@ -145,6 +145,24 @@ bool wii_formats() {
     }
     const auto from_ds = galaxy::host::read_mii_file(ds, "ncd");
     ok &= expect(from_ds.miis.size() == 1u && from_ds.miis[0] == wii, "a DS Mii as the Wii's");
+
+    // encode_wii_mii is decode_wii_mii's inverse: every field, at both ends of what its bits hold.
+    for (const bool high : {false, true}) {
+        galaxy::host::MiiFields f = galaxy::host::decode_wii_mii(wii);
+        if (high) {
+            f.sex = 1, f.birth_month = 15, f.birth_day = 31, f.favorite_color = 15, f.favorite = 1, f.local_only = 1;
+            f.height = f.build = 255, f.face_type = 7, f.face_color = 7, f.face_texture = 15, f.hair_type = 127;
+            f.hair_color = 7, f.hair_flip = 1, f.eye_type = 63, f.eye_color = 7, f.eye_scale = 15, f.eye_rotate = 31;
+            f.eye_x = 15, f.eye_y = 31, f.eyebrow_type = 31, f.eyebrow_color = 7, f.eyebrow_scale = 15;
+            f.eyebrow_rotate = 31, f.eyebrow_x = 15, f.eyebrow_y = 31, f.nose_type = 15, f.nose_scale = 15;
+            f.nose_y = 31, f.mouth_type = 31, f.mouth_color = 3, f.mouth_scale = 15, f.mouth_y = 31, f.mustache = 3;
+            f.beard_type = 3, f.beard_color = 7, f.beard_scale = 15, f.beard_y = 31, f.glass_type = 15;
+            f.glass_color = 7, f.glass_scale = 15, f.glass_y = 31, f.mole_type = 1, f.mole_scale = 15, f.mole_x = 31;
+            f.mole_y = 31;
+            f.name.fill(0xFFFEu), f.creator.fill(0x1234u), f.create_id.fill(0xA5u);
+        }
+        ok &= expect(galaxy::host::decode_wii_mii(galaxy::host::encode_wii_mii(f)) == f, "a record of fields reads back");
+    }
     return ok;
 }
 

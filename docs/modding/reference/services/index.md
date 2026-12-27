@@ -26,13 +26,13 @@ Each page lists a service's limits, types, events and functions as its C header 
 | `save` | [save](save.md) | Data stored with the player's save file. |
 | `save.global` | [save](save.md) | Data for all save files. |
 | `save.game` | [save](save.md) | The game's own save data. |
-| `input` | [input](input.md) | Your mod's actions, what the game reads, text entry, rumble and pointer source. |
+| `input` | [input](input.md) | Your mod's actions, what the game reads, text entry, rumble, controller lights and motion, keys and pointer source. |
 | `input.inject` | [input](input.md) | Replace what the game reads from a controller. |
 | `input.dev` | [input](input.md) | Raw HID devices. |
 | `net.local` | [net](net.md) | Sockets, endpoints and TLS on this machine and the local network. |
 | `net.internet` | [net](net.md) | Sockets, TLS, HTTP and WebSockets to the hosts your mod names. |
-| `audio` | [audio](audio.md) | Sounds, music, streams, placed sounds and the mix. |
-| `audio.microphone` | [capture](capture.md) | A microphone's samples. |
+| `audio` | [audio](audio.md) | Sounds, music and its layers, streams, placed sounds and the mix. |
+| `audio.microphone` | [capture](capture.md) | The microphones and their samples. |
 | `capture.camera` | [capture](capture.md) | A camera's pictures. |
 | `assets` | [assets](assets.md) | Find, read, provide and cook files. |
 | `ui` | [ui](ui.md) | Screens and layouts. |
@@ -45,9 +45,9 @@ Each page lists a service's limits, types, events and functions as its C header 
 | `anim` | [anim](anim.md) | Animations and their marks. |
 | `content.fx` | [content.fx](content-fx.md) | Particle effects. |
 | `content.model` | [content.model](content-model.md) | Models on actors, materials and parts. |
-| `mii` | [mii](mii.md) | The player's Miis: heads on actors, expressions and face pictures. |
+| `mii` | [mii](mii.md) | The player's Miis: heads on actors, expressions, face pictures and records. |
 | `movie` | [movie](movie.md) | Video files. |
-| `player` | [player](player.md) | The player character. |
+| `player` | [player](player.md) | The player character and extra players. |
 | `inspect` | [inspect](inspect.md) | The stage list, the scene's actors, collision and gravity near a point, for tools. |
 | `game` | [game](game.md) | New galaxies, progression rows, object swaps, comet schedules, the player's constants and text replacements. |
 

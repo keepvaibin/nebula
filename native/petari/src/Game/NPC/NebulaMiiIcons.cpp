@@ -21,6 +21,8 @@ namespace {
         bool gone;           // no Mii has the ID now
         bool pinned;
         u8 face;
+        bool loose;         // a record's (findOwned), not the library's
+        const void* owner;  // whose record; null once released
     };
 
     Face* sFaces = nullptr;
@@ -87,6 +89,9 @@ namespace {
         sGeneration = Mii::generation();
         for (u32 i = 0; i < sCount; i++) {
             Face& rFace = sFaces[i];
+            if (rFace.loose) {
+                continue;
+            }
             Mii::Id id;
             Mii::Character mii;
             readId(rFace.id, &id);
@@ -171,8 +176,64 @@ namespace NebulaMiiIcons {
         pFace->gone = false;
         pFace->pinned = pinned;
         pFace->face = static_cast< u8 >(face);
+        pFace->loose = false;
+        pFace->owner = nullptr;
         wait(*pFace);
         return nullptr;
+    }
+
+    const GameTexture* findOwned(const Mii::Character& rMii, u32 face, const void* pOwner, u32 most, bool* pFull) {
+        *pFull = false;
+        u32 mine = 0;
+        Face* pOldest = nullptr;
+        for (u32 i = 0; i < sCount; i++) {
+            Face& rFace = sFaces[i];
+            if (!rFace.loose || rFace.owner != pOwner) {
+                continue;
+            }
+            if (rFace.face == face && memcmp(&rFace.mii, &rMii, sizeof(rMii)) == 0) {
+                rFace.asked = sFrame;
+                return rFace.drawn ? rFace.texture : nullptr;
+            }
+            mine++;
+            if (sFrame - rFace.asked > cRest && (pOldest == nullptr || rFace.asked < pOldest->asked)) {
+                pOldest = &rFace;
+            }
+        }
+        Face* const pFace = mine >= most ? pOldest : newFace();
+        if (pFace == nullptr) {
+            *pFull = true;
+            return nullptr;
+        }
+        if (mine >= most && pFace->waiting) {
+            sWaiting--;
+        }
+        pFace->id[0] = '\0';
+        pFace->mii = rMii;
+        pFace->asked = sFrame;
+        pFace->waiting = false;
+        pFace->drawn = false;
+        pFace->gone = false;
+        pFace->pinned = false;
+        pFace->face = static_cast< u8 >(face);
+        pFace->loose = true;
+        pFace->owner = pOwner;
+        wait(*pFace);
+        return nullptr;
+    }
+
+    void release(const void* pOwner) {
+        for (u32 i = 0; i < sCount; i++) {
+            Face& rFace = sFaces[i];
+            if (rFace.loose && rFace.owner == pOwner) {
+                rFace.owner = nullptr;
+                rFace.asked = 0;
+                if (rFace.waiting) {
+                    rFace.waiting = false;
+                    sWaiting--;
+                }
+            }
+        }
     }
 
     u32 changes() {

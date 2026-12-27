@@ -62,7 +62,7 @@ namespace luma {
                 {"mods.install", 1, 0, nullptr, "services-mods"},
                 {"content.fx", 1, 0, nullptr, "effects"},
                 {"content.model", 1, 2, nullptr, "models"},
-                {"mii", 1, 0, nullptr, "services-mii"},
+                {"mii", 1, 1, nullptr, "services-mii"},
                 {"ui", 1, 4, nullptr, "ui"},
                 {"draw.light", 1, 0, nullptr, "draw"},
                 {"draw", 1, 1, nullptr, "draw"},
