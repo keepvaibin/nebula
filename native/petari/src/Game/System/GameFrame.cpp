@@ -3,6 +3,7 @@
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include <NebulaGpu.h>
 #include <nebula_math.h>
 
@@ -27,7 +28,11 @@ namespace GameFrame {
     }
 
     void end() {
-        Frame::show();
+        // A camera cut's steps have no picture of their own (Game/Camera/CutHold.hpp): a list that shows none leaves the
+        // picture before it on the screen (RenderCore::render_frame_on_thread).
+        if (!MotionSignal::takeHeldPicture()) {
+            Frame::show();
+        }
         Frame::end();
     }
 
