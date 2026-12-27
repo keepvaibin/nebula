@@ -1,6 +1,7 @@
 // Discord Rich Presence: the IPC frames and JSON the worker sends (galaxy/discord_presence.h).
 #include "galaxy/discord_presence.h"
 #include "galaxy/luma_presence_service.h"
+#include "damaged_bytes.h"
 
 #include <luma_presence.h>
 
@@ -360,6 +361,37 @@ void events_of_the_wire() {
 }
 
 #if defined(_WIN32) || defined(NEBULA_TEST_SOCKET)
+// What Discord's pipe could hold when another program sits at its end.
+void damaged_frames() {
+    using namespace galaxy::discord;
+    const std::string good[] = {
+        "{\"cmd\":\"DISPATCH\",\"evt\":\"ACTIVITY_JOIN\",\"data\":{\"secret\":\"abc\"}}",
+        "{\"cmd\":\"DISPATCH\",\"evt\":\"ACTIVITY_JOIN_REQUEST\",\"data\":{\"user\":{\"id\":\"42\",\"username\":\"toad\","
+        "\"global_name\":\"Kinopio \xE3\x82\xAD \\u30ad\\ud83d\\ude00\"}}}",
+        "{\"a\":[1,-2.5e3,true,false,null,[[[{}]]]],\"b\":\"\\n\\t\\\\\\\"\"}",
+    };
+    const auto plain = [](const std::string& text, std::size_t most) {
+        if (text.empty() || text.size() > most) return false;
+        for (const char c : text) {
+            if (static_cast<unsigned char>(c) < 0x20u || c == 0x7F) return false;
+        }
+        return true;
+    };
+    galaxy::tests::Damage damage(4201u);
+    unsigned read = 0u;
+    bool within = true;
+    for (int i = 0; i < 200000; ++i) {
+        Event e;
+        if (!read_event(damage.of(good), e)) continue;
+        ++read;
+        within &= e.kind == Event::Join ? plain(e.secret, kSecretMost)
+                                        : plain(e.user_name, 127u) && !e.user_id.empty() && e.user_id.size() <= 24u &&
+                                              e.user_id.find_first_not_of("0123456789") == std::string::npos;
+    }
+    expect(within, "what a damaged frame says is within the limits");
+    expect(read > 100u && read < 100000u, "some damaged frames still read and most do not");
+}
+
 void presence_service() {
     using namespace galaxy::discord;
     const LumaServiceProvider* const provider = galaxy::luma_presence::providers().front();
@@ -514,6 +546,7 @@ void a_frame_too_long_ends_the_connection() {
 }  // namespace
 
 int main() {
+    damaged_frames();
     using namespace galaxy::discord;
     // Frame: opcode and length little-endian, then the JSON.
     const std::string f = frame(1u, "{}");

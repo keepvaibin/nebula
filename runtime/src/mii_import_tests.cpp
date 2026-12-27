@@ -6,12 +6,14 @@
 #include "galaxy/test_temp.h"
 #include "galaxy/test_wait.h"
 #include "galaxy/mii_import.h"
+#include "damaged_bytes.h"
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
 #endif
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -162,6 +164,23 @@ bool wii_formats() {
             f.name.fill(0xFFFEu), f.creator.fill(0x1234u), f.create_id.fill(0xA5u);
         }
         ok &= expect(galaxy::host::decode_wii_mii(galaxy::host::encode_wii_mii(f)) == f, "a record of fields reads back");
+    }
+    // Any 74 bytes are fields (svc.mii's mii_from_bytes; the game's own check comes after), and the fields a record again.
+    {
+        const auto text_of = [](const MiiRecord& record) {
+            return std::string(reinterpret_cast<const char*>(record.data()), record.size());
+        };
+        const std::string good[] = {text_of(mii(1u)), text_of(wii)};
+        galaxy::tests::Damage damage(4204u);
+        bool same = true;
+        for (int i = 0; i < 100000; ++i) {
+            const std::string bytes = damage.of(good);
+            MiiRecord record{};
+            std::memcpy(record.data(), bytes.data(), std::min(bytes.size(), record.size()));
+            const galaxy::host::MiiFields fields = galaxy::host::decode_wii_mii(record);
+            same &= galaxy::host::decode_wii_mii(galaxy::host::encode_wii_mii(fields)) == fields;
+        }
+        ok &= expect(same, "any bytes read as fields, and the fields as a record of the same");
     }
     return ok;
 }

@@ -2,6 +2,7 @@
 // (galaxy/achievements.h). Planted faults: a file locked at start is never written over (RC1), a damaged file takes
 // its backup's unlocks (RC1), unknown ids are kept apart (RC3), a state file from another write is written again (RC4).
 #include "galaxy/achievements.h"
+#include "damaged_bytes.h"
 #include "galaxy/test_temp.h"
 #include "galaxy/test_wait.h"
 
@@ -217,6 +218,25 @@ void who_gave(const std::filesystem::path& path) {
     ach::set_path_for_tests(path);
     expect(ach::unlocked("gateway") && ach::unlocked_by("gateway") == "my-mod in room 7", "by: read back");
     expect(!ach::unlocked("comets"), "by: the line unlocks nothing");
+
+    // A damaged file (a bad sector, another program's hand): what it says is read within the limits, and what is kept of it
+    // reads back the same.
+    const std::string good[] = {text, "gateway=2026-01-01T00:00:00Z\nmod:other/one=2026-02-02T00:00:00Z\n#by gateway=x\n"};
+    galaxy::tests::Damage damage(4205u);
+    bool within = true;
+    bool same = true;
+    for (int i = 0; i < 150; ++i) {
+        std::filesystem::remove(backup_of(path));
+        { std::ofstream(path, std::ios::binary | std::ios::trunc) << damage.of(good); }
+        ach::set_path_for_tests(path);
+        const bool open = ach::unlocked("gateway");
+        const std::string by = ach::unlocked_by("gateway");
+        within &= by.find('\n') == std::string::npos && by.find('\0') == std::string::npos && (open || by.empty());
+        ach::set_path_for_tests(path);  // what is waiting is written first
+        same &= ach::unlocked("gateway") == open && ach::unlocked_by("gateway") == by;
+    }
+    expect(within, "a damaged file is read within the limits");
+    expect(same, "and reads the same again");
 }
 
 }  // namespace
