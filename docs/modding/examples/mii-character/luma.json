@@ -69,6 +69,7 @@
       "RMGJ01"
     ]
   },
+  "nebula": ">=2.0.1",
   "needs": [
     {
       "id": "lumakit",
