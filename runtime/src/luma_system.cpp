@@ -9,6 +9,7 @@
 
 
 #include "galaxy/host_extension.h"
+#include "galaxy/launch_payload.h"
 #include "galaxy/live_pause.h"
 #include "galaxy/mod_log.h"
 #include "galaxy/mods.h"
@@ -1593,6 +1594,33 @@ void registered(void*, const LumaServiceKernel* kernel) {
     g_kernel.store(kernel, std::memory_order_release);
 }
 
+// The payload looked at and not yet taken: take() gives each once, a script asks the length first. Game thread.
+std::optional<std::string> g_payload;
+
+std::int64_t system_take_launch_payload(const LumaMod* mod, char* out, std::uint64_t size) {
+    const char* const where = "system.take_launch_payload";
+    if (const std::int32_t status = enter(mod, where, false); status != LUMA_OK) {
+        return status;
+    }
+    if (out == nullptr && size != 0u) {
+        return argument(mod, where, "out");
+    }
+    if (!g_payload) {
+        g_payload = galaxy::launch_payload::take();
+    }
+    if (!g_payload) {
+        return LUMA_E_NOT_FOUND;
+    }
+    const std::int64_t length = static_cast<std::int64_t>(g_payload->size());
+    if (size > g_payload->size()) {
+        if (mod_kernel()->copy_out(mod, out, g_payload->c_str(), g_payload->size() + 1u) != LUMA_OK) {
+            return argument(mod, where, "out");
+        }
+        g_payload.reset();
+    }
+    return length;
+}
+
 const LumaSystemService kSystem = {
     {sizeof(LumaSystemService), LUMA_SYSTEM_MAJOR, LUMA_SYSTEM_MINOR},
     system_facts,
@@ -1608,6 +1636,7 @@ const LumaSystemService kSystem = {
     system_screenshot,
     system_take_screenshot,
     system_cancel,
+    system_take_launch_payload,
 };
 
 const LumaSystemClipboardService kClipboard = {

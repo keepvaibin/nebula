@@ -176,6 +176,12 @@ typedef struct LumaSystemService {
     /* 1.3. Game thread. Ends a watch or an open screenshot request: no event for it is given after this returns. LUMA_OK;
        another handle: LUMA_E_HANDLE, reported. */
     int32_t (*cancel)(const LumaMod* mod, LumaHandle handle);
+    /* 1.3. Game thread. The oldest invitation or link that started (or called) Nebula and no mod has taken yet: what
+       followed --invite, a nebula:// link as it was, or a Discord join's secret. Into out (size bytes, NUL included),
+       and returns its length in bytes (4096 at most). It is taken, and so given once, when out holds it whole; a
+       smaller size (with a null out, 0) only asks the length. None waiting: LUMA_E_NOT_FOUND, not reported. A null out
+       with a size: LUMA_E_ARGUMENT, reported. The text comes from another program: check it before you use it. */
+    int64_t (*take_launch_payload)(const LumaMod* mod, char* out, uint64_t size);
 } LumaSystemService;
 #define LUMA_SYSTEM_SCREENSHOT_SAVE 1u
 /* Events of system (LumaEvent.kind), 1.3. */

@@ -251,6 +251,32 @@ system.cancel(handle: system.Request)
 
 Game thread. Returns `LUMA_OK`. Another handle is `LUMA_E_HANDLE`, reported.
 
+### take_launch_payload
+
+1.3. The oldest invitation or link that started Nebula, or reached it while it ran, and that no mod has taken yet.
+
+```c
+int64_t (*take_launch_payload)(const LumaMod* mod, char* out, uint64_t size);
+```
+
+```lumascript
+system.take_launch_payload() -> text?
+```
+
+A payload is what followed `--invite`, a `nebula://` link as it was, or a Discord join's secret: 4096 bytes at most, 8 waiting at most. It returns the length in bytes and copies the text and a NUL into `out` when `size` holds it whole. That takes it: each payload is given once, to one mod. A smaller `size` (with a null `out`, 0) only asks the length. With none waiting it returns `LUMA_E_NOT_FOUND`, not reported, and LumaScript gets `none`. A null `out` with a size is `LUMA_E_ARGUMENT`, reported.
+
+The text comes from another program or another player. Check that it is what your mod expects before you use it.
+
+```lumascript
+use svc.system
+
+on start {
+    if let invite = system.take_launch_payload() {
+        log "invited: {invite}"
+    }
+}
+```
+
 ## system events
 
 The kinds are the header's `LumaSystemEvent`:
