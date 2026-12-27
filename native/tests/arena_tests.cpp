@@ -536,6 +536,52 @@ int main() {
         expect(arena_test_reserved == rootReserved, "every arena's addresses go back to the host");
     }
 
+    // The world snapshot (svc.state): a recorded arena rewound holds its bytes and hands out the same addresses again,
+    // what was handed out since reads zero, and every table is told of that range and no other.
+    {
+        NebulaArena* const pArena = NebulaArena::create(pRoot);
+        u8* const pKept = static_cast< u8* >(pArena->alloc(64, 16));
+        u8* const pFreed = static_cast< u8* >(pArena->alloc(64, 16));
+        memset(pKept, 0x11, 64);
+        pArena->free(pFreed);
+        std::vector< u8 > record(NebulaArena::recordBytes());
+        const u64 handed = pArena->handedOut();
+        std::vector< u8 > bytes(static_cast< size_t >(handed));
+        pArena->record(record.data());
+        memcpy(bytes.data(), pArena->getStartAddr(), bytes.size());
+        expect(pArena->recordedHandedOut(record.data()) == handed, "the record says how much was handed out");
+
+        memset(pKept, 0x22, 64);
+        u8* const pTaken = static_cast< u8* >(pArena->alloc(64, 16));  // the freed block again
+        u8* const pLater = static_cast< u8* >(pArena->alloc(100000, 16));
+        expect(pTaken == pFreed, "a freed block is taken again");
+        memset(pLater, 0x33, 100000);
+        sReleasedCount = 0;
+        const u8* const pEndOfRecord = static_cast< const u8* >(pArena->getStartAddr()) + handed;
+        const u8* const pEndNow = static_cast< const u8* >(pArena->getStartAddr()) + pArena->handedOut();
+        pArena->rewind(record.data(), bytes.data());
+
+        expect(pArena->handedOut() == handed, "a rewound arena has handed out what it had");
+        expect(pKept[0] == 0x11 && pKept[63] == 0x11, "a rewound arena holds its bytes again");
+        expect(pLater[0] == 0 && pLater[99999] == 0, "what was handed out since the record reads zero");
+        bool told = sReleasedCount != 0;
+        for (int i = 0; i < sReleasedCount; i++) {
+            told = told && sReleased[i].mStart == reinterpret_cast< uintptr_t >(pEndOfRecord) &&
+                   sReleased[i].mEnd == reinterpret_cast< uintptr_t >(pEndNow);
+        }
+        expect(told && toldOf(pEndOfRecord) == 10, "the nine tables and the weak references are told of what was handed out since, only of that");
+        expect(pArena->alloc(64, 16) == pFreed, "the free list is as recorded");
+        expect(pArena->alloc(100000, 16) == pLater, "the next block is where it was");
+        NebulaArena* list[16];
+        const s32 count = NebulaArena::list(list, 16);
+        bool listed = false;
+        for (s32 i = 0; i < count && i < 16; i++) {
+            listed = listed || list[i] == pArena;
+        }
+        expect(listed, "the arena is listed");
+        NebulaArena::destroy(pArena);
+    }
+
     // Two users of the game's memory at once (P-012): a new that starts while another is inside the arena (here from
     // the host's commit, as a second thread's would) stops and says so, rather than sharing a free list. Last: the outer
     // new is left where the stop took it.

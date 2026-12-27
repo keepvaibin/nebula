@@ -1,3 +1,4 @@
+#include "Game/System/NebulaArena.hpp"
 #include "Game/System/ModGalaxyChunk.hpp"
 #include "Game/System/LumaSave.hpp"
 #include "Game/System/LumaGrowTable.hpp"
@@ -329,6 +330,7 @@ namespace luma {
 
             bool startRead(GlobalStore* pStore, u32 capacity) {
                 delete[] pStore->mBuffer;
+                const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
                 pStore->mBuffer = new u8[capacity];
                 if (pStore->mBuffer == nullptr) {
                     pStore->mCapacity = 0;
@@ -461,6 +463,7 @@ namespace luma {
             // The whole file to the host. No memory now: stays changed, tried again next frame.
             void startWrite(GlobalStore* pStore) {
                 const u32 size = pStore->mValues.getDataSize();
+                const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
                 u8* const pBytes = new u8[size];
                 if (pBytes == nullptr) {
                     return;
@@ -663,6 +666,7 @@ namespace luma {
                 if (pId == nullptr) {
                     return;
                 }
+                const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
                 GlobalStore* const pStore = new GlobalStore;
                 if (pStore == nullptr) {
                     return;
@@ -872,6 +876,7 @@ namespace luma {
             values.forEachMod(counted, &count);
             values.forEachFor(counted, &count);
             ModGalaxyChunk::forEachOwned(pFile, size, counted, &count);
+            const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
             pRows = count != 0 ? new KeptRow[count] : nullptr;
             if (pRows != nullptr) {
                 RowsFill fill = {pRows, 0};
@@ -1465,6 +1470,7 @@ namespace luma {
                     return LUMA_E_NOT_FOUND;  // none, a folder, or through a link: no file there for the mod
                 }
                 if (sOffer == nullptr) {
+                    const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
                     sOffer = new OfferRequest();
                     sOfferRead = sOffer != nullptr ? new UserFile() : nullptr;
                     if (sOffer == nullptr || sOfferRead == nullptr) {
@@ -1494,6 +1500,7 @@ namespace luma {
                 // A file past the room is not a game file: its event says so, as a broken one's does.
                 bool good = length <= cOfferMost;
                 if (good) {
+                    const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
                     rOffer.mBytes = new u8[length != 0 ? length : 1];
                     if (rOffer.mBytes == nullptr) {
                         rOffer.mHandle = 0;

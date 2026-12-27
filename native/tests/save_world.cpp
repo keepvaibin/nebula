@@ -53,6 +53,10 @@ NebulaArena* NebulaArena::makeCurrent() {
     return this;
 }
 
+NebulaArena* NebulaArena::kept() {
+    return root();
+}
+
 NebulaArena* NebulaArena::findFromRoot(void*) {
     return nullptr;
 }

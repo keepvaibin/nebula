@@ -241,8 +241,8 @@ namespace luma {
             }
             memcpy(pCopy, pBytes, static_cast< size_t >(size));
             pCopy[size] = 0;  // nebula_text::parse reads to a NUL: a NUL inside ends the text there
-            // Built in the root arena, whatever is current: a scene's arena goes with its stage, the runs with the mod.
-            NebulaArena::CurrentScope scope(NebulaArena::root());
+            // Built in the kernel's arena, whatever is current: a scene's arena goes with its stage, the runs with the mod.
+            NebulaArena::CurrentScope scope(NebulaArena::kept());
             TextRunBuffer* const pRuns = new TextRunBuffer();
             if (pRuns == nullptr) {
                 ::free(pCopy);
