@@ -1,0 +1,56 @@
+{
+  "harness": 1,
+  "name": "8002-odd-names",
+  "about": "draw.mesh and content.model with names the game's files know but that are no model (a menu's layout, a folder, data), and the main camera on each actor of the scene, those with no model too: refused or drawn, never the game's end",
+  "proves": [
+    "model.attach"
+  ],
+  "mods": [
+    "../mods/odd-names"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.odd-names.done",
+        "is": 1
+      },
+      "timeout": 9000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.odd-names.asked",
+      "is": 13
+    },
+    {
+      "fact": "mod.odd-names.refused",
+      "is": 12
+    },
+    {
+      "fact": "mod.odd-names.kuribo",
+      "is": 1
+    },
+    {
+      "fact": "mod.odd-names.placed",
+      "is": 12
+    },
+    {
+      "fact": "mod.odd-names.rigged",
+      "at_least": 100
+    },
+    {
+      "fact": "mod.odd-names.bare",
+      "at_least": 1
+    },
+    {
+      "fact": "mod.odd-names.done",
+      "is": 1
+    }
+  ]
+}

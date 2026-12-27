@@ -117,6 +117,7 @@ native/petari/src/Game/Screen/NebulaModPanels.cpp	modui
 native/petari/src/Game/Screen/NebulaSettingsMenu.cpp	modui
 runtime/src/ui/**	modui
 runtime/include/galaxy/ui/**	modui
+tools/lumacore/every_call.py	mods
 tools/lumacore/mod_tests.py	mods,modui
 # The mod engine, what makes it and what plays its tests: the same list as ENGINE in mod_tests.py (tools/gate/tests/mods_scope_test.py compares them).
 native/include/**	mods

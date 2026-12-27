@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "odd-names",
+  "name": "odd-names",
+  "version": "1.0.0",
+  "summary": "Names that are no model, and a camera on every actor of the scene (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "format": "1.0",
+  "id": "every-call",
+  "name": "every-call",
+  "version": "1.0.0",
+  "summary": "Calls every function of every service with odd values (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "permissions": [
+    {
+      "name": "save.game",
+      "why": "The test calls everything."
+    },
+    {
+      "name": "input.inject",
+      "why": "The test calls everything."
+    }
+  ]
+}

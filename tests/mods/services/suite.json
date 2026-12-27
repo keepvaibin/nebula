@@ -1,0 +1,7 @@
+{
+  "harness": 1,
+  "tests": [
+    "8001-every-call",
+    "8002-odd-names"
+  ]
+}
