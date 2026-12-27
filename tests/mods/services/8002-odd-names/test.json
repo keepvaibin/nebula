@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "8002-odd-names",
-  "about": "draw.mesh and content.model with names the game's files know but that are no model (a menu's layout, a folder, data), and the main camera on each actor of the scene, those with no model too: refused or drawn, never the game's end",
+  "about": "draw.mesh and content.model with names the game's files know but that are no model (a menu's layout, a folder, data), and the main camera on each actor of the scene, those with no model too: refused or drawn, never the game's end; ui.open with names that are no screen, and with a name the game has a model and a screen of",
   "proves": [
     "model.attach"
   ],
@@ -47,6 +47,18 @@
     {
       "fact": "mod.odd-names.bare",
       "at_least": 1
+    },
+    {
+      "fact": "mod.odd-names.no_screen",
+      "is": 10
+    },
+    {
+      "fact": "mod.odd-names.both_model",
+      "is": 1
+    },
+    {
+      "fact": "mod.odd-names.both_screen",
+      "is": 1
     },
     {
       "fact": "mod.odd-names.done",

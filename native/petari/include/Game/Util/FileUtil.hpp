@@ -44,6 +44,8 @@ namespace MR {
     // An archive createAndAddResourceHolder finds under pName that holds the model of that name (getArchiveModelName):
     // false for a layout, for data with no model, and for a folder of archives.
     bool isExistModelArchive(const char* pName);
+    // A layout archive a LayoutManager opens under pName that holds its layout: false for a folder that only has the name.
+    bool isExistLayoutArchive(const char* pName);
 
     /// @brief Creates an absolute path to a language-aware file.
     /// @param[out] rDst The path made.

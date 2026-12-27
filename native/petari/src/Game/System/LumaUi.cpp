@@ -995,7 +995,7 @@ namespace luma {
                 // The layout: the mod's cooked one or the game's, LayoutData/<layout>.arc in a store (references.md 4:
                 // a screen has no placeholder; nothing is drawn).
                 MR::FormattedName path;
-                if (!MR::makeLayoutArchiveFileNameFromPrefix(path, pLayout, false)) {
+                if (!MR::isExistLayoutArchive(pLayout) || !MR::makeLayoutArchiveFileNameFromPrefix(path, pLayout, false)) {
                     say(pMod, cMissingLayoutCode, "Ui.MissingLayout", MR::getHashCode(pLayout), "found", pLayout, nullptr, nullptr);
                     return LUMA_E_NOT_FOUND;
                 }

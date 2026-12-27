@@ -13,11 +13,11 @@ ResourceHolderManager::ResourceHolderManager() {
 }
 
 ResourceHolder* ResourceHolderManager::createAndAdd(const char* pArcName, NebulaArena*) {
-    return createAndAddInner(pArcName, MR::makeObjectArchiveFileName, &ResourceHolderManager::createResourceHolder)->mResourceHolder;
+    return createAndAddInner(pArcName, MR::makeObjectArchiveFileName, &ResourceHolderManager::createResourceHolder, false)->mResourceHolder;
 }
 
 LayoutHolder* ResourceHolderManager::createAndAddLayoutHolder(const char* pArcName, NebulaArena*) {
-    return createAndAddInner(pArcName, MR::makeLayoutArchiveFileName, &ResourceHolderManager::createLayoutHolder)->mLayoutHolder;
+    return createAndAddInner(pArcName, MR::makeLayoutArchiveFileName, &ResourceHolderManager::createLayoutHolder, true)->mLayoutHolder;
 }
 
 // The game's own copy of the layout archive pArcName under a mod's, listed under its own name ("<name>|game", which no
@@ -25,7 +25,7 @@ LayoutHolder* ResourceHolderManager::createAndAddLayoutHolder(const char* pArcNa
 // game has none.
 LayoutHolder* ResourceHolderManager::createAndAddGameLayoutHolder(const char* pArcName) {
     MR::FormattedName name("%s|game", pArcName);
-    ResourceHolderManagerName2Resource* pFound = find(name.c_str());
+    ResourceHolderManagerName2Resource* pFound = find(name.c_str(), true);
     if (pFound != nullptr) {
         return pFound->mLayoutHolder;
     }
@@ -93,8 +93,8 @@ void ResourceHolderManager::removeArenaHolders(NebulaArena* pArena) {
 }
 
 ResourceHolderManagerName2Resource* ResourceHolderManager::createAndAddInner(const char* pArcName, MakeArchiveFileNameFuncPtr pMakeArchiveFileNameFunc,
-                                                                             CreateHolderFunc create) {
-    ResourceHolderManagerName2Resource* pName2Resource = find(pArcName);
+                                                                             CreateHolderFunc create, bool layout) {
+    ResourceHolderManagerName2Resource* pName2Resource = find(pArcName, layout);
 
     if (pName2Resource != nullptr) {
         return pName2Resource;
@@ -147,8 +147,8 @@ ResourceHolderManagerName2Resource* ResourceHolderManager::add(const char* pPath
     return &mResourceArray[mResourceArray.size() - 1];
 }
 
-ResourceHolderManagerName2Resource* ResourceHolderManager::find(const char* pName) {
-    return findIn(mResourceArray.begin(), mResourceArray.end(), pName);
+ResourceHolderManagerName2Resource* ResourceHolderManager::find(const char* pName, bool layout) {
+    return findIn(mResourceArray.begin(), mResourceArray.end(), pName, layout);
 }
 
 ResourceHolderManagerName2Resource& ResourceHolderManagerName2Resource::operator=(const ResourceHolderManagerName2Resource& rOther) {

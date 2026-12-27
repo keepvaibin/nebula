@@ -1,21 +1,27 @@
-/* What ended the game once (every-call found both): a name the game's files know but that is no model, drawn or put on
-   an actor, and the main camera on each actor of the scene, those with no model too. */
+/* What ended the game once (every-call found all three): a name the game's files know but that is no model, drawn or put
+   on an actor; the main camera on each actor of the scene, those with no model too; and a screen opened by a name that is
+   no screen, or by the name of a screen whose model was loaded before. */
 #include "../../../../src/loader/lt.h"
 #include <luma_content_model.h>
 #include <luma_draw.h>
 #include <luma_draw_view.h>
 #include <luma_inspect.h>
 #include <luma_time.h>
+#include <luma_ui.h>
 
 static const LumaTimeService* s_time;
 static const LumaDrawService* s_draw;
 static const LumaDrawViewService* s_view;
 static const LumaContentModelService* s_model;
 static const LumaInspectService* s_inspect;
+static const LumaUiService* s_ui;
 
 /* A menu's layout twice, folders of archives, data with no model in it, a path into the files. */
 static const char* const names[] = {"PauseMenu", "CounterLife", ".", "..", "/", "Luma", "ObjectData", "LightData", "NPCData", "Kuribo/.", "/ObjectData/Kuribo", "NoSuchModel"};
 #define NAMES (sizeof(names) / sizeof(names[0]))
+/* No screens: folders, a model that is loaded, one that is not, a path into the files. */
+static const char* const screens[] = {"Luma", "ObjectData", "LayoutData", "Kuribo", "Coin", "CounterLife", ".", "..", "/", "/LayoutData/PauseMenu/blyt"};
+#define SCREENS (sizeof(screens) / sizeof(screens[0]))
 static LumaInspectActor all[4096];
 static uint32_t count;
 static unsigned frames, refused, asked, drawn_ok, placed, rigged, bare;
@@ -50,6 +56,21 @@ static void frame(void* user, const LumaTimeNow* now) {
                 placed++;
             }
         }
+    }
+    if (frames == 105) {
+        LumaUiScreen screen = 0;
+        LumaContentModel model = 0;
+        LumaActor actor = 0;
+        unsigned no_screen = 0;
+        for (unsigned k = 0; k < SCREENS; k++) no_screen += s_ui->open(lt_mod, screens[k], LUMA_UI_HUD, &screen) == LUMA_E_NOT_FOUND;
+        lt_fact("no_screen", no_screen);
+        /* The game has a model and a screen of this name: the one loaded first is not taken for the other. */
+        for (unsigned i = 0; i < count && model == 0; i++) {
+            if (s_inspect->actor_from_handle(lt_mod, all[i].handle, &actor) == LUMA_OK) s_model->attach(lt_mod, actor, "DPDPointer", LUMA_CONTENT_MODEL_ACTOR, 0, 0, &model);
+        }
+        lt_fact("both_model", model != 0);
+        lt_fact("both_screen", s_ui->open(lt_mod, "DPDPointer", LUMA_UI_HUD, &screen) == LUMA_OK);
+        s_ui->close(lt_mod, screen);
     }
     /* An actor a frame: its rig is worked out in the call, and again where the frame draws. */
     if (frames > 110 && frames - 111u < count) {
@@ -95,5 +116,6 @@ static const LumaImport imports[] = {
     {LUMA_IMPORT_SERVICE, 0, LUMA_DRAW_VIEW_NAME, "1.1", &s_view, 0, 0, 0},
     {LUMA_IMPORT_SERVICE, 0, LUMA_CONTENT_MODEL_NAME, "1.0", &s_model, 0, 0, 0},
     {LUMA_IMPORT_SERVICE, 0, LUMA_INSPECT_NAME, "1.1", &s_inspect, 0, 0, 0},
+    {LUMA_IMPORT_SERVICE, 0, LUMA_UI_NAME, "1.0", &s_ui, 0, 0, 0},
 };
 LUMA_MOD(imports, start, stop);

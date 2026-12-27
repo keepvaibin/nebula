@@ -354,12 +354,27 @@ namespace {
         entries[0].mHash = MR::getHashCodeLower(first);
         entries[1].mName = second;
         entries[1].mHash = MR::getHashCodeLower(second);
+        // What an entry holds is only compared with null here.
+        ResourceHolder* const pModels = reinterpret_cast< ResourceHolder* >(entries);
+        LayoutHolder* const pLayouts = reinterpret_cast< LayoutHolder* >(entries);
+        entries[0].mResourceHolder = pModels;
+        entries[1].mResourceHolder = pModels;
 
-        expect(ResourceHolderManager::findIn(entries, entries + 2, pFirst) == &entries[0], "archives: the first by its name");
-        expect(ResourceHolderManager::findIn(entries, entries + 2, pSecond) == &entries[1], "archives: the second by its name, not the first");
-        expect(ResourceHolderManager::findIn(entries, entries + 1, pSecond) == nullptr, "archives: a name with a held hash is not that archive");
-        expect(ResourceHolderManager::findIn(entries, entries + 2, "AZ.ARC") == &entries[0], "archives: case-free");
-        expect(ResourceHolderManager::findIn(entries, entries + 2, "Cz.arc") == nullptr, "archives: an unheld name");
+        expect(ResourceHolderManager::findIn(entries, entries + 2, pFirst, false) == &entries[0], "archives: the first by its name");
+        expect(ResourceHolderManager::findIn(entries, entries + 2, pSecond, false) == &entries[1], "archives: the second by its name, not the first");
+        expect(ResourceHolderManager::findIn(entries, entries + 1, pSecond, false) == nullptr, "archives: a name with a held hash is not that archive");
+        expect(ResourceHolderManager::findIn(entries, entries + 2, "AZ.ARC", false) == &entries[0], "archives: case-free");
+        expect(ResourceHolderManager::findIn(entries, entries + 2, "Cz.arc", false) == nullptr, "archives: an unheld name");
+        // One name held as a model's archive and as a layout's: each is found as what it is, and one held alone is no other.
+        expect(ResourceHolderManager::findIn(entries, entries + 2, pFirst, true) == nullptr, "archives: a model's archive is no layout");
+        char third[] = "Az.arc";
+        entries[1].mName = third;
+        entries[1].mHash = entries[0].mHash;
+        entries[1].mResourceHolder = nullptr;
+        entries[1].mLayoutHolder = pLayouts;
+        expect(ResourceHolderManager::findIn(entries, entries + 2, pFirst, true) == &entries[1], "archives: the layout of the name");
+        expect(ResourceHolderManager::findIn(entries, entries + 2, pFirst, false) == &entries[0], "archives: the model of the name");
+        expect(ResourceHolderManager::findIn(entries + 1, entries + 2, pFirst, false) == nullptr, "archives: a layout is no model");
     }
 
     // A name no game flag has ("NebulaTestGalaxy<n>") whose save hash is `hash`; it stays as long as the program, as an
