@@ -5,6 +5,8 @@
 #include "Game/LiveActor/LiveActor.hpp"
 #include "Game/LiveActor/ModelManager.hpp"
 #include "Game/Render/Clip.hpp"
+#include "Game/Render/Model.hpp"
+#include "Game/Render/ModelData.hpp"
 #include "Game/System/LumaContentModel.hpp"
 #include "Game/System/LumaCore.hpp"
 #include "Game/System/LumaModLog.hpp"
@@ -12,6 +14,7 @@
 #include "Game/System/ResourceHolder.hpp"
 #include "Game/Util/HashUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
+#include "Game/Util/ModelUtil.hpp"
 #include "Game/Util/Table.hpp"
 #include <luma.h>
 #include <luma_anim.h>
@@ -19,6 +22,7 @@
 #include <luma_service_provider.h>
 #include <luma_services.h>
 #include <nebula_format.h>
+#include <nebula_math.h>
 #include <nebula_module.h>
 #include <cmath>
 #include <cstring>
@@ -68,6 +72,17 @@ namespace luma {
                 LumaEventFn fn;
                 void* user;
                 char clip[kClipMost];
+                // A masked play (LumaAnimHow.mask_joint): posed by maskPose, not started on the actor. Null: not one.
+                Model* masked;
+                const Clip* res;
+                u16 joint;
+                s32 parent;  // the masked joint's parent, -1: the root
+                f32 at;
+                f32 rate;
+                f32 end;
+                f32 fade;    // frames it has left to fade in, of `fadeFrom`
+                f32 fadeFrom;
+                bool posed;  // the model was calculated since the last frame(): a paused actor's play waits
             };
 
             // An event on its way: its own copy of what it says (its play may end meanwhile). Busy from its post to the
@@ -301,6 +316,93 @@ namespace luma {
                 }
             }
 
+            // ---- Masked plays ----
+
+            // The clip's joint moves on `pJoint` and every joint below it, each under its parent's matrix `rParent`;
+            // `weight` of them over the pose the joint has.
+            void poseBelow(Model* pModel, const Clip* pRes, f32 at, f32 weight, Joint* pJoint, const Mtx& rParent,
+                           const Mtx& rOldParent) {
+                const u32 joint = pJoint->getJntNo();
+                TransformInfo transform;
+                if (!pRes->getTransform(joint, at, &transform)) {
+                    transform = pJoint->getTransformInfo();
+                }
+                Pos3f local;
+                local.identity();
+                local.setRotate(Vec3f(transform.mRotation.x, transform.mRotation.y, transform.mRotation.z));
+                local.setTrans(Vec3f(transform.mTranslate.x, transform.mTranslate.y, transform.mTranslate.z));
+                Mtx mine;
+                NebulaMtxCopy(local.toMtxPtr(), mine);
+                for (u32 row = 0; row < 3; row++) {
+                    mine[row][0] *= transform.mScale.x;
+                    mine[row][1] *= transform.mScale.y;
+                    mine[row][2] *= transform.mScale.z;
+                }
+                Mtx old;
+                NebulaMtxCopy(pModel->getAnmMtx(static_cast< int >(joint)), old);
+                Mtx inverse;
+                if (weight < 1.0f && NebulaMtxInverse(rOldParent, inverse) != 0) {
+                    Mtx was;
+                    NebulaMtxConcat(inverse, old, was);
+                    for (u32 row = 0; row < 3; row++) {
+                        for (u32 column = 0; column < 4; column++) {
+                            mine[row][column] = was[row][column] + (mine[row][column] - was[row][column]) * weight;
+                        }
+                    }
+                }
+                Mtx world;
+                NebulaMtxConcat(rParent, mine, world);
+                pModel->setAnmMtx(static_cast< int >(joint), world);
+                for (Joint* pChild = pJoint->getChild(); pChild != nullptr; pChild = pChild->getYounger()) {
+                    poseBelow(pModel, pRes, at, weight, pChild, world, old);
+                }
+            }
+
+            // Model::calc's hook for mods' poses: every masked play of this model.
+            void maskPose(Model* pModel, u32 view) {
+                (void)view;
+                for (u32 i = 0; i < sHigh; i++) {
+                    Play& rPlay = sPlays.at(i);
+                    if (rPlay.handle == 0 || rPlay.masked != pModel) {
+                        continue;
+                    }
+                    Mtx parent;
+                    NebulaMtxCopy(rPlay.parent >= 0 ? pModel->getAnmMtx(rPlay.parent) : pModel->getBaseTRMtx(), parent);
+                    const f32 weight = rPlay.fadeFrom > 0.0f ? 1.0f - rPlay.fade / rPlay.fadeFrom : 1.0f;
+                    poseBelow(pModel, rPlay.res, rPlay.at, weight, pModel->getModelData()->getJointAt(rPlay.joint), parent, parent);
+                    rPlay.posed = true;
+                }
+            }
+
+            // The model's hook taken off when no masked play is left on it (`rPlay` is leaving).
+            void unhook(Play& rPlay) {
+                Model* const pModel = rPlay.masked;
+                rPlay.masked = nullptr;
+                if (pModel == nullptr) {
+                    return;
+                }
+                for (u32 i = 0; i < sHigh; i++) {
+                    if (sPlays.at(i).handle != 0 && sPlays.at(i).masked == pModel) {
+                        return;
+                    }
+                }
+                pModel->mModCallBack = nullptr;
+            }
+
+            // The parent of `joint` in the tree under `pFrom` (whose parent is `parent`); false: not there.
+            bool parentOf(Joint* pFrom, u32 joint, s32 parent, s32* pOut) {
+                for (Joint* p = pFrom; p != nullptr; p = parent < 0 ? nullptr : p->getYounger()) {
+                    if (p->getJntNo() == joint) {
+                        *pOut = parent;
+                        return true;
+                    }
+                    if (parentOf(p->getChild(), joint, static_cast< s32 >(p->getJntNo()), pOut)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
             // ---- Events ----
 
             void deliverEvent(LumaEventNode* pNode) {
@@ -463,11 +565,18 @@ namespace luma {
                 if (why != LUMA_ANIM_MOD) {
                     post(rPlay, LUMA_ANIM_EVENT_END, why == LUMA_ANIM_ENDED ? LUMA_OK : LUMA_E_CANCELLED, why);
                 }
+                unhook(rPlay);
                 rPlay = Play();
                 sLive--;
                 while (sHigh > 0 && sPlays.at(sHigh - 1).handle == 0) {
                     sHigh--;
                 }
+            }
+
+            // The lead's last frame.
+            s32 lastFrame(const Play& rPlay) {
+                return rPlay.masked != nullptr ? static_cast< s32 >(rPlay.end)
+                                               : static_cast< s32 >(ctrlOf(rPlay.actor, rPlay.lead)->getEnd());
             }
 
             // ---- The service ----
@@ -496,15 +605,25 @@ namespace luma {
                 LumaAnimHow how = {};
                 how.size = sizeof(how);
                 if (pHow != nullptr) {
-                    if (pHow->size < sizeof(LumaAnimHow)) {
+                    if (pHow->size < offsetof(LumaAnimHow, mask_joint)) {
                         char found[16];
                         char expected[16];
                         nebula_snprintf(found, sizeof(found), "%u", pHow->size);
-                        nebula_snprintf(expected, sizeof(expected), "%u", static_cast< u32 >(sizeof(LumaAnimHow)));
+                        nebula_snprintf(expected, sizeof(expected), "%u", static_cast< u32 >(offsetof(LumaAnimHow, mask_joint)));
                         report(pMod, pWhere, 103u, "LumaAnimHow", found, expected);
                         return LUMA_E_ARGUMENT;
                     }
                     how = *pHow;
+                }
+                if (how.size < sizeof(LumaAnimHow)) {
+                    how.mask_joint = nullptr;
+                }
+                // The masked joint's name, copied.
+                char mask[kClipMost];
+                mask[0] = 0;
+                if (how.mask_joint != nullptr && luma_text_in(sKernel, pMod, how.mask_joint, mask) != LUMA_OK) {
+                    report(pMod, pWhere, 101u, "mask_joint", nullptr, nullptr);
+                    return LUMA_E_ARGUMENT;
                 }
                 // The marks, copied (the mod's count checked below against the most).
                 float marks[LUMA_ANIM_MOST_MARKS];
@@ -545,6 +664,22 @@ namespace luma {
                         }
                     }
                 }
+                // A masked play is the joint clip alone, on the joint named.
+                s32 maskJoint = -1;
+                s32 maskParent = -1;
+                if (mask[0] != 0) {
+                    kinds = static_cast< u8 >(kinds & (1u << kBck));
+                    lead = kBck;
+                    ModelData* const pData = MR::getModelData(pActor);
+                    maskJoint = pData->findJoint(mask);
+                    if (maskJoint < 0 || !parentOf(pData->getJointAt(0), static_cast< u32 >(maskJoint), -1, &maskParent)) {
+                        const char* const pModel = modelNameOf(pActor);
+                        char column[300];
+                        nebula_snprintf(column, sizeof(column), "%s/%s", pModel, mask);
+                        sayContent(pMod, 626u, "Content.MissingJoint", MR::getHashCode(column), "model", pModel, "found", mask);
+                        return LUMA_E_NOT_FOUND;
+                    }
+                }
                 if (kinds == 0) {
                     const char* const pModel = modelNameOf(pActor);
                     char column[300];
@@ -580,13 +715,19 @@ namespace luma {
                 }
                 // Earlier plays on the actor of a kind this one starts are replaced (any mod's).
                 for (u32 i = 0; i < sHigh; i++) {
-                    if (sPlays.at(i).handle != 0 && sPlays.at(i).actor == pActor && (sPlays.at(i).kinds & kinds) != 0) {
+                    Play& rOld = sPlays.at(i);
+                    if (rOld.handle == 0 || rOld.actor != pActor) {
+                        continue;
+                    }
+                    // A masked play replaces the one on its joint; a whole one the whole ones of its kinds.
+                    if (maskJoint >= 0 ? rOld.masked != nullptr && rOld.joint == maskJoint
+                                       : rOld.masked == nullptr && (rOld.kinds & kinds) != 0) {
                         end(sPlays.at(i), LUMA_ANIM_REPLACED);
                     }
                 }
                 // The slot may be above sHigh now (the ends lowered it); it is free either way.
                 bool loops = false;
-                for (u32 kind = 0; kind < kKinds; kind++) {
+                for (u32 kind = 0; maskJoint < 0 && kind < kKinds; kind++) {
                     if ((kinds & (1u << kind)) == 0) {
                         continue;
                     }
@@ -617,7 +758,26 @@ namespace luma {
                 rPlay.kinds = kinds;
                 rPlay.lead = static_cast< u8 >(lead);
                 rPlay.loops = loops;
-                rPlay.seen = ctrlOf(pActor, lead)->getFrame();
+                if (maskJoint >= 0) {
+                    const ResTable* const pTable = MR::getResourceHolder(pActor)->mMotionResTable;
+                    rPlay.res = static_cast< const Clip* >(pTable->getRes(pClip));
+                    rPlay.joint = static_cast< u16 >(maskJoint);
+                    rPlay.parent = maskParent;
+                    rPlay.at = how.start;
+                    rPlay.rate = rate;
+                    rPlay.end = static_cast< f32 >(lastOf(pActor, kBck, pClip, false));
+                    rPlay.fadeFrom = rPlay.fade = how.blend > 0 ? static_cast< f32 >(how.blend) : 0.0f;
+                    const u8 attribute = rPlay.res->getAttribute();
+                    rPlay.loops = how.loop == LUMA_ANIM_LOOP ||
+                                  (how.loop == LUMA_ANIM_AS_CLIP &&
+                                   (attribute == FrameCtrl::EMode_LOOP || attribute == FrameCtrl::EMode_LOOP_REVERSE));
+                    loops = rPlay.loops;
+                    rPlay.masked = MR::getModel(pActor);
+                    rPlay.masked->mModCallBack = maskPose;
+                    rPlay.seen = rPlay.at;
+                } else {
+                    rPlay.seen = ctrlOf(pActor, lead)->getFrame();
+                }
                 rPlay.markCount = how.mark_count;
                 for (u32 i = 0; i < how.mark_count; i++) {
                     rPlay.marks[i] = how.marks[i];
@@ -630,7 +790,7 @@ namespace luma {
                     // animation.md 2a): Content.EventPastEnd, each start of such a play.
                     ::Table table;
                     table.attach(rPlay.events);
-                    const s32 last = static_cast< s32 >(ctrlOf(pActor, lead)->getEnd());
+                    const s32 last = lastFrame(rPlay);
                     for (u32 r = 0; r < rPlay.eventRows; r++) {
                         s32 at = 0;
                         const char* pName = nullptr;
@@ -688,7 +848,7 @@ namespace luma {
                                     "{\"model\":%s,\"clip\":%s,\"kinds\":[%s],\"loops\":%s,\"frames\":%d,\"start\":%.3f,"
                                     "\"rate\":%.3f,\"on_model\":%s,\"event_rows\":%u}",
                                     modelText, clip, kindList, loops ? "true" : "false",
-                                    static_cast< int >(ctrlOf(pActor, lead)->getEnd()), static_cast< double >(rPlay.seen),
+                                    static_cast< int >(lastFrame(rPlay)), static_cast< double >(rPlay.seen),
                                     static_cast< double >(rate), model != 0 ? "true" : "false", rPlay.eventRows);
                     char key[48];
                     nebula_snprintf(key, sizeof(key), "anim.play.%llu", static_cast< unsigned long long >(rPlay.handle));
@@ -780,7 +940,7 @@ namespace luma {
                     return LUMA_E_HANDLE;
                 }
                 // Each kind stays on its frame (a dead actor's are no one's to stop: frame() ends the play "actor").
-                if (!MR::isDead(pPlay->actor)) {
+                if (!MR::isDead(pPlay->actor) && pPlay->masked == nullptr) {
                     for (u32 kind = 0; kind < kKinds; kind++) {
                         if ((pPlay->kinds & (1u << kind)) != 0 && runs(pPlay->actor, kind, pPlay->clip)) {
                             ctrlOf(pPlay->actor, kind)->setRate(0.0f);
@@ -801,9 +961,8 @@ namespace luma {
                     report(pMod, pWhere, 102u, nullptr, nullptr, nullptr);
                     return LUMA_E_HANDLE;
                 }
-                const FrameCtrl* const pCtrl = ctrlOf(pPlay->actor, pPlay->lead);
-                const f32 frame = pCtrl->getFrame();
-                const f32 last = static_cast< f32 >(pCtrl->getEnd());
+                const f32 frame = pPlay->masked != nullptr ? pPlay->at : ctrlOf(pPlay->actor, pPlay->lead)->getFrame();
+                const f32 last = static_cast< f32 >(lastFrame(*pPlay));
                 if (pFrame != nullptr && luma_value_out(sKernel, pMod, pFrame, frame) != LUMA_OK) {
                     report(pMod, pWhere, 101u, "frame", nullptr, nullptr);
                     return LUMA_E_ARGUMENT;
@@ -823,12 +982,79 @@ namespace luma {
                 return LUMA_OK;
             }
 
+            // The play of a call that changes it; null reported.
+            Play* openPlay(const LumaMod* pMod, const char* pWhere, LumaAnimPlay play, s32* pStatus) {
+                *pStatus = enter(pMod, pWhere);
+                if (*pStatus != LUMA_OK) {
+                    return nullptr;
+                }
+                Play* const pPlay = playOf(pMod, play);
+                if (pPlay == nullptr || MR::isDead(pPlay->actor)) {
+                    report(pMod, pWhere, 102u, nullptr, nullptr, nullptr);
+                    *pStatus = LUMA_E_HANDLE;
+                    return nullptr;
+                }
+                return pPlay;
+            }
+
+            int32_t svcSetRate(const LumaMod* pMod, LumaAnimPlay play, float rate) {
+                const char* const pWhere = "anim.set_rate";
+                s32 status = LUMA_OK;
+                Play* const pPlay = openPlay(pMod, pWhere, play, &status);
+                if (pPlay == nullptr) {
+                    return status;
+                }
+                if (!(rate >= 0.0f && rate <= LUMA_ANIM_MOST_RATE)) {
+                    report(pMod, pWhere, 101u, "rate", nullptr, nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                if (pPlay->masked != nullptr) {
+                    pPlay->rate = rate;
+                    return LUMA_OK;
+                }
+                for (u32 kind = 0; kind < kKinds; kind++) {
+                    if ((pPlay->kinds & (1u << kind)) != 0 && runs(pPlay->actor, kind, pPlay->clip)) {
+                        ctrlOf(pPlay->actor, kind)->setRate(rate);
+                    }
+                }
+                return LUMA_OK;
+            }
+
+            int32_t svcSetFrame(const LumaMod* pMod, LumaAnimPlay play, float frame) {
+                const char* const pWhere = "anim.set_frame";
+                s32 status = LUMA_OK;
+                Play* const pPlay = openPlay(pMod, pWhere, play, &status);
+                if (pPlay == nullptr) {
+                    return status;
+                }
+                if (!(frame >= 0.0f && frame <= static_cast< f32 >(lastFrame(*pPlay)))) {
+                    report(pMod, pWhere, 101u, "frame", nullptr, nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                if (pPlay->masked != nullptr) {
+                    pPlay->at = frame;
+                    pPlay->posed = false;
+                } else {
+                    for (u32 kind = 0; kind < kKinds; kind++) {
+                        if ((pPlay->kinds & (1u << kind)) != 0 && runs(pPlay->actor, kind, pPlay->clip)) {
+                            FrameCtrl* const pCtrl = ctrlOf(pPlay->actor, kind);
+                            const f32 last = static_cast< f32 >(pCtrl->getEnd());
+                            pCtrl->setFrame(frame < last ? frame : last);
+                        }
+                    }
+                }
+                pPlay->seen = frame;  // the marks jumped over are not passed
+                return LUMA_OK;
+            }
+
             const LumaAnimService cTable = {
                 {sizeof(LumaAnimService), LUMA_ANIM_MAJOR, LUMA_ANIM_MINOR},
                 svcPlay,
                 svcPlayOnModel,
                 svcStop,
                 svcFrame,
+                svcSetRate,
+                svcSetFrame,
             };
 
             // ---- The provider ----
@@ -892,6 +1118,32 @@ namespace luma {
                     }
                 }
             }
+
+            // A masked play a frame on, once its model has been posed since the last look.
+            void stepMasked(Play& rPlay) {
+                if (!rPlay.posed) {
+                    return;
+                }
+                rPlay.posed = false;
+                rPlay.fade = rPlay.fade > 1.0f ? rPlay.fade - 1.0f : 0.0f;
+                if (!rPlay.loops && rPlay.at >= rPlay.end) {
+                    end(rPlay, LUMA_ANIM_ENDED);  // its last frame was drawn
+                    return;
+                }
+                f32 now = rPlay.at + rPlay.rate;
+                bool wrapped = false;
+                if (rPlay.loops && rPlay.end > 0.0f && now >= rPlay.end) {
+                    now = std::fmod(now, rPlay.end);
+                    wrapped = true;
+                } else if (now > rPlay.end) {
+                    now = rPlay.end;
+                }
+                rPlay.at = now;
+                if (now != rPlay.seen || wrapped) {
+                    passMarks(rPlay, rPlay.seen, now, wrapped);
+                    rPlay.seen = now;
+                }
+            }
         }  // namespace
 
         void frame() {
@@ -914,6 +1166,14 @@ namespace luma {
                 }
                 if (MR::isDead(rPlay.actor)) {
                     end(rPlay, LUMA_ANIM_ACTOR);
+                    continue;
+                }
+                if (rPlay.masked != nullptr) {
+                    if (MR::getModel(rPlay.actor) != rPlay.masked) {
+                        end(rPlay, LUMA_ANIM_REPLACED);  // the actor draws another model now
+                        continue;
+                    }
+                    stepMasked(rPlay);
                     continue;
                 }
                 if (!runs(rPlay.actor, rPlay.lead, rPlay.clip)) {
@@ -945,6 +1205,7 @@ namespace luma {
                 Play& rPlay = sPlays.at(i);
                 if (rPlay.handle != 0 && static_cast< const char* >(static_cast< const void* >(rPlay.actor)) >= static_cast< const char* >(pStart) &&
                     static_cast< const char* >(static_cast< const void* >(rPlay.actor)) < static_cast< const char* >(pEnd)) {
+                    rPlay.masked = nullptr;
                     end(rPlay, LUMA_ANIM_SCENE);
                 }
             }
