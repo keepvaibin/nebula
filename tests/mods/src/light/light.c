@@ -229,6 +229,15 @@ static int32_t trigger(LumaCall* call, void* user) {
         d.direction[1] = 0.0f;
         lt_fact("no_way", light->add(lt_mod, &d, &none));
         lt_fact("none_written", none == 0);
+        /* The narrowest and the widest cone taken: each lamp's fact gives its strength on the axis and at the edge. */
+        const Vec3 p = player();
+        LumaDrawLightDesc spot = desc_at(p.x, p.y + 150.0f, p.z);
+        spot.direction[1] = -2.0f;
+        spot.cone = LUMA_DRAW_LIGHT_CONE_LEAST;
+        LumaDrawLight narrow = 0, wide = 0;
+        lt_fact("cone_least", light->add(lt_mod, &spot, &narrow));
+        spot.cone = LUMA_DRAW_LIGHT_CONE_MOST;
+        lt_fact("cone_most", light->add(lt_mod, &spot, &wide));
     }
 #endif
     LUMA_RESULT(call, int32_t) = 1;
