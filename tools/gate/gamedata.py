@@ -49,6 +49,10 @@ IMPORTER_INPUTS = (IMPORTER_DIR, "crates/luma-validate", "Cargo.toml", "Cargo.lo
                    "runtime/src/render/materials/nebula_limits.hlsli", "runtime/src/render/materials/program.hlsli",
                    "runtime/src/render/materials/program_lit.hlsli", "runtime/src/render/materials/program_pbr.hlsli")
 KEY_FILE = "key.txt"
+# The most an import of a whole disc may take on the gate's PC, about three times what 2.0.1's takes: processor time, which other
+# work on the PC changes little, and memory (cook/memory.rs lets an import hold 1280 MB). 2.0.0 took 4775 s and 1741 MB and no check said so.
+IMPORT_SECONDS = 1500
+IMPORT_MB = 1500
 UNUSED_DAYS = 14
 FREE_FLOOR_BYTES = 300 * 10 ** 9
 GIT = next((p for p in ("C:/Program Files/Git/cmd/git.exe",) if os.path.exists(p)), "git")
@@ -68,6 +72,33 @@ class DataError(Exception):
 
 def stamp(now=None):
     return (now or datetime.datetime.now()).isoformat(timespec="seconds")
+
+
+def over_budget(cost):
+    """What an import took too much of, as text ('' when nothing). `cost`: (processor seconds, most memory in MB), None when not known."""
+    if cost is None:
+        return ""
+    return ", ".join("%d %s where %d are allowed" % (took, of, most) for took, most, of in
+                     ((cost[0], IMPORT_SECONDS, "s of processor time"), (cost[1], IMPORT_MB, "MB of memory")) if took > most)
+
+
+def cost_of(process):
+    """(processor seconds, most memory in MB) of a child that has ended, or None where the system has no such numbers."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class Memory(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD)] + [(n, ctypes.c_size_t) for n in (
+            "peak_working_set", "working_set", "peak_paged", "paged", "peak_nonpaged", "nonpaged", "pagefile", "peak_pagefile")]
+
+    kernel = ctypes.WinDLL("kernel32")
+    handle, memory, times = wintypes.HANDLE(int(process._handle)), Memory(cb=ctypes.sizeof(Memory)), [ctypes.c_ulonglong() for _ in range(4)]
+    if not (kernel.K32GetProcessMemoryInfo(handle, ctypes.byref(memory), memory.cb) and
+            kernel.GetProcessTimes(handle, *(ctypes.byref(t) for t in times))):
+        return None
+    return (times[2].value + times[3].value) / 1e7, memory.peak_working_set / 2 ** 20
 
 
 # The key ---------------------------------------------------------------------------------------------------------------------
@@ -185,7 +216,8 @@ class Registry:
 
 
 class GameData:
-    """The folder of game data by key. `run(cmd, log)` starts the importer and returns its exit code (tests give their own)."""
+    """The folder of game data by key. `run(cmd, log)` starts the importer and returns its exit code and what it took (cost_of; tests
+    give their own)."""
 
     def __init__(self, root=None, images=None, git=GIT, run=None, clock=time.time):
         self.root = pathlib.Path(root or ROOT)
@@ -199,7 +231,8 @@ class GameData:
         with open(log, "ab") as f:
             f.write(("$ %s\n" % " ".join(str(c) for c in cmd)).encode())
             f.flush()
-            return subprocess.run([str(c) for c in cmd], stdout=f, stderr=subprocess.STDOUT).returncode
+            with subprocess.Popen([str(c) for c in cmd], stdout=f, stderr=subprocess.STDOUT) as process:
+                return process.wait(), cost_of(process)
 
     def lookup(self, key, now=None):
         """The game.pak of a key, or None: the registry's path (adopted or made), else the key's own folder."""
@@ -235,7 +268,7 @@ class GameData:
         shutil.rmtree(part, ignore_errors=True)
         started = self.clock()
         try:
-            code = self.run([importer, "import", image, "--output", part], log)
+            code, cost = self.run([importer, "import", image, "--output", part], log)
         except OSError as error:
             if getattr(error, "errno", None) == 28 or getattr(error, "winerror", None) in (39, 112):
                 shutil.rmtree(part, ignore_errors=True)
@@ -260,12 +293,17 @@ class GameData:
             shutil.rmtree(part, ignore_errors=True)
             raise DataError("the data made for %s is %d bytes, more than the %d of COOKED_GAME (%s/src/lib.rs): every setup would ask "
                             "for too little room" % (key, size, stated, IMPORTER_DIR), "fail")
+        if over_budget(cost):
+            shutil.rmtree(part, ignore_errors=True)
+            raise DataError("the import of %s took %s: find what became slower or larger before a player's laptop or phone does "
+                            "(IMPORT_SECONDS, IMPORT_MB)" % (key, over_budget(cost)), "fail")
         final = self.root / key
         shutil.rmtree(final, ignore_errors=True)
         os.replace(part, final)
         self.registry.put(key, final / "game.pak", "made", now)
         with open(log, "ab") as f:
-            f.write(("made %s in %.0f s\n" % (key, self.clock() - started)).encode())
+            took = "" if cost is None else ", %.0f s of processor time, %.0f MB at most" % cost
+            f.write(("made %s in %.0f s%s\n" % (key, self.clock() - started, took)).encode())
         return final / "game.pak", "made", key
 
     # --- folders made elsewhere ------------------------------------------------------------------------------------------------

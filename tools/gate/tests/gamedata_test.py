@@ -17,6 +17,8 @@ folder as game-data, a stand-in importer that writes a tiny game.pak with the re
   every_input               a change of any file the data is made by gives another key, and the crates' sources build in no other file
   removed_when_old          below the free-space floor, a folder made here that no run used for 14 days is removed; an adopted
                             folder is only unregistered; above the floor nothing is touched
+  import_that_takes_too_much  one over the processor time or the memory of the budget is a fail that says which and leaves no folder, 2.0.0's
+                            numbers among them; what a program took is read from the system
   header_read               the store version and the disc from the header; a file that is no store is refused
 Exit 0 when every case holds.
 """
@@ -64,6 +66,7 @@ class World:
         self.tree = self.t / "tree"
         self.root = self.t / "game-data"
         self.runs = []
+        self.cost = None
         self.script = self.t / "importer.py"
         self.script.write_text(IMPORTER, encoding="utf-8")
         self.plan = self.t / "plan.txt"
@@ -104,7 +107,7 @@ class World:
             r = subprocess.run([sys.executable, str(self.script), *[str(c) for c in cmd[1:]]], capture_output=True, text=True)
             with open(log, "ab") as f:
                 f.write((r.stdout + r.stderr).encode())
-            return r.returncode
+            return r.returncode, self.cost
         return gamedata.GameData(self.root, images if images is not None else {"RMGE01": self.image, "RMGP01": self.image}, GIT, run)
 
     def ensure(self, data, disc="RMGE01", importer=None, now=None):
@@ -185,6 +188,28 @@ class Cases(unittest.TestCase):
         self.assertIn("COOKED_GAME", str(caught.exception))
         w.commit("c3", importer="C", cooked="68")
         self.assertEqual(w.ensure(w.data())[1], "made")
+
+    def test_an_import_that_takes_too_much(self):
+        w, data = self.w, self.w.data()
+        for cost, said in (((4775.0, 1741.0), ["4775 s", "1741 MB"]), ((gamedata.IMPORT_SECONDS + 1.0, 700.0), ["processor time"]),
+                           ((500.0, gamedata.IMPORT_MB + 1.0), ["memory"])):
+            w.cost = cost
+            with self.assertRaises(gamedata.DataError) as c:
+                w.ensure(data)
+            self.assertEqual(c.exception.kind, "fail")
+            for word in said:
+                self.assertIn(word, str(c.exception))
+            self.assertFalse(any(p.is_dir() for p in w.root.iterdir()), "nothing is left")
+        w.cost = (500.0, 800.0)
+        self.assertEqual(w.ensure(data)[1], "made")
+
+    @unittest.skipUnless(os.name == "nt", "the system's numbers are read on Windows")
+    def test_what_a_program_took_is_read(self):
+        log = self.w.t / "cost.log"
+        busy = "import time; held = bytearray(200 << 20); began = time.process_time()\nwhile time.process_time() - began < 0.5: pass"
+        code, (seconds, mb) = gamedata.GameData(self.w.root).run([sys.executable, "-c", busy], log)
+        self.assertEqual(code, 0)
+        self.assertTrue(0.5 <= seconds < 30 and 200 <= mb < 1000, (seconds, mb))
 
     def test_kinds_of_not_had(self):
         w = self.w
