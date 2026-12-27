@@ -1,6 +1,6 @@
 /* 2961-player-extra (contract services-player). pl-extra: at start (no scene yet) make answers LUMA_E_STATE
-   ("start_make"); run step MR::getRandom(0, 4290) on the stage: three extra players standing with no input ("made":
-   how many LUMA_OK), the fourth LUMA_E_LIMIT ("fourth"), a pad other than 0 for NONE LUMA_E_ARGUMENT ("bad_pad"), an
+   ("start_make"); run step MR::getRandom(0, 4290) on the stage: fifteen extra players standing with no input ("made":
+   how many LUMA_OK), the sixteenth LUMA_E_LIMIT ("over"), a pad other than 0 for NONE LUMA_E_ARGUMENT ("bad_pad"), an
    init smaller than 1.0's LUMA_E_ARGUMENT ("small"); remove of the first LUMA_OK ("remove"), again LUMA_E_HANDLE
    ("remove_again"); a make after the remove LUMA_OK ("again": a place is free). */
 #include "../loader/lt.h"
@@ -22,15 +22,15 @@ static LumaPlayerInit init_at(float x) {
 static int32_t trigger(LumaCall* call, void* user) {
     (void)user;
     if (LUMA_ARG(call, 2, int32_t) != 4290) return 0;
-    LumaActor made[4] = {0, 0, 0, 0};
+    LumaActor made[LUMA_PLAYER_MOST_EXTRA + 1u] = {0};
     int32_t ok = 0;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < (int)LUMA_PLAYER_MOST_EXTRA; i++) {
         LumaPlayerInit init = init_at(100.0f * (float)(i + 1));
         ok += player->make(lt_mod, &init, &made[i]) == LUMA_OK;
     }
     lt_fact("made", ok);
     LumaPlayerInit init = init_at(400.0f);
-    lt_fact("fourth", player->make(lt_mod, &init, &made[3]));
+    lt_fact("over", player->make(lt_mod, &init, &made[LUMA_PLAYER_MOST_EXTRA]));
     LumaPlayerInit bad = init_at(0.0f);
     bad.pad = 1;
     LumaActor none = 0;

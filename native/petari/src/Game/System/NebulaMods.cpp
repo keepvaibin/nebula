@@ -1,4 +1,5 @@
 #include "Game/System/NebulaMods.hpp"
+#include "Game/System/LumaPlayer.hpp"
 #include "nebula_text_tags.h"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/LumaEvents.hpp"
@@ -650,6 +651,7 @@ namespace NebulaMods {
             sRisingBefore = rising;
         }
         fire(NEBULA_MOD_EVENT_STAGE_FRAME);
+        luma::player::stageFrame();
     }
 
     const char* objectBecomes(s32 where, const char* pName) {

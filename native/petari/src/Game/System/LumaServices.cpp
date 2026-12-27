@@ -72,7 +72,7 @@ namespace luma {
                 {"draw.post", 1, 0, nullptr, "draw"},
                 {"draw.native", 1, 1, LUMA_DRAW_NATIVE_PERMISSION, "draw"},
                 {"anim", 1, 1, nullptr, "animation"},
-                {"player", 1, 1, nullptr, "services-player"},
+                {"player", 1, 2, nullptr, "services-player"},
                 {"save", 1, 1, nullptr, "services-save"},
                 {"save.global", 1, 0, nullptr, "services-save"},
                 {"save.game", 1, 0, LUMA_SAVE_GAME_PERMISSION, "services-save"},

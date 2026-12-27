@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2963-player-bad-pointers",
-  "about": "M-029: make with an init or out that cannot be read or written: LUMA_E_ARGUMENT, reported, no player made (three good makes after, the fourth LUMA_E_LIMIT)",
+  "about": "M-029: make with an init or out that cannot be read or written: LUMA_E_ARGUMENT, reported, no player made (fifteen good makes after, the sixteenth LUMA_E_LIMIT)",
   "proves": [
     "services.player",
     "kernel.services.mod_memory"
@@ -47,10 +47,10 @@
     },
     {
       "fact": "mod.pl-badptr.made",
-      "is": 3
+      "is": 15
     },
     {
-      "fact": "mod.pl-badptr.fourth",
+      "fact": "mod.pl-badptr.over",
       "is": -4
     },
     {

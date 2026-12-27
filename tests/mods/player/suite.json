@@ -6,6 +6,12 @@
     "2963-player-bad-pointers",
     "2964-player-reuse",
     "2965-player-drawn-slots",
-    "2966-player-extra-rides"
+    "2966-player-extra-rides",
+    "2967-player-driven",
+    "2968-player-cost-4",
+    "2969-player-cost-8",
+    "2970-player-cost-15",
+    "2971-player-stage-change",
+    "2972-player-takeout"
   ]
 }
