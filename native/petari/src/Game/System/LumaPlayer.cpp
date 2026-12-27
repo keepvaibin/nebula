@@ -64,6 +64,7 @@ namespace luma {
             struct Drawn {
                 const LumaMod* mod;  // null: a free slot
                 MarioActor* actor;
+                u8 hidden;  // mModHidden's bits it asks for
             };
             Drawn sDrawn[1 + LUMA_PLAYER_MOST_EXTRA];
             u32 sDrawnLive = 0;
@@ -334,6 +335,7 @@ namespace luma {
                 if (pSlot != nullptr) {  // one slot a player, and no more players than slots
                     pSlot->mod = pMod;
                     pSlot->actor = pActor;
+                    pSlot->hidden = hidden;
                 }
                 return LUMA_OK;
             }
@@ -411,7 +413,21 @@ namespace luma {
             }
         }
 
-        // After: a player removed since stands in the memory again; it is ended again.
+        namespace {
+            // set_drawn's asks on one standing player, as the table has them now.
+            void drawnAgain(MarioActor* pActor) {
+                u8 hidden = 0;
+                for (const Drawn& rDrawn : sDrawn) {
+                    if (rDrawn.mod != nullptr && rDrawn.actor == pActor) {
+                        hidden = rDrawn.hidden;
+                    }
+                }
+                pActor->mModHidden = static_cast< u8 >((pActor->mModHidden & kModHiddenAttached) | hidden);
+            }
+        }  // namespace
+
+        // After: a player removed since stands in the memory again; it is ended again. What the mods ask of the players
+        // now (set_drawn, the second controller of a player) is set again: the memory held the capture's.
         void stateRewound(void* const* pActors, u32 count) {
             for (u32 i = 0; i < count; i++) {
                 bool now = false;
@@ -422,6 +438,22 @@ namespace luma {
                     if (sEnded[k] == pActors[i]) {
                         sEnded[k]->endExtra();
                         now = true;
+                    }
+                }
+            }
+            if (MR::isExistSceneObj(SceneObj_MarioHolder)) {
+                if (MarioActor* const pPlayer = MarioAccess::getScenePlayerActor()) {
+                    drawnAgain(pPlayer);
+                }
+            }
+            for (u32 i = 0; i < LUMA_PLAYER_MOST_EXTRA; i++) {
+                MR::takeCoStar(false);
+            }
+            for (const Extra& rExtra : sExtras) {
+                if (rExtra.mod != nullptr) {
+                    drawnAgain(rExtra.actor);
+                    if (rExtra.pad) {
+                        MR::takeCoStar(true);
                     }
                 }
             }

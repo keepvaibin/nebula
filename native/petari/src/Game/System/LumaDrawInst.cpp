@@ -1121,6 +1121,43 @@ namespace luma {
                 }
             }
 
+            // Overrides live in the model's own materials and mesh flags, which a snapshot keeps: off before the memory
+            // is copied or put back, so a state never holds one (it would stay on after its mod ended it), and on again
+            // after. The colours are written again by this frame's frame().
+            void stateLift() {
+                const f32 none[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+                for (u32 i = 0; i < sHigh; i++) {
+                    Inst& rInst = sInsts[i];
+                    if (rInst.handle == 0) {
+                        continue;
+                    }
+                    if (rInst.coloured && rInst.materials != nullptr) {
+                        writeColours(i, none, true);
+                    }
+                    // The record of the game's values is read again from the memory there is then.
+                    ::free(rInst.materials);
+                    rInst.materials = nullptr;
+                    rInst.materialCount = 0;
+                    rInst.coloured = false;
+                    for (u32 mesh = 0; rInst.hidden != nullptr && mesh < rInst.meshCount; mesh++) {
+                        if ((rInst.hidden[mesh / 32u] & (1u << (mesh % 32u))) != 0) {
+                            rInst.model->getMeshEntry(mesh)->offFlag(MeshEntry::Flag_ModHidden);
+                        }
+                    }
+                }
+            }
+
+            void stateLay() {
+                for (u32 i = 0; i < sHigh; i++) {
+                    Inst& rInst = sInsts[i];
+                    for (u32 mesh = 0; rInst.handle != 0 && rInst.hidden != nullptr && mesh < rInst.meshCount; mesh++) {
+                        if ((rInst.hidden[mesh / 32u] & (1u << (mesh % 32u))) != 0) {
+                            rInst.model->getMeshEntry(mesh)->onFlag(MeshEntry::Flag_ModHidden);
+                        }
+                    }
+                }
+            }
+
             void released(const void* pStart, const void* pEnd) {
                 if (sLive == 0) {
                     return;

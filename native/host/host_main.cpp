@@ -28,6 +28,7 @@
 #include "galaxy/render/present_clock.h"
 #include <nebula_cooked_texture.h>
 #include <nebula_game_api.h>
+#include <nebula_state_budget.h>
 
 #include "galaxy/atomic_file.h"
 #include "galaxy/luma_assets_service.h"
@@ -4029,6 +4030,28 @@ int svc_asset_child(void*, int32_t folder, uint32_t child, NebulaAssetEntry* out
     return asset_entry_out(galaxy::luma_assets::is_provided(folder) ? galaxy::luma_assets::provided_child(folder, child)
                                                                     : asset_table().child(folder, child),
                            out);
+}
+
+// The memory all save states together may take (nebula_state_budget.h), or what a test asks for.
+uint64_t svc_state_budget(void*) {
+    if (const uint64_t asked = galaxy::extensions::state_budget_bytes(); asked != 0u) {
+        return asked;
+    }
+    uint64_t memory = 0;
+#if defined(_WIN32)
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    memory = GlobalMemoryStatusEx(&status) ? status.ullTotalPhys : 0u;
+#else
+    const long pages = sysconf(_SC_PHYS_PAGES);
+    const long page = sysconf(_SC_PAGESIZE);
+    memory = pages > 0 && page > 0 ? static_cast<uint64_t>(pages) * static_cast<uint64_t>(page) : 0u;
+#endif
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+    return nebula_state_budget(memory, 1);
+#else
+    return nebula_state_budget(memory, 0);
+#endif
 }
 
 // The game's memory. An arena is reserved from the top of the address space down, far above 4 GB and the file views, so an
@@ -8736,6 +8759,7 @@ int main(int argc, char** argv) {
     services.asset_read = svc_asset_read;
     services.asset_read_async = svc_asset_read_async;
     services.memory_reserve = svc_memory_reserve;
+    services.state_budget = svc_state_budget;
     services.memory_commit = svc_memory_commit;
     services.memory_decommit = svc_memory_decommit;
     services.memory_release = svc_memory_release;

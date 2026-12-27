@@ -1,0 +1,141 @@
+{
+  "harness": 1,
+  "name": "3976-state-wishes",
+  "about": "svc.state 1.0: the world goes back, what mods ask for now stays asked (an attached model's look, a draw override, a pane, the player's constant, a player's drawn parts), and a weak reference made since a capture reads null.",
+  "proves": [
+    "state.capture_restore"
+  ],
+  "mods": [
+    "../mods/jm-state-wishes"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 600,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.jm-state-wishes.shot",
+        "is": "asked"
+      },
+      "picture": "asked",
+      "timeout": 6000
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-wishes.shot",
+        "is": "after_set"
+      },
+      "picture": "after_set",
+      "timeout": 6000
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-wishes.shot",
+        "is": "taken_back"
+      },
+      "picture": "taken_back",
+      "timeout": 6000
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-wishes.shot",
+        "is": "after_undo"
+      },
+      "picture": "after_undo",
+      "timeout": 6000
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-wishes.done",
+        "is": true
+      },
+      "end": true,
+      "timeout": 6000
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-state-wishes.made",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-wishes.captured",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-wishes.restored",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-wishes.constant_stays_set",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-wishes.weak_from_before_kept",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-wishes.weak_made_since_is_null",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-wishes.captured_2",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-wishes.restored_2",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-wishes.constant_stays_undone",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-wishes.done",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-wishes.table_stays_set",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-wishes.table_stays_undone",
+      "is": true
+    },
+    {
+      "picture": "after_set",
+      "box": [
+        530,
+        220,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        200,
+        36,
+        30
+      ],
+      "within": 30
+    },
+    {
+      "picture": "after_undo",
+      "box": [
+        530,
+        220,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        170,
+        178,
+        115
+      ],
+      "within": 60
+    }
+  ]
+}

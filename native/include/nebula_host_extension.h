@@ -278,6 +278,8 @@ typedef struct NebulaHostExtension {
     /* Game thread: the motor of player 2's controller, one of `devices` by its number (0 still, 255 full), at each
        change. Player 1's is `motor`. */
     void (*pad_motor)(void* user, uint32_t number, uint8_t strength);
+    /* Nonzero: the memory all save states together may take (svc.state), in MB, instead of the device's share. */
+    uint32_t state_budget_mb;
 } NebulaHostExtension;
 
 typedef const NebulaHostExtension* (*NebulaExtensionAttach)(const NebulaHostForExtension* host);

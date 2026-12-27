@@ -282,10 +282,30 @@ extern "C" int nebula_snprintf(char* pDst, size_t length, const char* pFormat, .
     return n;
 }
 
+// svc.state: after a restore a reference made since the capture reads null, though the object's address may be in use
+// again (its block was free, or another object's, when the state was taken); one made before stays.
+void stateRewind() {
+    const uint64_t before = luma::weak::make(gModA, obj(7));
+    const uint64_t mark = luma::weak::stateMark();
+    const uint64_t since = luma::weak::make(gModA, obj(8));
+    expect(luma::weak::make(gModB, obj(7)) == before, "a reference asked again since the capture is the one made before it");
+    luma::weak::stateRewinding(mark);
+    expect(luma::weak::get(since) == nullptr, "a reference made since the capture reads null after the restore");
+    expect(luma::weak::get(before) == obj(7), "a reference made before the capture still reads its object");
+    const uint64_t again = luma::weak::make(gModA, obj(8));
+    expect(again != 0 && again != since && luma::weak::get(again) == obj(8), "the object can be referred to anew");
+    expect(luma::weak::get(since) == nullptr, "the old reference stays null");
+    luma::weak::gone(obj(7));
+    luma::weak::gone(obj(8));
+    luma::weak::stateRewinding(mark);  // nothing held: nothing to do
+    expect(luma::weak::get(before) == nullptr, "gone stays gone");
+}
+
 int main() {
     noneAndHostile();
     sameForEveryMod();
     arenaRange();
+    stateRewind();
     randomAgainstModel(1u, 400000);
     randomAgainstModel(2u, 400000);
     threads();

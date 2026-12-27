@@ -116,6 +116,10 @@ namespace luma {
                 LumaEventFn fn;
                 void* user;
                 Menu menu;
+                // For a save state put back (stateRewound): show's last ask (0 none, 1 shown, 2 hidden) and the
+                // animation play loops.
+                u8 shown;
+                char loopName[64];
             };
 
             // A LUMA_UI_EVENT_ANIMATION_END on its way: its own copy of what it says (its screen may end or be used
@@ -147,7 +151,16 @@ namespace luma {
                 bool loop;
                 LumaEventFn fn;
                 void* user;
+                // For a save state put back (stateLay, stateRewound): what set_visible, set_scale, set_position and
+                // set_text asked last, and the animation play_pane loops.
+                u8 asked;       // cAsked bits
+                bool on;
+                float scale[2];
+                float at[2];
+                char16_t* text;  // set_text's (malloc), or null
+                char loopName[64];
             };
+            enum : u8 { cAskedVisible = 1, cAskedScale = 2, cAskedPlace = 4 };
 
             const LumaServiceKernel* sKernel = nullptr;
             // Screens open, panes found and animation ends being given, across mods: as many as memory holds (N-3008);
@@ -467,6 +480,7 @@ namespace luma {
                     if (restore) {
                         rPane.pane->SetVisible(rPane.visible);
                     }
+                    ::free(rPane.text);
                     rPane = Pane();
                 }
                 while (sPaneHigh > 0 && sPanes.at(sPaneHigh - 1).handle == 0) {
@@ -758,6 +772,24 @@ namespace luma {
                 return LUMA_OK;
             }
 
+            // A text into a pane's boxes, a box of a game layout grown to it.
+            void putText(Ui::TextBox* const* ppBoxes, u32 count, const char16_t* pText, bool grows) {
+                if (grows) {
+                    u32 length = 0;
+                    while (pText[length] != 0) {
+                        length++;
+                    }
+                    for (u32 i = 0; i < count; i++) {
+                        if (const u32 holds = ppBoxes[i]->GetTextRoom(); holds != 0 && length > holds) {
+                            ppBoxes[i]->GrowTextRoom(length);
+                        }
+                    }
+                }
+                for (u32 i = 0; i < count; i++) {
+                    ppBoxes[i]->SetString(pText);
+                }
+            }
+
             int32_t svcSetText(const LumaMod* pMod, LumaUiPane pane, const char* pTextGiven) {
                 const char* const pWhere = "ui.set_text";
                 if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
@@ -808,19 +840,15 @@ namespace luma {
                     say(pMod, cTextCutCode, "Ui.TextCut", MR::getHashCode(pPane->pane->mName), "pane", pPane->pane->mName, "count",
                         limit);
                 }
-                if (grows) {
-                    u32 length = 0;
-                    while (text[length] != 0) {
-                        length++;
-                    }
-                    for (u32 i = 0; i < boxCount; i++) {
-                        if (const u32 holds = boxes[i]->GetTextRoom(); holds != 0 && length > holds) {
-                            boxes[i]->GrowTextRoom(length);
-                        }
-                    }
+                putText(boxes, boxCount, text, grows);
+                u32 length = 0;
+                while (text[length] != 0) {
+                    length++;
                 }
-                for (u32 i = 0; i < boxCount; i++) {
-                    boxes[i]->SetString(text);
+                if (char16_t* const pKept = static_cast< char16_t* >(::realloc(pPane->text, (length + 1u) * sizeof(char16_t)));
+                    pKept != nullptr) {
+                    ::memcpy(pKept, text, (length + 1u) * sizeof(char16_t));
+                    pPane->text = pKept;
                 }
                 // A character a box's font has no glyph for draws as the font's stand-in, often nothing (NumberFont has
                 // no letters): the first such one is said for each font the boxes use.
@@ -854,6 +882,8 @@ namespace luma {
                     return LUMA_E_HANDLE;
                 }
                 pPane->pane->SetVisible(on);
+                pPane->asked |= cAskedVisible;
+                pPane->on = on;
                 if (luma::modlog::facts()) {
                     paneFact(*pPane, "visible");
                 }
@@ -875,6 +905,7 @@ namespace luma {
                 } else {
                     MR::hideLayout(pScreen->made->actor);
                 }
+                pScreen->shown = on ? 1 : 2;
                 return LUMA_OK;
             }
 
@@ -939,6 +970,12 @@ namespace luma {
                 MR::getAnimCtrl(pActor, 0)->setAttribute(loop ? FrameCtrl::EMode_LOOP : FrameCtrl::EMode_NONE);
                 pScreen->playing = true;
                 pScreen->loop = loop;
+                // A looping animation is started again after a save state; a name too long to keep is not.
+                const size_t played = ::strlen(pAnimation);
+                pScreen->loopName[0] = '\0';
+                if (loop && played < sizeof(pScreen->loopName)) {
+                    ::memcpy(pScreen->loopName, pAnimation, played + 1);
+                }
                 pScreen->fn = fn;
                 pScreen->user = pUser;
                 if (luma::modlog::facts()) {
@@ -1010,6 +1047,9 @@ namespace luma {
                 }
                 // The pane's matrix is built again from its scale when it changes (Ui::Pane::CalculateMtx).
                 pPane->pane->mScale = Vec2f(x, y);
+                pPane->asked |= cAskedScale;
+                pPane->scale[0] = x;
+                pPane->scale[1] = y;
                 if (luma::modlog::facts()) {
                     paneFact(*pPane, "scale");
                 }
@@ -1039,6 +1079,9 @@ namespace luma {
                 // pane's matrix is built again when it changes (Ui::Pane::CalculateMtxSelf).
                 pPane->pane->mTranslate.x = x;
                 pPane->pane->mTranslate.y = y;
+                pPane->asked |= cAskedPlace;
+                pPane->at[0] = x;
+                pPane->at[1] = y;
                 if (luma::modlog::facts()) {
                     paneFact(*pPane, "position");
                 }
@@ -1232,6 +1275,11 @@ namespace luma {
                 pCtrl->setAttribute(loop ? FrameCtrl::EMode_LOOP : FrameCtrl::EMode_NONE);
                 pPane->playing = true;
                 pPane->loop = loop;
+                const size_t played = ::strlen(pAnimation);
+                pPane->loopName[0] = '\0';
+                if (loop && played < sizeof(pPane->loopName)) {
+                    ::memcpy(pPane->loopName, pAnimation, played + 1);
+                }
                 pPane->fn = fn;
                 pPane->user = pUser;
                 if (luma::modlog::facts()) {
@@ -1876,7 +1924,40 @@ namespace luma {
             }
         }
 
-        // After: each made screen is up exactly while an open handle uses it.
+        // Around a capture and a restore: what the mods changed of a layout and would not be undone by closing it (a
+        // pane hidden, a menu's focused row grown) is off while the memory is copied or put back, so a screen closed
+        // after the capture comes back as its layout made it. stateLay sets it again.
+        void stateLift() {
+            for (u32 i = 0; i < sPaneHigh; i++) {
+                const Pane& rPane = sPanes.at(i);
+                if (rPane.handle != 0 && (rPane.asked & cAskedVisible) != 0) {
+                    rPane.pane->SetVisible(rPane.visible);
+                }
+            }
+            for (u32 i = 0; i < sHigh; i++) {
+                const Menu& rMenu = sScreens.at(i).menu;
+                for (u32 row = 0; sScreens.at(i).handle != 0 && row < rMenu.count; row++) {
+                    rMenu.panes[row]->mScale = rMenu.scale[row];
+                    rMenu.panes[row]->SetAlphaByte(rMenu.alpha[row]);
+                }
+            }
+        }
+
+        void stateLay() {
+            for (u32 i = 0; i < sPaneHigh; i++) {
+                const Pane& rPane = sPanes.at(i);
+                if (rPane.handle != 0 && (rPane.asked & cAskedVisible) != 0) {
+                    rPane.pane->SetVisible(rPane.on);
+                }
+            }
+            for (u32 i = 0; i < sHigh; i++) {
+                if (sScreens.at(i).handle != 0) {
+                    lookMenu(sScreens.at(i).menu);
+                }
+            }
+        }
+
+        // After: each made screen is up exactly while an open handle uses it, and shows what its mod asked of it last.
         void stateRewound() {
             for (Made* pMade = sMade; pMade != nullptr; pMade = pMade->next) {
                 bool used = false;
@@ -1889,6 +1970,50 @@ namespace luma {
                 } else if (!used && !MR::isDead(pMade->actor)) {
                     pMade->actor->kill();
                     MR::showLayout(pMade->actor);
+                }
+            }
+            for (u32 i = 0; i < sHigh; i++) {
+                const Screen& rScreen = sScreens.at(i);
+                if (rScreen.handle == 0) {
+                    continue;
+                }
+                if (rScreen.shown == 1) {
+                    MR::showLayout(rScreen.made->actor);
+                } else if (rScreen.shown == 2) {
+                    MR::hideLayout(rScreen.made->actor);
+                }
+                if (rScreen.playing && rScreen.loop && rScreen.loopName[0] != '\0') {
+                    MR::startAnim(rScreen.made->actor, rScreen.loopName, 0);
+                    MR::getAnimCtrl(rScreen.made->actor, 0)->setAttribute(FrameCtrl::EMode_LOOP);
+                }
+            }
+            for (u32 i = 0; i < sPaneHigh; i++) {
+                const Pane& rPane = sPanes.at(i);
+                if (rPane.handle == 0) {
+                    continue;
+                }
+                if (rPane.text != nullptr) {
+                    Ui::TextBox* boxes[kMostBoxes];
+                    const u32 count = textBoxes(rPane.pane, boxes, 0, kMostBoxes);
+                    const Screen* const pScreen = screenOf(rPane.mod, rPane.screen);
+                    putText(boxes, count, rPane.text, pScreen != nullptr && !pScreen->made->own);
+                }
+                if ((rPane.asked & cAskedScale) != 0) {
+                    rPane.pane->mScale = Vec2f(rPane.scale[0], rPane.scale[1]);
+                }
+                if ((rPane.asked & cAskedPlace) != 0) {
+                    rPane.pane->mTranslate.x = rPane.at[0];
+                    rPane.pane->mTranslate.y = rPane.at[1];
+                }
+                const Screen* const pScreen = screenOf(rPane.mod, rPane.screen);
+                if (rPane.playing && rPane.loop && rPane.loopName[0] != '\0' && pScreen != nullptr) {
+                    LayoutActor* const pActor = pScreen->made->actor;
+                    const bool root = rPane.pane == pActor->getLayoutManager()->getPane(nullptr);
+                    if (!root) {
+                        MR::createAndAddPaneCtrl(pActor, rPane.pane->mName, 1);
+                    }
+                    MR::startPaneAnim(pActor, root ? nullptr : rPane.pane->mName, rPane.loopName, 0);
+                    MR::getPaneAnimCtrl(pActor, root ? nullptr : rPane.pane->mName, 0)->setAttribute(FrameCtrl::EMode_LOOP);
                 }
             }
         }

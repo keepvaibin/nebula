@@ -6,8 +6,10 @@
 #include "Game/System/LumaDrawInst.hpp"
 #include "Game/System/LumaMii.hpp"
 #include "Game/System/LumaModLog.hpp"
+#include "Game/System/LumaNumbers.hpp"
 #include "Game/System/LumaPlayer.hpp"
 #include "Game/System/LumaUi.hpp"
+#include "Game/System/LumaWeak.hpp"
 #include "Game/System/NebulaCheckpoint.hpp"
 #include "Game/System/NebulaState.hpp"
 #include <luma_player.h>
@@ -29,8 +31,9 @@ namespace luma {
 
             enum Asked : u32 { Asked_Nothing = 0, Asked_Capture, Asked_Restore };
 
-            // What the mods had when a state was taken. A restore puts the game back, not what the mods made: what they
-            // made since ends, what they had stays as they last set it, what they ended since stays ended.
+            // What the mods had when a state was taken. The world goes back, what the mods ask for now stays asked: what
+            // they made since ends, what they had is set again as they last asked (stateRewound), what they ended since
+            // stays ended.
             struct Marks {
                 u64 fx;
                 u64 models;
@@ -38,6 +41,7 @@ namespace luma {
                 u64 plays;
                 u64 heads;
                 u64 overrides;
+                u64 weak;  // the newest LumaCore.weak reference
                 void* players[LUMA_PLAYER_MOST_EXTRA];
                 u32 playerCount;
                 u64 playersMade;
@@ -206,7 +210,29 @@ namespace luma {
                 pMarks->plays = luma::anim::stateMark();
                 pMarks->heads = luma::mii::stateMark();
                 pMarks->overrides = luma::draw::inst::stateMark();
+                pMarks->weak = luma::weak::stateMark();
                 luma::player::stateMark(pMarks->players, &pMarks->playerCount, &pMarks->playersMade);
+            }
+
+            // What the mods changed in the game's own objects and could not undo from a copy of them is off while the
+            // memory is copied: the snapshot holds the game's values, and stateRewound sets what is asked then.
+            void stateLift() {
+                luma::draw::inst::stateLift();
+                luma::content::model::stateLift();
+                luma::ui::stateLift();
+            }
+
+            void stateLay() {
+                luma::ui::stateLay();
+                luma::content::model::stateLay();
+                luma::draw::inst::stateLay();
+            }
+
+            NebulaState::Why captureWorld(Slot& rSlot) {
+                stateLift();
+                const NebulaState::Why why = NebulaState::capture(rSlot.snapshot);
+                stateLay();
+                return why;
             }
 
             NebulaState::Why restoreWorld(Slot& rSlot) {
@@ -223,11 +249,16 @@ namespace luma {
                 luma::content::model::stateRewinding(rMarks.models);
                 luma::ui::stateRewinding(rMarks.screens);
                 luma::player::stateRewinding(rMarks.playersMade);
+                // A reference made since the capture may name a block that is another object's again after the restore.
+                luma::weak::stateRewinding(rMarks.weak);
+                stateLift();
                 const NebulaState::Why done = NebulaState::restore(rSlot.snapshot);
                 luma::content::fx::stateRewound();
                 luma::content::model::stateRewound();
                 luma::ui::stateRewound();
                 luma::player::stateRewound(rMarks.players, rMarks.playerCount);
+                luma::numbers::stateRewound();
+                stateLay();
                 return done;
             }
 
@@ -529,7 +560,7 @@ namespace luma {
                 rSlot.asked = Asked_Nothing;
                 sWaiting--;
                 const NebulaState::Why why =
-                    asked == Asked_Capture ? NebulaState::capture(rSlot.snapshot) : restoreWorld(rSlot);
+                    asked == Asked_Capture ? captureWorld(rSlot) : restoreWorld(rSlot);
                 if (asked == Asked_Capture && why == NebulaState::Why_Fine) {
                     markMods(&rSlot.marks);
                 }

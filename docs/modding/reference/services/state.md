@@ -17,18 +17,23 @@ The header is `native/include/luma_state.h`. In LumaScript, a service is called 
 
 A state is the game's own memory. It holds the player, the camera, every actor, switches, coins, star bits, timers and the random numbers. It works only in the same run of the game and the same loading of the stage: after you leave the stage, or the stage loads again after a miss, `restore` answers `LUMA_E_STATE`. A restore while the player is down, before the stage loads again, takes the miss back.
 
-What other services made follows the stage:
+One rule covers what mods do: the world goes back, and what your mod asks for now stays asked.
 
 - Extra players, attached models, mod screens, effects, animations, Mii heads and `draw.inst` overrides made after the capture end at the restore.
-- Those that were there at the capture and still are stay, set as your mod last set them.
+- Those that were there at the capture and still are stay. They look as your mod last asked: `player.set_drawn`, an attached model's `show`, `set_place`, `set_param`, `set_material_visible` and `set_texture`, `content.fx.tint`, `draw.inst`'s colour and hidden parts, a pane's text, visibility, scale and place, `ui.show`, a screen's menu and looping animations.
 - Those ended since the capture stay ended. Make them again when the `RESTORED` event comes.
-- Texture swaps set on an attached model after the capture are dropped.
+- `set_number`, `set_table` and `game.set_player_constant` keep the value set last. A number your mod gave back stays the game's own.
+- A `LumaCore.weak` reference made since the capture, to an object no mod had a reference to at the capture, reads null after the restore: the object's memory may have held another object in between. Make the reference again. References made before the capture work as before.
+- An animation your mod started, stopped or changed with `anim` goes back with the world: a looping one you stopped since the capture plays again.
 
 A restore does not put these back:
 
 - Your mod's own variables. Reset them when the `RESTORED` event comes.
-- The save file. When the game writes the save file (a Power Star, the pause menu's save), older states can no longer be restored.
-- Music, which goes on. Sound effects stop.
+- The save file, and what your mod keeps with the `save` service. When the game writes the save file (a Power Star, the pause menu's save), older states can no longer be restored.
+- Music, which goes on. Sound effects stop. The music a power-up plays goes back with the power-up.
+- Raw pointers your mod keeps to the game's objects. After a restore they may point at another object. Keep `LumaCore.weak` references.
+
+The states of all mods together stay within a share of the device's memory: an eighth on a computer, a sixteenth on a phone or tablet, and never less than 128 MB. A capture that would go past it answers `LUMA_STATE_WHY_MEMORY` and leaves the slot as it was. Release states you no longer need.
 
 `export_bytes` does not write the whole state. It writes a checkpoint: the stage, the scenario and where the player stood and faced. Restoring an imported checkpoint moves the player there and changes nothing else.
 

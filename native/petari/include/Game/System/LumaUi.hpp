@@ -20,6 +20,9 @@ namespace luma {
         // svc.state (LumaState.cpp): the newest handle so far; before a restore end what is newer; after it match the game to the table.
         u64 stateMark();
         void stateRewinding(u64 mark);
+        // Around a capture and a restore: what closing a screen would not undo comes off, then on again.
+        void stateLift();
+        void stateLay();
         void stateRewound();
         // NebulaArena::destroy, before its memory goes: screens made in [pStart, pEnd) end ("scene"), never touched
         // again. One load while no screen was ever made.

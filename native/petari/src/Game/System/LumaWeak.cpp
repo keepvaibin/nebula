@@ -18,6 +18,7 @@ namespace luma {
                 const void* object;  // its NameObj; null: empty
                 uint32_t generation;
                 uint32_t nextFree;
+                uint64_t born;  // sBorn when it was given its object
             };
 
             GrowTable< Slot, 8 > sSlots;  // slot 0 is never given: handle 0 is none
@@ -27,6 +28,7 @@ namespace luma {
             uint32_t* sHash = nullptr;    // object -> slot; 0 empty
             uint32_t sHashRoom = 0;       // a power of two, at least twice sLive; 0 when nothing is held
             uint32_t sLock = 0;
+            uint64_t sBorn = 0;           // slots filled so far (stateMark)
             int32_t sNameObj = -2;        // NameObj's class number; -2 until asked
 
             constexpr uint32_t kSmallestHash = 16u;
@@ -208,6 +210,7 @@ namespace luma {
             }
             Slot& rSlot = sSlots.at(s);
             rSlot.object = o;
+            rSlot.born = ++sBorn;
             if (++rSlot.generation == 0) {
                 rSlot.generation = 1;
             }
@@ -241,6 +244,28 @@ namespace luma {
             if (pStart < pEnd) {
                 forget(pStart, pEnd);
             }
+        }
+
+        uint64_t stateMark() {
+            lock();
+            const uint64_t mark = sBorn;
+            unlock();
+            return mark;
+        }
+
+        void stateRewinding(uint64_t mark) {
+            lock();
+            bool any = false;
+            for (uint32_t s = 1; s < sUsed && sLive != 0; s++) {
+                if (sSlots.at(s).object != nullptr && sSlots.at(s).born > mark) {
+                    empty(cell(sSlots.at(s).object));
+                    any = true;
+                }
+            }
+            if (any) {
+                shrink();
+            }
+            unlock();
         }
     }  // namespace weak
 }  // namespace luma

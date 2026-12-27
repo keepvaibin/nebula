@@ -1358,6 +1358,8 @@ typedef struct NebulaHostServices {
        "MouseMiddle", "Minus+Plus"). Written with its 0 into `text`; returns its length, 0 when the mod has no such
        action, it has nothing on that controller, or it does not fit in `capacity` bytes. Game thread. */
     uint32_t (*mod_action_keys)(void* user, const char* mod_id, const char* action, char* text, uint32_t capacity);
+    /* The memory all save states together may take (svc.state; nebula_state_budget.h), 0: no limit. Game thread. */
+    uint64_t (*state_budget)(void* user);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

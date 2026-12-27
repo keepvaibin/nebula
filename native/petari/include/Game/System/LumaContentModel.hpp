@@ -19,6 +19,9 @@ namespace luma {
             // svc.state (LumaState.cpp): the newest handle so far; before a restore end what is newer; after it match the game to the table.
             u64 stateMark();
             void stateRewinding(u64 mark);
+            // Around a capture: the textures mods set are off the materials, then on again.
+            void stateLift();
+            void stateLay();
             void stateRewound();
             // NebulaArena::destroy, before its memory goes: models made in [pStart, pEnd), or on actors there, end
             // ("scene"), never touched again. One load while no model was ever attached.

@@ -1447,6 +1447,29 @@ namespace luma {
             }
             ::free(pOld);
         }
+
+        void stateReleased(const void* pStart, const void* pEnd) {
+            // One at a time: `gone` runs mod code, and a removal moves the slots after it.
+            while (sInstanceCount != 0) {
+                Instance gone = {nullptr, nullptr, 0};
+                lock();
+                for (u32 i = 0; i < sSlotCount; i++) {
+                    if (sSlots[i].object >= pStart && sSlots[i].object < pEnd && sSlots[i].object != nullptr) {
+                        gone = sSlots[i];
+                        removeAtLocked(i);
+                        break;
+                    }
+                }
+                unlock();
+                if (gone.object == nullptr) {
+                    return;
+                }
+                callGone(rowAt(gone.row), nullptr, gone.data);
+                if (gone.data != nullptr) {
+                    core()->free(rowAt(gone.row)->mod, gone.data);
+                }
+            }
+        }
     }  // namespace classes
 
     void slotCall(const Function* pOriginal, void** args, void* result) { classes::slotCall(pOriginal, args, result); }

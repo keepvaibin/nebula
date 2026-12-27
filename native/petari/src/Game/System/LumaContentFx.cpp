@@ -91,6 +91,9 @@ namespace luma {
                     bool clipped;
                     bool checkEmpty;    // section 2's window is open
                     LumaHandle model;   // the mod's model it was started on (start_on_model); 0: on an actor
+                    bool tinted;        // tint was asked: its scale and colour, to set again after a save state
+                    f32 tintScale;
+                    LumaColor tint;
                 };
 
                 const LumaServiceKernel* sKernel = nullptr;
@@ -818,24 +821,8 @@ namespace luma {
                     return LUMA_OK;
                 }
 
-                int32_t svcTint(const LumaMod* pMod, LumaContentFxEffect effect, float scale, LumaColor rgba) {
-                    const char* const pWhere = "content.fx.tint";
-                    if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
-                        return status;
-                    }
-                    Effect* const pEffect = effectOf(pMod, effect);
-                    if (pEffect == nullptr) {
-                        report(pMod, pWhere, 102u, nullptr, nullptr, nullptr);
-                        return LUMA_E_HANDLE;
-                    }
-                    if (!(scale > 0.0f) || !std::isfinite(scale)) {
-                        report(pMod, pWhere, 101u, "scale", nullptr, nullptr);
-                        return LUMA_E_ARGUMENT;
-                    }
-                    Shell* const pShell = pEffect->shell;
-                    if (pShell == nullptr) {
-                        return LUMA_OK;
-                    }
+                // tint's scale and colour on an effect's emitters.
+                void applyTint(Shell* pShell, f32 scale, LumaColor rgba) {
                     const u8 r = static_cast< u8 >(rgba >> 24);
                     const u8 g = static_cast< u8 >(rgba >> 16);
                     const u8 b = static_cast< u8 >(rgba >> 8);
@@ -857,6 +844,30 @@ namespace luma {
                             pCore->mGlobalPrmClr.a = a;
                         }
                     }
+                }
+
+                int32_t svcTint(const LumaMod* pMod, LumaContentFxEffect effect, float scale, LumaColor rgba) {
+                    const char* const pWhere = "content.fx.tint";
+                    if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                        return status;
+                    }
+                    Effect* const pEffect = effectOf(pMod, effect);
+                    if (pEffect == nullptr) {
+                        report(pMod, pWhere, 102u, nullptr, nullptr, nullptr);
+                        return LUMA_E_HANDLE;
+                    }
+                    if (!(scale > 0.0f) || !std::isfinite(scale)) {
+                        report(pMod, pWhere, 101u, "scale", nullptr, nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    Shell* const pShell = pEffect->shell;
+                    if (pShell == nullptr) {
+                        return LUMA_OK;
+                    }
+                    pEffect->tinted = true;
+                    pEffect->tintScale = scale;
+                    pEffect->tint = rgba;
+                    applyTint(pShell, scale, rgba);
                     return LUMA_OK;
                 }
 
@@ -987,6 +998,13 @@ namespace luma {
                         pShell->emitter->forceDeleteEmitter();
                     }
                     pShell->busy = used;
+                }
+                // The memory held the capture's size and colour.
+                for (u32 i = 0; i < sHigh; i++) {
+                    const Effect& rEffect = sEffects[i];
+                    if (rEffect.handle != 0 && rEffect.shell != nullptr && rEffect.tinted) {
+                        applyTint(rEffect.shell, rEffect.tintScale, rEffect.tint);
+                    }
                 }
             }
 

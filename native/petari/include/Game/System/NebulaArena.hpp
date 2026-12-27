@@ -133,6 +133,18 @@ public:
     // Every holder of pointers into [pStart, pEnd) outside the arenas forgets them: the memory is about to go.
     static void releaseRange(const void* pStart, const void* pEnd);
 
+    // A block the record shows free, or another's, may have been given out again since, and a handle taken on it: such a
+    // handle must not outlive the rewind either. So while a snapshot is held, every block handed out is noted.
+    // markBorn starts the notes and gives the mark of a snapshot taken now; endBorn drops them. releaseBorn, before
+    // rewind, ends the handles on each block below `handed` bytes that was handed out since `mark`. bornLost: a block
+    // went unnoted (no memory), so no snapshot can be put back until every one is gone. Game thread.
+    // What else forgets memory a rewind takes (a destroyed arena's goes with its scene): the mods' classes' objects.
+    static void setRewindHolder(void (*forget)(const void* pStart, const void* pEnd));
+    static u32 markBorn();
+    static void endBorn();
+    static bool bornLost();
+    void releaseBorn(u32 mark, u64 handed) const;
+
     // Each arena's use, in the order of their addresses, up to `max` of them; returns how many arenas there are. Game thread.
     static s32 getUses(Use* pUses, s32 max);
     // The bytes of a block of size class `index`.

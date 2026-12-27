@@ -51,6 +51,7 @@ std::uint32_t g_read_ahead_delay_steps = 0u;
 std::vector<std::string> g_unreadable;
 std::uint32_t g_save_write_delay_us = 0u;
 std::uint32_t g_worker_threads = 0u;
+std::uint32_t g_state_budget_mb = 0u;
 std::uint32_t g_device_rebuild_delay_ms = 0u;
 std::uint32_t g_run_all = 0u;
 
@@ -153,6 +154,9 @@ bool attach(std::span<const std::filesystem::path> files, const NebulaHostForExt
         if (kept.worker_threads != 0u && (g_worker_threads == 0u || kept.worker_threads < g_worker_threads)) {
             g_worker_threads = kept.worker_threads;
         }
+        if (kept.state_budget_mb != 0u && (g_state_budget_mb == 0u || kept.state_budget_mb < g_state_budget_mb)) {
+            g_state_budget_mb = kept.state_budget_mb;
+        }
         g_device_rebuild_delay_ms = std::max(g_device_rebuild_delay_ms, kept.device_rebuild_delay_ms);
         g_run_all = g_run_all != 0u || kept.run_all != 0u ? 1u : 0u;
     }
@@ -195,6 +199,10 @@ bool unreadable(const char* name) noexcept {
 
 std::uint32_t save_write_delay_us() noexcept {
     return g_save_write_delay_us;
+}
+
+std::uint64_t state_budget_bytes() noexcept {
+    return std::uint64_t{g_state_budget_mb} << 20u;
 }
 
 std::uint32_t worker_threads() noexcept {

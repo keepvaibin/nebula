@@ -101,6 +101,20 @@ namespace luma {
                     } swaps[LUMA_CONTENT_MODEL_TEXTURES_MOST];
                 };
 
+                // What a mod asked of its model's look since it attached it, to ask again after a save state is put back
+                // (stateRewound): the look lives in the scene's memory, which holds the capture's.
+                struct Ask {
+                    u8 kind;  // cAskParam, cAskVisible, cAskTexture
+                    u8 slot;  // the texture map
+                    bool on;
+                    const LumaMod* mod;    // whose texture
+                    LumaHandle texture;    // the mod's draw texture
+                    char* material;        // malloc
+                    char* param;           // malloc, set_param's alone
+                    f32 rgba[4];
+                };
+                enum : u8 { cAskParam, cAskVisible, cAskTexture };
+
                 struct Attached {
                     LumaHandle handle;  // 0: a free slot
                     const LumaMod* mod;
@@ -110,6 +124,12 @@ namespace luma {
                     bool reused;        // its part was a dead one used again (harness fact)
                     s8 level;           // the level last written as a fact: -1 none yet, 0 the base, 1 Low
                     bool shared;        // other mods may change its look (share)
+                    u8 shown;           // show's last ask: 0 none, 1 shown, 2 hidden
+                    bool placed;        // set_place was asked: `place` is its last
+                    LumaContentModelPose place;
+                    Ask* asks;          // malloc, one for each material, parameter or map asked
+                    u32 askCount;
+                    u32 askRoom;
                 };
 
                 const LumaServiceKernel* sKernel = nullptr;
@@ -666,10 +686,67 @@ namespace luma {
                         }
                         pPart->busy = false;
                     }
+                    for (u32 i = 0; i < rAttached.askCount; i++) {
+                        ::free(rAttached.asks[i].material);
+                        ::free(rAttached.asks[i].param);
+                    }
+                    ::free(rAttached.asks);
                     rAttached = Attached();
                     sLive--;
                     while (sHigh > 0 && sAttached[sHigh - 1].handle == 0) {
                         sHigh--;
+                    }
+                }
+
+                char* copyOf(const char* pText) {
+                    const size_t bytes = strlen(pText) + 1;
+                    char* const pCopy = static_cast< char* >(::malloc(bytes));
+                    if (pCopy != nullptr) {
+                        memcpy(pCopy, pText, bytes);
+                    }
+                    return pCopy;
+                }
+
+                // The record of this ask: the one of the same kind, material and parameter or map, else a new one. Null:
+                // no memory (the look is then not asked again after a save state).
+                Ask* askOf(Attached& rAttached, u8 kind, const char* pMaterial, const char* pParam, u32 slot) {
+                    for (u32 i = 0; i < rAttached.askCount; i++) {
+                        Ask& rAsk = rAttached.asks[i];
+                        if (rAsk.kind == kind && rAsk.slot == slot && strcmp(rAsk.material, pMaterial) == 0 &&
+                            (pParam == nullptr || strcmp(rAsk.param, pParam) == 0)) {
+                            return &rAsk;
+                        }
+                    }
+                    if (rAttached.askCount == rAttached.askRoom) {
+                        const u32 room = rAttached.askRoom == 0 ? 4u : rAttached.askRoom * 2u;
+                        Ask* const pAsks = static_cast< Ask* >(::realloc(rAttached.asks, room * sizeof(Ask)));
+                        if (pAsks == nullptr) {
+                            return nullptr;
+                        }
+                        rAttached.asks = pAsks;
+                        rAttached.askRoom = room;
+                    }
+                    Ask ask = {};
+                    ask.kind = kind;
+                    ask.slot = static_cast< u8 >(slot);
+                    ask.material = copyOf(pMaterial);
+                    ask.param = pParam != nullptr ? copyOf(pParam) : nullptr;
+                    if (ask.material == nullptr || (pParam != nullptr && ask.param == nullptr)) {
+                        ::free(ask.material);
+                        ::free(ask.param);
+                        return nullptr;
+                    }
+                    rAttached.asks[rAttached.askCount] = ask;
+                    return &rAttached.asks[rAttached.askCount++];
+                }
+
+                void showParts(Part* pPart, bool on) {
+                    for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                        if (on) {
+                            MR::showModelIfHidden(p->actor);
+                        } else {
+                            MR::hideModelIfShown(p->actor);
+                        }
                     }
                 }
 
@@ -855,15 +932,8 @@ namespace luma {
                         report(pMod, pWhere, 102u, nullptr, nullptr, nullptr);
                         return LUMA_E_HANDLE;
                     }
-                    if (Part* const pPart = pAttached->part; pPart != nullptr) {
-                        for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
-                            if (on) {
-                                MR::showModelIfHidden(p->actor);
-                            } else {
-                                MR::hideModelIfShown(p->actor);
-                            }
-                        }
-                    }
+                    showParts(pAttached->part, on);
+                    pAttached->shown = on ? 1 : 2;
                     return LUMA_OK;
                 }
 
@@ -1008,6 +1078,36 @@ namespace luma {
                     return place;
                 }
 
+                // set_param's write on a part and its Low level. False: the part's model has no such material or parameter.
+                bool paramOnParts(Part* pPart, const char* pMaterial, const char* pParam, const float* pRgba, s32* pPlace) {
+                    // The part's model and its archive (a model that shows nothing has neither).
+                    LiveActor* const pActor = pPart != nullptr ? pPart->actor : nullptr;
+                    const ResourceHolder* const pHolder = pActor != nullptr ? MR::getModelResourceHolder(pActor) : nullptr;
+                    Model* const pModel = pActor != nullptr ? MR::getModel(pActor) : nullptr;
+                    const char* const pName = pHolder != nullptr ? pHolder->getModelName() : nullptr;
+                    if (pModel == nullptr || pName == nullptr) {
+                        return false;
+                    }
+                    s32 place = writeParam(pActor, pName, pMaterial, pParam, pRgba);
+                    const bool colour = place < 0 && writeColour(pActor, pPart->archive, pMaterial, pParam, pRgba);
+                    if (place < 0 && !colour) {
+                        return false;
+                    }
+                    *pPlace = place;
+                    // The Low level takes the same value where its own model has that material and parameter.
+                    if (const Part* const pLow = pPart->low; pLow != nullptr) {
+                        const ResourceHolder* const pLowHolder = MR::getModelResourceHolder(pLow->actor);
+                        if (pLowHolder != nullptr && pLowHolder->getModelName() != nullptr) {
+                            if (colour) {
+                                (void)writeColour(pLow->actor, pLow->archive, pMaterial, pParam, pRgba);
+                            } else {
+                                (void)writeParam(pLow->actor, pLowHolder->getModelName(), pMaterial, pParam, pRgba);
+                            }
+                        }
+                    }
+                    return true;
+                }
+
                 int32_t svcSetParam(const LumaMod* pMod, LumaContentModel model, const char* pMaterialGiven,
                                     const char* pParamGiven, const float* pRgbaGiven) {
                     const char* const pWhere = "content.model.set_param";
@@ -1048,30 +1148,17 @@ namespace luma {
                         report(pMod, pWhere, 101u, pWrong, nullptr, nullptr);
                         return LUMA_E_ARGUMENT;
                     }
-                    // The part's model and its archive (a model that shows nothing has neither).
-                    LiveActor* const pActor = pAttached->part != nullptr ? pAttached->part->actor : nullptr;
-                    const ResourceHolder* const pHolder = pActor != nullptr ? MR::getModelResourceHolder(pActor) : nullptr;
-                    Model* const pModel = pActor != nullptr ? MR::getModel(pActor) : nullptr;
-                    const char* const pName = pHolder != nullptr ? pHolder->getModelName() : nullptr;
-                    if (pModel == nullptr || pName == nullptr) {
-                        sayMissingParam(pMod, "-", pMaterial, pParam);
+                    s32 place = -1;
+                    if (!paramOnParts(pAttached->part, pMaterial, pParam, pRgba, &place)) {
+                        LiveActor* const pActor = pAttached->part != nullptr ? pAttached->part->actor : nullptr;
+                        const ResourceHolder* const pHolder = pActor != nullptr ? MR::getModelResourceHolder(pActor) : nullptr;
+                        const char* const pName = pHolder != nullptr ? pHolder->getModelName() : nullptr;
+                        sayMissingParam(pMod, pName != nullptr ? pName : "-", pMaterial, pParam);
                         return LUMA_E_NOT_FOUND;
                     }
-                    s32 place = writeParam(pActor, pName, pMaterial, pParam, pRgba);
-                    const bool colour = place < 0 && writeColour(pActor, pAttached->part->archive, pMaterial, pParam, pRgba);
-                    if (place < 0 && !colour) {
-                        sayMissingParam(pMod, pName, pMaterial, pParam);
-                        return LUMA_E_NOT_FOUND;
-                    }
-                    // The Low level takes the same value where its own model has that material and parameter.
-                    if (const Part* const pLow = pAttached->part->low; pLow != nullptr) {
-                        const ResourceHolder* const pLowHolder = MR::getModelResourceHolder(pLow->actor);
-                        if (pLowHolder != nullptr && pLowHolder->getModelName() != nullptr) {
-                            if (colour) {
-                                (void)writeColour(pLow->actor, pLow->archive, pMaterial, pParam, pRgba);
-                            } else {
-                                (void)writeParam(pLow->actor, pLowHolder->getModelName(), pMaterial, pParam, pRgba);
-                            }
+                    if (Ask* const pAsk = askOf(*pAttached, cAskParam, pMaterial, pParam, 0); pAsk != nullptr) {
+                        for (u32 i = 0; i < 4; i++) {
+                            pAsk->rgba[i] = pRgba[i];
                         }
                     }
                     if (luma::modlog::facts()) {
@@ -1121,6 +1208,34 @@ namespace luma {
                     return true;
                 }
 
+                // set_place's on a part and its Low level (numbers already checked).
+                void placeParts(Part* pPart, const LumaContentModelPose& place) {
+                    // A skeleton's model has the host's pose, not a place of its own: the place goes on top of that pose, about
+                    // the host's base (followSkeleton). The place it was attached at changes no number of it.
+                    const bool still = place.pos[0] == 0.0f && place.pos[1] == 0.0f && place.pos[2] == 0.0f && place.rot[0] == 0.0f &&
+                                       place.rot[1] == 0.0f && place.rot[2] == 0.0f && place.scale[0] == 1.0f && place.scale[1] == 1.0f &&
+                                       place.scale[2] == 1.0f;
+                    Pos3f carry;  // composed as the other follows' places are (FixedPosition::calc)
+                    carry.identity();
+                    carry.setRotate(Vec3f(place.rot[0], place.rot[1], place.rot[2]) * PI_180);
+                    carry.setTrans(Vec3f(place.pos[0], place.pos[1], place.pos[2]));
+                    for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                        if (p->follow == LUMA_CONTENT_MODEL_SKELETON) {
+                            NebulaMtxCopy(carry.toMtxPtr(), p->carry);
+                            for (u32 row = 0; row < 3; row++) {
+                                for (u32 axis = 0; axis < 3; axis++) {
+                                    p->carry[row][axis] *= place.scale[axis];
+                                }
+                            }
+                            p->carried = !still;
+                            continue;
+                        }
+                        p->actor->mFixedPosition->mLocalTrans.set(place.pos[0], place.pos[1], place.pos[2]);
+                        p->actor->mFixedPosition->mLocalRotate.set(place.rot[0], place.rot[1], place.rot[2]);
+                        p->actor->mScale.set(p->size[0] * place.scale[0], p->size[1] * place.scale[1], p->size[2] * place.scale[2]);
+                    }
+                }
+
                 int32_t svcSetPlace(const LumaMod* pMod, LumaContentModel model, const LumaContentModelPose* pGiven) {
                     const char* const pWhere = "content.model.set_place";
                     if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
@@ -1148,30 +1263,9 @@ namespace luma {
                     if (pPart == nullptr) {
                         return LUMA_OK;  // a model that shows nothing has no place to show it at
                     }
-                    // A skeleton's model has the host's pose, not a place of its own: the place goes on top of that pose, about
-                    // the host's base (followSkeleton). The place it was attached at changes no number of it.
-                    const bool still = place.pos[0] == 0.0f && place.pos[1] == 0.0f && place.pos[2] == 0.0f && place.rot[0] == 0.0f &&
-                                       place.rot[1] == 0.0f && place.rot[2] == 0.0f && place.scale[0] == 1.0f && place.scale[1] == 1.0f &&
-                                       place.scale[2] == 1.0f;
-                    Pos3f carry;  // composed as the other follows' places are (FixedPosition::calc)
-                    carry.identity();
-                    carry.setRotate(Vec3f(place.rot[0], place.rot[1], place.rot[2]) * PI_180);
-                    carry.setTrans(Vec3f(place.pos[0], place.pos[1], place.pos[2]));
-                    for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
-                        if (p->follow == LUMA_CONTENT_MODEL_SKELETON) {
-                            NebulaMtxCopy(carry.toMtxPtr(), p->carry);
-                            for (u32 row = 0; row < 3; row++) {
-                                for (u32 axis = 0; axis < 3; axis++) {
-                                    p->carry[row][axis] *= place.scale[axis];
-                                }
-                            }
-                            p->carried = !still;
-                            continue;
-                        }
-                        p->actor->mFixedPosition->mLocalTrans.set(place.pos[0], place.pos[1], place.pos[2]);
-                        p->actor->mFixedPosition->mLocalRotate.set(place.rot[0], place.rot[1], place.rot[2]);
-                        p->actor->mScale.set(p->size[0] * place.scale[0], p->size[1] * place.scale[1], p->size[2] * place.scale[2]);
-                    }
+                    placeParts(pPart, place);
+                    pAttached->placed = true;
+                    pAttached->place = place;
                     if (luma::modlog::facts()) {
                         char key[48];
                         nebula_snprintf(key, sizeof(key), "model.place.%llu", static_cast< unsigned long long >(pAttached->handle));
@@ -1206,6 +1300,22 @@ namespace luma {
                     return pData->getMaterialCount();
                 }
 
+                // Every mesh of the named material, on a part and its Low level, shown or hidden.
+                void materialOnParts(Part* pPart, const char* material, bool on) {
+                    for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                        Model* const pOf = MR::getModel(p->actor);
+                        const ModelData* const pData = pOf->getModelData();
+                        for (u32 i = materialNamed(pData, material, 0); i < pData->getMaterialCount(); i = materialNamed(pData, material, i + 1)) {
+                            MeshEntry* const pEntry = pOf->getMeshEntry(pData->getMaterialAt(i)->getMesh()->getIndex());
+                            if (on) {
+                                pEntry->offFlag(MeshEntry::Flag_ModHidden);
+                            } else {
+                                pEntry->onFlag(MeshEntry::Flag_ModHidden);
+                            }
+                        }
+                    }
+                }
+
                 int32_t svcSetMaterialVisible(const LumaMod* pMod, LumaContentModel model, const char* pMaterialGiven, bool on) {
                     const char* const pWhere = "content.model.set_material_visible";
                     if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
@@ -1226,17 +1336,9 @@ namespace luma {
                         sayMissingMaterial(pMod, pPart != nullptr ? modelNameOf(pPart->actor) : "-", material);
                         return LUMA_E_NOT_FOUND;
                     }
-                    for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
-                        Model* const pOf = MR::getModel(p->actor);
-                        const ModelData* const pData = pOf->getModelData();
-                        for (u32 i = materialNamed(pData, material, 0); i < pData->getMaterialCount(); i = materialNamed(pData, material, i + 1)) {
-                            MeshEntry* const pEntry = pOf->getMeshEntry(pData->getMaterialAt(i)->getMesh()->getIndex());
-                            if (on) {
-                                pEntry->offFlag(MeshEntry::Flag_ModHidden);
-                            } else {
-                                pEntry->onFlag(MeshEntry::Flag_ModHidden);
-                            }
-                        }
+                    materialOnParts(pPart, material, on);
+                    if (Ask* const pAsk = askOf(*pAttached, cAskVisible, material, nullptr, 0); pAsk != nullptr) {
+                        pAsk->on = on;
                     }
                     if (luma::modlog::facts()) {
                         char key[48];
@@ -1287,6 +1389,26 @@ namespace luma {
                     return true;
                 }
 
+                // The mod's texture on map `slot` of every material of the name, on a part and its Low level; *pDone how
+                // many took it. False: a part holds as many textures as it can.
+                bool textureOnParts(Part* pPart, const char* material, u32 slot, const LumaMod* pMod, LumaDrawTexture texture,
+                                    u32* pDone) {
+                    for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                        const ModelData* const pData = MR::getModel(p->actor)->getModelData();
+                        for (u32 i = materialNamed(pData, material, 0); i < pData->getMaterialCount();
+                             i = materialNamed(pData, material, i + 1)) {
+                            if (!MR::getModel(p->actor)->getMaterial(i)->usesMap(slot)) {
+                                continue;
+                            }
+                            if (!swapIn(p, i, slot, pMod, texture)) {
+                                return false;
+                            }
+                            (*pDone)++;
+                        }
+                    }
+                    return true;
+                }
+
                 int32_t svcSetTexture(const LumaMod* pMod, LumaContentModel model, const char* pMaterialGiven, uint32_t slot,
                                       LumaDrawTexture texture) {
                     const char* const pWhere = "content.model.set_texture";
@@ -1320,19 +1442,16 @@ namespace luma {
                         return LUMA_E_NOT_FOUND;
                     }
                     u32 done = 0;
-                    for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
-                        const ModelData* const pData = MR::getModel(p->actor)->getModelData();
-                        for (u32 i = materialNamed(pData, material, 0); i < pData->getMaterialCount(); i = materialNamed(pData, material, i + 1)) {
-                            if (!MR::getModel(p->actor)->getMaterial(i)->usesMap(slot)) {
-                                continue;
-                            }
-                            if (!swapIn(p, i, slot, pMod, texture)) {
-                                char most[16];
-                                nebula_snprintf(most, sizeof(most), "%u", LUMA_CONTENT_MODEL_TEXTURES_MOST);
-                                report(pMod, pWhere, 104u, most, nullptr, nullptr);
-                                return LUMA_E_LIMIT;
-                            }
-                            done++;
+                    if (!textureOnParts(pPart, material, slot, pMod, texture, &done)) {
+                        char most[16];
+                        nebula_snprintf(most, sizeof(most), "%u", LUMA_CONTENT_MODEL_TEXTURES_MOST);
+                        report(pMod, pWhere, 104u, most, nullptr, nullptr);
+                        return LUMA_E_LIMIT;
+                    }
+                    if (done != 0) {
+                        if (Ask* const pAsk = askOf(*pAttached, cAskTexture, material, nullptr, slot); pAsk != nullptr) {
+                            pAsk->mod = pMod;
+                            pAsk->texture = texture;
                         }
                     }
                     if (done != 0 && luma::modlog::facts()) {
@@ -1495,6 +1614,13 @@ namespace luma {
                             end(sAttached[i], "mod", true);
                         }
                     }
+                    for (u32 i = 0; i < sHigh; i++) {
+                        for (u32 n = 0; n < sAttached[i].askCount; n++) {
+                            if (sAttached[i].asks[n].kind == cAskTexture && sAttached[i].asks[n].mod == pMod) {
+                                sAttached[i].asks[n].texture = 0;
+                            }
+                        }
+                    }
                     // Its textures on models others share.
                     for (Part* pPart = sParts; pPart != nullptr; pPart = pPart->next) {
                         for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
@@ -1564,6 +1690,42 @@ namespace luma {
                 return sNextHandle;
             }
 
+            namespace {
+                // The mods' textures on a part's materials, off (on: false) or on again. The swap table stays.
+                void laySwaps(Part* pPart, bool on) {
+                    Model* const pModel = pPart->actor != nullptr ? MR::getModel(pPart->actor) : nullptr;
+                    if (pModel == nullptr) {
+                        return;
+                    }
+                    for (const Part::Swapped& rSwap : pPart->swaps) {
+                        if (rSwap.texture == nullptr) {
+                            continue;
+                        }
+                        if (Material* const pOwn = pModel->getMaterial(rSwap.material); pOwn->mSwap != nullptr) {
+                            pOwn->mSwap->mTexture[rSwap.map] = on ? rSwap.texture : nullptr;
+                        }
+                    }
+                }
+
+                void layAllSwaps(bool on) {
+                    for (Part* pPart = sParts; pPart != nullptr; pPart = pPart->next) {
+                        for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                            laySwaps(p, on);
+                        }
+                    }
+                }
+            }  // namespace
+
+            // Around a capture: the snapshot's materials name no texture of a mod's, which the mod may free before the
+            // restore; stateRewound sets what is asked then.
+            void stateLift() {
+                layAllSwaps(false);
+            }
+
+            void stateLay() {
+                layAllSwaps(true);
+            }
+
             // Before the game's memory is put back: what was attached since `mark` comes off, and the textures mods set go.
             void stateRewinding(u64 mark) {
                 for (u32 i = 0; i < sHigh; i++) {
@@ -1599,6 +1761,35 @@ namespace luma {
                         if (pPart->low != nullptr && !MR::isDead(pPart->low->actor)) {
                             pPart->low->actor->makeActorDead();
                         }
+                    }
+                }
+                // The memory held each part's look of the capture: back to as attached, then what was asked since.
+                for (u32 i = 0; i < sHigh; i++) {
+                    Attached& rAttached = sAttached[i];
+                    Part* const pPart = rAttached.handle != 0 ? rAttached.part : nullptr;
+                    if (pPart == nullptr) {
+                        continue;
+                    }
+                    for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                        freshPart(p);
+                    }
+                    if (rAttached.placed) {
+                        placeParts(pPart, rAttached.place);
+                    }
+                    for (u32 n = 0; n < rAttached.askCount; n++) {
+                        const Ask& rAsk = rAttached.asks[n];
+                        if (rAsk.kind == cAskParam) {
+                            s32 place = -1;
+                            (void)paramOnParts(pPart, rAsk.material, rAsk.param, rAsk.rgba, &place);
+                        } else if (rAsk.kind == cAskVisible) {
+                            materialOnParts(pPart, rAsk.material, rAsk.on);
+                        } else if (rAsk.texture != 0) {
+                            u32 done = 0;
+                            (void)textureOnParts(pPart, rAsk.material, rAsk.slot, rAsk.mod, rAsk.texture, &done);
+                        }
+                    }
+                    if (rAttached.shown != 0) {
+                        showParts(pPart, rAttached.shown == 1);
                     }
                 }
             }

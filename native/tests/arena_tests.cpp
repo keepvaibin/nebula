@@ -66,7 +66,7 @@ namespace {
         }
     }
 
-    enum { cForget = 9, cUnload = 10, cWeak = 11 };
+    enum { cForget = 9, cUnload = 10, cWeak = 11, cClasses = 12 };
 
     // The blocks NebulaArena::free told the weak references of, the last of them.
     int sWeakFreed;
@@ -200,6 +200,11 @@ namespace luma {
             note(8, pStart, pEnd);
         }
     }  // namespace player
+    namespace classes {
+        void stateReleased(const void* pStart, const void* pEnd) {
+            note(cClasses, pStart, pEnd);
+        }
+    }  // namespace classes
     namespace weak {
         void released(const void* pStart, const void* pEnd) {
             note(cWeak, pStart, pEnd);
@@ -222,6 +227,7 @@ namespace GameAssets {
 }  // namespace GameAssets
 
 int main() {
+    NebulaArena::setRewindHolder(luma::classes::stateReleased);
     // Before the root arena there is nowhere to put a block: a stop that says so, never a null `new` hands back.
     expect(NEBULA_TEST_PANICS((void)operator new(16)), "new before the root arena panics");
     expect(strstr(nebula_test_panic_text, "arena") != nullptr, "the panic names the arena");
@@ -569,7 +575,8 @@ int main() {
             told = told && sReleased[i].mStart == reinterpret_cast< uintptr_t >(pEndOfRecord) &&
                    sReleased[i].mEnd == reinterpret_cast< uintptr_t >(pEndNow);
         }
-        expect(told && toldOf(pEndOfRecord) == 10, "the nine tables and the weak references are told of what was handed out since, only of that");
+        expect(told && toldOf(pEndOfRecord) == 11,
+               "the nine tables, the weak references and the mods' classes are told of what was handed out since, only of that");
         expect(pArena->alloc(64, 16) == pFreed, "the free list is as recorded");
         expect(pArena->alloc(100000, 16) == pLater, "the next block is where it was");
         NebulaArena* list[16];
@@ -579,6 +586,54 @@ int main() {
             listed = listed || list[i] == pArena;
         }
         expect(listed, "the arena is listed");
+        NebulaArena::destroy(pArena);
+    }
+
+    // A block that was free, or another object's, when the record was taken and was handed out again since: a mod may
+    // hold a handle on it, which must end with the rewind (releaseBorn).
+    {
+        NebulaArena* const pArena = NebulaArena::create(pRoot);
+        u8* const pFreed = static_cast< u8* >(pArena->alloc(64, 16));
+        u8* const pFreedToo = static_cast< u8* >(pArena->alloc(64, 16));
+        u8* const pKept = static_cast< u8* >(pArena->alloc(64, 16));
+        u8* const pBefore = static_cast< u8* >(pArena->alloc(200, 16));
+        pArena->free(pFreed);
+        pArena->free(pFreedToo);
+        const u32 mark = NebulaArena::markBorn();
+        const u64 handed = pArena->handedOut();
+        const auto toldOfBlock = [](const u8* pData) {
+            u32 tables = 0;
+            for (int i = 0; i < sReleasedCount; i++) {
+                if (sReleased[i].mStart <= reinterpret_cast< uintptr_t >(pData) && reinterpret_cast< uintptr_t >(pData) < sReleased[i].mEnd) {
+                    tables |= 1u << sReleased[i].mTable;
+                }
+            }
+            u32 count = 0;
+            for (; tables != 0; tables &= tables - 1) {
+                count++;
+            }
+            return count;
+        };
+        sReleasedCount = 0;
+        pArena->releaseBorn(mark, handed);
+        expect(sReleasedCount == 0, "with nothing handed out since the mark nothing is told");
+        u8* const pOne = static_cast< u8* >(pArena->alloc(64, 16));
+        u8* const pTwo = static_cast< u8* >(pArena->alloc(64, 16));
+        u8* const pNew = static_cast< u8* >(pArena->alloc(100000, 16));
+        expect((pOne == pFreed && pTwo == pFreedToo) || (pOne == pFreedToo && pTwo == pFreed), "the free blocks are taken again");
+        pArena->releaseBorn(mark, handed);
+        expect(toldOfBlock(pOne) == 11 && toldOfBlock(pTwo) == 11, "every holder is told of a block handed out again since the mark");
+        expect(toldOfBlock(pKept) == 0 && toldOfBlock(pBefore) == 0, "and of no block held all along");
+        expect(toldOfBlock(pNew) == 0, "what lies past the record is rewind's to tell");
+        expect(sReleasedCount == 11, "neighbouring blocks are told as one range");
+        const u32 later = NebulaArena::markBorn();
+        sReleasedCount = 0;
+        pArena->releaseBorn(later, pArena->handedOut());
+        expect(sReleasedCount == 0, "a later snapshot's mark does not take the earlier blocks");
+        NebulaArena::endBorn();
+        sReleasedCount = 0;
+        pArena->releaseBorn(mark, handed);
+        expect(sReleasedCount == 0 && !NebulaArena::bornLost(), "with no snapshot held nothing is noted");
         NebulaArena::destroy(pArena);
     }
 

@@ -60,7 +60,10 @@ namespace NebulaState {
 
     // The game's meshes and models at the host (NebulaHostHandles.cpp): a snapshot keeps the ones it names alive. The
     // snapshots use these four; false: no memory.
-    bool captureHandles(u32 slot);
+    // A capture's: prepareHandles first (false: no memory, nothing changed), then commitHandles or dropPrepared.
+    bool prepareHandles();
+    void commitHandles(u32 slot);
+    void dropPrepared();
     void restoreHandles(u32 slot);
     void releaseHandles(u32 slot);
     bool handlesBroken();
