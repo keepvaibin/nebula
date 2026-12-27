@@ -1,0 +1,129 @@
+{
+  "harness": 1,
+  "name": "7216-text-replacements",
+  "about": "game 1.1: the player's names and two words replaced in the mod's start, one taken back, and each planted mistake answered and reported; a galaxy's stage runs with the replacements standing",
+  "proves": [
+    "services.game"
+  ],
+  "mods": [
+    "../mods/game-text"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 600,
+      "picture": "arrival"
+    },
+    {
+      "at": 610,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.game-text.name",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-text.name_again",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-text.name_control",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-text.word",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-text.word_handle",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-text.cased",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-text.removed",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-text.removed_twice",
+      "is": -3
+    },
+    {
+      "fact": "mod.game-text.removed_never",
+      "is": -3
+    },
+    {
+      "fact": "mod.game-text.target_null",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-text.out_cleared",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-text.target_empty",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-text.replacement_empty",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-text.control",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-text.too_long",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-text.longest",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-text.longest_removed",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-text.flag",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-text.small",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-text.out_null",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-text.added",
+      "is": 62
+    },
+    {
+      "fact": "mod.game-text.limit",
+      "is": -4
+    },
+    {
+      "fact": "mod.game-text.name_at_limit",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-text.started",
+      "is": 1
+    },
+    {
+      "log": "game-text: game\\.add_text_replacement was given a wrong target"
+    },
+    {
+      "no_log": "DEVICE REMOVED"
+    }
+  ]
+}

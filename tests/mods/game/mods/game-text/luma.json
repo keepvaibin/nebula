@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "game-text",
+  "name": "game-text",
+  "version": "1.0.0",
+  "summary": "game-text (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

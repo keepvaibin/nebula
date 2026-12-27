@@ -21,6 +21,7 @@
 #include "Game/Screen/SysInfoWindow.hpp"
 #include "Game/Screen/TitleSequenceProduct.hpp"
 #include "Game/System/NebulaRegion.hpp"
+#include "Game/System/NebulaTextReplace.hpp"
 #include "Game/System/ConfigDataMii.hpp"
 #include "Game/System/GameSequenceFunction.hpp"
 #include "Game/System/UserFile.hpp"
@@ -1336,6 +1337,8 @@ void FileSelector::exeDemo() {
 
     getIconId(&iconId, mSelectedItem->mFileNo);
 
+    // The name goes into the save: the game's own, whatever a mod shows it as.
+    const NebulaTextReplace::Original original;
     if (iconId.isMii()) {
         FileSelectFunc::copyMiiName(reinterpret_cast< u16* >(name), iconId);
     } else if (isUserFileLuigi(mSelectedItem->mFileNo)) {

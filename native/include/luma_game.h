@@ -2,8 +2,9 @@
 /* LumaCore's game service: rules of the game a mod sets by name for the session: new galaxies, progression rows,
    object swaps, a comet dome's schedule, a comet mission's time limit and the player's constants. These are what a
    converted mod's pre_standard galaxies, event_flags, layers' object_changes, comet_schedule, comet_time_limits and
-   player_constants rows set. No permission. Import: LUMA_SERVICE(slot, "game", "1.0"). Every call is the game
-   thread's; strings are UTF-8 with a NUL.
+   player_constants rows set. From 1.1, words of the game's messages shown as a mod's words, the player's name among
+   them. No permission. Import: LUMA_SERVICE(slot, "game", "1.0"), or "1.1" for the text replacements. Every call is
+   the game thread's; strings are UTF-8 with a NUL.
 
    "In the mod's start": add_galaxy, set_event_flag, set_object_change and set_comet_schedule shape the game's tables,
    which the game builds once, after every mod's start. A call after that is LUMA_E_STATE, reported (Game.TooLate). */
@@ -20,12 +21,31 @@ extern "C" {
 
 #define LUMA_GAME_NAME "game"
 #define LUMA_GAME_MAJOR 1u
-#define LUMA_GAME_MINOR 0u
+#define LUMA_GAME_MINOR 1u
 
 /* The most comets one dome's schedule lists. */
 #define LUMA_GAME_COMETS_MOST 64u
 /* The game's own domes are 1 to 6; a mod's own follow from 7. */
 #define LUMA_GAME_DOMES_MOST 64u
+/* 1.1. The most bytes of a text replacement's target or replacement, its NUL not counted. */
+#define LUMA_GAME_TEXT_BYTES_MOST 95u
+/* 1.1. The most text replacements one mod has at once, its player name's among them. All mods together have at most 256. */
+#define LUMA_GAME_TEXT_REPLACEMENTS_MOST 64u
+
+/* 1.1. A text replacement (add_text_replacement). */
+typedef LumaHandle LumaGameTextReplacement;
+
+/* 1.1. How a text replacement matches (LumaGameTextOptions.flags). */
+enum {
+    LUMA_GAME_TEXT_MATCH_CASE = 1, /* the target's own capitals only, and the replacement as written */
+    LUMA_GAME_TEXT_ANY_PART = 2    /* also inside a longer word */
+};
+
+/* 1.1. */
+typedef struct LumaGameTextOptions {
+    uint32_t size;  /* sizeof(LumaGameTextOptions) as the mod was built */
+    uint32_t flags; /* LUMA_GAME_TEXT_MATCH_CASE, LUMA_GAME_TEXT_ANY_PART or both; 0: neither */
+} LumaGameTextOptions; /* 1.1: 8 bytes */
 
 /* A new galaxy. Its files go in the mod's StageData/<name>/ like any galaxy's. */
 typedef struct LumaGameGalaxy {
@@ -123,6 +143,22 @@ typedef struct LumaGameService {
        constant or entry: LUMA_E_NOT_FOUND (an answer, not reported); a null name or out, a character past 1:
        LUMA_E_ARGUMENT, reported. */
     int32_t (*player_constant)(const LumaMod* mod, uint32_t character, const char* name, uint32_t index, float* out);
+    /* 1.1. Shows `target`, wherever a message of the game or of a mod says it, as `replacement`, from the next time a
+       text is drawn or opened; only shown words change. `options` (null: whole words in any capitals). LUMA_OK and the
+       handle into *out; a null or "" target or replacement, one of more than LUMA_GAME_TEXT_BYTES_MOST bytes or with a
+       control character, a flag that is none, a size below 1.1's, a null out: LUMA_E_ARGUMENT, reported; past
+       LUMA_GAME_TEXT_REPLACEMENTS_MOST for the mod, or 256 for all mods: LUMA_E_LIMIT, reported. *out is 0 unless
+       LUMA_OK. */
+    int32_t (*add_text_replacement)(const LumaMod* mod, const char* target, const char* replacement,
+                                    const LumaGameTextOptions* options, LumaGameTextReplacement* out);
+    /* 1.1. Takes a replacement of this mod away; texts show the game's words again from the next time they are drawn or
+       opened. LUMA_OK; a handle that is not one of the mod's standing replacements: LUMA_E_HANDLE, reported. */
+    int32_t (*remove_text_replacement)(const LumaMod* mod, LumaGameTextReplacement replacement);
+    /* 1.1. Shows the player's names, Mario and Luigi in all their forms in the game's languages, as `replacement`
+       (null: the game's names again, as ""). A second call changes it. LUMA_OK; more than LUMA_GAME_TEXT_BYTES_MOST
+       bytes or a control character: LUMA_E_ARGUMENT, reported; past the limits of add_text_replacement: LUMA_E_LIMIT,
+       reported. */
+    int32_t (*set_player_name_replacement)(const LumaMod* mod, const char* replacement);
 } LumaGameService;
 
 #ifdef __cplusplus

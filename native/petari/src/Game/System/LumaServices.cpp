@@ -86,7 +86,7 @@ namespace luma {
                 {"audio.microphone", 1, 0, LUMA_AUDIO_MICROPHONE_PERMISSION, "services-audio"},
                 {"capture.camera", 1, 0, LUMA_CAPTURE_CAMERA_PERMISSION, "services-audio"},
                 {"inspect", 1, 0, nullptr, "services-inspect"},
-                {"game", 1, 0, nullptr, "services-game"},
+                {"game", 1, 1, nullptr, "services-game"},
                 {nullptr, 0, 0, nullptr, nullptr},
             };
 

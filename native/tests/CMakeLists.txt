@@ -280,6 +280,11 @@ native_test(native_stream_ring_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stream_r
 # A message file (NMSG version 3, MessageHolder.hpp MessageFile) on the file the cook writes (P-202): its runs, and the
 # files attach refuses.
 native_test(native_message_runs_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/message_runs_tests.cpp")
+# A mod's text replacements (Game/Util/TextReplaceMatch.hpp): words in each script, capitals, order, tags and ruby kept,
+# the player's names in the game's languages.
+native_test(native_text_replace_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/text_replace_tests.cpp")
+# Its cases' strings make frames past the game's limit: a test program may, with the probes a large frame needs.
+target_compile_options(native_text_replace_tests PRIVATE -Wno-frame-larger-than $<$<PLATFORM_ID:Windows>:-mstack-arg-probe>)
 set(outline_font_sources "${game_src}/Ui/OutlineFont.cpp" "${game_src}/Ui/GlyphInk.cpp" "${game_src}/Util/Table.cpp"
     "${game_src}/Util/HashUtil.cpp" "${game_src}/Util/MemoryUtil.cpp" "${game_src}/System/NebulaFormat.c")
 # A character past U+FFFF from the font the cook writes (NFNT version 3, P-187): the font's lookup, its reader and the

@@ -51,7 +51,7 @@ Asynchronous operations—such as HTTP requests—deliver their results as frame
 | `input.dev` | `input.devices` | Accesses Bluetooth, USB, and MIDI devices. |
 | `input.inject` | `input.inject` | Injects synthetic button presses and stick movements. |
 | `inspect` | None (`inspect.progress` for one function) | Queries stage lists, active scene actors, nearby collision, and gravity for tooling; restarts scenarios and overrides displayed Observatory Grand Stars. |
-| `game` | None | Configures session-scoped game rules: custom galaxies (world map placement and Hungry Luma), progression rows, object swaps, comet dome schedules, comet time limits, and Mario/Luigi movement constants. |
+| `game` | None | Configures session-scoped game rules: custom galaxies (world map placement and Hungry Luma), progression rows, object swaps, comet dome schedules, comet time limits, Mario/Luigi movement constants, and text replacements in the game's messages. |
 | `mods`, `mods.ids`, `mods.install` | None | Lists installed mods, allocates stable numeric IDs for mod names, and prompts to install a mod. |
 | `movie` | None | Plays video full-screen or projected onto a model. |
 | `net.internet` | `net.internet` | Opens HTTP, WebSocket, TCP, and UDP connections to declared internet hosts. |
