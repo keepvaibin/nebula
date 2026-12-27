@@ -38,9 +38,8 @@
   ],
   "expect": [
     {
-      "fact": "mod.stack-a.wanted",
-      "is": 1,
-      "when": "any"
+      "log": "APPLY AND RESTART",
+      "times": 1
     },
     {
       "fact": "mod.stack-a.wanted",
