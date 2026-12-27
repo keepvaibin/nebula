@@ -98,8 +98,10 @@ namespace Mii {
         mBuilt = false;
     }
 
-    bool Head::build(const Character& rMii, u32 expressions, u32 faceSize) {
-        const Parts* pParts = parts();
+    bool Head::build(const Character& rMii, u32 expressions, u32 faceSize, const Parts* pParts) {
+        if (pParts == nullptr) {
+            pParts = parts();
+        }
 
         release();
         if (pParts == nullptr) {
@@ -184,7 +186,7 @@ namespace Mii {
             if ((expressions & (1u << e)) == 0) {
                 continue;
             }
-            mFaceTextures[e] = makeFaceTexture(rMii, static_cast< Expression >(e), faceSize);
+            mFaceTextures[e] = makeFaceTexture(rMii, static_cast< Expression >(e), faceSize, pParts);
             if (mExpressions == 0) {
                 mExpression = static_cast< Expression >(e);
             }
@@ -258,7 +260,8 @@ namespace Mii {
         }
         const u32 first = Frame::nextPart();
         Frame::setPart(first + PartMask);
-        drawPart(mParts[PartMask], rStyle, hasExpression(mExpression) ? mFaceTextures[mExpression] : nullptr);
+        const GameTexture* const pFace = mOwnFace != nullptr ? mOwnFace : hasExpression(mExpression) ? mFaceTextures[mExpression] : nullptr;
+        drawPart(mParts[PartMask], rStyle, pFace);
         Frame::setPart(first + PartNoseLine);
         drawPart(mParts[PartNoseLine], rStyle, mParts[PartNoseLine].texture);
         Frame::setPart(first + PartGlasses);
