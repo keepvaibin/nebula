@@ -20,7 +20,11 @@ static int32_t trigger(LumaCall* call, void* user) {
         defaults += list[i].is_default != 0u;
     }
     lt_fact("whole", whole);
+#if defined(__ANDROID__)
+    lt_fact("one_default", defaults == 0);  // the system does not say which
+#else
     lt_fact("one_default", found == 0u || defaults == 1);
+#endif
     lt_fact("null_found", microphone->devices(lt_mod, list, 1u, 0) == LUMA_E_ARGUMENT);
     lt_fact("null_out", microphone->devices(lt_mod, 0, 1u, &found) == LUMA_E_ARGUMENT);
     list[0].size = 12u;

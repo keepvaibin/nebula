@@ -1025,10 +1025,15 @@ bool list_microphones(std::vector<ListedDevice>& out) {
     int count = 0;
     SDL_AudioDeviceID* ids = SDL_GetAudioRecordingDevices(&count);
     if (ids == nullptr) return false;
+    // SDL takes the system's default here too and gives its name: the first of that name is what `open` takes now.
+    const char* const usual = SDL_GetAudioDeviceName(SDL_AUDIO_DEVICE_DEFAULT_RECORDING);
+    bool marked = usual == nullptr;
     for (int i = 0; i < count && out.size() < LUMA_AUDIO_MICROPHONE_DEVICES_MOST; ++i) {
         const char* name = SDL_GetAudioDeviceName(ids[i]);
         if (name == nullptr || name[0] == '\0') continue;
-        out.push_back(ListedDevice{name, name, false, LUMA_AUDIO_MICROPHONE_KIND_UNKNOWN});
+        const bool is_default = !marked && std::strcmp(name, usual) == 0;
+        marked = marked || is_default;
+        out.push_back(ListedDevice{name, name, is_default, LUMA_AUDIO_MICROPHONE_KIND_UNKNOWN});
     }
     SDL_free(ids);
     return true;

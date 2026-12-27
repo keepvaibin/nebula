@@ -52,7 +52,7 @@ enum {
 /* 1.1. One microphone of the list (devices). */
 typedef struct LumaAudioMicrophoneDevice {
     uint32_t size;       /* sizeof(LumaAudioMicrophoneDevice) */
-    uint32_t is_default; /* 1: the one `open` takes now */
+    uint32_t is_default; /* 1: the one `open` takes now (0 for all on Android, which does not say) */
     uint32_t kind;       /* LUMA_AUDIO_MICROPHONE_KIND_* */
     uint32_t reserved;
     char id[256];   /* what open_device takes, UTF-8: good while it stays plugged in */

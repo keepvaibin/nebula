@@ -100,7 +100,7 @@ The camera's events (`LumaEvent`.kind); `handle` is the open's.
 | Name | Description |
 |---|---|
 | `uint32_t size` | `sizeof(LumaAudioMicrophoneDevice)`. |
-| `uint32_t is_default` | 1: the one `open` takes now. |
+| `uint32_t is_default` | 1: the one `open` takes now (0 for all on Android, which does not say). |
 | `uint32_t kind` | `LUMA_AUDIO_MICROPHONE_KIND_`*. |
 | `uint32_t reserved` | 0. |
 | `char id[256]` | What open_device takes, UTF-8: good while it stays plugged in. |
