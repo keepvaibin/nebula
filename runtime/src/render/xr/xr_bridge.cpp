@@ -164,8 +164,11 @@ namespace galaxy::xr {
 #endif
         }
 
+        std::string test_runtime;  // set once, before anything asks
+
         std::filesystem::path runtime_library() {
-            const std::string test = environment("GALAXY_TEST_XR_RUNTIME");
+            // A test's own runtime, given in the process (set_test_runtime), never by the player's environment.
+            const std::string& test = test_runtime;
             if (test == "harness") {
 #if defined(_WIN32)
                 return program_folder() / "nebula_test_extension.dll";
@@ -1086,6 +1089,10 @@ namespace galaxy::xr {
         }
     }  // namespace
 
+    void set_test_runtime(const std::string& manifest) {
+        test_runtime = manifest;
+    }
+
     void expect() {
         std::lock_guard<std::mutex> guard(held.lock);
         held.expected = true;
@@ -1285,6 +1292,7 @@ namespace galaxy::xr {
 #else  // no OpenXR here
 
 namespace galaxy::xr {
+    void set_test_runtime(const std::string&) {}
     void expect() {}
     bool vulkan_extensions(std::vector<std::string>&, std::vector<std::string>&) { return false; }
     void set_device(const Graphics&, std::vector<std::string>) {}

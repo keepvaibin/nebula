@@ -278,6 +278,13 @@ typedef struct NebulaHostExtension {
     /* Game thread: the motor of player 2's controller, one of `devices` by its number (0 still, 255 full), at each
        change. Player 1's is `motor`. */
     void (*pad_motor)(void* user, uint32_t number, uint8_t strength);
+    /* Nonzero: the renderer makes the wide (float) scene targets of HDR output on a display without it, any extension's.
+       A test run's GALAXY_TEST_WIDE_SCENE. */
+    uint32_t wide_scene;
+    /* Nonnull: the OpenXR runtime svc.xr loads instead of the computer's: a manifest's path, or "harness" for the
+       stand-in runtime in the test extension beside the program (the first extension that gives one). A test run's
+       GALAXY_TEST_XR_RUNTIME. */
+    const char* xr_runtime;
 } NebulaHostExtension;
 
 typedef const NebulaHostExtension* (*NebulaExtensionAttach)(const NebulaHostForExtension* host);

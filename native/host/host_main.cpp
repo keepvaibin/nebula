@@ -21,6 +21,7 @@
 #include "galaxy/math/slot_phase.h"
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/screenshot.h"
+#include "galaxy/render/renderer_common.h"
 #include "galaxy/render/xr_bridge.h"
 #include "galaxy/profiled_threads.h"
 #include "galaxy/signal_stack.h"
@@ -7229,6 +7230,7 @@ bool imports_xr(const galaxy::mods::ModInfo& mod) {
     const fs::path library = mod.path / fs::path(entry);
     std::error_code error;
     if (!fs::is_regular_file(library, error)) return false;
+    log_line("host:", ("[xr] reading a mod's imports: " + mod.id).c_str());
 #if defined(_WIN32)
     const HMODULE loaded = LoadLibraryExW(library.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
     if (loaded == nullptr) return false;
@@ -8554,6 +8556,11 @@ int main(int argc, char** argv) {
         return 0;
     }
     attach_extensions();
+#if defined(NEBULA_HOST_RENDERER)
+    // A test run's own stand-ins (nebula_host_extension.h), before the renderer and the mods start.
+    galaxy::render::set_test_wide_scene(galaxy::extensions::wide_scene());
+    galaxy::xr::set_test_runtime(galaxy::extensions::xr_runtime());
+#endif
     boot_mark("main");
     log_line("Nebula Engine " NEBULA_VERSION, "\xE2\x80\x94 Copyright (C) 2026 keepvaibin");  // NOTICE
     double seconds = 0;
@@ -8886,8 +8893,15 @@ int main(int argc, char** argv) {
             galaxy::render::set_texture_pack_mod_folders(galaxy::mods::texture_folders(mods),
                                                          galaxy::mods::texture_folder_categories_off(mods));
             galaxy::render::set_movie_mod_folders(galaxy::mods::movie_folders(mods));
-            // svc.xr: with a mod on that uses it, the device is made with what the headset's runtime asks for.
-            if (std::any_of(mods.begin(), mods.end(), imports_xr)) galaxy::xr::expect();
+#if defined(NEBULA_HOST_RENDERER)
+            // svc.xr: with a mod on that uses it, a Vulkan device is made with what the headset's runtime asks for.
+            // Finding such a mod loads each mod's library once more, early (on Linux its constructors run there,
+            // outside the mod guard), so only where it can matter: Vulkan, and a runtime is installed (nothing loaded).
+            if (galaxy::render::running_renderer() == galaxy::render::RendererKind::kVulkan && galaxy::xr::present() &&
+                std::any_of(mods.begin(), mods.end(), imports_xr)) {
+                galaxy::xr::expect();
+            }
+#endif
             prepare_mod_files(settings_folder, game_id, std::move(mods));
         }
 #if defined(NEBULA_HOST_RENDERER)

@@ -36,6 +36,9 @@ namespace galaxy::xr {
     // A mod that imports svc.xr is on as the program starts, said before the renderer makes its device: only then may
     // vulkan_extensions load a runtime.
     void expect();
+    // A test run's runtime in place of the computer's: a manifest's path, or "harness" (the test extension beside the
+    // program). Set before the first call of anything below.
+    void set_test_runtime(const std::string& manifest);
     // The Vulkan extensions the runtime wants on the instance and on the device (xrGetVulkanInstanceExtensionsKHR,
     // xrGetVulkanDeviceExtensionsKHR); false: none asked for (no mod expects it, or no runtime or headset answers).
     // Asked of the runtime once, and it is let go again.
