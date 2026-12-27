@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "everything",
+  "name": "everything",
+  "summary": "Every service at work at once, through 40 stages.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

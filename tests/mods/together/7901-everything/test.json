@@ -1,0 +1,75 @@
+{
+  "harness": 1,
+  "name": "7901-everything",
+  "about": "every service at work at once through 40 stages: 3 to 15 extra players, four viewports, views, lamps, sun, fog, a stream and placed sounds, colliders, a model on a joint, half a body's animation, lookups, timers, messages; nothing is refused, no script error, no lost device",
+  "proves": [
+    "services.together"
+  ],
+  "mods": [
+    "../mods/everything"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 900,
+  "memory": 20,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.everything.full",
+        "is": 1
+      },
+      "timeout": 6000,
+      "picture": "one"
+    },
+    {
+      "after": {
+        "fact": "mod.everything.full",
+        "is": 4
+      },
+      "timeout": 12000,
+      "picture": "four"
+    },
+    {
+      "after": {
+        "fact": "mod.everything.done",
+        "is": true
+      },
+      "timeout": 60000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.everything.done",
+      "is": true
+    },
+    {
+      "fact": "mod.everything.refused",
+      "is": 0
+    },
+    {
+      "fact": "mod.everything.seen",
+      "is": true
+    },
+    {
+      "fact": "mod.everything.heard",
+      "is": true
+    },
+    {
+      "fact": "mod.everything.looked",
+      "is": true
+    },
+    {
+      "fact": "mod.everything.timers",
+      "is": true
+    },
+    {
+      "no_log": "script error"
+    },
+    {
+      "no_log": "GUARD"
+    }
+  ]
+}
