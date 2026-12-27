@@ -1,0 +1,67 @@
+{
+  "harness": 1,
+  "name": "3975-state-things",
+  "about": "svc.state 1.0: coins, star bits, life and a stage switch are as they were after a restore.",
+  "proves": [
+    "state.capture_restore"
+  ],
+  "mods": [
+    "../mods/jm-state-things"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 600,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.jm-state-things.done",
+        "is": true
+      },
+      "end": true,
+      "timeout": 3000
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-state-things.coins_gained",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-things.bits_gained",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-things.hurt",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-things.switch_flipped",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-things.coins_back",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-things.bits_back",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-things.life_back",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-things.switch_back",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-things.done",
+      "is": true
+    }
+  ]
+}

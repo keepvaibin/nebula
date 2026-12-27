@@ -43,6 +43,14 @@
     },
     {
       "after": {
+        "fact": "mod.jm-state-alive.shot",
+        "is": "round_after"
+      },
+      "picture": "round_after",
+      "timeout": 6000
+    },
+    {
+      "after": {
         "fact": "mod.jm-state-alive.done",
         "is": true
       },
@@ -105,6 +113,10 @@
     },
     {
       "fact": "mod.jm-state-alive.round_wrong",
+      "absent": true
+    },
+    {
+      "fact": "mod.jm-state-alive.round_wrong_screen",
       "absent": true
     }
   ]

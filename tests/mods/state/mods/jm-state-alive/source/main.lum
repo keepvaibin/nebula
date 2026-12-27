@@ -81,6 +81,10 @@ hook after MarioActor::movement() {
         return
     }
     pause += 1
+    if at == 12 and pause == 20 {
+        // The first round's restore: the cube and the screen made before the capture show, the ones made after do not.
+        log fact "shot" "round_after"
+    }
     if pause < 40 {
         return
     }
@@ -145,6 +149,14 @@ hook after MarioActor::movement() {
             first = make_player(mario, 250.0)
             model_a = attach(mario, 150.0)
             screen_a = ui.open("PlayerLeft", ui.Layer.Hud)
+            // One of each made and ended again before the capture: what is made after it takes these, which stand in
+            // memory the state holds, so only svc.state's word to their service ends them.
+            if let spare = attach(mario, -150.0) {
+                cm.detach(spare)
+            }
+            if let spare = ui.open("PlayerLeft", ui.Layer.Hud) {
+                ui.close(spare)
+            }
             saved = state.capture(0, told)
         } else if turn == 1 {
             if let h = first {
@@ -152,6 +164,7 @@ hook after MarioActor::movement() {
             }
             second = make_player(mario, -250.0)
             model_b = attach(mario, -150.0)
+            screen_b = ui.open("PlayerLeft", ui.Layer.Hud)
         } else if turn == 2 {
             guard let s = saved else { return }
             state.restore(s, told)
@@ -159,6 +172,11 @@ hook after MarioActor::movement() {
             if second != none {
                 if standing(second) {
                     log fact "round_wrong" rounds
+                }
+            }
+            if let b = screen_b {
+                if ui.alive(b) {
+                    log fact "round_wrong_screen" rounds
                 }
             }
             if let m = model_a {

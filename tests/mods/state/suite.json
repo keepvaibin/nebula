@@ -11,6 +11,11 @@
     "3967-state-2d",
     "3968-state-ball",
     "3969-state-garden",
-    "3970-state-alive"
+    "3970-state-alive",
+    "3971-state-power",
+    "3972-state-busy-boss",
+    "3973-state-busy-garden",
+    "3974-state-busy-dust",
+    "3975-state-things"
   ]
 }

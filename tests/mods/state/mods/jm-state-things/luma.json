@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "jm-state-things",
+  "name": "jm-state-things",
+  "version": "1.0.0",
+  "summary": "Test mod of svc.state 1.0 across coins, star bits, damage and switches.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

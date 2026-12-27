@@ -1,0 +1,479 @@
+{
+  "harness": 1,
+  "name": "3971-state-power",
+  "about": "svc.state 1.0 across power-ups: taken off again, and put back after it ended.",
+  "proves": [
+    "state.capture_restore"
+  ],
+  "mods": [
+    "../mods/jm-state-power"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 600,
+  "steps": [
+    {
+      "at": 400,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 460,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 520,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 580,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 640,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 700,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 760,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 820,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 880,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 940,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1000,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1060,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1120,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1180,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1240,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1300,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1360,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1420,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1480,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1540,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1600,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1660,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1720,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1780,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1840,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1900,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1960,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2020,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2080,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2140,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2200,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2260,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2320,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2380,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2440,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2500,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2560,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2620,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2680,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2740,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2800,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2860,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2920,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2980,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3040,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3100,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3160,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3220,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3280,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3340,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3400,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3460,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3520,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3580,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3640,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3700,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3760,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3820,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3880,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3940,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-power.done",
+        "is": true
+      },
+      "end": true,
+      "timeout": 6000
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-state-power.plain_before",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-power.ice",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-power.plain_again",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-power.ended",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-power.ice_back",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-power.ice_ended_itself",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-power.done",
+      "is": true
+    }
+  ]
+}
