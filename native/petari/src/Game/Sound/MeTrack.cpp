@@ -2,6 +2,7 @@
 #include "Game/Sound/ChordInfo.hpp"
 #include "Game/Sound/RhythmSystem.hpp"
 #include "Game/Sound/SoundEngine.hpp"
+#include "Game/Sound/SoundLoss.hpp"
 #include <cstring>
 #include <new>
 
@@ -172,6 +173,7 @@ MeTrack* MeTrack::newChild(u32 index) {
     }
     MeTrack* track = mArena->alloc(mSystem, mPlayer);
     if (track == nullptr) {
+        SoundLoss::noRoom(SoundLoss::LOSS_ME_TRACK, mCursor);
         return nullptr;
     }
     track->inherit(*this);
@@ -300,6 +302,13 @@ void MeTrack::noteOffAll(u16 directRelease) {
 
 bool MeTrack::noteOn(u32 key, u32 velocity) {
     mMgr.releaseNote(0);
+    // A note starts with its track's values as they are now. A child opened on this beat has not had its phrase's yet (the
+    // next come with the game's frame), nor has any track what its program set since: on the console such a note sounded at
+    // full volume in the middle until that frame.
+    if (mParent != nullptr) {
+        mParent->updateChannelParams();
+    }
+    updateChannelParams();
     SoundEngine* const engine = mSystem->engine();
     SoundNote prepared;
     prepared.mOwner = OWNER_ME;
@@ -645,9 +654,10 @@ u32 MeTrack::read24() {
     return value;
 }
 
-// The cook's mStackBound covers every path: full is a phrase that was not cooked from its program.
+// The room covers every path of the program (AudMeMgr::setMeSeq).
 bool MeTrack::call(u32 address) {
     if (mStackDepth >= mStackRoom) {
+        SoundLoss::noRoom(SoundLoss::LOSS_ME_STACK, mCursor);
         return false;
     }
     mStack[mStackDepth++] = mCursor;
@@ -665,6 +675,7 @@ bool MeTrack::ret() {
 
 bool MeTrack::loopStart(u16 count) {
     if (mStackDepth >= mStackRoom) {
+        SoundLoss::noRoom(SoundLoss::LOSS_ME_STACK, mCursor);
         return false;
     }
     mStack[mStackDepth] = mCursor;

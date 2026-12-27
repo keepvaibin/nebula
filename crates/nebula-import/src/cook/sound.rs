@@ -1050,11 +1050,15 @@ fn me_bound(b: &[u8], start: usize, memo: &mut HashMap<usize, u32>, open: &mut H
     Ok(total)
 }
 
-/// The most call and loop entries a Me track started at `start` holds at once, as stack_bound: calls 0x31, 0x3A, 0x3B and a
-/// note's definition 0x40; loop start 0x33, loop end 0x34. A child track (0x10) has its own stack.
-fn me_stack_bound(b: &[u8], start: usize, memo: &mut HashMap<usize, u32>) -> Result<u32> {
+/// The most call and loop entries the Me track started at `start`, or any track it opens (0x10), holds at once, as
+/// stack_bound: calls 0x31, 0x3A, 0x3B and a note's definition 0x40; loop start 0x33, loop end 0x34. Each track has its own
+/// stack, all of one size, so the deepest track's need is every track's. `open`: the tracks whose children are being counted.
+fn me_stack_bound(b: &[u8], start: usize, memo: &mut HashMap<usize, u32>, open: &mut HashSet<usize>) -> Result<u32> {
     if let Some(bound) = memo.get(&start) {
         return Ok(*bound);
+    }
+    if !open.insert(start) {
+        bail!("a Me track that opens itself (at {start:#x})");
     }
     let mut seen: HashSet<(usize, u32)> = HashSet::new();
     let mut children: BTreeSet<usize> = BTreeSet::new();
@@ -1086,15 +1090,10 @@ fn me_stack_bound(b: &[u8], start: usize, memo: &mut HashMap<usize, u32>) -> Res
             work.push((op.end, next));
         }
     }
-    memo.insert(start, most);
     for c in children {
-        if !memo.contains_key(&c) {
-            memo.insert(c, 0);
-            let child = me_stack_bound(b, c, memo)?;
-            memo.insert(c, child);
-        }
-        most = most.max(memo[&c]);
+        most = most.max(me_stack_bound(b, c, memo, open)?);
     }
+    open.remove(&start);
     memo.insert(start, most);
     Ok(most)
 }
@@ -1193,7 +1192,7 @@ pub fn me_program(bytes: &[u8]) -> Result<Vec<u8>> {
     for i in 0..count {
         let start = be32(bytes, 4 + 4 * i)? as usize;
         let bound = me_bound(bytes, start, &mut memo, &mut open).with_context(|| format!("Me entry {i}"))?;
-        let stack = me_stack_bound(bytes, start, &mut stacks).with_context(|| format!("Me entry {i}"))?;
+        let stack = me_stack_bound(bytes, start, &mut stacks, &mut open).with_context(|| format!("Me entry {i}"))?;
         entries.push((size32(start, "a Me program")?, bound, stack));
     }
     let starts: Vec<usize> = entries.iter().map(|e| e.0 as usize).collect();

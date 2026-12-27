@@ -3359,6 +3359,9 @@ RESET_LINE = "[render] the graphics card was reset"
 # A lost card in the renderers' and the drivers' own words: the line above is the recovery's, and it may never come.
 CARD_LOST = re.compile(r"DEVICE REMOVED|DEVICE LOST|VK_ERROR_DEVICE_LOST|DXGI_ERROR_DEVICE_(?:REMOVED|HUNG|RESET)|device was removed", re.I)
 NO_LOSS_REPORT = "no [loss] report at the exit"
+# The game's own line (native/petari/src/Game/Sound/SoundLoss.cpp), once a kind: a call, a loop or a track of a sound's
+# program found no room, and its notes were left out.
+NOTES_LOST = "audio: no room for"
 
 
 def ref_renderer(renderer, platform):
@@ -3666,11 +3669,13 @@ def evaluate(test, renderer, run_folder, ran):
         add("the constants watch saw every read right", False, watched[:3])
     if test["ends"] == "end" and end:
         # Nothing the game asked for was lost (galaxy/loss_report.h): the [loss] counts the host logs at its exit (a draw
-        # with no material or pipeline, a texture drawn blank, a sound read past its memory) are all 0.
+        # with no material or pipeline, a texture drawn blank, a sound read past its memory) are all 0, and the game left
+        # no notes out of a sound.
         report = [line for line in log_lines if line.startswith("[loss] ") and not line.startswith("[loss] first")]
         counts = re.findall(r"([\w-]+)=(\d+)", report[-1]) if report else []
-        add(LOSS_CHECK, bool(report) and bool(counts) and all(v == "0" for _, v in counts),
-            report[-1] if report else NO_LOSS_REPORT)
+        notes = [line for line in log_lines if NOTES_LOST in line]
+        add(LOSS_CHECK, bool(report) and bool(counts) and all(v == "0" for _, v in counts) and not notes,
+            notes[:3] if notes else report[-1] if report else NO_LOSS_REPORT)
         resets = [line for line in log_lines if RESET_LINE in line]
         asked = sum(1 for s in test["steps"] if s["action"] == "lose_device")
         lost = [] if asked else [line for line in log_lines if CARD_LOST.search(line) and line not in resets]

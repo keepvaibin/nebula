@@ -345,6 +345,7 @@ unit/game	native_luma_weak_tests
 unit/game	native_main_camera_cut_tests
 unit/game	native_material_sources_tests
 unit/game	native_math_tests
+unit/game	native_me_phrase_tests
 unit/game	native_menu_focus_tests
 unit/game	native_message_runs_tests
 unit/game	native_mii_face_levels_tests

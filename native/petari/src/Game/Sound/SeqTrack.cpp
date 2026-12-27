@@ -1,6 +1,7 @@
 #include "Game/Sound/SeqTrack.hpp"
 #include "Game/Sound/SoundBank.hpp"
 #include "Game/Sound/SoundEngine.hpp"
+#include "Game/Sound/SoundLoss.hpp"
 #include <cstring>
 #include <new>
 #include <nebula_geometry.hpp>
@@ -1159,6 +1160,7 @@ bool SeqTrack::conditionCheck(u32 condition) const {
 // The cook's mStackBound covers every path: full is a file that was not cooked from its program.
 bool SeqTrack::call(u32 op) {
     if (mStackDepth >= mStackRoom) {
+        SoundLoss::noRoom(SoundLoss::LOSS_SEQ_STACK, static_cast< u32 >(mPc));
         return false;
     }
     mStack[mStackDepth++] = mPc;
@@ -1176,6 +1178,7 @@ bool SeqTrack::ret() {
 
 bool SeqTrack::loopStart(u32 count) {
     if (mStackDepth >= mStackRoom) {
+        SoundLoss::noRoom(SoundLoss::LOSS_SEQ_STACK, static_cast< u32 >(mPc));
         return false;
     }
     mStack[mStackDepth] = mPc;

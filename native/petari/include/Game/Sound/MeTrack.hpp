@@ -12,7 +12,7 @@ class MePlayer;
 // A cooked Me program file (crates/nebula-import/src/cook/sound.rs me_program): the phrases' authored bytecode with every
 // operand wider than a byte in host order, read in place, each level operand (a volume, a pitch bend, an effect send, an ADSR's
 // sustain level) the index of its float in the levels; per entry its start, the tracks it can have alive at once and the call
-// and loop entries a track holds at once.
+// and loop entries a track holds at once (not read: AudMeMgr::setMeSeq).
 struct MeProgramFile {
     static const u32 cMagic = 0x53454d4e;  // "NMES"
     static const u32 cVersion = 4;
@@ -30,9 +30,27 @@ static_assert(sizeof(MeProgramFile) == 20, "NMES header");
 struct MeEntry {
     u32 mStart;
     u32 mTrackBound;
-    u32 mStackBound;  // call and loop entries a track holds at once
+    // The call and loop entries a track holds at once, for the file's reader only: every game file of 2.0.0 has 0 here, so
+    // the game counts them from the program itself (SoundDataCheck::meStackNeed).
+    u32 mStackBound;
 };
 static_assert(sizeof(MeEntry) == 12, "NMES entry");
+
+// The bytes after each Me operation's code, as MeTrack::parse reads them (the cook's me_op; its test compares the two).
+// clang-format off
+static const u8 cMeOperands[0xa0] = {
+    1, 1, 2, 2, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // 0x00
+    4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // 0x10
+    1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1, 0, 0, 0, 0, 0,  // 0x20
+    3, 3, 0, 2, 0, 3, 3, 0, 0, 0, 3, 3, 0, 0, 0, 0,  // 0x30
+    4, 5, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // 0x40
+    1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 2, 2, 1, 2, 0, 0,  // 0x50
+    1, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0,  // 0x60
+    0, 0, 0, 0, 0, 0, 0, 0, 3, 3, 0, 0, 0, 0, 0, 0,  // 0x70
+    0, 3, 3, 3, 1, 0, 1, 1, 0, 0, 2, 0, 0, 0, 0, 0,  // 0x80
+    3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // 0x90
+};
+// clang-format on
 
 inline const f32* meLevels(const MeProgramFile* pFile) {
     return reinterpret_cast< const f32* >(reinterpret_cast< const MeEntry* >(pFile + 1) + pFile->mEntryCount);
@@ -170,7 +188,7 @@ private:
     const f32* mLevels = nullptr;
     u32 mCursor = 0;
     u32 mStackDepth = 0;
-    // Call and loop entries, in the track's record: room for the phrase's mStackBound.
+    // Call and loop entries, in the track's record: the room MePlayer was made with.
     u32* mStack = nullptr;
     u16* mLoopCounts = nullptr;
     u32 mStackRoom = 0;
@@ -213,6 +231,9 @@ private:
 // tracks. The game frees it once mReleased says the audio thread has let go.
 class MePlayer {
 public:
+    // The console's room: every track's reader held 8 call and loop entries (AudMeSeqReader). No phrase gets less.
+    static const u32 cLeastStack = 8;
+
     static u32 bytes(u32 tracks, u32 stack);
     static MePlayer* create(void* pMemory, u32 tracks, u32 stack);
 
