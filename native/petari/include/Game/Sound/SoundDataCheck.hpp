@@ -29,6 +29,11 @@ namespace SoundDataCheck {
     const char* stream(const void* pData, u64 bytes);
     // An NMES: its entries and data within the file, each entry's start within the data.
     const char* meProgram(const MeProgramFile* pFile, u64 bytes);
+    // The most call and loop entries any track of a whole NMES's phrases holds at once, counted from the program: what
+    // the cook writes as each phrase's mStackBound, which is 0 in every game file of 2.0.0. `pRoom`: meStackRoomWords words
+    // for it to work in.
+    u32 meStackNeed(const MeProgramFile* pFile, u32* pRoom);
+    u32 meStackRoomWords(const MeProgramFile* pFile);
     // A table of named records as native_data.rs named_records cooks it (the Me table, the speaker's table): its count, then
     // the record and name-offset tables' offsets; each record of `recordBytes`, each name ended within the file.
     const char* namedRecords(const void* pFile, u64 bytes, u32 recordBytes);

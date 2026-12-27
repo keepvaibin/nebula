@@ -1,5 +1,6 @@
 #include "Game/Sound/SoundSystem.hpp"
 #include "Game/Sound/SoundEngine.hpp"
+#include "Game/Sound/SoundLoss.hpp"
 #include "Game/Sound/SoundMemory.hpp"
 #include <nebula_module.h>
 
@@ -41,6 +42,7 @@ void SoundSystem::frame() {
         sLateLogged = late;
         sFailedLogged = failed;
     }
+    SoundLoss::report();
 }
 
 void SoundSystem::setOutputMode(u32 mode) {

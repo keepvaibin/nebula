@@ -40,6 +40,25 @@ namespace {
         return code != SEQ_RETURN && code != SEQ_JUMP && code != SEQ_JUMP_TABLE && code != SEQ_FINISH;
     }
 
+    // The bytes after each Me operation's code, as MeTrack::parse reads them (the cook's me_op; its test compares the two).
+    // clang-format off
+    const u8 cMeOperands[0xa0] = {
+        1, 1, 2, 2, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // 0x00
+        4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // 0x10
+        1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1, 0, 0, 0, 0, 0,  // 0x20
+        3, 3, 0, 2, 0, 3, 3, 0, 0, 0, 3, 3, 0, 0, 0, 0,  // 0x30
+        4, 5, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // 0x40
+        1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 2, 2, 1, 2, 0, 0,  // 0x50
+        1, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0,  // 0x60
+        0, 0, 0, 0, 0, 0, 0, 0, 3, 3, 0, 0, 0, 0, 0, 0,  // 0x70
+        0, 3, 3, 3, 1, 0, 1, 1, 0, 0, 2, 0, 0, 0, 0, 0,  // 0x80
+        3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // 0x90
+    };
+    // clang-format on
+
+    // Past this many nested calls and loops a Me program nests without end: the cook refuses it.
+    const u32 cMeStackLimit = 4096;
+
     // Whether the operation's arguments `mask` name registers.
     bool registers(const SeqOp& rOp, u32 mask) {
         return (rOp.mRegisters & mask) != 0;
@@ -365,6 +384,87 @@ const char* SoundDataCheck::meProgram(const MeProgramFile* pFile, u64 bytes) {
         }
     }
     return nullptr;
+}
+
+// Two words for each byte of the program.
+u32 SoundDataCheck::meStackRoomWords(const MeProgramFile* pFile) {
+    return 2 * pFile->mDataBytes;
+}
+
+// A place reached again no deeper than before leads to nothing new, so each is walked once a depth and the walk ends. An
+// operation cut short by the program's end leads nowhere.
+u32 SoundDataCheck::meStackNeed(const MeProgramFile* pFile, u32* pRoom) {
+    const MeEntry* entries = reinterpret_cast< const MeEntry* >(pFile + 1);
+    const u8* data = meData(pFile);
+    const u32 cEnd = ~0u;
+    u32* const reached = pRoom;                      // the most entries held there, plus one; 0: not reached
+    u32* const waiting = pRoom + pFile->mDataBytes;  // the next place to walk on from, plus one; 0: not waiting
+    std::memset(pRoom, 0, meStackRoomWords(pFile) * sizeof(u32));
+    u32 first = cEnd;
+    u32 most = 0;
+    const auto reach = [&](u32 at, u32 depth) {
+        depth = depth < cMeStackLimit ? depth : cMeStackLimit;
+        if (at < pFile->mDataBytes && reached[at] < depth + 1) {
+            reached[at] = depth + 1;
+            most = most > depth ? most : depth;
+            if (waiting[at] == 0) {
+                waiting[at] = first == cEnd ? cEnd : first + 1;
+                first = at;
+            }
+        }
+    };
+    for (u32 i = 0; i < pFile->mEntryCount; i++) {
+        reach(entries[i].mStart, 0);
+    }
+    while (first != cEnd) {
+        const u32 at = first;
+        first = waiting[at] == cEnd ? cEnd : waiting[at] - 1;
+        waiting[at] = 0;
+        const u32 depth = reached[at] - 1;
+        const u32 code = data[at];
+        const u32 operands = code < sizeof(cMeOperands) ? cMeOperands[code] : 0;
+        if (operands >= pFile->mDataBytes - at) {
+            continue;
+        }
+        const auto address = [&](u32 offset) { return read< u16 >(data, at + offset) | u32(data[at + offset + 2]) << 16; };
+        const u32 next = at + 1 + operands;
+        switch (code) {
+        case 0x10:  // a track, its stack its own
+            reach(address(2), 0);
+            reach(next, depth);
+            break;
+        case 0x31:  // calls, and a note's definition
+        case 0x3a:
+        case 0x3b:
+        case 0x40:
+            reach(address(1), depth + 1);
+            reach(next, depth);
+            break;
+        case 0x30:  // jumps
+            reach(address(1), depth);
+            break;
+        case 0x35:
+        case 0x36:
+            reach(address(1), depth);
+            reach(next, depth);
+            break;
+        case 0x33:  // a loop, and its end
+            reach(next, depth + 1);
+            break;
+        case 0x34:
+            reach(next, depth != 0 ? depth - 1 : 0);
+            break;
+        case 0x24:  // the end, a return, a lock, a note definition's end
+        case 0x32:
+        case 0x38:
+        case 0x71:
+            break;
+        default:
+            reach(next, depth);
+            break;
+        }
+    }
+    return most;
 }
 
 const char* SoundDataCheck::namedRecords(const void* pFile, u64 bytes, u32 recordBytes) {

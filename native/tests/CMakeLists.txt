@@ -244,6 +244,12 @@ native_test(native_sound_lookup_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sound_l
 # a handle's takeover, and ids, groups, scenarios, music settings and track numbers against their tables.
 native_test(native_sound_data_check_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sound_data_check_tests.cpp" "${game_src}/Sound/SoundDataCheck.cpp"
     "${game_src}/Speaker/SpkTable.cpp" "${game_src}/Speaker/SpkWave.cpp" "${game_src}/AudioLib/AudBgmSetting.cpp")
+# The musical effects from the game's call to their notes: each of the disc's 40 phrases sounds, with a file that says 0 call
+# entries as with a whole one, every note at its phrase's volume from its start; a phrase without room says so.
+native_test(native_me_phrase_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/me_phrase_tests.cpp" "${game_src}/RhythmLib/AudMePlayer.cpp"
+    "${game_src}/Sound/MeLink.cpp" "${game_src}/Sound/MeTrack.cpp" "${game_src}/Sound/RhythmSystem.cpp" "${game_src}/Sound/ChordInfo.cpp"
+    "${game_src}/Sound/SoundCommand.cpp" "${game_src}/Sound/SoundDataCheck.cpp" "${game_src}/Sound/SoundLoss.cpp" "${game_src}/Sound/SoundMemory.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c" "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp" "${game_src}/System/NebulaArena.cpp")
 # A stream's end by the step clock (P-226): the step a stream that does not loop ends on follows from its rate, pitch and
 # pauses only; a stop ends after its release's steps.
 native_test(native_stream_clock_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stream_clock_tests.cpp")

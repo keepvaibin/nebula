@@ -9,6 +9,11 @@
 #include "Game/Sound/MeTrack.hpp"
 #include "Game/System/NebulaArena.hpp"
 
+namespace {
+    // The call and loop entries every track of the program in use gets room for (AudMeMgr::setMeSeq).
+    u32 sStackRoom = MePlayer::cLeastStack;
+}  // namespace
+
 void AudMeHandle::releaseMe() {
     if (isMeAttached()) {
         mMe->mHandle = nullptr;
@@ -210,6 +215,12 @@ void AudMeMgr::setMeSeq(const void* pData, u32 bytes) {
         NEBULA_PANIC("%s (%u bytes)", pWhy, bytes);
     }
     mMeSeq = pFile;
+    // The program's own need, never the number the file gives for it (MeEntry::mStackBound): one too small drops every note
+    // past it. The console's room is the least.
+    u32* const room = new (mArena, 0) u32[SoundDataCheck::meStackRoomWords(pFile)];
+    const u32 need = SoundDataCheck::meStackNeed(pFile, room);
+    delete[] room;
+    sStackRoom = need > MePlayer::cLeastStack ? need : MePlayer::cLeastStack;
 }
 
 void AudMeMgr::setMeTable(void* pData, u32 bytes) {
@@ -262,7 +273,7 @@ bool AudMeMgr::startMe(u32 meId, AudMeHandle* pHandle, const Vec3f* pPos) {
 
     me->mMeId = meId;
     setOuterPlayingParam(meId, me);
-    me->requestStart(pEntry->mTrackBound, pEntry->mStackBound, pEntry->mStart);
+    me->requestStart(pEntry->mTrackBound, sStackRoom, pEntry->mStart);
     mMeList.append(me);
     me->mMgrVolume = mMeVolume;
     return true;
