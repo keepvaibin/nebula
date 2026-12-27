@@ -22,6 +22,9 @@ namespace NameObjFactory {
     };
 
     CreatorFuncPtr getCreator(const char*);
+    // The creator of a stage's start object. A stage needs its player: where a mod's change of objects makes another of the
+    // game's objects of the name, or nothing, and where nobody knows the name, the player's own creator answers.
+    CreatorFuncPtr getPlayerCreator(const char*);
     bool isPlayerArchiveLoaderObj(const char*);
     const Name2CreateFunc* getName2CreateFunc(const char* pName);
     // The factory's table: its size, and a row's name (null for an empty row).

@@ -399,7 +399,7 @@ game.set_object_change(where: u32, object: text, becomes: text) -> bool
 int32_t set_object_change(const LumaMod* mod, uint32_t where, const char* object, const char* becomes);
 ```
 
-In the mod's start. Where `where` (a `LumaGameObjectsIn`) names `object`, the game makes `becomes` instead, or nothing for a null or "" becomes. The mod highest on the list wins. A becomes the game does not know: nothing is placed; a still model shows the placeholder (`Content.MissingModel` in the mod log); a treasure box holds what it held. `LUMA_OK`; after the mod's start: `LUMA_E_STATE` (reported); a where out of range, a null or "" object: `LUMA_E_ARGUMENT` (reported).
+In the mod's start. Where `where` (a `LumaGameObjectsIn`) names `object`, the game makes `becomes` instead, or nothing for a null or "" becomes. The mod highest on the list wins. A becomes the game does not know: nothing is placed; a still model shows the placeholder (`Content.MissingModel` in the mod log); a treasure box holds what it held. The object a level starts the player with stays a player. `LUMA_OK`; after the mod's start: `LUMA_E_STATE` (reported); a where out of range, a null or "" object: `LUMA_E_ARGUMENT` (reported).
 
 ### `set_comet_schedule`
 
@@ -503,7 +503,7 @@ int32_t change_object(const LumaMod* mod, uint32_t where, const char* object, co
 
 Needs `game` 1.2 or later.
 
-The functions below change and read, during play, what the four functions above set in the mod's start. A change lasts until the mod ends: its stop, a crash or its take-out gives back what was there before. 1.2. As set_object_change, at any time: from the next object made (a stage's objects from its next load), where `where` names `object` the game makes `becomes`, or nothing for a null or "" becomes; `object` itself as becomes shows the original. `LUMA_OK`. A where out of range or a bad text: `LUMA_E_ARGUMENT` (reported); more than 256 different names among all mods' changes: `LUMA_E_LIMIT` (reported).
+The functions below change and read, during play, what the four functions above set in the mod's start. A change lasts until the mod ends: its stop, a crash or its take-out gives back what was there before. 1.2. As set_object_change, at any time: from the next object made (a stage's objects from its next load), where `where` names `object` the game makes `becomes`, or nothing for a null or "" becomes; `object` itself as becomes shows the original. The object a level starts the player with stays a player. `LUMA_OK`. A where out of range or a bad text: `LUMA_E_ARGUMENT` (reported); more than 256 different names among all mods' changes: `LUMA_E_LIMIT` (reported).
 
 ### `object_change`
 

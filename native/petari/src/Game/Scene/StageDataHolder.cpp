@@ -433,12 +433,8 @@ void StageDataHolder::initPlacementMario() {
     MR::setCurrentPlacementZoneId(MR::getPlacedZoneId(iter));
     const char* objName = "";
     MR::getObjectName(&objName, iter);
-    CreationFuncPtr funcPtr = NameObjFactory::getCreator(objName);
-    // The start object is made by its name's creator (P-259: an unknown name, or one a mod made into nothing, had none).
-    if (funcPtr == nullptr) {
-        NEBULA_PANIC("the start object %s has no creator (an unknown name, or one a mod removed)", objName);
-    }
-
+    // The start object is the player, whatever a mod's change of objects makes of its name (P-259: an unknown name had no creator).
+    CreationFuncPtr funcPtr = NameObjFactory::getPlayerCreator(objName);
     NameObj* obj = funcPtr("マリオアクター");
     obj->init(iter);
     MR::clearCurrentPlacementZoneId();

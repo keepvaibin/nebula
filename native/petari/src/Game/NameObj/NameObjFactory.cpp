@@ -1,3 +1,4 @@
+#include <nebula_module.h>
 #include "Game/NameObj/NameObjFactory.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "Game/AreaObj.hpp"
@@ -4859,6 +4860,26 @@ namespace NameObjFactory {
         }
 
         return pName2CreateFunc->mCreateFunc;
+    }
+
+    CreatorFuncPtr getPlayerCreator(const char* pName) {
+        const CreatorFuncPtr creator = getCreator(pName);
+        const CreatorFuncPtr player = getName2CreateFunc("Mario")->mCreateFunc;
+        if (creator == player) {
+            return creator;
+        }
+        const char* const becomes = NebulaMods::objectBecomes(NEBULA_OBJECTS_PLACED, NebulaMods::objectLike(pName));
+        if (creator != nullptr) {
+            // A creator that is not the game's own for the name is a mod's: its class or its hook takes the player's place.
+            const Name2CreateFunc* const row = becomes != nullptr ? getName2CreateFunc(becomes) : nullptr;
+            const bool planet = becomes != nullptr && PlanetMapCreatorFunction::isRegisteredObj(becomes) &&
+                                PlanetMapCreatorFunction::getPlanetMapCreator(becomes) == creator;
+            if (!planet && (row == nullptr || row->mCreateFunc != creator)) {
+                return creator;
+            }
+        }
+        nebula_log("placement: the start object %s would be %s, not a player; the player is made\n", pName, becomes != nullptr ? becomes : "nothing");
+        return player;
     }
 
     bool isPlayerArchiveLoaderObj(const char* pArchive) {

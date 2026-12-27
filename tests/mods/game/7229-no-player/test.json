@@ -1,0 +1,46 @@
+{
+  "harness": 1,
+  "name": "7229-no-player",
+  "about": "the player's start object changed to nothing, to another object and to a name of nobody: the level still has its player",
+  "proves": [
+    "services.game"
+  ],
+  "mods": [
+    "../mods/jm-no-player"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.jm-no-player.done",
+        "is": 1
+      },
+      "timeout": 12000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-no-player.done",
+      "is": 1
+    },
+    {
+      "fact": "mod.jm-no-player.there",
+      "is": 6
+    },
+    {
+      "fact": "mod.jm-no-player.refused",
+      "absent": true
+    },
+    {
+      "log": "the start object Mario would be nothing, not a player; the player is made"
+    },
+    {
+      "log": "the start object Mario would be Kuribo, not a player; the player is made"
+    }
+  ]
+}

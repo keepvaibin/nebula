@@ -162,7 +162,7 @@ typedef struct LumaGameService {
     /* 1.0. In the mod's start. Where `where` (a LumaGameObjectsIn) names `object`, the game makes `becomes` instead,
        or nothing for a null or "" becomes. The mod highest on the list wins. A becomes the game does not know: nothing
        is placed; a still model shows the placeholder (Content.MissingModel in the mod log); a treasure box holds what it
-       held. LUMA_OK; after the mod's start: LUMA_E_STATE, reported; a where out of range, a null or "" object:
+       held. The object a level starts the player with stays a player. LUMA_OK; after the mod's start: LUMA_E_STATE, reported; a where out of range, a null or "" object:
        LUMA_E_ARGUMENT, reported. */
     int32_t (*set_object_change)(const LumaMod* mod, uint32_t where, const char* object, const char* becomes);
     /* 1.0. In the mod's start. Dome `dome`'s comets, in the order they come, for the session: domes 1 to 6 are the
@@ -207,7 +207,7 @@ typedef struct LumaGameService {
        change lasts until the mod ends: its stop, a crash or its take-out gives back what was there before. */
     /* 1.2. As set_object_change, at any time: from the next object made (a stage's objects from its next load), where
        `where` names `object` the game makes `becomes`, or nothing for a null or "" becomes; `object` itself as becomes
-       shows the original. LUMA_OK. A where out of range or a bad text: LUMA_E_ARGUMENT, reported; more than 256
+       shows the original. The object a level starts the player with stays a player. LUMA_OK. A where out of range or a bad text: LUMA_E_ARGUMENT, reported; more than 256
        different names among all mods' changes: LUMA_E_LIMIT, reported. */
     int32_t (*change_object)(const LumaMod* mod, uint32_t where, const char* object, const char* becomes);
     /* 1.2. What `where` makes of `object` now, into out (size bytes, NUL included), and returns its length in bytes:
