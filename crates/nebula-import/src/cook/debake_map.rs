@@ -226,7 +226,7 @@ pub fn unpaint_map(width: usize, height: usize, texels: &[[u8; 4]], wrap: [u8; 2
     let paint: Vec<[f64; 3]> =
         at.iter().map(|&i| [0, 1, 2].map(|c: usize| srgb_to_linear(f64::from(texels[i][c]) / 255.0))).collect();
     let (mut found, painted) =
-        debake::light_in(&debake::Samples { paint: &paint, normals: &normals, height: &rise, open: &open, weight: &weight, places: at.len(), flat: false });
+        debake::light_in(&debake::Samples { paint: &paint, normals: &normals, height: &rise, open: &|| &open, weight: &weight, places: at.len(), flat: false });
     (out.before, out.after) = (found.before, found.after);
     if found.before < MAP_FOLLOWS {
         out.state = MapState::Art;
@@ -695,8 +695,8 @@ pub struct CleanMaterial {
     pub before: f64,
     pub after: f64,
     pub within: f64,
-    /// Each shape's gains in stops and cavity, a vertex each; empty where nothing was painted on the mesh.
-    pub shapes: Vec<(usize, Vec<f64>, Vec<f64>)>,
+    /// Each shape's gains in stops, a vertex each; empty where nothing was painted on the mesh.
+    pub shapes: Vec<(usize, Vec<f64>)>,
     /// The clean texels of a map that held light, by texture number.
     pub map: Option<(u32, Vec<[u8; 4]>)>,
     /// What those texels are over the map's own where each shape's vertices lie on it, in stops.
@@ -786,7 +786,7 @@ fn bright_of(shown: &[[f64; 3]]) -> f64 {
 /// is darker than its substance keeps, by the mean of its paint, which sees the maps as one grey. Where that lift takes
 /// the bright parts of its maps past white, it is taken back that far: the part every corner is lifted by (the least of
 /// the gains), never the light's own removal. Returns the stops taken back.
-fn level_held(shapes: &mut [(usize, Vec<f64>, Vec<f64>)], shown: &mut [[f64; 3]]) -> f64 {
+fn level_held(shapes: &mut [(usize, Vec<f64>)], shown: &mut [[f64; 3]]) -> f64 {
     let least = shapes.iter().flat_map(|s| s.1.iter().copied()).fold(debake::STOPS, f64::min);
     let back = (bright_of(shown) / ALBEDO_CHANNEL_MOST).log2().min(least);
     if back.is_nan() || back <= 0.0 {
@@ -882,10 +882,10 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
                     out.before = out.before.max(found.before);
                     out.after = out.after.max(found.after);
                     out.within = out.within.max(found.within);
-                    out.shapes.push((shape, found.stops, found.cavity));
+                    out.shapes.push((shape, found.stops));
                 }
                 for ((shape, at), c) in points.iter().zip(&mut shown) {
-                    if let Some((_, stops, _)) = out.shapes.iter().find(|s| s.0 == *shape) {
+                    if let Some((_, stops)) = out.shapes.iter().find(|s| s.0 == *shape) {
                         let g = 2f64.powf(at.corner.iter().zip(at.share).map(|(&v, s)| stops[v] * s).sum());
                         *c = c.map(|v| v * g);
                     }
@@ -1134,7 +1134,7 @@ mod tests {
     #[test]
     fn a_corner_level_that_takes_the_maps_past_white_is_taken_back() {
         // Every corner lifted three stops by the level, the lit half one more by the light taken out.
-        let gains = vec![(0, vec![3.0, 4.0], Vec::new())];
+        let gains = vec![(0, vec![3.0, 4.0])];
         let mut shapes = gains.clone();
         let mut shown = vec![[3.6, 1.0, 0.5]; 4];
         assert_eq!(level_held(&mut shapes, &mut shown), 2.0, "back to white");
@@ -1142,7 +1142,7 @@ mod tests {
         let mut far = vec![[30.0; 3]; 4];
         assert_eq!(level_held(&mut gains.clone(), &mut far), 3.0, "no further than the level itself");
         assert_eq!(level_held(&mut gains.clone(), &mut vec![[0.5; 3]]), 0.0);
-        assert_eq!(level_held(&mut [(0, vec![-1.0, 2.0], Vec::new())], &mut vec![[2.0; 3]]), 0.0, "a level that darkens is left");
+        assert_eq!(level_held(&mut [(0, vec![-1.0, 2.0])], &mut vec![[2.0; 3]]), 0.0, "a level that darkens is left");
     }
 
     /// Dusty Dune's sand reads its corner colour as red alone (how dark the pit goes) and as green alone (which sand):
@@ -1192,11 +1192,11 @@ mod tests {
     /// show is none.
     #[test]
     fn each_shape_takes_the_stops_of_what_held_its_light() {
-        let material = |shapes: Vec<(usize, Vec<f64>, Vec<f64>)>, by_map: Vec<(usize, Vec<f64>)>| CleanMaterial {
+        let material = |shapes: Vec<(usize, Vec<f64>)>, by_map: Vec<(usize, Vec<f64>)>| CleanMaterial {
             how: How::Plain, before: 0.0, after: 0.0, within: 0.0, shapes, map: None, by_map, level: 0.0, held: 0.0, over: 1.0,
             painted: [0.5; 3], albedo: [0.5; 3], varies: true,
         };
-        let clean = [material(vec![(2, vec![0.5, -1.0], vec![1.0; 2])], Vec::new()), material(Vec::new(), vec![(0, vec![3.0]), (1, vec![0.001])])];
+        let clean = [material(vec![(2, vec![0.5, -1.0])], Vec::new()), material(Vec::new(), vec![(0, vec![3.0]), (1, vec![0.001])])];
         assert_eq!(vertex_stops(4, &clean), [vec![3.0], vec![], vec![0.5, -1.0], vec![]]);
     }
 }

@@ -123,9 +123,8 @@ impl Overrides {
 //   T  the artist's tint: all that is left. Paint of different hues has a level each, so moss over dirt is a tint and
 //      not a light.
 //
-// The gain (2^stops, STOPS either way) is S and A taken out; `cavity` is A itself, for detail finer than the pictures'
-// own occlusion, and multiplies no direct light. A part passes when what is left does not follow the normal any more
-// (CORRELATION); the rest are listed.
+// The gain (2^stops, STOPS either way) is S and A taken out. A part passes when what is left does not follow the normal
+// any more (CORRELATION); the rest are listed.
 
 /// How far a gain goes either way, in stops, and the steps of its byte.
 pub const STOPS: f64 = 4.0;
@@ -290,6 +289,8 @@ pub struct Occluders {
     nodes: Vec<Node>,
     /// A corner and two edges.
     triangles: Vec<[V3; 3]>,
+    /// The same triangles as many rays at once find them (debake_rays.rs).
+    quick: rays::Quick,
     pub radius: f64,
 }
 
@@ -313,12 +314,13 @@ impl Occluders {
                 }
             }
         }
-        let mut out = Occluders { nodes: Vec::with_capacity(faces.len()), triangles: Vec::new(), radius: 0.0 };
+        let mut out = Occluders { nodes: Vec::with_capacity(faces.len()), triangles: Vec::new(), quick: Default::default(), radius: 0.0 };
         if !faces.is_empty() {
             out.build(&mut faces[..], 0);
             out.triangles = faces.into_iter().map(|f| f.0).collect();
             let d = sub(out.nodes[0].high, out.nodes[0].low);
             out.radius = 0.5 * dot(d, d).sqrt();
+            out.quick = rays::Quick::new(&out.nodes, &out.triangles);
         }
         out
     }
@@ -368,7 +370,7 @@ impl Occluders {
             [0, 1, 2].map(|k: usize| t[k] * r * c + b[k] * r * s + normal[k] * z)
         });
         let mut blocked = 0.0;
-        for d in rays::nearest(self, from, &to, reach) {
+        for d in rays::nearest(self, from, normal, &to, reach) {
             if d < reach {
                 let left = 1.0 - d / reach;
                 blocked += left * left;
@@ -416,7 +418,6 @@ pub enum Cleaned {
 pub struct Unpainted {
     /// A vertex's gain in stops.
     pub stops: Vec<f64>,
-    pub cavity: Vec<f64>,
     pub state: Cleaned,
     /// The correlation of luminance and normal before and after, and after with each tint's own level set aside.
     pub before: f64,
@@ -638,25 +639,37 @@ pub fn unpaint(part: &Part, occluders: &Occluders) -> Unpainted {
     let n = part.posed.positions.len();
     let normals = &part.posed.normals;
     let weight = vertex_areas(part.posed);
-    // Each vertex's own openness; vertices at one place with one normal share it.
-    let mut known: HashMap<[i64; 6], f64> = HashMap::new();
+    // The first of the vertices at one place with one normal, for each.
+    let mut known: HashMap<[i64; 6], usize> = HashMap::new();
     let cell = 1e4 / occluders.radius.max(1e-9);
-    let cavity: Vec<f64> = (0..n)
+    let first: Vec<usize> = (0..n)
         .map(|v| {
             let (p, d) = (part.posed.positions[v], normals[v]);
             let key = [p[0] * cell, p[1] * cell, p[2] * cell, d[0] * 64.0, d[1] * 64.0, d[2] * 64.0].map(|x| x.round() as i64);
-            *known.entry(key).or_insert_with(|| occluders.open(p, d, v as u32))
+            *known.entry(key).or_insert(v)
         })
         .collect();
+    // Each vertex's own openness, that of the first at its place: the dearest thing a model's cook asks for, and even
+    // paint does without.
+    let open = std::cell::OnceCell::new();
+    let open = || {
+        open.get_or_init(|| {
+            let mut open = vec![0.0; n];
+            for (v, &first) in first.iter().enumerate() {
+                open[v] = if first == v { occluders.open(part.posed.positions[v], normals[v], v as u32) } else { open[first] };
+            }
+            open
+        })
+        .as_slice()
+    };
     let (bottom, top) = part.posed.positions.iter().fold((f64::MAX, f64::MIN), |(l, h), p| (l.min(p[1]), h.max(p[1])));
     let rise = (top - bottom).max(1e-9);
     let height: Vec<f64> = part.posed.positions.iter().map(|p| (p[1] - bottom) / rise - 0.5).collect();
     let (mut out, painted) =
-        light_in(&Samples { paint: &part.paint, normals, height: &height, open: &cavity, weight: &weight, places: known.len(), flat: true });
+        light_in(&Samples { paint: &part.paint, normals, height: &height, open: &open, weight: &weight, places: known.len(), flat: true });
     let light: Vec<f64> = part.paint.iter().map(|&c| luma(c)).collect();
     level(&mut out, part.albedo, part.range, &light, &weight, &painted);
-    deep_and_under(&mut out.stops, &light, normals, &cavity, &weight);
-    out.cavity = cavity;
+    deep_and_under(&mut out.stops, &light, normals, &open, &weight);
     out
 }
 
@@ -671,8 +684,9 @@ const CLOSED_IN: f64 = 0.8;
 /// there, the darkness is the drawing's mark of a depth (a sand pit, a trench) and goes far past what the shape's own
 /// shade gives back: only that shade is taken out of it. An open face turned down was painted for lamps from above:
 /// traced light reaches it, so it keeps a floor of the lit corners' light. And no dark corner ends darker beside the
-/// lit ones than it was painted. `stops`: `level`'s, moved in place; `open`: each corner's own openness.
-pub fn deep_and_under(stops: &mut [f64], light: &[f64], normals: &[V3], open: &[f64], weight: &[f64]) {
+/// lit ones than it was painted. `stops`: `level`'s, moved in place; `open`: each corner's own openness, asked for where a
+/// corner is near black.
+pub fn deep_and_under<'a>(stops: &mut [f64], light: &[f64], normals: &[V3], open: &dyn Fn() -> &'a [f64], weight: &[f64]) {
     let bright = quantile_of(light, weight, 0.9);
     let lit: Vec<usize> = (0..stops.len()).filter(|&v| light[v] >= 0.6 * bright).collect();
     if bright <= PAINT_LEAST || lit.is_empty() {
@@ -682,7 +696,11 @@ pub fn deep_and_under(stops: &mut [f64], light: &[f64], normals: &[V3], open: &[
         let (a, w): (Vec<f64>, Vec<f64>) = lit.iter().map(|&v| (values[v], weight[v])).unzip();
         quantile_of(&a, &w, 0.5)
     };
-    let (gain, clear) = (of_lit(stops), of_lit(open).max(1.0 / 16.0));
+    let gain = of_lit(stops);
+    let shades = std::cell::LazyCell::new(|| {
+        let clear = of_lit(open()).max(1.0 / 16.0);
+        open().iter().map(|open| open / clear).collect::<Vec<_>>()
+    });
     for v in 0..stops.len() {
         let share = light[v] / bright;
         if share >= 0.5 {
@@ -690,7 +708,7 @@ pub fn deep_and_under(stops: &mut [f64], light: &[f64], normals: &[V3], open: &[
         }
         let mut s = stops[v].max(gain);
         if share < NEAR_BLACK {
-            let shade = open[v] / clear;
+            let shade = shades[v];
             if shade < CLOSED_IN {
                 s = gain + (1.0 / shade.max(0.25)).log2();
             } else if normals[v][1] < -0.3 {
@@ -708,8 +726,8 @@ pub struct Samples<'a> {
     pub normals: &'a [V3],
     /// Minus a half at the bottom, a half at the top.
     pub height: &'a [f64],
-    /// The model's own openness there (Occluders::open).
-    pub open: &'a [f64],
+    /// The model's own openness there (Occluders::open), worked out when it is asked for.
+    pub open: &'a dyn Fn() -> &'a [f64],
     /// Shares of the area: their sum is 1.
     pub weight: &'a [f64],
     /// How many of the points stand apart.
@@ -720,7 +738,7 @@ pub struct Samples<'a> {
 }
 
 /// The light painted over a surface, in stops about its own mean (with its sign: lit is positive), and what the paint
-/// is like without it. `stops` and `cavity` are left empty.
+/// is like without it. `stops` is left empty.
 pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
     let &Samples { paint, normals, height, open, weight, places, flat } = samples;
     let n = paint.len();
@@ -728,7 +746,7 @@ pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
     let (low, high) = (quantile_of(&light, weight, 0.02).max(PAINT_LEAST), quantile_of(&light, weight, 0.98).max(PAINT_LEAST));
     let spread = (high / low).log2();
     let before = facing_correlation(normals, &light, weight);
-    let mut out = Unpainted { stops: Vec::new(), cavity: Vec::new(), state: Cleaned::Even, before, after: before, within: before, occlusion: 0.0, tints: 1, spread };
+    let mut out = Unpainted { stops: Vec::new(), state: Cleaned::Even, before, after: before, within: before, occlusion: 0.0, tints: 1, spread };
     // Nothing that varies by more than the 8-bit paint's own steps.
     if n < 3 || (spread < 1.0 / 30.0 && before < CORRELATION) {
         return (out, vec![0.0; n]);
@@ -743,7 +761,7 @@ pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
         _ => HARMONICS,
     };
     let with_height = places >= 12;
-    let open: Vec<f64> = if with_height { open.iter().map(|o| o.max(0.05).log2()).collect() } else { Vec::new() };
+    let open: Vec<f64> = if with_height { open().iter().map(|o| o.max(0.05).log2()).collect() } else { Vec::new() };
     let terms_all = directions + if with_height { 2 } else { 0 };
     let row = |v: usize| {
         let mut row = harmonic_terms(normals[v]);
@@ -908,7 +926,9 @@ mod tests {
         let open = [1.0, 1.0, 1.0, 0.4, 0.7, 1.0, 1.0, 1.0];
         // What the fit gave: the pit lifted by three stops, one face pushed down.
         let mut stops = [0.0, 0.0, 0.0, 3.0, 2.5, 0.5, -1.0, 0.0];
-        deep_and_under(&mut stops, &light, &normals, &open, &[0.125; 8]);
+        deep_and_under(&mut stops, &light, &normals, &|| &open, &[0.125; 8]);
+        // With no corner near black nobody asks how open the corners are.
+        deep_and_under(&mut [0.5; 8], &[1.0, 0.9, 0.5, 0.4, 1.0, 0.3, 0.26, 1.0], &normals, &|| panic!("asked for"), &[0.125; 8]);
         let after: Vec<f64> = (0..8).map(|v| light[v] * 2f64.powf(stops[v])).collect();
         assert!((after[3] - 0.05).abs() < 1e-6, "the floor of the pit keeps its dark but for the shape's own shade: {after:?}");
         assert!((after[4] - 0.1 / 0.7).abs() < 1e-6, "and the wall: {after:?}");
@@ -1009,6 +1029,14 @@ mod tests {
         }
     }
 
+    /// Openness is most of a model's cook, and most vertex colours are one white: they do without.
+    #[test]
+    fn an_even_paint_asks_for_no_openness() {
+        let normals: Vec<V3> = (0..40).map(|n| unit([f64::from(n % 5) - 2.0, f64::from(n % 7) - 3.0, 1.0])).collect();
+        let samples = Samples { paint: &[[0.7, 0.6, 0.5]; 40], normals: &normals, height: &[0.0; 40], open: &|| panic!("asked for"), weight: &[1.0 / 40.0; 40], places: 40, flat: true };
+        assert_eq!(light_in(&samples).0.state, Cleaned::Even);
+    }
+
     #[test]
     fn a_tint_by_hue_is_kept() {
         // Moss over dirt, no light in it: green above, brown below, about the same brightness.
@@ -1060,7 +1088,6 @@ mod tests {
         let out = unpaint(&Part { posed: &plate, paint, albedo: 0.3, range: [0.02, 0.9] }, &occluders);
         assert!((out.occlusion - 1.0).abs() < 0.2, "{}", out.occlusion);
         assert!(out.stops[middle] > 1.0, "the closed-in middle is lifted");
-        assert!(out.cavity[middle] < 0.3, "and its occlusion kept apart");
     }
 
     #[test]
