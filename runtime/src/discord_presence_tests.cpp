@@ -311,7 +311,7 @@ void frames() {
     for (LumaEventNode* node : now) node->deliver(node);
 }
 
-bool g_status_on = true;
+std::atomic<bool> g_status_on{true};
 
 void events_of_the_wire() {
     using namespace galaxy::discord;
@@ -409,7 +409,7 @@ void presence_service() {
     FakeDiscord discord(test_base("service"), false, {{"\"ACTIVITY_JOIN_REQUEST\",\"args\"", script}});
     expect(discord.listening(), "presence: the stand-in listens");
     detail::set_pipe_for_tests(test_base("service"));
-    set_enabled_provider([] { return g_status_on; });
+    set_enabled_provider([] { return g_status_on.load(); });
     set_activity(Activity{"Good Egg Galaxy", "Dino Piranha"});
     start("123");
     expect(discord.wait_for("Good Egg Galaxy", std::chrono::seconds(5)), "presence: the game's status first");
