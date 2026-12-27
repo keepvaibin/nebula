@@ -81,11 +81,15 @@ static int32_t trigger(LumaCall* call, void* user) {
     if (k == 1) {
         static const char not_actor[64] = {0};
         const LumaPlace small = {.size = 4};
+        const LumaPlace no_offset = {.size = sizeof(LumaPlace), .offset = {0.0f, __builtin_nanf(""), 0.0f}};
+        const LumaPlace no_turn = {.size = sizeof(LumaPlace), .turn = {0.0f, 0.0f, __builtin_inff()}};
         LumaContentFxEffect none = 0;
         lt_fact("null_actor", fx->start(lt_mod, 0, GLOW, 0, 0, true, &none));
         lt_fact("empty_name", fx->start(lt_mod, player(), "", 0, 0, true, &none));
         lt_fact("null_out", fx->start(lt_mod, player(), GLOW, 0, 0, true, 0));
         lt_fact("small_place", fx->start(lt_mod, player(), GLOW, 0, &small, true, &none));
+        lt_fact("no_number_offset", fx->start(lt_mod, player(), GLOW, 0, &no_offset, true, &none));
+        lt_fact("no_number_turn", fx->start(lt_mod, player(), GLOW, 0, &no_turn, true, &none));
         lt_fact("not_actor", fx->start(lt_mod, (LumaActor)not_actor, GLOW, 0, 0, true, &none));
         lt_fact("on_model", fx->start_on_model(lt_mod, 1, GLOW, 0, 0, true, &none));
         lt_fact("stop_unknown", fx->stop(lt_mod, 999999, false));

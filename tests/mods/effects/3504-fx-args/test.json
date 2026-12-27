@@ -45,6 +45,14 @@
       "is": -1
     },
     {
+      "fact": "mod.je-fx-args.no_number_offset",
+      "is": -1
+    },
+    {
+      "fact": "mod.je-fx-args.no_number_turn",
+      "is": -1
+    },
+    {
       "fact": "mod.je-fx-args.not_actor",
       "is": -1
     },

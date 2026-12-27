@@ -149,6 +149,8 @@ static int32_t trigger(LumaCall* call, void* user) {
     if (k == 1) {
         static const char not_actor[64] = {0};
         const LumaPlace small = {.size = 4};
+        const LumaPlace no_offset = {.size = sizeof(LumaPlace), .offset = {0.0f, __builtin_nanf(""), 0.0f}};
+        const LumaPlace no_turn = {.size = sizeof(LumaPlace), .turn = {0.0f, 0.0f, __builtin_inff()}};
         LumaContentModel none = 0;
         uint32_t total = 0;
         lt_fact("null_actor", md->attach(lt_mod, 0, "Coin", LUMA_CONTENT_MODEL_ACTOR, 0, 0, &none));
@@ -156,6 +158,8 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("bad_follow", md->attach(lt_mod, player(), "Coin", (LumaContentModelFollow)3, 0, 0, &none));
         lt_fact("null_out", md->attach(lt_mod, player(), "Coin", LUMA_CONTENT_MODEL_ACTOR, 0, 0, 0));
         lt_fact("small_place", md->attach(lt_mod, player(), "Coin", LUMA_CONTENT_MODEL_ACTOR, 0, &small, &none));
+        lt_fact("no_number_offset", md->attach(lt_mod, player(), "Coin", LUMA_CONTENT_MODEL_ACTOR, 0, &no_offset, &none));
+        lt_fact("no_number_turn", md->attach(lt_mod, player(), "Coin", LUMA_CONTENT_MODEL_ACTOR, 0, &no_turn, &none));
         lt_fact("not_actor", md->attach(lt_mod, (LumaActor)not_actor, "Coin", LUMA_CONTENT_MODEL_ACTOR, 0, 0, &none));
         lt_fact("detach_unknown", md->detach(lt_mod, 999999));
         lt_fact("show_unknown", md->show(lt_mod, 999999, true));

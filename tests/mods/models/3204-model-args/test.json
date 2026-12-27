@@ -49,6 +49,14 @@
       "is": -1
     },
     {
+      "fact": "mod.jm-args.no_number_offset",
+      "is": -1
+    },
+    {
+      "fact": "mod.jm-args.no_number_turn",
+      "is": -1
+    },
+    {
       "fact": "mod.jm-args.not_actor",
       "is": -1
     },

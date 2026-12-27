@@ -881,6 +881,13 @@ namespace luma {
                             report(pMod, pWhere, 101u, "place", nullptr, nullptr);
                             return LUMA_E_ARGUMENT;
                         }
+                        // A place that is no number would put the model nowhere (set_place asks the same).
+                        for (u32 i = 0; i < 3; i++) {
+                            if (!std::isfinite(pPlaceCopy.offset[i]) || !std::isfinite(pPlaceCopy.turn[i])) {
+                                report(pMod, pWhere, 101u, "place", nullptr, nullptr);
+                                return LUMA_E_ARGUMENT;
+                            }
+                        }
                     }
                     LiveActor* const pHost = lumacore::liveActorOf(actor);
                     const u32 followed = modEnum(follow);
