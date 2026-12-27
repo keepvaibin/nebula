@@ -240,7 +240,8 @@ namespace TDDraw {
         drawSpherePart(rDraw, mtx, radius, 0.0f, TWO_PI, 0.0f, PI, color, segments, segments);
     }
 
-    // The site's native material holds the texture (`pTexture` as it set it).
+    // `pTexture` is not read: the texture drawn is the one the site's material held when the site last took it (TypedDraw's
+    // constructor or setMaterial). tools/check_vertex_stages.py refuses a material changed since.
     void drawTexture(TypedDraw& rDraw, const Vec2f& rPosition, const GameTexture* /*pTexture*/, const Vec2f& rSize) {
         // The shape program's quad (R4.6, kind 2): its place and size in numbers.
         NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_QUAD);
@@ -283,6 +284,7 @@ namespace TDDraw {
         put(shape.a, p1);
         put(shape.b, p2);
         put(shape.c, p3);
+        shape.color0 = 0xFFFFFFFFu;  // white, as drawTexture's
         shape.e[0] = left;
         shape.e[1] = top;
         shape.e[2] = rightTex;

@@ -1458,4 +1458,10 @@ if(Python3_EXECUTABLE)
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_file_moves.py")
     add_test(NAME galaxy_file_moves_check_tests
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_file_moves_test.py")
+    # A shape's draw (TDDraw) gives a written shader's colour stage every value it reads (materials/shape_instances.hlsl in place of
+    # the shader's own vertex stage), and a draw site has its material as it is.
+    add_test(NAME galaxy_vertex_stages_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_vertex_stages.py")
+    add_test(NAME galaxy_vertex_stages_check_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_vertex_stages_test.py")
 endif()

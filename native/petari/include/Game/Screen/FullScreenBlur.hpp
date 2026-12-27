@@ -3,6 +3,8 @@
 #include "Game/System/NebulaFrameClock.hpp"
 
 namespace MR {
+    // Its two pipelines registered with the scene's own (CenterScreenBlur::init), so its first picture has them.
+    void prepareFullScreenBlur();
     void drawFullScreenBlur(f32);
     void drawFullScreenBlur(f32, f32, u8, u8);
 

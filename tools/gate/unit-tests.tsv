@@ -254,6 +254,7 @@ unit/windows	galaxy_settings_system_page_tests
 unit/windows	galaxy_settings_transaction_tests
 unit/windows	galaxy_setup_engine_tests
 unit/windows	galaxy_setup_helpers_tests
+unit/windows	galaxy_shape_material_tests
 unit/windows	galaxy_silhouette_near_tests
 unit/windows	galaxy_speaker_law_tests
 unit/windows	galaxy_spin_hold_tests
@@ -280,6 +281,8 @@ unit/windows	galaxy_update_tests
 unit/windows	galaxy_upscaler_status_tests
 unit/windows	galaxy_vendor_download_tests
 unit/windows	galaxy_vendor_latency_tests
+unit/windows	galaxy_vertex_stages_check
+unit/windows	galaxy_vertex_stages_check_tests
 unit/windows	galaxy_video_memory_reading_tests
 unit/windows	galaxy_vk_driver_key_tests
 unit/windows	galaxy_vk_host_copy_image_tests
@@ -326,6 +329,7 @@ unit/game	native_formatted_name_tests
 unit/game	native_frame_chunks_tests
 unit/game	native_frame_counter_tests
 unit/game	native_frame_list_tests
+unit/game	native_full_screen_blur_draw_tests
 unit/game	native_full_screen_blur_tests
 unit/game	native_fur_map_tests
 unit/game	native_gravity_bound_tests
