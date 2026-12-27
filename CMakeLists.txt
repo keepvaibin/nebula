@@ -490,6 +490,7 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/render/vblank_clock_win32.cpp
     runtime/src/render/renderer_d3d12.cpp
     runtime/src/render/renderer_common.cpp
+    runtime/src/render/screenshot.cpp
     runtime/src/render/gpu_upload_ring.cpp
     runtime/src/render/release_worker.cpp
     runtime/src/render/galaxy_select.cpp
@@ -855,6 +856,8 @@ target_compile_definitions(galaxy_menu_steps_tests PRIVATE MODS_TESTS_DIR="${gal
     TEXT_TABLE="${galaxy_root}/localization/NebulaText.tsv")
 galaxy_test(galaxy_native_settings_mods_tests SOURCES ${rt}/ui/native_settings_mods_tests.cpp LIBS galaxy_render)
 target_compile_definitions(galaxy_native_settings_mods_tests PRIVATE MODS_FIXTURES_DIR="${galaxy_root}/runtime/tests")
+# The player's screenshots (F2): the key's rule and way through the menu, the file's name, size and writing.
+galaxy_test(galaxy_screenshot_tests SOURCES ${rt}/render/screenshot_tests.cpp LIBS galaxy_render)
 # Every setting of galaxy/ui/settings_keys.inc from its row to the files and back, all or nothing.
 galaxy_test(galaxy_settings_transaction_tests SOURCES ${rt}/ui/settings_transaction_tests.cpp LIBS galaxy_render)
 target_compile_definitions(galaxy_settings_transaction_tests PRIVATE
@@ -1030,6 +1033,7 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/ui/settings_transaction.cpp
         runtime/src/render/vblank_clock_win32.cpp
         runtime/src/render/renderer_common.cpp
+        runtime/src/render/screenshot.cpp
         runtime/src/render/gpu_upload_ring.cpp
         runtime/src/render/release_worker.cpp
         runtime/src/render/window_owner.cpp
@@ -1191,6 +1195,7 @@ if(NEBULA_D3D11)
         runtime/src/ui/launcher.cpp
         runtime/src/render/vblank_clock_win32.cpp
         runtime/src/render/renderer_common.cpp
+        runtime/src/render/screenshot.cpp
         runtime/src/render/gpu_upload_ring.cpp
         runtime/src/render/release_worker.cpp
         runtime/src/render/window_owner.cpp

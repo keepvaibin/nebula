@@ -22,6 +22,7 @@ namespace {
     const u32 cRoom = 512;      // bytes of a line (a mod's name is cut at 40 characters)
 
     u32 sTold = 0;  // the lines the last fact told (file scope: the module has no run-time initialisation)
+    bool sNoticeTold = false;
 
     // A line as the host gives it, its code points and its fact: near a page together, so not on the stack (the module
     // has no stack probe: nebula_runtime_win.c). The sign is drawn on the game thread only.
@@ -49,6 +50,35 @@ namespace {
         }
         return n;
     }
+    // A line, `x` from the left (the text's middle with `centred`) and `y` from the top: a black edge on every side, then
+    // the words over it, readable over whatever lies there.
+    void drawLine(Ui::Font* pFont, const char* pLine, f32 x, f32 y, const Color8& words, bool centred) {
+        Ui::WideTextWriter writer;
+        writer.SetFont(*pFont);
+        const f32 fontHeight = static_cast< f32 >(pFont->GetHeight());
+        writer.SetScale(fontHeight > 0.0f ? cSize / fontHeight : 1.0f);
+        writer.SetDrawFlag(centred ? Ui::WideTextWriter::VERTICAL_ORIGIN_TOP | Ui::WideTextWriter::HORIZONTAL_ALIGN_CENTER |
+                                         Ui::WideTextWriter::HORIZONTAL_ORIGIN_CENTER
+                                   : Ui::WideTextWriter::VERTICAL_ORIGIN_TOP);
+        const f32 mtx[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+        Ui::detail::SetDrawMtx(mtx);
+        const u32 length = codesOf(sCodes, cRoom, pLine);
+        PlainRuns plain;
+        const TextRuns text = plain.view(sCodes, length);
+        for (s32 pass = 0; pass < 9; pass++) {
+            const s32 at = pass < 4 ? pass : pass == 8 ? 4 : pass + 1;  // the middle of the 3 by 3 places last
+            Color8 tint;
+            if (at == 4) {
+                tint = words;
+            } else {
+                tint.set(0, 0, 0, 255);
+            }
+            writer.SetTextColor(tint);
+            writer.Setup();
+            writer.SetCursor(x + static_cast< f32 >(at % 3 - 1) * 1.5f, y + static_cast< f32 >(at / 3 - 1) * 1.5f);
+            (void)writer.PrintRuns(text, TextRunReader::begin(), TextRunReader::end(text));
+        }
+    }
 }  // namespace
 
 namespace NebulaDeviceSign {
@@ -69,35 +99,11 @@ namespace NebulaDeviceSign {
         NebulaFrameCounter::safeInsets(NebulaHost::option(NEBULA_OPTION_SAFE_TOP_LEFT), width, height, &top, &left);
 
         MR::setupScreen2D();
-        Ui::WideTextWriter writer;
-        writer.SetFont(*pFont);
-        const f32 fontHeight = static_cast< f32 >(pFont->GetHeight());
-        writer.SetScale(fontHeight > 0.0f ? cSize / fontHeight : 1.0f);
-        writer.SetDrawFlag(Ui::WideTextWriter::VERTICAL_ORIGIN_TOP);
-        const f32 mtx[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
-        Ui::detail::SetDrawMtx(mtx);
+        Color8 gold;
+        gold.set(255, 214, 92, 255);
         u32 shown = 0;
         do {
-            const u32 length = codesOf(sCodes, cRoom, sLine);
-            PlainRuns plain;
-            const TextRuns text = plain.view(sCodes, length);
-            const f32 x = left + cMargin;
-            const f32 y = top + cMargin + cStep * static_cast< f32 >(shown);
-            // A black edge on every side, then the words over it: readable over whatever a mod drew there.
-            for (s32 pass = 0; pass < 9; pass++) {
-                const s32 at = pass < 4 ? pass : pass == 8 ? 4 : pass + 1;  // the middle of the 3 by 3 places last
-                const bool words = at == 4;
-                Color8 tint;
-                if (words) {
-                    tint.set(255, 214, 92, 255);
-                } else {
-                    tint.set(0, 0, 0, 255);
-                }
-                writer.SetTextColor(tint);
-                writer.Setup();
-                writer.SetCursor(x + static_cast< f32 >(at % 3 - 1) * 1.5f, y + static_cast< f32 >(at / 3 - 1) * 1.5f);
-                (void)writer.PrintRuns(text, TextRunReader::begin(), TextRunReader::end(text));
-            }
+            drawLine(pFont, sLine, left + cMargin, top + cMargin + cStep * static_cast< f32 >(shown), gold, false);
             if (shown >= sTold && luma::modlog::facts()) {
                 luma::modlog::jsonString(sJson, sizeof(sJson), sLine);
                 luma::modlog::fact("mods.device_sign", sJson);
@@ -105,5 +111,32 @@ namespace NebulaDeviceSign {
             shown++;
         } while (shown < cLines && host->device_sign(host->user, shown, sLine, sizeof(sLine)) != 0u);
         sTold = shown;
+    }
+
+    void drawNotice() {
+        const NebulaHostServices* const host = nebula_host();
+        if (host->device_sign(host->user, NEBULA_SIGN_SCREENSHOT, sLine, sizeof(sLine)) == 0u) {
+            sNoticeTold = false;
+            return;
+        }
+        Ui::Font* const pFont = MR::getFontOnCurrentLanguage();
+        if (pFont == nullptr) {
+            return;
+        }
+        const f32 width = static_cast< f32 >(MR::getScreenWidth());
+        const f32 height = static_cast< f32 >(MR::getScreenHeight());
+        f32 top;
+        f32 left;
+        NebulaFrameCounter::safeInsets(NebulaHost::option(NEBULA_OPTION_SAFE_TOP_LEFT), width, height, &top, &left);
+
+        MR::setupScreen2D();
+        Color8 white;
+        white.set(255, 255, 255, 255);
+        drawLine(pFont, sLine, width * 0.5f, top + cMargin, white, true);
+        if (!sNoticeTold && luma::modlog::facts()) {
+            luma::modlog::jsonString(sJson, sizeof(sJson), sLine);
+            luma::modlog::fact("screenshot.notice", sJson);
+        }
+        sNoticeTold = true;
     }
 }  // namespace NebulaDeviceSign

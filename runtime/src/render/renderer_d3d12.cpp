@@ -1,4 +1,5 @@
 // RendererD3D12: device and swap chain, scene targets and copies, presentation.
+#include "galaxy/render/screenshot.h"
 #include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/dynamic_resolution_live.h"
 #include "galaxy/render/gpu_drains.h"
@@ -3028,6 +3029,7 @@ RendererD3D12::Kept RendererD3D12::take_apart_lost_device() {
     keep_window_ = true;
     device_gone_ = true;
     captures_.clear();  // their copies went with the device
+    screenshot::abandon_all();
     try {
         shutdown();
     } catch (const std::exception& error) {
@@ -3077,6 +3079,7 @@ void RendererD3D12::shutdown() {
     retain_shutdown_failure("diagnostic captures", [&] {
         debug_log_backbuffer_readback();
         wait_picture_files();
+        screenshot::wait();
     });
     // Streamline shuts down before the swap chain and device it wraps go; a retired DLSS context (in the retire ring,
     // the GPU drained above) frees its viewport's resources first.
@@ -3159,6 +3162,7 @@ void RendererD3D12::shutdown() {
     display_reading_ = OutputHdr{};
     set_display_hdr(DisplayHdr{});
     captures_.clear();
+    screenshot::abandon_all();
     if (frame_pass_requests_ != 0u) {
         std::cerr << "[frame-pass-work] requests=" << frame_pass_requests_
                   << " passes=" << frame_passes_drawn_ << '\n';
@@ -3686,6 +3690,7 @@ void RendererD3D12::begin_frame() {
     host_window::watch_render_config_file();
     reconcile_display_state();
     apply_pending_resize();
+    begin_screenshot_frame();
     if (const bool fsr = fsr_generation_wanted(); fsr != fsr_swap_chain_ && !streamline_frame_open_) {
         recreate_swap_chain(fsr);
     }
@@ -6926,9 +6931,54 @@ void RendererD3D12::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     bound_rt_aux_ = 0xFFu;
 }
 
+void RendererD3D12::begin_screenshot_frame() {
+    use_shot_set(false);
+    shot_output_ = {};
+    shot_due_ = screenshot::frame_begins();
+    if (!shot_due_) {
+        return;
+    }
+    const screenshot::Size size = screenshot::compose_size({content_output_.width, content_output_.height},
+                                                           {upscale_output_.width, upscale_output_.height});
+    if (content_output_.empty() || size.width == 0u) {
+        return;
+    }
+    std::uint64_t usage = 0u;
+    std::uint64_t budget = 0u;
+    if (memory_.read_now(usage, budget)) {
+        if (const std::uint64_t asked = galaxy::extensions::vram_budget_bytes(); asked != 0u) {
+            budget = asked;
+        }
+        if (usage + std::uint64_t{size.width} * size.height * screenshot::kBytesPerPixel > budget) {
+            std::cerr << "[screenshot] no video memory for " << size.width << "x" << size.height << ": the window's size\n";
+            return;
+        }
+    }
+    shot_output_ = FrameMap(size.width, size.height);
+}
+
+void RendererD3D12::use_shot_set(bool use) {
+    if (use == shot_set_in_) {
+        return;
+    }
+    std::swap(alt_scene_, shot_scene_);
+    std::swap(alt_scene_rtv_heap_, shot_rtv_heap_);
+    std::swap(alt_scene_dsv_heap_, shot_dsv_heap_);
+    shot_set_in_ = use;
+    if (!use && shot_scene_.color) {
+        // Frames in flight and this frame's list may still name them.
+        retire_resource(std::move(shot_scene_.color));
+        retire_resource(std::move(shot_scene_.depth));
+        shot_scene_.color.Reset();
+        shot_scene_.depth.Reset();
+        shot_scene_.map = shot_scene_.extent = FrameMap{};
+        release_conv_table(shot_scene_.conv_ring);
+    }
+}
+
 bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     if (resolve_msaa_only && (output_scene_active_ || scene_temporal_ || live_->msaa.samples <= 1u ||
-                             output_frame_for_window() != live_->map)) {
+                             (shot_output_.empty() ? output_frame_for_window() : shot_output_) != live_->map)) {
         return false;
     }
     const bool temporal = scene_temporal_;
@@ -6940,17 +6990,32 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     // output's size, whatever the step (the HUD never follows it).
     const bool rectangle = live_->map != live_->extent;
     const RenderConfig cfg = get_render_config();
-    const FrameMap output = resolve_msaa_only || content_output_.empty() ? output_frame_for_window() : content_output_;
+    const FrameMap output = !shot_output_.empty() ? shot_output_
+                              : resolve_msaa_only || content_output_.empty() ? output_frame_for_window()
+                                                                              : content_output_;
     const FrameMap target = upscale_output_.empty() ? output : upscale_output_;
     const SceneExtents sizes{{target.width, target.height}, {live_->map.width, live_->map.height}};
     const bool full = resolve_msaa_only || temporal || rectangle ||
-                      render_hud_at_output(cfg, {output.width, output.height}, sizes) || sharp_2d_requested();
+                      render_hud_at_output(cfg, {output.width, output.height}, sizes) || sharp_2d_requested() ||
+                      (!shot_output_.empty() && output != live_->map);  // a screenshot's size, whatever the upscaler says
     if (output_scene_active_ || !full) {
         return false;
     }
-    if (output.empty() || (output == live_->map && !temporal && !resolve_msaa_only && !rectangle) ||
-        !ensure_output_scene(output)) {
-        temporal_history_valid_ = false;
+    const bool as_scene = output == live_->map && !temporal && !resolve_msaa_only && !rectangle;
+    if (!shot_output_.empty() && !as_scene) {
+        use_shot_set(true);
+        if (!ensure_output_scene(output)) {
+            std::cerr << "[screenshot] no target of " << output.width << "x" << output.height << ": the window's size\n";
+            use_shot_set(false);
+            shot_output_ = {};
+            scene_temporal_ = temporal;
+            return begin_output_scene(resolve_msaa_only);
+        }
+    }
+    if (output.empty() || as_scene || !ensure_output_scene(output)) {
+        if (!as_scene || shot_output_.empty()) {
+            temporal_history_valid_ = false;
+        }
         return false;
     }
     // The upscaler makes the internal resolution: in the output target itself where the two are one size, else in a picture
@@ -6958,7 +7023,7 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     bool upscaled = false;
     if (temporal) {
         const FrameMap made(temporal_output_w_, temporal_output_h_);
-        const bool direct = made == output;
+        const bool direct = made == (shot_output_.empty() ? output : content_output_);  // as every frame's
         scene_temporal_ = true;
         upscaled = (direct || ensure_upscaled(made)) &&
                    record_temporal_upscale(direct ? alt_scene_.color.Get() : upscaled_.Get(), made) &&
@@ -6967,7 +7032,7 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
         temporal_history_valid_ = temporal_history_valid_ && upscaled;
     } else if (!rectangle && !resolve_msaa_only &&
                (output.width < live_->map.width || output.height < live_->map.height ||
-                (cfg.upscaler != 0u && target != output))) {
+                (cfg.upscaler != 0u && target != (shot_output_.empty() ? output : content_output_)))) {
         // A scene larger than the output is averaged down, and a spatial upscaler makes the internal resolution first.
         resolve_scene(false);
         upscaled = record_scene_finish(live_->color.Get(), live_->map);
@@ -6978,7 +7043,9 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
         command_list_->ClearDepthStencilView(
             live_->dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
             far_values.reversed_depth, 0u, 0u, nullptr);
-        take_fg_hudless_scene();
+        if (shot_output_.empty()) {  // that one picture without its in-between (another size than the chain's)
+            take_fg_hudless_scene();
+        }
         return true;
     }
     // The whole scene scene target, resampled into the output target with the display
@@ -6999,6 +7066,7 @@ void RendererD3D12::end_output_scene() {
     end_layer_2d();
     if (output_scene_active_) {
         swap_scene_sets();
+        use_shot_set(false);
     }
 }
 
@@ -7447,8 +7515,100 @@ bool RendererD3D12::present(
         generated_capture_path_ = next_backbuffer_capture_path_ + ".generated.ppm";
     }
 
+    // The player's screenshot (F2), after everything the window is given: it draws into a target of its own.
+    if (!black && screenshot::take(frame->picture_number, frame->for_screenshot)) {
+        record_screenshot(*source, content_viewport.width, content_viewport.height);
+    }
+
     back.undo();
     return capture_backbuffer;
+}
+
+// The picture at the size the game renders it (screenshot::picture_size), in SDR colours whatever the swap chain is: the
+// window's own last write (post chain or blit) run into an 8-bit target of that size, without the window's black bars.
+void RendererD3D12::record_screenshot(const DisplayTexture& source, int view_width, int view_height) {
+    const screenshot::Size size = screenshot::picture_size(
+        {source.width, source.height}, {static_cast<std::uint32_t>(view_width), static_cast<std::uint32_t>(view_height)});
+    if (!screenshot_rtv_heap_) {
+        D3D12_DESCRIPTOR_HEAP_DESC dhd{};
+        dhd.NumDescriptors = 1;
+        dhd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        if (FAILED(device_->CreateDescriptorHeap(&dhd, IID_PPV_ARGS(&screenshot_rtv_heap_)))) {
+            screenshot::abandon();
+            return;
+        }
+    }
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = size.width;
+    desc.Height = size.height;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = kBackbufferFormat;
+    desc.SampleDesc.Count = 1;
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    D3D12_CLEAR_VALUE black{};
+    black.Format = kBackbufferFormat;
+    black.Color[3] = 1.0f;
+    Microsoft::WRL::ComPtr<ID3D12Resource> target;
+    if (size.width == 0u || size.height == 0u || size.width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+        size.height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+        FAILED(create_texture(device_.Get(), &heap, D3D12_HEAP_FLAG_NONE, &desc, gpu::Use::ColorWrite, &black,
+                              IID_PPV_ARGS(&target)))) {
+        screenshot::abandon();
+        return;
+    }
+    (void)target->SetName(L"screenshot");
+    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = screenshot_rtv_heap_->GetCPUDescriptorHandleForHeapStart();
+    device_->CreateRenderTargetView(target.Get(), nullptr, rtv);
+    command_list_->ClearRenderTargetView(rtv, black.Color, 0, nullptr);
+    command_list_->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    const D3D12_VIEWPORT whole{0.0f, 0.0f, static_cast<float>(size.width), static_cast<float>(size.height), 0.0f, 1.0f};
+    srv_ring_.bind(command_list_.Get());
+    if (post_process_.ready()) {
+        post_process_.record(command_list_.Get(), srv_ring_, source.texture.Get(), source.width, source.height, rtv, whole,
+                             frame_index_, kFramesInFlight, capture_output(hdr_output_));
+    } else {
+        const DescriptorRing::Table table = srv_ring_.allocate(1);
+        D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+        view.Format = source.texture->GetDesc().Format;
+        view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        view.Texture2D.MipLevels = 1;
+        srv_ring_.write_view(table.cpu, source.texture.Get(), view);
+        const D3D12_RECT scissor{0, 0, static_cast<LONG>(size.width), static_cast<LONG>(size.height)};
+        command_list_->SetGraphicsRootSignature(s_blit_root_sig.Get());
+        command_list_->SetPipelineState(blit_pipeline_.Get());
+        command_list_->SetGraphicsRootDescriptorTable(0, table.gpu);
+        command_list_->RSSetViewports(1, &whole);
+        command_list_->RSSetScissorRects(1, &scissor);
+        command_list_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        command_list_->DrawInstanced(3, 1, 0, 0);
+    }
+    invalidate_draw_bindings();
+
+    const UINT pitch = (size.width * 4u + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1u) & ~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1u);
+    CaptureReadback readback = capture_readback(static_cast<UINT64>(pitch) * size.height, L"screenshot readback");
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(target.Get(), gpu::Use::ColorWrite, gpu::Use::CopySource);
+    uses.issue();
+    D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
+    src.pResource = target.Get();
+    src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    dst.pResource = readback.buffer.Get();
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst.PlacedFootprint.Footprint.Format = kBackbufferFormat;
+    dst.PlacedFootprint.Footprint.Width = size.width;
+    dst.PlacedFootprint.Footprint.Height = size.height;
+    dst.PlacedFootprint.Footprint.Depth = 1;
+    dst.PlacedFootprint.Footprint.RowPitch = pitch;
+    command_list_->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    Captures::Capture capture{std::move(readback), 0u, {}, size.width, size.height, pitch, Captures::Form::Rgba8};
+    capture.screenshot = true;
+    captures_.recorded(std::move(capture));
+    retire_resource(std::move(target));
 }
 
 RendererD3D12::CaptureReadback RendererD3D12::capture_readback(UINT64 bytes, const wchar_t* name) {
@@ -7528,6 +7688,10 @@ void RendererD3D12::debug_log_backbuffer_readback() {
         d3d_check(capture.readback.buffer->Map(0, &range, &mapped), "Map capture readback");
         const D3D12_RANGE no_write{0, 0};
         const ScopeExit unmap([&]() noexcept { capture.readback.buffer->Unmap(0, &no_write); });
+        if (capture.screenshot) {
+            screenshot::deliver(width, height, static_cast<const std::uint8_t*>(mapped), capture.pitch);
+            return;
+        }
         write_capture_rows(std::move(capture.path), static_cast<const std::uint8_t*>(mapped), width, height,
                            capture.pitch, capture.form);
     });

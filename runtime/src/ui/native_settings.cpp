@@ -34,6 +34,9 @@
 #include "galaxy/render/rt/rt_stage.h"
 #include "galaxy/render/renderer_choice.h"
 #include "galaxy/render/renderer_common.h"
+#include "galaxy/render/screenshot.h"
+#include "galaxy/platform_paths.h"
+#include <nebula_game_api.h>
 #if defined(_WIN32)
 #include "galaxy/render/renderer_check.h"
 #endif
@@ -8394,11 +8397,51 @@ void native_settings_focus_lost() noexcept {
     s_capture_focus_lost.store(true, std::memory_order_relaxed);
 }
 
+namespace {
+
+// F2 (render/screenshot.h): a picture, unless the player's own bindings or a running mod have the key, or a binding
+// waits for one. The key then goes on as it did before there were screenshots.
+void ask_for_screenshot(bool was_down, bool modified) {
+    screenshot::KeyPress press;
+    press.key = screenshot::kKey;
+    press.held = was_down;
+    press.modified = modified;
+    press.benchmark = galaxy::bench::running();
+    {
+        const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
+        press.choosing_a_key = controls_capturing();
+    }
+    constexpr auto f2 = static_cast<std::uint8_t>(screenshot::kKey);
+    const auto keys = galaxy::input::referenced_keys(
+        galaxy::input::get_controls_config().table(galaxy::input::ControlScheme::Keyboard));
+    press.bound = std::find(keys.keys.begin(), keys.keys.begin() + keys.count, f2) != keys.keys.begin() + keys.count;
+    if (galaxy::input::mod_actions::any()) {
+        const galaxy::input::InputSource source{galaxy::input::SourceKind::Key, f2};
+        for (const auto& action : galaxy::input::mod_actions::list(galaxy::input::ControlScheme::Keyboard)) {
+            // Its own binding, else its default.
+            const bool own = !std::all_of(action.bindings.begin(), action.bindings.end(),
+                                          [](const galaxy::input::InputSource& bound) { return bound.empty(); });
+            press.used_by_mod |= own ? std::find(action.bindings.begin(), action.bindings.end(), source) != action.bindings.end()
+                                     : action.key == source;
+        }
+    }
+    if (!screenshot::key_takes_picture(press)) return;
+    const std::filesystem::path data = galaxy::nebula_data_directory();
+    screenshot::set_folder(data.empty() ? data : data / "screenshots");
+    (void)screenshot::request();
+}
+
+}  // namespace
+
 bool native_settings_handle_window_key(
     std::uintptr_t virtual_key,
     bool was_down,
     std::uint32_t normalized,
-    bool shift) {
+    bool shift,
+    bool modified) {
+    if (screenshot::kOffered && virtual_key == screenshot::kKey) {
+        ask_for_screenshot(was_down, modified);
+    }
     {
         const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
         s_handled_key_normalized = normalized;
@@ -8833,6 +8876,12 @@ std::int32_t take_pointer_wheel() noexcept {
 }  // namespace galaxy::render
 
 std::string galaxy::ui::device_sign(unsigned index) {
+    if (index == NEBULA_SIGN_SCREENSHOT) {
+        const auto notice = galaxy::render::screenshot::notice();
+        if (!notice) return {};
+        return notice->saved ? galaxy::modlog::row_words("Screenshot.Saved", {}, {{"file", notice->file}})
+                             : galaxy::modlog::row_words("Screenshot.Failed", {}, {});
+    }
     const std::vector<galaxy::luma_capture::DeviceInUse> open = galaxy::luma_capture::devices_in_use();
     if (index >= open.size()) return {};
     const galaxy::luma_capture::DeviceInUse& device = open[index];

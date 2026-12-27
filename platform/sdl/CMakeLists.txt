@@ -132,6 +132,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/ui/settings_save_model.cpp
     ${rt}/ui/settings_transaction.cpp
     ${rt}/render/renderer_common.cpp
+    ${rt}/render/screenshot.cpp
     ${rt}/render/gpu_upload_ring.cpp
     ${rt}/render/release_worker.cpp
     ${rt}/render/texture_store.cpp

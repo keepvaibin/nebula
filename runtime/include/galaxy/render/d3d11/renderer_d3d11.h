@@ -249,6 +249,10 @@ public:
     // HDR output's 2D layer (RendererD3D12::begin_layer_2d): Direct3D 11 draws no float scene.
     void begin_layer_2d() noexcept {}
     [[nodiscard]] bool output_scene_active() const noexcept { return output_scene_active_; }
+    // This frame is composed for a screenshot: its size is not the screen's (RendererD3D12).
+    [[nodiscard]] bool screenshot_frame() const noexcept { return !shot_output_.empty(); }
+    // The picture this frame makes is one a screenshot waits for, whatever its size.
+    [[nodiscard]] bool screenshot_due() const noexcept { return shot_due_; }
     // Temporal upscaling: none on Direct3D 11.
     [[nodiscard]] bool scene_temporal_begin(float& jitter_x, float& jitter_y) {
         jitter_x = jitter_y = 0.0f;
@@ -485,6 +489,10 @@ private:
                          std::uint8_t copy_format, float src_x, float src_y, float step_x, float step_y);
     // The output scene target at `output`'s size (single-sample), made when it is not that already.
     [[nodiscard]] bool ensure_output_set(const FrameMap& output);
+    // A screenshot's frame (screenshot.h), composed as for a window of the internal size in an output set of its own,
+    // which goes when the frame has been shown (RendererD3D12::begin_screenshot_frame).
+    void begin_screenshot_frame();
+    void use_shot_set(bool use);
     // The open scene pass's targets, viewport and scissor bound again (after one of the renderer's own draws or a part).
     void bind_pass_targets();
 
@@ -525,6 +533,8 @@ private:
     void gpu_pass(GpuPass pass);
     // The picture as the window shows it, drawn into `target`: black, the picture in its content rectangle through the
     // post chain or the plain blit.
+    // The player's screenshot of `source`, shown in `content` of the window (render/screenshot.h).
+    void record_screenshot(const DisplayTexture& source, const galaxy::ContentViewport& content);
     void draw_presented_picture(ID3D11RenderTargetView* target, const d3d11::Texture& picture, unsigned width, unsigned height,
                                 const galaxy::ContentViewport& content);
 
@@ -629,6 +639,12 @@ private:
     FrameMap* live_extent_ = &scene_set_extent_;
     SceneSet wide_scene_;
     SceneSet alt_scene_;
+    SceneSet shot_scene_;
+    FrameMap shot_scene_map_{};
+    FrameMap shot_scene_extent_{};
+    bool shot_due_ = false;
+    FrameMap shot_output_{};   // this frame's screenshot size; empty: none
+    bool shot_set_in_ = false;  // shot_scene_ stands in alt_scene_'s place
     FrameMap alt_scene_map_{};
     FrameMap alt_scene_extent_{};  // its allocated size (alt_scene_map_: the part drawn), traded with *live_extent_
     std::unordered_map<std::uint64_t, Picture> pictures_;

@@ -30,6 +30,7 @@
 
 #include "galaxy/render/display_wait.h"
 #include "galaxy/render/present_clock.h"
+#include "galaxy/render/screenshot.h"
 #include "galaxy/portable.h"
 #include "galaxy/render/render_core.h"
 #include "render/core/frame_plan.h"
@@ -2768,7 +2769,9 @@ void RenderCore::walk_frame(ListEntry& entry, const core::WalkTime& time, bool p
             renderer_.set_debug_capture_paths(snapshot_path);
         }
         galaxy::pacing::shows_still_run(presented_still_run(*selected));
+        screenshot::set_in_between(!real);
         renderer_.present(selected, !snapshot_path.empty());
+        screenshot::set_in_between(false);
         if (!snapshot_path.empty()) {
             renderer_.set_debug_capture_paths({});
         }

@@ -216,14 +216,15 @@ void home_menu_choose(unsigned answer) noexcept;
 [[nodiscard]] bool native_window_input_captured() noexcept;
 // `was_down` is Win32 LPARAM bit 30. Repeated F1 messages are consumed without
 // toggling so keyboard autorepeat cannot flap the overlay. `shift`: a Shift key was held (Shift+Tab turns the
-// settings back a page).
+// settings back a page). `modified`: Ctrl, Alt, Windows or Command was held (no screenshot then: F2 alone takes one).
 // The window lost the keyboard: a CONTROLS row that waits for a press waits no longer.
 void native_settings_focus_lost() noexcept;
 [[nodiscard]] bool native_settings_handle_window_key(
     std::uintptr_t virtual_key,
     bool was_down,
     std::uint32_t normalized = 0u,
-    bool shift = false);
+    bool shift = false,
+    bool modified = false);
 // A key from a controller.
 bool native_settings_pad_key(std::uintptr_t virtual_key);
 // A mouse button while a binding waits for its input: true when it took it.

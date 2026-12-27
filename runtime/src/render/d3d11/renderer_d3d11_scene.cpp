@@ -7,6 +7,7 @@
 // Direct3D 11 has no render passes: the scene pass is the scene target bound with its draws recorded (gpu::Encoder),
 // replayed when it ends or the renderer draws in it (flush_draws). Every call here that reads or writes a target itself
 // ends the pass first or runs the recorded draws, so the context sees each call in the stream's order.
+#include "galaxy/render/screenshot.h"
 #include "galaxy/host_extension.h"
 #include "galaxy/render/d3d11/renderer_d3d11.h"
 
@@ -418,11 +419,55 @@ bool RendererD3D11::ensure_output_set(const FrameMap& output) {
 
 // As renderer_d3d12.cpp begin_output_scene without a temporal upscaler: the whole scene target resampled into the output
 // scene target with the display copy's identity settings, which then takes its place with its depth at the far plane.
+void RendererD3D11::begin_screenshot_frame() {
+    if (!output_scene_active_) {
+        use_shot_set(false);
+    }
+    shot_output_ = {};
+    shot_due_ = screenshot::frame_begins();
+    if (!shot_due_) {
+        return;
+    }
+    const screenshot::Size size = screenshot::compose_size({content_output_.width, content_output_.height},
+                                                           {target_map_.width, target_map_.height});
+    if (content_output_.empty() || size.width == 0u) {
+        return;
+    }
+    std::uint64_t usage = 0u;
+    std::uint64_t budget = 0u;
+    if (video_memory(usage, budget)) {
+        if (const std::uint64_t asked = galaxy::extensions::vram_budget_bytes(); asked != 0u) {
+            budget = asked;
+        }
+        if (usage + std::uint64_t{size.width} * size.height * screenshot::kBytesPerPixel > budget) {
+            std::cerr << "[screenshot] no video memory for " << size.width << "x" << size.height << ": the window's size\n";
+            return;
+        }
+    }
+    shot_output_ = FrameMap(size.width, size.height);
+}
+
+void RendererD3D11::use_shot_set(bool use) {
+    if (use == shot_set_in_) {
+        return;
+    }
+    std::swap(alt_scene_, shot_scene_);
+    std::swap(alt_scene_map_, shot_scene_map_);
+    std::swap(alt_scene_extent_, shot_scene_extent_);
+    shot_set_in_ = use;
+    if (!use && shot_scene_.color) {
+        destroy_scene_set(shot_scene_);
+        shot_scene_map_ = shot_scene_extent_ = FrameMap{};
+    }
+}
+
 bool RendererD3D11::begin_output_scene(bool resolve_msaa_only) {
     if (output_scene_active_ || !live_->color) {
         return false;
     }
-    const FrameMap output = resolve_msaa_only || content_output_.empty() ? output_frame_for_window() : content_output_;
+    const FrameMap output = !shot_output_.empty()                        ? shot_output_
+                            : resolve_msaa_only || content_output_.empty() ? output_frame_for_window()
+                                                                            : content_output_;
     const FrameMap target = target_map_.empty() ? output : target_map_;
     bool finished = false;
     if (resolve_msaa_only) {
@@ -435,13 +480,23 @@ bool RendererD3D11::begin_output_scene(bool resolve_msaa_only) {
         // at the output's size, whatever the step (the HUD never follows it).
         const bool rectangle = *live_map_ != *live_extent_;
         const SceneExtents sizes{{target.width, target.height}, {live_map_->width, live_map_->height}};
-        const bool full = rectangle || render_hud_at_output(cfg, {output.width, output.height}, sizes) || sharp_2d_requested();
+        const bool full = rectangle || render_hud_at_output(cfg, {output.width, output.height}, sizes) || sharp_2d_requested() ||
+                          (!shot_output_.empty() && output != *live_map_);  // a screenshot's size (RendererD3D12)
         if (!full || (output == *live_map_ && !rectangle)) {
             return false;
         }
         // A scene larger than the output is averaged down, and a spatial upscaler makes the internal resolution first.
         finished = !rectangle && (output.width < live_map_->width || output.height < live_map_->height ||
-                                  (cfg.upscaler != 0u && target != output));
+                                  (cfg.upscaler != 0u && target != (shot_output_.empty() ? output : content_output_)));
+    }
+    if (!shot_output_.empty()) {
+        use_shot_set(true);
+        if (!ensure_output_set(output)) {
+            std::cerr << "[screenshot] no target of " << output.width << "x" << output.height << ": the window's size\n";
+            use_shot_set(false);
+            shot_output_ = {};
+            return begin_output_scene(resolve_msaa_only);
+        }
     }
     if (output.empty() || !ensure_output_set(output)) {
         return false;
@@ -469,6 +524,7 @@ void RendererD3D11::end_output_scene() {
         return;
     }
     swap_scene_sets();
+    use_shot_set(false);
     bind_scene();
 }
 
@@ -1188,10 +1244,15 @@ void RendererD3D11::debug_log_backbuffer_readback() {
         D3D11_MAPPED_SUBRESOURCE mapped{};
         if (FAILED(context()->Map(capture.readback.Get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
             std::cerr << "[capture] the picture's copy could not be read: " << capture.path << '\n';
+            if (capture.screenshot) screenshot::abandon();
             return;
         }
-        write_capture_rows(std::move(capture.path), static_cast<const std::uint8_t*>(mapped.pData), capture.width,
-                           capture.height, mapped.RowPitch, capture.form);
+        if (capture.screenshot) {
+            screenshot::deliver(capture.width, capture.height, static_cast<const std::uint8_t*>(mapped.pData), mapped.RowPitch);
+        } else {
+            write_capture_rows(std::move(capture.path), static_cast<const std::uint8_t*>(mapped.pData), capture.width,
+                               capture.height, mapped.RowPitch, capture.form);
+        }
         context()->Unmap(capture.readback.Get(), 0u);
     });
 }
