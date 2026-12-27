@@ -279,6 +279,8 @@ unit/windows	galaxy_update_tests
 unit/windows	galaxy_upscaler_status_tests
 unit/windows	galaxy_vendor_download_tests
 unit/windows	galaxy_vendor_latency_tests
+unit/windows	galaxy_vertex_stages_check
+unit/windows	galaxy_vertex_stages_check_tests
 unit/windows	galaxy_video_memory_reading_tests
 unit/windows	galaxy_vk_driver_key_tests
 unit/windows	galaxy_vk_host_copy_image_tests
