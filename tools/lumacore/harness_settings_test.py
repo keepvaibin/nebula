@@ -56,8 +56,7 @@ def main():
 
     read_names = set(re.findall(r'env(?:_u64|_flag)?\("(GALAXY_TEST_[A-Z0-9_]+)"', EXTENSION.read_text(encoding="utf-8")))
     # Those the host and the stand-in OpenXR runtime read themselves, each where it reads it.
-    for host in ("runtime/src/render/xr/xr_bridge.cpp", "runtime/src/render/renderer_common.cpp",
-                 "tools/test_driver/extension/xr_fake_runtime.cpp"):
+    for host in ("tools/test_driver/extension/xr_fake_runtime.cpp",):
         read_names |= set(re.findall(r'(?:environment|getenv|GetEnvironmentVariableA)\("(GALAXY_TEST_[A-Z0-9_]+)"',
                                      (HERE.parents[1] / host).read_text(encoding="utf-8")))
     check(read_names == set(luma_test.TEST_HOOKS),

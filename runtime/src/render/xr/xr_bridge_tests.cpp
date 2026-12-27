@@ -275,7 +275,6 @@ namespace {
 
 int main() {
     // A test run with no runtime of its own named reaches none: never the computer's.
-    set(L"GALAXY_TEST_XR_RUNTIME", nullptr);
     set(L"XR_RUNTIME_JSON", nullptr);
     set(L"LUMA_HARNESS_PLAN", L"test");
     if (galaxy::xr::present()) {
@@ -302,9 +301,9 @@ int main() {
              << std::string(utf8.begin(), utf8.end()) << "\"}}";
     }
     // A manifest that is not one is no runtime.
-    set(L"GALAXY_TEST_XR_RUNTIME", (folder / "missing.json").c_str());
+    galaxy::xr::set_test_runtime((folder / "missing.json").string());
     CHECK(!galaxy::xr::present() && galaxy::xr::start() == -1);
-    set(L"GALAXY_TEST_XR_RUNTIME", manifest.c_str());
+    galaxy::xr::set_test_runtime(manifest.string());
     CHECK(galaxy::xr::present());
 
     run<Device11>("Direct3D 11", folder / "d3d11");
