@@ -53,7 +53,8 @@ typedef enum LumaDrawPoint {
 #define LUMA_DRAW_POINTS 7u
 
 /* A texture: by content name (texture) or from pixels (texture_from_pixels). Owned by the mod until texture_free or
-   its end. */
+   its end. From Nebula 2.0.1 a library mod the owner needs may draw and measure it too (image, billboard,
+   texture_size): a picture handed to kit.hud or kit.ui. Updating and freeing it stay the owner's. */
 typedef LumaHandle LumaDrawTexture;
 /* A font: by name (font). Kept until the mod's end. */
 typedef LumaHandle LumaDrawFont;

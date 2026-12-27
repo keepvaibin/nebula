@@ -31,6 +31,7 @@
 #include "Game/System/GameSystemSceneController.hpp"
 #include "Game/System/LumaFont.hpp"
 #include "Game/System/LumaDrawNative.hpp"
+#include "Game/System/LumaLoader.hpp"
 #include "Game/System/LumaModLog.hpp"
 #include "Game/System/LumaTextPoints.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
@@ -480,6 +481,21 @@ namespace luma {
                 return nullptr;
             }
 
+            // A texture pMod may draw or measure: its own, or one of a mod that needs pMod (a library drawing the picture
+            // the mod that uses it handed over: kit.hud.picture, kit.ui's Picture). Updating and freeing stay the owner's.
+            const Texture* drawableTextureOf(const LumaMod* pMod, LumaHandle handle) {
+                if (handle == 0) {
+                    return nullptr;
+                }
+                for (u32 i = 0; i < sTextureHigh; i++) {
+                    const Texture& rTexture = sTextures.at(i);
+                    if (rTexture.handle == handle) {
+                        return rTexture.mod == pMod || modUsesThrough(rTexture.mod, pMod) ? &rTexture : nullptr;
+                    }
+                }
+                return nullptr;
+            }
+
             FontEntry* fontOf(const LumaMod* pMod, LumaHandle handle) {
                 if (handle == 0) {
                     return nullptr;
@@ -910,7 +926,7 @@ namespace luma {
                 if (pSrc != nullptr && (!finite(pSrc->x) || !finite(pSrc->y) || !finite(pSrc->w) || !finite(pSrc->h))) {
                     return badArgument(pMod, pWhere, "src");
                 }
-                Texture* const pTexture = textureOf(pMod, texture);
+                const Texture* const pTexture = drawableTextureOf(pMod, texture);
                 s32 status = LUMA_OK;
                 const GameTexture* pDrawn = nullptr;
                 f32 width = 8.0f;
@@ -1419,7 +1435,7 @@ namespace luma {
                 if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
                     return status;
                 }
-                const Texture* const pTexture = textureOf(pMod, texture);
+                const Texture* const pTexture = drawableTextureOf(pMod, texture);
                 if (pTexture == nullptr) {
                     report(pMod, pWhere, 102u, nullptr, nullptr);
                     return LUMA_E_HANDLE;
@@ -1844,7 +1860,7 @@ namespace luma {
                 if (!finite(w) || !finite(h) || w < 0.0f || h < 0.0f) {
                     return badArgument(pMod, pWhere, "size");
                 }
-                Texture* const pTexture = textureOf(pMod, texture);
+                const Texture* const pTexture = drawableTextureOf(pMod, texture);
                 s32 status = LUMA_OK;
                 const GameTexture* pDrawn = nullptr;
                 if (pTexture == nullptr) {

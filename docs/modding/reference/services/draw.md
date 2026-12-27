@@ -62,7 +62,7 @@ on draw draw.Point.HudAfter {
 
 | Name | Declaration | Description |
 |---|---|---|
-| `LumaDrawTexture` | `typedef LumaHandle LumaDrawTexture;` | A texture: by content name (texture) or from pixels (texture_from_pixels). Owned by the mod until texture_free or its end. |
+| `LumaDrawTexture` | `typedef LumaHandle LumaDrawTexture;` | A texture: by content name (texture) or from pixels (texture_from_pixels). Owned by the mod until texture_free or its end. From Nebula 2.0.1 a library mod the owner needs may draw and measure it too (image, billboard, texture_size): a picture handed to kit.hud or kit.ui. Updating and freeing it stay the owner's. |
 | `LumaDrawFont` | `typedef LumaHandle LumaDrawFont;` | A font: by name (font). Kept until the mod's end. |
 | `LumaDrawFn` | `typedef void (*LumaDrawFn)(void* user, const LumaDrawScreen* screen);` | A point's function: called on the game thread at that point of every frame while it is set, through the kernel's guard (a fault takes the mod out); `screen` valid during the call only. The draw calls are valid inside it only. |
 
