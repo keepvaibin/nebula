@@ -15,6 +15,10 @@ namespace RenderTexture {
     void rewritten(const void* pAddress, u32 size);
     // These bytes are read over: their images are new ones.
     void forget(uintptr_t start, uintptr_t end);
+    // The world snapshot (svc.state), before the arena at pStart is rewound: an image past what the snapshot keeps
+    // (pSavedNext to pCurrentNext) is forgotten; one below it whose bytes the rewind changes is handed over again when
+    // next used. pSaved: the bytes [pStart, pSavedNext) as the snapshot holds them.
+    void rewinding(const u8* pStart, const u8* pSavedNext, const u8* pCurrentNext, const u8* pSaved);
     // Moves whenever an image's id may change or its pixels are to be handed over again (rewritten, forget, a list's
     // release, an image handed over again): an id kept since the same generation is the image's id now.
     u32 generation();

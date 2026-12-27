@@ -4,6 +4,7 @@
 #include "Game/Render/Model.hpp"
 #include "Game/Render/RenderTexture.hpp"
 #include "Game/Render/GameTexture.hpp"
+#include "Game/System/NebulaState.hpp"
 #include "Game/Util/MotionSignal.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include <nebula_format.h>
@@ -253,16 +254,14 @@ ModelData::ModelData()
 
 ModelData::~ModelData() {
     if (mGpuModel != 0) {
-        const NebulaHostServices* pHost = nebula_host();
-        pHost->model_free(pHost->user, mGpuModel);
+        NebulaState::modelFree(mGpuModel);
     }
 }
 
 ModelData* ModelData::load(void* pFile) {
     ModelData* pData = loadFile(pFile);
-    const NebulaHostServices* pHost = nebula_host();
     u32 firstMesh = 0;
-    pData->mGpuModel = pHost->model_register(pHost->user, pData->mFile, &firstMesh);
+    pData->mGpuModel = NebulaState::modelRegister(pData->mFile, &firstMesh);
     for (u32 i = 0; i < pData->mView.mesh_count; i++) {
         pData->mMeshes[i].mGpuMesh = firstMesh + i;
     }

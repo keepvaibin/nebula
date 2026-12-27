@@ -1,5 +1,6 @@
 #include "Game/System/Arenas.hpp"
 #include "Game/System/NebulaArena.hpp"
+#include "Game/System/NebulaState.hpp"
 
 namespace {
     NebulaArena* sPermanent = nullptr;
@@ -40,11 +41,13 @@ namespace Arenas {
     }
 
     void createSceneFiles() {
+        NebulaState::noteScene();
         sSceneFiles = NebulaArena::create(sGame);
         sSceneFiles->setName("scene files");
     }
 
     void createScene() {
+        NebulaState::noteScene();
         sScene = NebulaArena::create(sGame);
         sScene->setName("scene");
     }
