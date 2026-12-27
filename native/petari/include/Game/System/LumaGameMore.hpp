@@ -10,6 +10,10 @@ namespace luma {
     namespace game {
         void setKernel(const LumaServiceKernel* pKernel);
         void modGone(const LumaMod* pMod);
+        // For svc.state, around a restore of the world (as the other services' functions of these names).
+        u64 stateMark();
+        void stateRewinding(u64 mark);
+        void stateRewound();
         void sceneGone();
         // The colliders asked for since the last step go into the stage, from CollisionDirector::movement.
         void applyColliders();
@@ -28,6 +32,9 @@ namespace luma {
             bool inStage();
             void removeColliders(const LumaMod* pMod);
             void forgetColliders();
+            u64 colliderStateMark();
+            void colliderStateRewinding(u64 mark);
+            void colliderStateRewound();
             void applyColliders();
 
             int32_t changeObject(const LumaMod* mod, uint32_t where, const char* object, const char* becomes);
