@@ -1,0 +1,127 @@
+{
+  "harness": 1,
+  "name": "phrases-file-select",
+  "about": "The file select's phrases as a player hears them, music, ambience and voices at 0: the pointer over file 2, over file 1, and file 1 chosen. 2.0.0 played no note of 39 of the disc's 40 phrases: a game file of 2.0.0 gives a phrase's tracks room for 0 calls, and the game believed it.",
+  "disc": "RMGE01",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "FileSelect",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "settings": [
+    "GALAXY_AUDIO_MUSIC_GAIN=0.0",
+    "GALAXY_AUDIO_AMBIENCE_GAIN=0.0",
+    "GALAXY_AUDIO_VOICE_GAIN=0.0"
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 300,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 590,
+      "call": "MR::hasME",
+      "signature": "bool()",
+      "args": [],
+      "fact": "chords.f590"
+    },
+    {
+      "at": 600,
+      "pointer": [
+        0.5,
+        0.2
+      ],
+      "frames": 60
+    },
+    {
+      "at": 660,
+      "pointer": [
+        0.7,
+        0.7
+      ],
+      "frames": 60
+    },
+    {
+      "at": 700,
+      "picture": "over-2"
+    },
+    {
+      "at": 720,
+      "pointer": [
+        0.5,
+        0.2
+      ],
+      "frames": 60
+    },
+    {
+      "at": 780,
+      "pointer": [
+        0.3,
+        0.7
+      ],
+      "frames": 200
+    },
+    {
+      "at": 820,
+      "picture": "over-1"
+    },
+    {
+      "at": 860,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 900,
+      "picture": "chosen"
+    },
+    {
+      "at": 980,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "chords.f590",
+      "is": true
+    },
+    {
+      "sound": [
+        660,
+        719
+      ],
+      "rms": [
+        -38,
+        -18
+      ]
+    },
+    {
+      "sound": [
+        780,
+        839
+      ],
+      "rms": [
+        -39,
+        -19
+      ]
+    },
+    {
+      "sound": [
+        870,
+        899
+      ],
+      "rms": [
+        -20,
+        -6
+      ]
+    }
+  ]
+}

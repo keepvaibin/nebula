@@ -1,0 +1,225 @@
+{
+  "harness": 1,
+  "name": "phrases-terrace",
+  "about": "The Terrace's phrases as a player hears them, music, ambience and voices at 0: the pointer over a galaxy on the map, and the galaxy chosen (terrace-choose-galaxy goes on from there). 2.0.0 played no note of 39 of the disc's 40 phrases: a game file of 2.0.0 gives a phrase's tracks room for 0 calls, and the game believed it.",
+  "disc": "RMGE01",
+  "save": {
+    "spin": true,
+    "power_stars": {
+      "EggStarGalaxy": [
+        1,
+        2,
+        3
+      ],
+      "HeavensDoorGalaxy": [
+        1
+      ]
+    },
+    "flags": [
+      "PlayHeavensDoorGalaxy1",
+      "PlayEggStarGalaxy1",
+      "PlayEggStarGalaxy2"
+    ]
+  },
+  "stage": {
+    "name": "AstroDome",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "settings": [
+    "GALAXY_AUDIO_MUSIC_GAIN=0.0",
+    "GALAXY_AUDIO_AMBIENCE_GAIN=0.0",
+    "GALAXY_AUDIO_VOICE_GAIN=0.0"
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::onGameEventFlagEndButlerDomeLecture",
+      "signature": "void()",
+      "args": []
+    },
+    {
+      "at": 70,
+      "call": "MR::onGameEventFlagEndButlerGalaxyMoveLecture",
+      "signature": "void()",
+      "args": []
+    },
+    {
+      "at": 400,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 460,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 520,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 580,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 640,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 700,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 760,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 820,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 880,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 940,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1000,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1060,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1120,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1180,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1240,
+      "pointer": [
+        0.53,
+        0.17
+      ],
+      "frames": 200
+    },
+    {
+      "at": 1330,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 1690,
+      "call": "MR::hasME",
+      "signature": "bool()",
+      "args": [],
+      "fact": "chords.f1690"
+    },
+    {
+      "at": 1700,
+      "pointer": [
+        0.577,
+        0.47
+      ],
+      "frames": 560
+    },
+    {
+      "at": 1735,
+      "picture": "over"
+    },
+    {
+      "at": 1800,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 2200,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 2262,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "chords.f1690",
+      "is": true
+    },
+    {
+      "sound": [
+        1700,
+        1735
+      ],
+      "rms": [
+        -35,
+        -15
+      ]
+    },
+    {
+      "sound": [
+        2210,
+        2249
+      ],
+      "rms": [
+        -27,
+        -10
+      ]
+    }
+  ]
+}
