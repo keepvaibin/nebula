@@ -39,13 +39,13 @@ extern "C" {
 
 #define LUMA_DRAW_VIEW_NAME "draw.view"
 #define LUMA_DRAW_VIEW_MAJOR 1u
-#define LUMA_DRAW_VIEW_MINOR 3u
+#define LUMA_DRAW_VIEW_MINOR 4u
 
 /* Views one mod has at once, and all mods together. */
-#define LUMA_DRAW_VIEWS_MOST 2u
+#define LUMA_DRAW_VIEWS_MOST 4u /* 2 before 1.4 */
 #define LUMA_DRAW_VIEWS_ALL_MOST 8u
 /* A view's texture: at most this wide and high (pixels). */
-#define LUMA_DRAW_VIEW_SIDE_MOST 1024u
+#define LUMA_DRAW_VIEW_SIDE_MOST 2048u /* 1024 before 1.4 */
 /* The farthest main_rig moves the eye along its look (LumaDrawViewLook.ahead), game units. */
 #define LUMA_DRAW_VIEW_AHEAD_MOST 1000.0f
 /* A camera's vertical field of view: above 1 degree, under 179. */
@@ -117,8 +117,10 @@ typedef struct LumaDrawViewService {
     /* 1.0. Game thread. A view of w x h pixels (1 to LUMA_DRAW_VIEW_SIDE_MOST) with no camera yet, cleared to
        `clear` (0xRRGGBBAA). Its texture is one of the mod's draw textures (counted in LUMA_DRAW_TEXTURES_MOST and
        w x h x 4 in its bytes). LUMA_OK and *out. A size out of range, a null out: LUMA_E_ARGUMENT, reported;
-       LUMA_DRAW_VIEWS_MOST of the mod's or ALL_MOST of all, or no texture room: LUMA_E_LIMIT, reported. Off the game
-       thread: LUMA_E_THREAD; while the game takes the mod out: LUMA_E_CANCELLED. */
+       LUMA_DRAW_VIEWS_MOST of the mod's or ALL_MOST of all, or no texture room: LUMA_E_LIMIT, reported. 1.4: a view
+       wider or higher than 1024, or a mod's third or fourth, where the graphics card has not the memory left (16 bytes
+       a pixel): LUMA_E_MEMORY, reported; nothing is made. Off the game thread: LUMA_E_THREAD; while the game takes the
+       mod out: LUMA_E_CANCELLED. */
     int32_t (*create)(const LumaMod* mod, uint32_t w, uint32_t h, LumaColor clear, LumaDrawViewRegion* out);
     /* 1.0. Game thread. The view's camera from now on: at `eye`, looking at `at`, `up` its up (world units and axes),
        `fov_y` degrees high, the picture's shape the view's w / h; it stops following. LUMA_OK. Not finite, `at` at the

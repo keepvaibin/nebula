@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "jd-project",
+  "name": "jd-project",
+  "version": "1.0.0",
+  "summary": "J's test mod jd-project.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

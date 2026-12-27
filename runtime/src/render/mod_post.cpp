@@ -44,12 +44,20 @@ cbuffer NebulaPostBlock : register(b0) {
 [[vk::binding(2, 0)]] Texture2D<float2> nebula_post_motion_in;
 [[vk::binding(3, 0)]] SamplerState nebula_post_linear;
 [[vk::binding(4, 0)]] SamplerState nebula_post_point;
+[[vk::binding(5, 0)]] Texture2D<float4> nebula_post_image0;
+[[vk::binding(6, 0)]] Texture2D<float4> nebula_post_image1;
+[[vk::binding(7, 0)]] Texture2D<float4> nebula_post_image2;
+[[vk::binding(8, 0)]] Texture2D<float4> nebula_post_image3;
 #else
 Texture2D<float4> nebula_post_frame_in : register(t0);
 Texture2D<float> nebula_post_depth_in : register(t1);
 Texture2D<float2> nebula_post_motion_in : register(t2);
 SamplerState nebula_post_linear : register(s0);
 SamplerState nebula_post_point : register(s1);
+Texture2D<float4> nebula_post_image0 : register(t3);
+Texture2D<float4> nebula_post_image1 : register(t4);
+Texture2D<float4> nebula_post_image2 : register(t5);
+Texture2D<float4> nebula_post_image3 : register(t6);
 #endif
 // The frame so far (display-encoded, 0 to 1), with the stage's posts before this one applied. Its picture may be larger
 // than the frame (the frame is its first nebula_post_size pixels): every read stays in the frame.
@@ -89,6 +97,55 @@ float2 motion(float2 uv) {
     nebula_post_motion_in.GetDimensions(dims.x, dims.y);
     return nebula_post_motion_in.SampleLevel(nebula_post_point, nebula_post_scene_uv(uv, dims), 0.0) *
            nebula_post_motion_scale;
+}
+// The pass's pictures (draw.post set_texture). A slot with none reads 0 and has size 0.
+bool nebula_post_has_image(uint slot) { return slot < 4u && (nebula_post_flags & (4u << slot)) != 0u; }
+float4 post_image(uint slot, float2 uv) {
+    if (!nebula_post_has_image(slot)) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    if (slot == 0u) {
+        return nebula_post_image0.SampleLevel(nebula_post_linear, uv, 0.0);
+    }
+    if (slot == 1u) {
+        return nebula_post_image1.SampleLevel(nebula_post_linear, uv, 0.0);
+    }
+    if (slot == 2u) {
+        return nebula_post_image2.SampleLevel(nebula_post_linear, uv, 0.0);
+    }
+    return nebula_post_image3.SampleLevel(nebula_post_linear, uv, 0.0);
+}
+float2 post_image_size(uint slot) {
+    float2 dims = float2(0.0, 0.0);
+    if (!nebula_post_has_image(slot)) {
+        return dims;
+    }
+    if (slot == 0u) {
+        nebula_post_image0.GetDimensions(dims.x, dims.y);
+    } else if (slot == 1u) {
+        nebula_post_image1.GetDimensions(dims.x, dims.y);
+    } else if (slot == 2u) {
+        nebula_post_image2.GetDimensions(dims.x, dims.y);
+    } else {
+        nebula_post_image3.GetDimensions(dims.x, dims.y);
+    }
+    return dims;
+}
+float4 post_image_texel(uint slot, int2 texel) {
+    if (!nebula_post_has_image(slot)) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    const int3 at = int3(clamp(texel, int2(0, 0), int2(post_image_size(slot)) - int2(1, 1)), 0);
+    if (slot == 0u) {
+        return nebula_post_image0.Load(at);
+    }
+    if (slot == 1u) {
+        return nebula_post_image1.Load(at);
+    }
+    if (slot == 2u) {
+        return nebula_post_image2.Load(at);
+    }
+    return nebula_post_image3.Load(at);
 }
 #line 1
 )";

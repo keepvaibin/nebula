@@ -4,7 +4,9 @@
    lamps do (a Luma's glow, a fireball's): every such lamp lights the scene, fading in over half a second when it is
    added and out when it is removed. A light lives until remove or
    the mod's end; it is in whatever scene runs, and in none while the game loads one. Import:
-   LUMA_SERVICE(slot, "draw.light", "1.0").
+   LUMA_SERVICE(slot, "draw.light", "1.1").
+
+   1.1: a light with a cone is a spotlight; set_sun and set_fog replace the scene's sun and fog while they are set.
 
    Units: the game's world units (centimetres) and axes; colour 0 to 1 as the game's own lights give it (sRGB). */
 #ifndef LUMA_DRAW_LIGHT_H
@@ -20,7 +22,7 @@ extern "C" {
 
 #define LUMA_DRAW_LIGHT_NAME "draw.light"
 #define LUMA_DRAW_LIGHT_MAJOR 1u
-#define LUMA_DRAW_LIGHT_MINOR 0u
+#define LUMA_DRAW_LIGHT_MINOR 1u
 
 /* Lights one mod has at once, and all mods together. */
 #define LUMA_DRAW_LIGHTS_MOST 16u
@@ -33,11 +35,16 @@ extern "C" {
 #define LUMA_DRAW_LIGHT_RADIUS_MOST 400.0f
 /* A light's centre: each coordinate within this of the world's origin (the game's worlds lie well inside it). */
 #define LUMA_DRAW_LIGHT_FAR 10000000.0f
+/* 1.1: a spotlight's cone, degrees from its axis to its edge: 0 (all round), else from LEAST to MOST. */
+#define LUMA_DRAW_LIGHT_CONE_LEAST 1.0f
+#define LUMA_DRAW_LIGHT_CONE_MOST 89.0f
+/* 1.1: fog's distances from the eye along the view, world units: 0 <= start < end <= this. */
+#define LUMA_DRAW_LIGHT_FOG_FAR 10000000.0f
 
 /* LumaDrawLightDesc.flags. */
 enum {
-    LUMA_DRAW_LIGHT_CASTS = 1u << 0 /* kept for a renderer that shadows a lamp's light; the game's lamps cast none,
-                                       so today it changes nothing */
+    LUMA_DRAW_LIGHT_CASTS = 1u << 0 /* asks for the lamp's shadows. The game's lamps cast none, so without ray tracing
+                                       it changes nothing; with ray tracing the tracer decides a lamp's shadows itself */
 };
 
 /* A light: owned by the mod until remove or its end. */
@@ -51,7 +58,29 @@ typedef struct LumaDrawLightDesc {
     float radius;      /* its body's radius: 0 for the default, else LEAST to MOST. Kept for a renderer that draws a
                           lamp's body; the game's lamps are points, so today it changes nothing (M-073) */
     uint32_t flags;    /* LUMA_DRAW_LIGHT_* */
+    /* 1.1, read when `size` covers them. */
+    float direction[3]; /* a spotlight's axis, the way it shines, in the world: any length above 0 */
+    float cone;         /* degrees from the axis to the edge: 0 for a light all round (direction then unread), else
+                           CONE_LEAST to CONE_MOST. Brightest on the axis, dark from the edge out. Surfaces the game
+                           lights with distance falloff show it; with ray tracing the light shines all round */
 } LumaDrawLightDesc;
+
+/* 1.1: the sun while set_sun holds: the first directional light of everything the game lights as it lights actors and
+   the map's models. */
+typedef struct LumaDrawSun {
+    uint32_t size;      /* sizeof(LumaDrawSun) */
+    float direction[3]; /* the way its light travels, in the world: any length above 0 */
+    float colour[3];    /* 0 to 1 each (sRGB, as the game's lights) */
+    float ambient[3];   /* 0 to 1 each: the light on every side of those surfaces */
+} LumaDrawSun;
+
+/* 1.1: the fog while set_fog holds, over the whole 3-D picture. */
+typedef struct LumaDrawFog {
+    uint32_t size;   /* sizeof(LumaDrawFog) */
+    float begin;     /* where it begins, units from the eye: 0 or more */
+    float full;      /* where it is wholly the fog's colour: past begin, at most LUMA_DRAW_LIGHT_FOG_FAR */
+    float colour[3]; /* 0 to 1 each */
+} LumaDrawFog;
 
 typedef struct LumaDrawLightService {
     LumaServiceTable base;
@@ -74,6 +103,16 @@ typedef struct LumaDrawLightService {
        lamp that goes). LUMA_OK; an ended light or another mod's: LUMA_E_HANDLE, reported. Thread and taking
        out as add. */
     int32_t (*remove)(const LumaMod* mod, LumaDrawLight light);
+    /* 1.1. Game thread. The scene's sun is `sun` (null: the mod's given back) from the next frame drawn. Of several mods
+       the one highest in the Mods list wins. It stays across scenes until given back or the mod's end. LUMA_OK; a value
+       outside its range or not finite (the argument named: direction, colour, ambient), a size under
+       sizeof(LumaDrawSun): LUMA_E_ARGUMENT, reported. Ray tracing's sun and sky are not changed. */
+    int32_t (*set_sun)(const LumaMod* mod, const LumaDrawSun* sun);
+    /* 1.1. Game thread. The 3-D picture is fogged with `fog` (null: the mod's given back) from the next frame drawn: each
+       point by its distance from the eye, the sky (the farthest) included, over the scene's own fog. The game's HUD,
+       menus and screens drawn over the picture keep their colors. LUMA_OK; a renderer that builds no post programs:
+       LUMA_E_ABSENT. Mods, scenes and errors as set_sun (named: begin, full, colour). */
+    int32_t (*set_fog)(const LumaMod* mod, const LumaDrawFog* fog);
 } LumaDrawLightService;
 
 #ifdef __cplusplus

@@ -1,0 +1,156 @@
+{
+  "harness": 1,
+  "name": "3621-anim-rate",
+  "about": "anim 1.2 set_rate and set_frame on a looping clip: held at rate 0, moved to frame 30, going again at rate 2; the refusals",
+  "proves": [
+    "anim.how",
+    "anim.frame"
+  ],
+  "mods": [
+    "../mods/ja-rate"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3601
+      ]
+    },
+    {
+      "at": 100,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3602
+      ]
+    },
+    {
+      "at": 160,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3603
+      ]
+    },
+    {
+      "at": 180,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3604
+      ]
+    },
+    {
+      "at": 220,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3605
+      ]
+    },
+    {
+      "at": 240,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ja-rate.attach",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-rate.play",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-rate.hold",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-rate.at",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-rate.held",
+      "is": 1
+    },
+    {
+      "fact": "mod.ja-rate.jump",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-rate.thirty",
+      "is": 1
+    },
+    {
+      "fact": "mod.ja-rate.rate_low",
+      "is": -1
+    },
+    {
+      "fact": "mod.ja-rate.rate_high",
+      "is": -1
+    },
+    {
+      "fact": "mod.ja-rate.rate_nan",
+      "is": -1
+    },
+    {
+      "fact": "mod.ja-rate.frame_low",
+      "is": -1
+    },
+    {
+      "fact": "mod.ja-rate.frame_high",
+      "is": -1
+    },
+    {
+      "fact": "mod.ja-rate.frame_nan",
+      "is": -1
+    },
+    {
+      "fact": "mod.ja-rate.rate_handle",
+      "is": -3
+    },
+    {
+      "fact": "mod.ja-rate.frame_handle",
+      "is": -3
+    },
+    {
+      "fact": "mod.ja-rate.go",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-rate.moved",
+      "is": 1
+    },
+    {
+      "fact": "mod.ja-rate.stop",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-rate.rate_ended",
+      "is": -3
+    },
+    {
+      "fact": "mod.ja-rate.frame_ended",
+      "is": -3
+    },
+    {
+      "no_log": "GUARD"
+    }
+  ]
+}

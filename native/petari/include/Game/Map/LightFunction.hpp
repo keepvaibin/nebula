@@ -35,6 +35,12 @@ public:
     static void initFixedLights();
     // The record holds the point light `rInfo` (in the world).
     static void recordPointLight(Frame::LightRecord* pRecord, const PointLightInfo& rInfo);
+    // draw.light set_sun (1.1): while set, every actor light load takes its light 0 and ambient from it.
+    struct ModSun {
+        const Frame::LightRecord* light;
+        NebulaColor8 ambient;
+    };
+    static void setModSun(const ModSun* pSun);
     static void loadAllLightWhite();
     static void calcLightWorldPos(Vec3f*, const LightInfo&);
 };

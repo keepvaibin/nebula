@@ -9,7 +9,10 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace galaxy::assets {
 class AssetStore;
@@ -22,6 +25,13 @@ namespace galaxy::luma_assets {
 // it before the game starts (attach_overlay); in Dev Mode a tables or messages reload puts the mods cooked again over it
 // (replace_overlay). Every mapped byte stays where it is until the process ends. Until it is given, every call answers LUMA_E_NOT_FOUND.
 void set_store(const galaxy::assets::AssetStore* store) noexcept;
+
+// Builds the shader programs a runtime cook's materials need that the game was not built with (assets 1.2): the program
+// texts, their headers and flags.tsv, as file names and bytes. Called on the cooking thread before the cooked files are
+// provided. Empty: built and loaded; else why not.
+using ShaderFiles = std::vector<std::pair<std::string, std::vector<std::uint8_t>>>;
+using ShaderBuilder = std::string (*)(const ShaderFiles& files);
+void set_shader_builder(ShaderBuilder builder) noexcept;
 
 // The providers, in catalog order, for luma_services::provide_all (game thread, once, before the first mod).
 [[nodiscard]] std::span<const LumaServiceProvider* const> providers(void (*log)(const char*)) noexcept;

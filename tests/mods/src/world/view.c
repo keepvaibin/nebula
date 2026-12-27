@@ -12,8 +12,8 @@
                 distance squared, rounded), then main_eye null ("main_back"), main_cut ("cut_back": E_STATE); k 7 the watch point is the game's camera's
                 again, away from that point ("back_watch_d2" over 100). k 7 release ("release"), again ("release2": E_HANDLE); the
                 draw of its texture after: E_HANDLE ("image_after").
-   fv-args (2) 2472: the refusals at k 1, each reported: create 0 wide ("zero": E_ARGUMENT), past 1024 ("wide"), a null
-                out ("null_out"); two views ("first", "second"), a third ("third": E_LIMIT); camera at the eye
+   fv-args (2) 2472: the refusals at k 1, each reported: create 0 wide ("zero": E_ARGUMENT), past 2048 ("wide"), a null
+                out ("null_out"); four views ("first" to "fourth"), a fifth ("fifth": E_LIMIT); camera at the eye
                 ("at_eye"), up along the look ("up_along"), fov 1 ("fov_low"), fov 179 ("fov_high"), a NaN eye
                 ("nan"); follow a null actor ("follow_null"), offset of length 0 ("follow_zero"); texture with a null
                 out ("texture_null"); texture_free of the view's texture ("free_view": E_ARGUMENT); rig null ("rig_null"),
@@ -222,13 +222,15 @@ static int32_t trigger(LumaCall* call, void* user) {
     }
 #elif CASE == 2
     if (k == 1) {
-        LumaDrawViewRegion first = 0, second = 0, third = 0, none = 0;
+        LumaDrawViewRegion first = 0, second = 0, third = 0, fourth = 0, fifth = 0, none = 0;
         lt_fact("zero", view->create(lt_mod, 0, 64, RGBA(0, 0, 0, 255), &none));
         lt_fact("wide", view->create(lt_mod, LUMA_DRAW_VIEW_SIDE_MOST + 1u, 64, RGBA(0, 0, 0, 255), &none));
         lt_fact("null_out", view->create(lt_mod, 64, 64, RGBA(0, 0, 0, 255), 0));
         lt_fact("first", view->create(lt_mod, 64, 64, RGBA(0, 0, 0, 255), &first));
         lt_fact("second", view->create(lt_mod, 64, 64, RGBA(0, 0, 0, 255), &second));
         lt_fact("third", view->create(lt_mod, 64, 64, RGBA(0, 0, 0, 255), &third));
+        lt_fact("fourth", view->create(lt_mod, 64, 64, RGBA(0, 0, 0, 255), &fourth));
+        lt_fact("fifth", view->create(lt_mod, 64, 64, RGBA(0, 0, 0, 255), &fifth));
         const LumaDrawVec3 eye = {p.x, p.y + 100.0f, p.z + 300.0f};
         const LumaDrawVec3 at = {p.x, p.y + 100.0f, p.z};
         const LumaDrawVec3 up = {0.0f, 1.0f, 0.0f};

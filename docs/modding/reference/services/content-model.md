@@ -9,13 +9,41 @@ contentType: reference
 
 The `content.model` service puts your mod's cooked models on actors and changes models' materials and parts. For how models are made, see [Adding models](../../how-tos/adding-models.md).
 
-An attached model follows the actor's base, one of its joints, or its whole skeleton by joint name. You can show it, hide it or detach it, and list the player's parts.
+An attached model follows the actor's base, one of its joints, or its whole skeleton by joint name. You can show it, hide it or detach it, and list the player's parts. From 1.3, `set_joint_pose` puts joints of your attached model at places of your choosing, for a head that looks at something, an arm that reaches or hands that follow the player's own.
 
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
-| `content.model` | 1.2 | None | `LUMA_SERVICE(slot, "content.model", "1.2")` | `use svc.content.model` |
+| `content.model` | 1.3 | None | `LUMA_SERVICE(slot, "content.model", "1.3")` | `use svc.content.model` |
 
 The header is `native/include/luma_content_model.h`. In LumaScript, a service is called by the last part of its name, such as `model.` for `content.model`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
+
+### Example
+
+A lamp carried beside the player, with its first joint turned a little more each frame (content.model 1.3). `lamp` is a model of the mod's own, and `root` a joint of it.
+
+```lumascript
+// A lamp carried beside the player, whose first joint turns a little more each frame.
+use svc.content.model as model
+
+var lamp: model.Model? = none
+var turn = 0.0
+
+on frame {
+    guard holds("player"), let player = MR::getPlayerDemoActor() else {
+        return
+    }
+    if lamp == none {
+        lamp = model.attach(player, model "lamp", model.Follow.Actor, none, none)
+    }
+    if let m = lamp, let p = MR::getPlayerPos() {
+        turn += 2.0
+        // The pose is in the world, as joint_pose gives one.
+        model.set_joint_pose(m, "root", model.Pose {
+            pos: vec3(p.x + 120.0, p.y + 100.0, p.z), rot: vec3(0.0, turn, 0.0), scale: vec3(1.0, 1.0, 1.0)
+        })
+    }
+}
+```
 
 ## Limits and constants
 
@@ -23,6 +51,7 @@ The header is `native/include/luma_content_model.h`. In LumaScript, a service is
 |---|---|---|
 | `LUMA_CONTENT_MODEL_MOST` | `64` | Models one mod has attached and not yet detached, at once. |
 | `LUMA_CONTENT_MODEL_TEXTURES_MOST` | `16` | Textures one attached model holds in place of its own, at once. |
+| `LUMA_CONTENT_MODEL_POSES_MOST` | `16` | Needs service version 1.3 or later. Joints of one attached model posed by set_joint_pose, at once. |
 
 ## Types
 
@@ -204,6 +233,20 @@ int32_t share(const LumaMod* mod, LumaContentModel model);
 Needs `content.model` 1.2 or later.
 
 Call it on the game thread. Lets every mod change this model's look from now on: show, set_param, set_place, set_material_visible and set_texture take its handle from any mod (a library hands its caller a model so); detach stays with the mod that attached it. What another mod's set_texture gave goes back when that mod ends. `LUMA_OK`. An ended handle, or one of another mod: `LUMA_E_HANDLE` (reported). Off the game thread: `LUMA_E_THREAD` (reported); while the game takes the mod out: `LUMA_E_CANCELLED`.
+
+### `set_joint_pose`
+
+```lumascript
+model.set_joint_pose(model: model.Model, joint: text?, pose: model.Pose?) -> bool
+```
+
+```c
+int32_t set_joint_pose(const LumaMod* mod, LumaContentModel model, const char* joint, const LumaContentModelPose* pose);
+```
+
+Needs `content.model` 1.3 or later.
+
+Call it on the game thread. The joint `joint` (null: every joint the model holds, with a null pose) of the attached model stands at `pose` (null: the joint given back) in the world (its size set by the mod; position, turn and scale as joint_pose gives them) from the game's next step on, whatever the model's clip or the actor's skeleton does; the joints below it keep their places relative to it. Set it again each step for a joint that moves (a head that looks, a hand that reaches). `LUMA_OK`. A joint the model lacks, or a model that shows nothing: `LUMA_E_NOT_FOUND`, `Content.MissingJoint` in the mod log. An ended handle: `LUMA_E_HANDLE` (reported); a null joint with a pose, a pose below this size or with a value that is not a number: `LUMA_E_ARGUMENT` (reported); more than `LUMA_CONTENT_MODEL_POSES_MOST` joints of one model: `LUMA_E_LIMIT` (reported). Off the game thread: `LUMA_E_THREAD` (reported); while the game takes the mod out: `LUMA_E_CANCELLED`. A shared model takes it from any mod; a mod's end gives back the joints it posed.
 
 ## Further reading
 

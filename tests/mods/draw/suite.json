@@ -4,6 +4,9 @@
     "2401-draw-shapes",
     "2402-draw-args",
     "2403-draw-points",
-    "2404-draw-text"
+    "2404-draw-text",
+    "2405-draw-project",
+    "2406-draw-project-4x3",
+    "2407-draw-project-wide"
   ]
 }

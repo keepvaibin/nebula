@@ -22,11 +22,13 @@ extern "C" {
 
 #define LUMA_DRAW_INST_NAME "draw.inst"
 #define LUMA_DRAW_INST_MAJOR 1u
-#define LUMA_DRAW_INST_MINOR 0u
+#define LUMA_DRAW_INST_MINOR 1u
 
 /* Overrides one mod has at once, and all mods together. One actor has at most one of each mod. */
 #define LUMA_DRAW_INSTS_MOST 64u
 #define LUMA_DRAW_INSTS_ALL_MOST 512u
+/* 1.1. Textures one override holds on maps at once. */
+#define LUMA_DRAW_INST_TEXTURES_MOST 8u
 /* A scale's component: above 0, at most this. */
 #define LUMA_DRAW_INST_SCALE_MOST 100.0f
 
@@ -60,8 +62,14 @@ typedef struct LumaDrawInstService {
        LUMA_E_ARGUMENT, reported; no material of that name: LUMA_E_NOT_FOUND, reported. Handle as set_colour. */
     int32_t (*set_material_param)(const LumaMod* mod, LumaDrawInst inst, const char* material, const char* name,
                                   const float value[4]);
-    /* 1.0. Game thread. Not in 1.0's game: a texture of the draw service on a material's map. LUMA_E_ABSENT after
-       the handle's checks (the call is the contract's; a later 1.x fills it). */
+    /* 1.1. Game thread. The material named `material` (null: every material that reads the map) reads `texture` (a
+       texture of the draw service that is this mod's; a draw.view picture too) in map `map`, 0 to 7 (0: the base
+       colour of most materials), on this actor's model only; texture 0: the game's own again for that material and
+       map. A clip that moves that map's picture wins while it plays another. The override keeps the texture alive,
+       also past draw.texture_free, and lets it go at its end. With several overrides of one model the newest
+       override's holds. LUMA_OK. No material of that name, or none that reads the map: LUMA_E_NOT_FOUND, reported;
+       a map above 7: LUMA_E_ARGUMENT, reported; a texture that is not the mod's: LUMA_E_HANDLE, reported;
+       LUMA_DRAW_INST_TEXTURES_MOST held: LUMA_E_LIMIT, reported. In 1.0's game: LUMA_E_ABSENT. */
     int32_t (*set_texture)(const LumaMod* mod, LumaDrawInst inst, const char* material, uint32_t map,
                            LumaDrawTexture texture);
     /* 1.0. Game thread. The joint named `part` and every joint under it shown (`on` 1) or hidden (0); null `part`:

@@ -5,6 +5,7 @@
 // draw.post.<stage>.
 
 #include <luma_service_provider.h>
+#include <nebula_types.h>
 
 namespace luma {
     namespace draw {
@@ -12,6 +13,8 @@ namespace luma {
             // A stage's passes (LumaDrawPostStage): WORLD from GameScene::draw3D after Frame::sceneEnd, FRAME from
             // GameScene::draw2D after the hud.after point. One load while no slot is set there.
             void stage(u32 stage);
+            // The built-in fog pass's host program (draw.light set_fog), built at the first ask; 0: none can be built.
+            u32 fogProgram();
             // The service's provider, registered by luma::services::provideOwn.
             const LumaServiceProvider* provider();
         }  // namespace post

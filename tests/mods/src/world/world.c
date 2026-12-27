@@ -17,7 +17,9 @@
                  ("of"), again ("again": 1 when the same handle); set_material_param "FiNoName" ("bad_name":
                  E_ARGUMENT), material0 at 2 ("bad_value": E_ARGUMENT), on material "FiNoMaterial" ("no_material":
                  E_NOT_FOUND), material0 red on every material ("param"); set_visible "FiNoJoint" ("no_part":
-                 E_NOT_FOUND); set_scale 0 ("zero_scale": E_ARGUMENT); set_texture ("texture": E_ABSENT); release
+                 E_NOT_FOUND); set_scale 0 ("zero_scale": E_ARGUMENT); set_texture with texture 0 ("texture": OK, nothing to take off), map 8 ("texture_map":
+                 E_ARGUMENT), texture 999 ("texture_bad": E_HANDLE), a material "FiNoMaterial" ("texture_missing":
+                 E_NOT_FOUND); release
                  ("release"), again ("release2": E_HANDLE), set_colour on it ("colour_ended": E_HANDLE).
    fw-mesh  (5) 2454: its own model (layers/base/assets/metre.gltf, the 1 m cube on a joint 1 m up, cooked to
                  Luma/fw-mesh/metre): k 1 at world.after every frame, draw.mesh "Luma/fw-mesh/metre" 150 to the
@@ -29,7 +31,10 @@
    fi-pair-a (7) and fi-pair-b (8) 2456 (M-070): k 1 each draw.inst.of the player ("of"), its colour half grey
                  0x808080FF ("colour"), the joint HandR hidden ("hide"); k 2 fi-pair-a released ("release"). Both on,
                  the game's colours are multiplied once (the record of the game's value stays, never driven to black);
-                 after the release fi-pair-b's colour and hidden hand stand. */
+                 after the release fi-pair-b's colour and hidden hand stand.
+   fi-texture (9) 2457: k 1 a 4x4 yellow/blue checker on map 0 of every material of the player ("of", "pixels",
+                 "texture"); k 2 the texture freed ("free"): the override still shows it; k 3 texture 0: the game's own
+                 ("back"); k 4 a second checker put on and the override released ("again", "release"): the game's own. */
 #include "../loader/lt.h"
 #include <luma_draw.h>
 #include <luma_draw_inst.h>
@@ -160,7 +165,7 @@ static void paint(void* user, const LumaDrawScreen* screen) {
 }
 #endif
 
-#if CASE == 3 || CASE == 4 || CASE == 7 || CASE == 8
+#if CASE == 3 || CASE == 4 || CASE == 7 || CASE == 8 || CASE == 9
 static LumaDrawInst gold;
 #endif
 
@@ -212,6 +217,9 @@ static int32_t trigger(LumaCall* call, void* user) {
         const float zero[3] = {0, 1, 1};
         lt_fact("zero_scale", inst->set_scale(lt_mod, gold, zero));
         lt_fact("texture", inst->set_texture(lt_mod, gold, 0, 0, 0));
+        lt_fact("texture_map", inst->set_texture(lt_mod, gold, 0, 8, 0));
+        lt_fact("texture_bad", inst->set_texture(lt_mod, gold, 0, 0, 999));
+        lt_fact("texture_missing", inst->set_texture(lt_mod, gold, "FiNoMaterial", 0, 0));
         lt_fact("release", inst->release(lt_mod, gold));
         lt_fact("release2", inst->release(lt_mod, gold));
         lt_fact("colour_ended", inst->set_colour(lt_mod, gold, RGBA(255, 0, 0, 255)));
@@ -225,6 +233,19 @@ static int32_t trigger(LumaCall* call, void* user) {
 #if CASE == 7
     if (k == 2) lt_fact("release", inst->release(lt_mod, gold));
 #endif
+#elif CASE == 9
+    if (k == 1) {
+        lt_fact("of", inst->of(lt_mod, player(), &gold));
+        lt_fact("pixels", make_checker());
+        lt_fact("texture", inst->set_texture(lt_mod, gold, 0, 0, checker));
+    }
+    if (k == 2) lt_fact("free", draw->texture_free(lt_mod, checker));
+    if (k == 3) lt_fact("back", inst->set_texture(lt_mod, gold, 0, 0, 0));
+    if (k == 4) {
+        (void)make_checker();
+        lt_fact("again", inst->set_texture(lt_mod, gold, 0, 0, checker));
+        lt_fact("release", inst->release(lt_mod, gold));
+    }
 #elif CASE == 5 || CASE == 6
     if (k == 1) lt_fact("at", draw->at(lt_mod, LUMA_DRAW_WORLD_AFTER, paint, 0));
     if (k == 2) lt_fact("off", draw->at(lt_mod, LUMA_DRAW_WORLD_AFTER, 0, 0));
@@ -235,8 +256,12 @@ static int32_t trigger(LumaCall* call, void* user) {
 
 static const LumaImport imports[] = {
     LUMA_SERVICE(draw, LUMA_DRAW_NAME, "1.0"),
-#if CASE == 3 || CASE == 4 || CASE == 7 || CASE == 8
+#if CASE == 3 || CASE == 4 || CASE == 7 || CASE == 8 || CASE == 9
+#if CASE == 9 || CASE == 4
+    LUMA_SERVICE(inst, LUMA_DRAW_INST_NAME, "1.1"),
+#else
     LUMA_SERVICE(inst, LUMA_DRAW_INST_NAME, "1.0"),
+#endif
     LUMA_FUNCTION(player_of, "MR::getPlayerDemoActor", "LiveActor *()"),
 #endif
     LUMA_FUNCTION(get_player_pos, "MR::getPlayerPos", "Vec3f *()"),

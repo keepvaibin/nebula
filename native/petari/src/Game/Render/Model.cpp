@@ -584,7 +584,7 @@ void Model::calcAnmMtx() {
 // has no calc callback, no joint has a callback, only joint 0 has a calculator of its own (the animation's, set for this
 // call) and that calculator reads and writes only itself. What the walk reads of the model is kept now.
 bool Model::waitPose(const Vec& rScale, const Mtx& rBase) {
-    if (mPoseWatched || mCalcCallBack != nullptr) {
+    if (mPoseWatched || mCalcCallBack != nullptr || mModCallBack != nullptr) {
         return false;
     }
     settlePose();  // posed twice in a pass: the first as the game thread would have made it
@@ -707,6 +707,9 @@ void Model::update() {
 
 void Model::calc() {
     calcAnmMtx();
+    if (mModCallBack != nullptr) {
+        mModCallBack(this, 0);
+    }
     if (mCalcCallBack != nullptr) {
         mCalcCallBack(this, 0);
     }

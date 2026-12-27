@@ -1,0 +1,19 @@
+{
+  "format": "1.0",
+  "id": "ja-mask",
+  "name": "ja-mask",
+  "version": "1.0.0",
+  "summary": "J's test mod ja-mask.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "layers": [
+    {
+      "name": "base"
+    }
+  ],
+  "nebula": ">=2.0.1"
+}

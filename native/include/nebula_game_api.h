@@ -1372,6 +1372,11 @@ typedef struct NebulaHostServices {
                                      const char* description, uint32_t hidden);
     int32_t (*achievement_mod_unlock)(void* user, const char* key);
     void (*achievement_by)(void* user, const char* id, const char* by);
+
+    /* ---- draw.view 1.4 ---- */
+    /* The graphics card's memory still free of what the system gives this process (the test's budget where one is set),
+       in bytes; UINT64_MAX where the renderer cannot say. Game thread. Read only when size reaches past it. */
+    uint64_t (*video_free_bytes)(void* user);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

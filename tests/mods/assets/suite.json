@@ -10,6 +10,8 @@
     "2807-assets-cook",
     "2808-bad-pointers",
     "2809-assets-provide-session",
-    "2810-assets-cook-held"
+    "2810-assets-cook-held",
+    "2811-assets-reclaim",
+    "2812-assets-cook-modern"
   ]
 }

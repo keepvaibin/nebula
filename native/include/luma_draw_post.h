@@ -1,21 +1,25 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* LumaCore's draw.post service (docs/modding/reference/services/draw.md): a mod's full-screen pixel programs over the frame.
-   Import: LUMA_SERVICE(slot, "draw.post", "1.0"). No permission.
+   Import: LUMA_SERVICE(slot, "draw.post", "1.1"). No permission.
 
    A post program is cooked from the mod's assets/post/<name>.hlsl and post/<name>.json into <name>.post (LumaLink's
    `post` kind). The file defines `float4 post(PostIn i)`; it reads the frame so far with
    scene(uv) and scene_texel(pixel), and, when its json `reads` lists them, depth(uv) (the distance from the eye along the
    view axis, game units) and motion(uv) (where that surface was the frame before, minus uv). Its parameters are globals
-   of their names, set from the stage's params (16 floats).
+   of their names, set from the stage's params (16 floats). With 1.1 it also reads the pictures given to its pass:
+   post_image(slot, uv) (linear, held at the edges; repeat one with frac(uv)), post_image_texel(slot, texel) and
+   post_image_size(slot); a slot with no picture reads 0 and has size 0.
 
    Stages: WORLD, after the 3-D scene and the game's bloom, before 2-D; FRAME, after the HUD, before the present point.
-   A mod has one program in each (its slot). In a stage the mods' programs run in Mods-list order, bottom first, each
+   A mod has LUMA_DRAW_POST_PASSES_MOST passes in each (1.1; set and params are pass 0), each a program with its own
+   params and pictures. In a stage the mods run in Mods-list order, bottom first, a mod's passes from 0 up, each pass
    reading the one before. Every picture the host draws runs them, interpolated pictures too. */
 #ifndef LUMA_DRAW_POST_H
 #define LUMA_DRAW_POST_H
 
 #include <stdint.h>
 
+#include "luma_draw.h"
 #include "luma_services.h"
 
 #ifdef __cplusplus
@@ -24,12 +28,15 @@ extern "C" {
 
 #define LUMA_DRAW_POST_NAME "draw.post"
 #define LUMA_DRAW_POST_MAJOR 1u
-#define LUMA_DRAW_POST_MINOR 0u
+#define LUMA_DRAW_POST_MINOR 1u
 
 /* Programs one mod holds at once. */
 #define LUMA_DRAW_POST_PROGRAMS_MOST 8u
 /* A stage's parameter floats (four rows of four). */
 #define LUMA_DRAW_POST_PARAMS_MOST 16u
+/* 1.1: a mod's passes in one stage, and the pictures of one pass. */
+#define LUMA_DRAW_POST_PASSES_MOST 4u
+#define LUMA_DRAW_POST_TEXTURES_MOST 4u
 
 typedef enum LumaDrawPostStage {
     LUMA_DRAW_POST_WORLD = 0, /* after the 3-D scene and the game's bloom, before 2-D */
@@ -61,6 +68,21 @@ typedef struct LumaDrawPostService {
     /* 1.0. Game thread. The program freed (a slot running it empties). LUMA_OK; a program that is not the mod's:
        LUMA_E_HANDLE, reported. */
     int32_t (*program_free)(const LumaMod* mod, LumaDrawPostProgram program);
+    /* 1.1. Game thread. The mod's pass `pass` (0 to 3) of `stage` runs `program` from the next frame on (0: the pass
+       empty, its pictures let go). Its params are the program's defaults until `params_pass`; its pictures stay. As
+       `set`, which is pass 0; a pass past 3: LUMA_E_ARGUMENT, reported. */
+    int32_t (*set_pass)(const LumaMod* mod, LumaDrawPostStage stage, uint32_t pass, LumaDrawPostProgram program);
+    /* 1.1. Game thread. `params` for pass `pass`, with its errors; a pass past 3: LUMA_E_ARGUMENT, reported; an empty
+       pass: LUMA_E_STATE, Draw.Post.Empty (543). */
+    int32_t (*params_pass)(const LumaMod* mod, LumaDrawPostStage stage, uint32_t pass, const float* values,
+                           uint32_t count);
+    /* 1.1. Game thread. Pass `pass` reads `texture`, the mod's draw.Texture (from pixels or by name), as its picture
+       `slot` (0 to 3) from the next frame on; 0 takes the picture back. The pass keeps it, also past texture_free,
+       until it is replaced, taken back or the pass is emptied. LUMA_OK. A stage, pass or slot past its range, a
+       view's picture (draw.view): LUMA_E_ARGUMENT, reported; a texture that is not the mod's: LUMA_E_HANDLE,
+       reported; an empty pass: LUMA_E_STATE, Draw.Post.Empty (543). */
+    int32_t (*set_texture)(const LumaMod* mod, LumaDrawPostStage stage, uint32_t pass, uint32_t slot,
+                           LumaDrawTexture texture);
 } LumaDrawPostService;
 
 /* <name>.post in a mod's store, written by LumaLink's cook: little-endian, unaligned.
