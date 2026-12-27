@@ -791,6 +791,7 @@ namespace luma {
                     if (rPad.input == nullptr) {
                         const NebulaArena::CurrentScope scope(Arenas::scene());
                         rPad = sKept[i].pad;
+                        rPad.driven = false;  // counted below: released() took it out of sDriven
                         rPad.reader = new PlayerInputReader();
                         rPad.input = new PlayerInput(cVirtualChannel + static_cast< s32 >(i), rPad.reader);
                     }

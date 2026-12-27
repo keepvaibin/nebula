@@ -1,0 +1,128 @@
+{
+  "harness": 1,
+  "name": "3979-state-shared",
+  "about": "svc.state 1.0 and a shared model: a state captured while a second mod holds a joint of a library's chain (posed), restored after that mod is taken out (after: the chain is straight again, as it was before the joint was held: straight).",
+  "proves": [
+    "state.capture_restore"
+  ],
+  "mods": [
+    "../mods/jmstatelib",
+    "../mods/jmstateposer"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 900,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.jmstateposer.shot",
+        "is": "straight"
+      },
+      "picture": "straight",
+      "timeout": 8000
+    },
+    {
+      "after": {
+        "fact": "mod.jmstatelib.shot",
+        "is": "posed"
+      },
+      "picture": "posed",
+      "timeout": 8000
+    },
+    {
+      "after": {
+        "fact": "mod.jmstatelib.captured",
+        "is": true
+      },
+      "take_out": "jmstateposer",
+      "timeout": 8000
+    },
+    {
+      "after": {
+        "fact": "mod.jmstatelib.shot",
+        "is": "after"
+      },
+      "picture": "after",
+      "timeout": 8000
+    },
+    {
+      "after": {
+        "fact": "mod.jmstatelib.done",
+        "is": true
+      },
+      "end": true,
+      "timeout": 8000
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jmstatelib.shared",
+      "is": true
+    },
+    {
+      "fact": "mod.jmstatelib.captured",
+      "is": true
+    },
+    {
+      "fact": "mod.jmstatelib.restored",
+      "is": true
+    },
+    {
+      "fact": "mod.jmstateposer.posed",
+      "is": true
+    },
+    {
+      "no_log": "GUARD"
+    },
+    {
+      "picture": "straight",
+      "box": [
+        724,
+        88,
+        100,
+        170
+      ],
+      "mean_rgb": [
+        38,
+        95,
+        132
+      ],
+      "within": 30
+    },
+    {
+      "picture": "posed",
+      "box": [
+        724,
+        88,
+        100,
+        170
+      ],
+      "mean_rgb": [
+        113,
+        68,
+        98
+      ],
+      "within": 30
+    },
+    {
+      "picture": "after",
+      "box": [
+        724,
+        88,
+        100,
+        170
+      ],
+      "mean_rgb": [
+        38,
+        95,
+        132
+      ],
+      "within": 30
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "jm-state-all",
+  "name": "jm-state-all",
+  "version": "1.0.0",
+  "summary": "svc.state with the other 2.0.1 services in use.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

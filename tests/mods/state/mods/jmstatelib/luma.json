@@ -1,0 +1,14 @@
+{
+  "format": "1.0",
+  "id": "jmstatelib",
+  "name": "jmstatelib",
+  "version": "1.0.0",
+  "summary": "svc.state with a joint of a shared model held by a mod that is taken out.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "library": true
+}
