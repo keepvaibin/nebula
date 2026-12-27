@@ -26,16 +26,18 @@ pub fn pretend(memory: u64) {
 }
 
 /// All an import may hold on a machine with so much memory: an eighth of it. Under 320 MB there is not enough to work
-/// with, and over 1280 MB makes it no faster. A machine that does not say what it has is taken for one of 4 GB.
-fn allowed_on(memory: Option<u64>) -> u64 {
-    (memory.unwrap_or(4096 * MB) / 8).clamp(320 * MB, 1280 * MB)
+/// with, and over 1280 MB makes it no faster; a phone, whose other apps want theirs, gains a twentieth from more than
+/// 512 MB. A machine that does not say what it has is taken for one of 4 GB.
+fn allowed_on(memory: Option<u64>, phone: bool) -> u64 {
+    (memory.unwrap_or(4096 * MB) / 8).clamp(320 * MB, if phone { 512 * MB } else { 1280 * MB })
 }
 
 pub fn allowed() -> u64 {
-    match PRETENDED.load(Ordering::SeqCst) {
-        0 => allowed_on(super::workers::machine_memory()),
-        memory => allowed_on(Some(memory)),
-    }
+    let memory = match PRETENDED.load(Ordering::SeqCst) {
+        0 => super::workers::machine_memory(),
+        memory => Some(memory),
+    };
+    allowed_on(memory, cfg!(any(target_os = "android", target_os = "ios")))
 }
 
 /// The share of the pictures made last.
@@ -104,7 +106,17 @@ impl Lender {
     fn lend(&self, bytes: u64, share: u64, first: bool) -> Lent<'_> {
         let mut lent = self.lent();
         while bytes != 0 && *lent != 0 && *lent + bytes > share {
-            lent = self.given_back.wait(lent).unwrap_or_else(|e| e.into_inner());
+            #[cfg(not(test))]
+            {
+                lent = self.given_back.wait(lent).unwrap_or_else(|e| e.into_inner());
+            }
+            // No test's work holds its part for so long: one that waits longer waits for ever, and fails.
+            #[cfg(test)]
+            {
+                let (now, waited) = self.given_back.wait_timeout(lent, std::time::Duration::from_secs(600)).unwrap_or_else(|e| e.into_inner());
+                lent = now;
+                assert!(!waited.timed_out(), "{bytes} bytes are never lent: {} of {share} are out", *lent);
+            }
         }
         *lent += bytes;
         Lent { of: self, bytes, first }
@@ -130,8 +142,9 @@ mod tests {
     /// A phone of 4 GB says it has some 3.7 of them, and an import there stays under half a gigabyte.
     #[test]
     fn what_is_allowed_goes_by_the_machines_memory() {
-        let mb = |memory: Option<u64>| allowed_on(memory.map(|m| m * MB)) / MB;
-        assert_eq!([Some(1900), Some(3700), Some(5600), Some(8192), Some(65536), None].map(mb), [320, 462, 700, 1024, 1280, 512]);
+        let machines = [Some(1900), Some(3700), Some(5600), Some(8192), Some(65536), None].map(|memory| memory.map(|mb| mb * MB));
+        assert_eq!(machines.map(|memory| allowed_on(memory, false) / MB), [320, 462, 700, 1024, 1280, 512]);
+        assert_eq!(machines.map(|memory| allowed_on(memory, true) / MB), [320, 462, 512, 512, 512, 512]);
     }
 
     #[test]
