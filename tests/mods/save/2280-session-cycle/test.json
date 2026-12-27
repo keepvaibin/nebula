@@ -49,6 +49,13 @@
     },
     {
       "at": 1100,
+      "stage": {
+        "name": "EggStarGalaxy",
+        "scenario": 1
+      }
+    },
+    {
+      "at": 2000,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
@@ -57,7 +64,7 @@
       ]
     },
     {
-      "at": 1130,
+      "at": 2030,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
@@ -66,7 +73,7 @@
       ]
     },
     {
-      "at": 1430,
+      "at": 2330,
       "pointer": [
         0.64,
         0.8
@@ -74,14 +81,14 @@
       "frames": 300
     },
     {
-      "at": 1490,
+      "at": 2390,
       "hold": [
         "A"
       ],
       "frames": 6
     },
     {
-      "at": 1830,
+      "at": 2730,
       "pointer": [
         0.5,
         0.8
@@ -89,14 +96,14 @@
       "frames": 100
     },
     {
-      "at": 1870,
+      "at": 2770,
       "hold": [
         "A"
       ],
       "frames": 6
     },
     {
-      "at": 2110,
+      "at": 3010,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
@@ -105,7 +112,7 @@
       ]
     },
     {
-      "at": 2130,
+      "at": 3030,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
@@ -114,7 +121,7 @@
       ]
     },
     {
-      "at": 2150,
+      "at": 3050,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
@@ -123,7 +130,7 @@
       ]
     },
     {
-      "at": 2750,
+      "at": 3650,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
@@ -132,7 +139,7 @@
       ]
     },
     {
-      "at": 2770,
+      "at": 3670,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
@@ -141,7 +148,7 @@
       ]
     },
     {
-      "at": 3370,
+      "at": 4270,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
@@ -150,11 +157,18 @@
       ]
     },
     {
-      "at": 3390,
+      "at": 4290,
       "load_file": 1
     },
     {
-      "at": 3790,
+      "at": 4690,
+      "stage": {
+        "name": "EggStarGalaxy",
+        "scenario": 1
+      }
+    },
+    {
+      "at": 5590,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
@@ -163,7 +177,7 @@
       ]
     },
     {
-      "at": 3810,
+      "at": 5610,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
@@ -172,7 +186,7 @@
       ]
     },
     {
-      "at": 4410,
+      "at": 6210,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
@@ -181,20 +195,27 @@
       ]
     },
     {
-      "at": 4430,
+      "at": 6230,
       "load_file": 1
     },
     {
-      "at": 4830,
+      "at": 6630,
+      "stage": {
+        "name": "EggStarGalaxy",
+        "scenario": 1
+      }
+    },
+    {
+      "at": 7530,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
         0,
-        6010
+        6014
       ]
     },
     {
-      "at": 4890,
+      "at": 7590,
       "end": true
     }
   ],
@@ -262,6 +283,18 @@
     {
       "fact": "mod.session-a.end",
       "is": 0
+    },
+    {
+      "fact": "mod.session-a.kept",
+      "is": 24149
+    },
+    {
+      "fact": "mod.session-a.kept_after",
+      "is": -7
+    },
+    {
+      "fact": "mod.session-a.same",
+      "is": 1
     },
     {
       "log": "a session save is on; Nebula.sav stays as it is"

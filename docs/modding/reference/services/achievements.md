@@ -41,7 +41,7 @@ int32_t (*add)(const LumaMod* mod, const char* id, const char* name, const char*
 ```
 
 ```lumascript
-achievements.add(id: text, name: text, description: text, hidden: u32) -> status
+achievements.add(id: text, name: text, description: text, hidden: u32) -> bool
 ```
 
 Game thread. With `hidden` 1, the board lists it only once it is unlocked. Adding the same ID again changes its words.
@@ -61,7 +61,7 @@ int32_t (*unlock)(const LumaMod* mod, const char* id, const char* by);
 ```
 
 ```lumascript
-achievements.unlock(id: text, by: text) -> status
+achievements.unlock(id: text, by: text) -> bool
 ```
 
 Game thread. `by` says who or what gave it, such as a room's name. It may be null or empty. Nebula keeps it with your mod's ID beside the unlock. The pop-up shows for a new unlock.
@@ -77,11 +77,11 @@ Game thread. `by` says who or what gave it, such as a room's name. It may be nul
 ### unlocked
 
 ```c
-int32_t (*unlocked)(const LumaMod* mod, const char* id);
+int64_t (*unlocked)(const LumaMod* mod, const char* id);
 ```
 
 ```lumascript
-achievements.unlocked(id: text) -> i32
+achievements.unlocked(id: text) -> i64
 ```
 
 Returns 1 or 0, or `LUMA_E_NOT_FOUND`.
@@ -89,11 +89,11 @@ Returns 1 or 0, or `LUMA_E_NOT_FOUND`.
 ### unlocked_date
 
 ```c
-int32_t (*unlocked_date)(const LumaMod* mod, const char* id);
+int64_t (*unlocked_date)(const LumaMod* mod, const char* id);
 ```
 
 ```lumascript
-achievements.unlocked_date(id: text) -> i32
+achievements.unlocked_date(id: text) -> i64
 ```
 
 Returns year * 10000 + month * 100 + day in the player's time zone, 0 while locked, or 1 when the day cannot be read. `LUMA_E_NOT_FOUND`: no such achievement.
@@ -103,12 +103,12 @@ Returns year * 10000 + month * 100 + day in the player's time zone, 0 while lock
 `count` gives the number of achievements: the game's, then every mod's. `at` gives the one at `index`.
 
 ```c
-int32_t (*count)(const LumaMod* mod);
+int64_t (*count)(const LumaMod* mod);
 int32_t (*at)(const LumaMod* mod, uint32_t index, LumaAchievement* out);
 ```
 
 ```lumascript
-achievements.count() -> i32
+achievements.count() -> i64
 achievements.at(index: u32) -> achievements.Achievement?
 ```
 
@@ -123,7 +123,7 @@ int32_t (*hold_vanilla)(const LumaMod* mod, uint32_t on);
 ```
 
 ```lumascript
-achievements.hold_vanilla(on: u32) -> status
+achievements.hold_vanilla(on: u32)
 ```
 
 Game thread. While any mod holds them, none of the game's unlocks and nothing is counted toward them or the statistics. Mods' achievements still unlock. The hold ends with `on` 0 or when your mod stops.

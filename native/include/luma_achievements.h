@@ -45,17 +45,18 @@ typedef struct LumaAchievementsService {
     int32_t (*unlock)(const LumaMod* mod, const char* id, const char* by);
     /* 1.0. Game thread. 1 unlocked, 0 locked, LUMA_E_NOT_FOUND no such achievement. id: as unlock's, or another mod's
        "mod:<mod>/<id>" (locked and never unlocked read the same: 0). */
-    int32_t (*unlocked)(const LumaMod* mod, const char* id);
+    int64_t (*unlocked)(const LumaMod* mod, const char* id);
     /* 1.0. Game thread. The day it was unlocked, as LumaAchievement.date; LUMA_E_NOT_FOUND as unlocked. */
-    int32_t (*unlocked_date)(const LumaMod* mod, const char* id);
-    /* 1.0. Game thread. How many achievements there are: the game's, then every mod's. */
-    int32_t (*count)(const LumaMod* mod);
+    int64_t (*unlocked_date)(const LumaMod* mod, const char* id);
+    /* 1.0. Game thread. How many achievements there are: the game's, then every mod's. A call off the game's
+       thread: LUMA_E_THREAD. */
+    int64_t (*count)(const LumaMod* mod);
     /* 1.0. Game thread. The one at `index`, 0 to count - 1. LUMA_OK; LUMA_E_NOT_FOUND past the end; an unwritable out
        or a wrong out->size: LUMA_E_ARGUMENT, reported. */
     int32_t (*at)(const LumaMod* mod, uint32_t index, LumaAchievement* out);
     /* 1.0. Game thread. on 1: no achievement of the game's unlocks, and nothing is counted toward one, until this mod
        calls with 0 or stops (held while any mod holds). What the save meets then unlocks at the next check; a goal met
-       only at one moment (beating a boss a certain way) is not given later. Mods' own achievements still unlock. */
+       only at one moment (beating a boss a certain way) is not given later. Mods' own achievements still unlock. LUMA_OK. */
     int32_t (*hold_vanilla)(const LumaMod* mod, uint32_t on);
 } LumaAchievementsService;
 

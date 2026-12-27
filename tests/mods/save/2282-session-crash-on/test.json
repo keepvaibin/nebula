@@ -31,6 +31,13 @@
     },
     {
       "at": 1060,
+      "stage": {
+        "name": "EggStarGalaxy",
+        "scenario": 1
+      }
+    },
+    {
+      "at": 1960,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
@@ -39,7 +46,7 @@
       ]
     },
     {
-      "at": 1090,
+      "at": 1990,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
@@ -48,7 +55,7 @@
       ]
     },
     {
-      "at": 1390,
+      "at": 2290,
       "pointer": [
         0.64,
         0.8
@@ -56,14 +63,14 @@
       "frames": 300
     },
     {
-      "at": 1450,
+      "at": 2350,
       "hold": [
         "A"
       ],
       "frames": 6
     },
     {
-      "at": 1790,
+      "at": 2690,
       "pointer": [
         0.5,
         0.8
@@ -71,14 +78,14 @@
       "frames": 100
     },
     {
-      "at": 1830,
+      "at": 2730,
       "hold": [
         "A"
       ],
       "frames": 6
     },
     {
-      "at": 2070,
+      "at": 2970,
       "call": "MR::getRandom",
       "signature": "s32(s32, s32)",
       "args": [
@@ -87,7 +94,7 @@
       ]
     },
     {
-      "at": 2670,
+      "at": 3570,
       "end": true
     }
   ],

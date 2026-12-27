@@ -147,14 +147,15 @@ typedef struct LumaSaveSessionService {
        into buf and returns the whole length. LUMA_E_ABSENT unless the mod's session is ON, not reported; a null buf
        with size above 0: LUMA_E_ARGUMENT, reported; LUMA_E_MEMORY. */
     int64_t (*export_save)(const LumaMod* mod, void* buf, uint64_t size);
-    /* 1.0. Game thread. The session's save made empty (the game resets to the title). Returns as seed. */
+    /* 1.0. Game thread. The session's save made empty (the game resets to the title). LUMA_OK;
+       LUMA_E_ABSENT, LUMA_E_BUSY, LUMA_E_MEMORY as seed. */
     int32_t (*clear)(const LumaMod* mod);
     /* 1.0. Game thread. Ends the session: the game resets to the title and reads the player's save again. LUMA_OK;
        LUMA_E_ABSENT when the mod holds no session, not reported. */
     int32_t (*end)(const LumaMod* mod);
     /* 1.0. Game thread. A LumaSaveSessionState, of the mod's own session: LUMA_SAVE_SESSION_OFF also while another mod
-       holds one. */
-    int32_t (*state)(const LumaMod* mod);
+       holds one. A call off the game's thread: LUMA_E_THREAD. */
+    int64_t (*state)(const LumaMod* mod);
 } LumaSaveSessionService;
 
 #ifdef __cplusplus

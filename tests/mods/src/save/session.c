@@ -4,7 +4,7 @@
      1 begin    2 end    3 clear    4 export (facts export_len, export_magic)    5 seed with the last export
      6 seed with bytes that are no save    7 seed with 0 bytes    8 state now (fact "now")    9 save.set in the file
      loaded    10 save.get it (fact "kept")    11 the game's own save    12 export again, equal the kept one? ("same")
-     13 begin, end, export, seed, clear without a session: their answers (facts no_*)
+     13 begin, end, export, seed, clear without a session: their answers (facts no_*)   14 save.get again ("kept_after")
      20 + s: crash once the state is s for CRASH_AFTER frames (s: 1 starting, 2 on, 3 ending) */
 #include "../loader/lt.h"
 #include <luma_save.h>
@@ -16,7 +16,7 @@
 static const LumaSaveSessionService* session;
 static const LumaSaveService* save;
 static const LumaTimeService* clock_service;
-static void (*save_start)(int, int);
+static const LumaFunction* save_start; /* void GameSequenceFunction::startGameDataSaveSequence(bool, bool) */
 
 static unsigned char kept_export[1 << 20];
 static unsigned char again[1 << 20];
@@ -81,12 +81,20 @@ static int32_t trigger(LumaCall* call, void* user) {
         const int64_t length = save->get(lt_mod, "kept", &value, sizeof(value));
         lt_fact("kept", length == (int64_t)sizeof(value) ? (long long)value : (long long)length);
     } else if (k == 11) {
-        save_start(0, 0);
+        uint8_t remind = 0;
+        uint8_t quit_message = 0;
+        void* args[] = {0, &remind, &quit_message};
+        save_start->invoke(args, 0);
+        lt_fact("asked", 1);
     } else if (k == 12) {
         const int64_t length = session->export_save(lt_mod, again, sizeof(again));
         int same = length == kept_length && length > 0;
         for (int64_t i = 0; same && i < length; i++) same = again[i] == kept_export[i];
         lt_fact("same", same);
+    } else if (k == 14) {
+        uint32_t value = 0;
+        const int64_t length = save->get(lt_mod, "kept", &value, sizeof(value));
+        lt_fact("kept_after", length == (int64_t)sizeof(value) ? (long long)value : (long long)length);
     } else if (k == 13) {
         lt_fact("no_end", session->end(lt_mod));
         lt_fact("no_export", session->export_save(lt_mod, 0, 0));

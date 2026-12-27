@@ -293,7 +293,7 @@ int32_t (*begin)(const LumaMod* mod);
 ```
 
 ```lumascript
-session.begin() -> status
+session.begin() -> bool
 ```
 
 Game thread. Returns `LUMA_OK`, and `state` is `LUMA_SAVE_SESSION_STARTING` until the game has reset. `LUMA_E_BUSY`, not reported: a session is on or ending, or a benchmark runs.
@@ -307,7 +307,7 @@ int32_t (*seed)(const LumaMod* mod, const void* buf, uint64_t size);
 ```
 
 ```lumascript
-session.seed(buf: bytes) -> status
+session.seed(buf: bytes) -> bool
 ```
 
 Game thread. `buf` is one of:
@@ -351,7 +351,7 @@ int32_t (*clear)(const LumaMod* mod);
 ```
 
 ```lumascript
-session.clear() -> status
+session.clear() -> bool
 ```
 
 ### end
@@ -363,7 +363,7 @@ int32_t (*end)(const LumaMod* mod);
 ```
 
 ```lumascript
-session.end() -> status
+session.end() -> bool
 ```
 
 Game thread. Returns `LUMA_OK`, or `LUMA_E_ABSENT` when your mod holds no session.
@@ -371,11 +371,11 @@ Game thread. Returns `LUMA_OK`, or `LUMA_E_ABSENT` when your mod holds no sessio
 ### state
 
 ```c
-int32_t (*state)(const LumaMod* mod);
+int64_t (*state)(const LumaMod* mod);
 ```
 
 ```lumascript
-session.state() -> i32
+session.state() -> i64
 ```
 
 Game thread. Returns a `LumaSaveSessionState` for your mod's session:
@@ -394,8 +394,8 @@ use svc.save.session
 
 on stage "EggStarGalaxy" {
     if session.state() == 0 {
-        let result = session.begin()
-        log "session asked: {result}"
+        let asked = session.begin()
+        log "session asked: {asked}"
     }
 }
 ```

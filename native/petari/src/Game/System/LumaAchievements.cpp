@@ -190,7 +190,7 @@ namespace luma {
                 return LUMA_OK;
             }
 
-            int32_t svcUnlockedDate(const LumaMod* pMod, const char* pIdGiven) {
+            int64_t svcUnlockedDate(const LumaMod* pMod, const char* pIdGiven) {
                 const char* const pWhere = "achievements.unlocked_date";
                 if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
                     return status;
@@ -203,12 +203,12 @@ namespace luma {
                 return NebulaHost::achievementDate(key);
             }
 
-            int32_t svcUnlocked(const LumaMod* pMod, const char* pIdGiven) {
-                const int32_t date = svcUnlockedDate(pMod, pIdGiven);
+            int64_t svcUnlocked(const LumaMod* pMod, const char* pIdGiven) {
+                const int64_t date = svcUnlockedDate(pMod, pIdGiven);
                 return date > 0 ? 1 : date;
             }
 
-            int32_t svcCount(const LumaMod* pMod) {
+            int64_t svcCount(const LumaMod* pMod) {
                 if (const s32 status = enter(pMod, "achievements.count"); status != LUMA_OK) {
                     return status;
                 }

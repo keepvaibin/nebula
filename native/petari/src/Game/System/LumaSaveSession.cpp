@@ -242,7 +242,7 @@ namespace luma {
                 return LUMA_OK;
             }
 
-            int32_t svcState(const LumaMod* pMod) {
+            int64_t svcState(const LumaMod* pMod) {
                 if (const s32 status = enter(pMod, "save.session.state"); status != LUMA_OK) {
                     return status;
                 }
@@ -285,7 +285,7 @@ namespace luma {
         }  // namespace
 
         bool sessionOn() {
-            return sIn;
+            return sIn || sLeaving;  // left, but the game's data is the session's until the player's save is read
         }
 
         const LumaServiceProvider* sessionProvider() {
