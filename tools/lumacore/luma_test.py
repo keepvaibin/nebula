@@ -2634,7 +2634,8 @@ HEARTBEAT = re.compile(r"^\[\s*\d+\.\d{3}\] host: (?:frame \d+,|jaudio )")
 
 class HeldStart:
     """How long a run has stood before frame 0 under an open menu with nothing new: no line of its log but the heartbeat
-    and no fact. None while that is not so."""
+    and no fact. None while that is not so. Counted from heartbeat to heartbeat: a game with none is not held by its menu, it
+    waits inside the graphics driver (a start of eight seconds under load on 12-27 was taken for a held one)."""
 
     def __init__(self, run_folder, clock=time.monotonic):
         self.log = run_folder / "run.log"
@@ -2649,6 +2650,7 @@ class HeldStart:
         self.open = False
         self.begun = False
         self.since = None
+        self.beat = None
 
     def excuse(self, seconds):
         if self.since is not None:
@@ -2664,7 +2666,7 @@ class HeldStart:
         self.offset += len(more)
         lines = (self.rest + more).split(b"\n")
         self.rest = lines.pop()
-        news = False
+        news = beat = False
         for raw in lines:
             line = raw.decode("utf-8", "replace").rstrip("\r")
             if START_LINE in line:
@@ -2675,18 +2677,22 @@ class HeldStart:
                 self.open = False
             elif "harness: frame 0 " in line:
                 self.begun = True
-            news = news or (bool(line) and not HEARTBEAT.match(line))
+            if HEARTBEAT.match(line):
+                beat = True
+            elif line:
+                news, beat = True, False
         try:
             size = self.facts.stat().st_size
         except OSError:
             size = 0
         news = news or size != self.size
         self.size = size
-        if self.begun or not self.open:
+        if self.begun or not self.open or news:
             self.since = None
-        elif news or self.since is None:
-            self.since = self.clock()
-        return None if self.since is None else self.clock() - self.since
+        if beat and self.open and not self.begun:
+            self.beat = self.clock()
+            self.since = self.beat if self.since is None else self.since
+        return None if self.since is None else self.beat - self.since
 
 
 def stalls_in(log_lines, after=STALL_SECONDS, stood=()):

@@ -104,7 +104,20 @@
     },
     {
       "fact": "mod.presence-off.watch_stop",
-      "is": 0
+      "is": 0,
+      "systems": [
+        "windows",
+        "linux",
+        "macos"
+      ]
+    },
+    {
+      "fact": "mod.presence-off.watch_stop",
+      "is": -6,
+      "systems": [
+        "android",
+        "ios"
+      ]
     },
     {
       "fact": "mod.presence-off.clear",

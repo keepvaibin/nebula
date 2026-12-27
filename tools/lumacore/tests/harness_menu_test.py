@@ -201,6 +201,8 @@ def held(work):
         ("begun", {**heartbeat, **opened, 8.5: ("run.log", "[    8.500] extension: harness: frame 0 is game frame 9\n")}, None, None),
         ("news_then_held", {**heartbeat, **opened, 10.5: ("run.log", "[settings] : DONE\n")}, 25, None),
         ("a_fact_is_news", {**heartbeat, **opened, 10.5: ("facts.jsonl", "{}\n")}, 25, None),
+        ("inside_the_driver", {**{s: b for s, b in heartbeat.items() if s < 5 or s > 28}, **opened, 28.5: ("run.log", "[   28.500] boot: up\n"),
+                               35.5: ("run.log", "[   35.500] extension: harness: frame 0 is game frame 9\n")}, None, None),
     )
     for name, script, at, _ in cases:
         run = work / ("held_" + name)
@@ -216,6 +218,8 @@ def held(work):
     look.poll()
     clock[0] = 100.0
     look.excuse(95.0)
+    with open(work / "held_held" / "run.log", "ab") as f:
+        f.write(beat(100).encode("utf-8"))
     check(look.poll() == 5.0, "the time it stood for a speed measure is not counted")
     test = {"folder": work, "ends": "end", "limit": 100, "starts": None, "steps": steps(), "bare": True, "faults": [], "expect": [], "name": "held"}
     folder = work / "after_menu_late"

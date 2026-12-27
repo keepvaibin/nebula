@@ -48,19 +48,12 @@
       "picture": "allowed"
     },
     {
-      "at": 210,
-      "key": "down"
-    },
-    {
-      "at": 220,
-      "key": "down"
+      "select": {
+        "row": "Permission.net.internet"
+      }
     },
     {
       "at": 230,
-      "key": "down"
-    },
-    {
-      "at": 235,
       "key": "down"
     },
     {
