@@ -660,7 +660,9 @@ static_assert(7999.5 < 1001.0 * times_faster(7999.5 / kAuditedSortUs), "a sweep 
 // One Observatory load at 2560 x 1440: the same tiles as the sort's, every tile past eight, no allocation once warm, and
 // both timed. Warm: three rounds of 15 frames of each back to back (each round after a frame to warm), so a busy spell
 // of the machine slows both; the fastest frame of each (the one least disturbed by the rest of the machine), the median
-// printed with it. Cold, printed only: each frame straight after a frame of the other, whose 4 MB of lists push the
+// printed with it. A spell longer than that slows one alone (a Mac with 31 jobs on 10 processors: the sweep 885 us, 450 when
+// quiet), so while the sweep is not as fast as it has to be the rounds go on, 40 at most: other work only ever adds time, and a
+// sweep that is slow by itself is slow in all of them. Cold, printed only: each frame straight after a frame of the other, whose 4 MB of lists push the
 // other's out of the caches, as the rest of a frame does in the game. `held_to_budget`: the fastest warm frame under
 // 0.3 ms too, where the sort costs what the audit measured; that load says how slow the machine is (`slower`) for the next.
 bool observatory_load(const char* name, float glow_most, float effect_most, bool held_to_budget, double& slower) {
@@ -703,9 +705,21 @@ bool observatory_load(const char* name, float glow_most, float effect_most, bool
     };
     const auto bin_mine = [&] { list.bin(kWidth, kHeight, ray); };
     const auto bin_theirs = [&] { reference_bin(list.emitters(), kWidth, kHeight, ray, ref); };
-    constexpr unsigned kRounds = 3u, kFrames = 15u, kCold = 15u;
+    constexpr unsigned kRounds = 3u, kMostRounds = 40u, kFrames = 15u, kCold = 15u;
     std::vector<double> mine, theirs, mine_cold, theirs_cold;
-    for (unsigned round = 0; round < kRounds; ++round) {
+    const auto fastest = [](const std::vector<double>& samples) { return *std::min_element(samples.begin(), samples.end()); };
+    // How many times faster than a sort of `was` microseconds the sweep has to be in this build.
+    const auto times_wanted = [&]([[maybe_unused]] double was) {
+#if defined(NDEBUG) && defined(__AVX2__)
+        return times_faster(held_to_budget ? was / kAuditedSortUs : slower);
+#elif defined(NDEBUG)
+        return 4.0;
+#else
+        return 0.0;  // reported only
+#endif
+    };
+    unsigned rounds = 0u;
+    for (; rounds < kRounds || (rounds < kMostRounds && fastest(mine) * times_wanted(fastest(theirs)) >= fastest(theirs)); ++rounds) {
         bin_mine();
         for (unsigned frame = 0; frame < kFrames; ++frame) {
             mine.push_back(time_us(bin_mine));
@@ -719,10 +733,9 @@ bool observatory_load(const char* name, float glow_most, float effect_most, bool
         mine_cold.push_back(time_us(bin_mine));
         theirs_cold.push_back(time_us(bin_theirs));
     }
-    const auto fastest = [](const std::vector<double>& samples) { return *std::min_element(samples.begin(), samples.end()); };
     const double now_us = fastest(mine), was_us = fastest(theirs);
-    std::printf("%s: warm: the sort it replaced %.1f us (median %.1f), the row sweep %.1f us (median %.1f): %.1fx\n", name,
-                was_us, median_microseconds(theirs), now_us, median_microseconds(mine), was_us / std::max(now_us, 0.001));
+    std::printf("%s: warm, %u rounds: the sort it replaced %.1f us (median %.1f), the row sweep %.1f us (median %.1f): %.1fx\n", name,
+                rounds, was_us, median_microseconds(theirs), now_us, median_microseconds(mine), was_us / std::max(now_us, 0.001));
     std::printf("%s: cold: the sort it replaced %.1f us (median %.1f), the row sweep %.1f us (median %.1f): %.1fx\n", name,
                 fastest(theirs_cold), median_microseconds(theirs_cold), fastest(mine_cold), median_microseconds(mine_cold),
                 fastest(theirs_cold) / std::max(fastest(mine_cold), 0.001));
@@ -732,7 +745,7 @@ bool observatory_load(const char* name, float glow_most, float effect_most, bool
     if (held_to_budget) {
         slower = was_us / kAuditedSortUs;
     }
-    const double least = times_faster(slower);
+    const double least = times_wanted(was_us);
     std::printf("%s: this machine takes %.2f times the audit's time: at least %.1fx\n", name, slower, least);
     ok &= expect(now_us * least < was_us, "the row sweep is over 12.3 times faster than the sort (8 times on a slower machine)");
     if (held_to_budget && slower <= 1.5) {
@@ -747,7 +760,7 @@ bool observatory_load(const char* name, float glow_most, float effect_most, bool
     // Four tiles at once (SSE2, NEON) and the lists a number at a time: held to over four times faster than the sort.
     (void)held_to_budget;
     (void)slower;
-    ok &= expect(now_us * 4.0 < was_us, "the row sweep is over four times faster than the sort");
+    ok &= expect(now_us * times_wanted(was_us) < was_us, "the row sweep is over four times faster than the sort");
 #else
     (void)held_to_budget;
     (void)slower;
