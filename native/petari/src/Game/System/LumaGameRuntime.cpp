@@ -229,6 +229,14 @@ namespace luma {
                 return GameAssets::find(scenarioFile.c_str()) >= 0;
             }
 
+            // A mission of the galaxy that can be entered: a hidden star's has no start of its own, it is found inside another.
+            bool isMission(const char* pName, uint32_t scenario) {
+                const GalaxyStatusAccessor galaxy = MR::makeGalaxyStatusAccessor(pName);
+                // The galaxies are listed when the game starts: a stage a mod brought later is not among them.
+                return galaxy.mScenarioData != nullptr && scenario <= static_cast< u32 >(galaxy.getScenarioNoMax()) &&
+                       !galaxy.isHiddenStar(static_cast< s32 >(scenario));
+            }
+
             bool inStage() {
                 const GameSystem* const pSystem = SingletonHolder< GameSystem >::get();
                 const GameSystemSceneController* const pController = pSystem != nullptr ? pSystem->mSceneController : nullptr;
@@ -656,7 +664,7 @@ namespace luma {
                 if (spawn > 255u) {
                     return badArgument(pMod, pWhere, "spawn");
                 }
-                if (!isGalaxy(stage)) {
+                if (!isGalaxy(stage) || !isMission(stage, scenario)) {
                     return LUMA_E_NOT_FOUND;
                 }
                 if (!inStage() || sWarpPending || SingletonHolder< GameSystem >::get()->mSceneController->isExistRequest()) {

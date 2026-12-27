@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "game-warp-start",
+  "name": "game-warp-start",
+  "version": "1.0.0",
+  "summary": "Warps to other starts and missions, and to ones there are none of (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

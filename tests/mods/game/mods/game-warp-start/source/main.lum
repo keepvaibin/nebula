@@ -1,0 +1,35 @@
+use svc.game
+
+// The Observatory's starts 0 to 3 are four places; then a start and missions there are none of.
+var at = 0
+var ticks = 0
+
+on stage ready {
+    ticks = 0
+}
+
+hook after MarioActor::movement() {
+    ticks += 1
+    if ticks == 60 and at > 0 {
+        if let me = MarioAccess::getPlayerActor() {
+            log fact "x{at}" me.mPosition.x
+            log fact "z{at}" me.mPosition.z
+        }
+        log fact "mission{at}" MR::getCurrentScenarioNo()
+    }
+    if ticks == 70 {
+        at += 1
+        if at == 1 { log fact "warp1" game.warp("AstroGalaxy", 1, 0) }
+        if at == 2 { log fact "warp2" game.warp("AstroGalaxy", 1, 1) }
+        if at == 3 { log fact "warp3" game.warp("AstroGalaxy", 1, 2) }
+        if at == 4 { log fact "warp4" game.warp("AstroGalaxy", 1, 3) }
+        if at == 5 { log fact "warp5" game.warp("AstroGalaxy", 1, 200) }
+        if at == 6 {
+            log fact "no_mission" game.warp("EggStarGalaxy", 8, 0)
+            log fact "hidden_mission" game.warp("BattleShipGalaxy", 6, 0)
+            log fact "no_stage" game.warp("NoSuchGalaxy", 1, 0)
+            log fact "warp6" game.warp("EggStarGalaxy", 5, 0)
+        }
+        if at == 7 { log fact "arrived" true }
+    }
+}

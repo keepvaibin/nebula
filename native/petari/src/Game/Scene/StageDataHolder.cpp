@@ -463,7 +463,9 @@ TableIter StageDataHolder::makeMarioTableIter(const PlacementId& rInfo) const {
 }
 
 TableIter StageDataHolder::makeCurrentMarioTableIter() const {
-    return makeMarioTableIter(MR::getCurrentMarioStartIdInfo());
+    const TableIter iter = makeMarioTableIter(MR::getCurrentMarioStartIdInfo());
+    // A start this stage does not have (a mod's warp can name any number): the usual one.
+    return iter.isValid() ? iter : makeMarioTableIter(MR::getInitializeStartIdInfo());
 }
 
 void StageDataHolder::initJmpInfo(MR::AssignableArray< Table >* pInfo, const char* pName) {

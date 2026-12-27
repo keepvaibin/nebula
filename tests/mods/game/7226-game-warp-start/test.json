@@ -1,0 +1,151 @@
+{
+  "harness": 1,
+  "name": "7226-game-warp-start",
+  "about": "game 1.2: warp takes the start and the mission asked for; a start the stage does not have is the usual one, a mission there is none of is refused, and the game goes on",
+  "proves": [
+    "services.game"
+  ],
+  "mods": [
+    "../mods/game-warp-start"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.game-warp-start.arrived",
+        "is": true
+      },
+      "timeout": 12000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.game-warp-start.warp1",
+      "is": true
+    },
+    {
+      "fact": "mod.game-warp-start.warp2",
+      "is": true
+    },
+    {
+      "fact": "mod.game-warp-start.warp3",
+      "is": true
+    },
+    {
+      "fact": "mod.game-warp-start.warp4",
+      "is": true
+    },
+    {
+      "fact": "mod.game-warp-start.warp5",
+      "is": true
+    },
+    {
+      "fact": "mod.game-warp-start.warp6",
+      "is": true
+    },
+    {
+      "fact": "mod.game-warp-start.x1",
+      "near": 2825,
+      "within": 60
+    },
+    {
+      "fact": "mod.game-warp-start.z1",
+      "near": -3750,
+      "within": 60
+    },
+    {
+      "fact": "mod.game-warp-start.x2",
+      "near": 3200,
+      "within": 60
+    },
+    {
+      "fact": "mod.game-warp-start.z2",
+      "near": 1050,
+      "within": 60
+    },
+    {
+      "fact": "mod.game-warp-start.x3",
+      "near": -1873,
+      "within": 60
+    },
+    {
+      "fact": "mod.game-warp-start.z3",
+      "near": 6713,
+      "within": 60
+    },
+    {
+      "fact": "mod.game-warp-start.x4",
+      "near": -6252,
+      "within": 60
+    },
+    {
+      "fact": "mod.game-warp-start.z4",
+      "near": -2702,
+      "within": 60
+    },
+    {
+      "fact": "mod.game-warp-start.x5",
+      "near": 2825,
+      "within": 60
+    },
+    {
+      "fact": "mod.game-warp-start.z5",
+      "near": -3750,
+      "within": 60
+    },
+    {
+      "fact": "mod.game-warp-start.x6",
+      "near": -21124,
+      "within": 60
+    },
+    {
+      "fact": "mod.game-warp-start.z6",
+      "near": -24220,
+      "within": 60
+    },
+    {
+      "fact": "mod.game-warp-start.mission1",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-warp-start.mission2",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-warp-start.mission3",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-warp-start.mission4",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-warp-start.mission5",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-warp-start.mission6",
+      "is": 5
+    },
+    {
+      "fact": "mod.game-warp-start.no_mission",
+      "is": false
+    },
+    {
+      "fact": "mod.game-warp-start.hidden_mission",
+      "is": false
+    },
+    {
+      "fact": "mod.game-warp-start.no_stage",
+      "is": false
+    },
+    {
+      "fact": "mod.game-warp-start.arrived",
+      "is": true
+    }
+  ]
+}

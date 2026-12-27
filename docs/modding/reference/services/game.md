@@ -713,7 +713,7 @@ int32_t warp(const LumaMod* mod, const char* stage, uint32_t scenario, uint32_t 
 
 Needs `game` 1.2 or later.
 
-Leaves for `stage`, mission `scenario` (1 to 8), at its start point `spawn` (0: the usual start), at the next step, as stepping into a galaxy does. `LUMA_OK`; a stage there is none of: `LUMA_E_NOT_FOUND`, not reported; not in a stage, or one already being left: `LUMA_E_BUSY`, not reported; a bad stage, a scenario or spawn out of range: `LUMA_E_ARGUMENT` (reported).
+Leaves for `stage`, mission `scenario` (1 to 8), at its start point `spawn` (0: the usual start, which is also taken when the stage has no start of that number), at the next step, as stepping into a galaxy does. `LUMA_OK`; a stage there is none of, a mission the stage does not have or a hidden star's (it is found inside another mission): `LUMA_E_NOT_FOUND`, not reported; not in a stage, or one already being left: `LUMA_E_BUSY`, not reported; a bad stage, a scenario or spawn out of range: `LUMA_E_ARGUMENT` (reported).
 
 ### `seed_random`
 

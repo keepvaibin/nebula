@@ -261,10 +261,11 @@ typedef struct LumaGameService {
     /* 1.2. Lets the file play as Luigi on the file select (on 1) or not (on 0). Permission and statuses as
        set_power_star. LUMA_OK. */
     int32_t (*set_luigi_unlocked)(const LumaMod* mod, uint32_t on);
-    /* 1.2. Leaves for `stage`, mission `scenario` (1 to 8), at its start point `spawn` (0: the usual start), at the
-       next step, as stepping into a galaxy does. LUMA_OK; a stage there is none of: LUMA_E_NOT_FOUND, not reported; not
-       in a stage, or one already being left: LUMA_E_BUSY, not reported; a bad stage, a scenario or spawn out of range:
-       LUMA_E_ARGUMENT, reported. */
+    /* 1.2. Leaves for `stage`, mission `scenario` (1 to 8), at its start point `spawn` (0: the usual start, which is also
+       taken when the stage has no start of that number), at the next step, as stepping into a galaxy does. LUMA_OK; a
+       stage there is none of, a mission the stage does not have or a hidden star's (it is found inside another
+       mission): LUMA_E_NOT_FOUND, not reported; not in a stage, or one already being left: LUMA_E_BUSY, not reported; a
+       bad stage, a scenario or spawn out of range: LUMA_E_ARGUMENT, reported. */
     int32_t (*warp)(const LumaMod* mod, const char* stage, uint32_t scenario, uint32_t spawn);
     /* 1.2. Sets the state of the game's random numbers, which its actors and scripts draw from: from here the same
        calls give the same numbers, so two runs with the same inputs play the same. A value random_state gave before
