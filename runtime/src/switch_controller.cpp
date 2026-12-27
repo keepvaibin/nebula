@@ -685,8 +685,9 @@ SwitchMotion::Output SwitchMotion::feed(const ImuSample& sample, float dt, std::
             for (float& c : rate) c *= scale;
         }
         const Vec3& up = gravity_;
-        // The controller's frame has the screen's up along -Z (screen_to_pad_axes).
-        const float yaw = settings.by_screen ? -rate[2] : dot(rate, up);
+        // The controller's frame has the screen's up along -Z (screen_to_pad_axes), so tilting its right edge away from
+        // the player is a negative rate about Z.
+        const float yaw = settings.by_screen ? rate[2] : dot(rate, up);
         Vec3 pitch_axis{1.0f, 0.0f, 0.0f};
         const float along = dot(pitch_axis, up);
         for (std::size_t i = 0; i < 3; ++i) pitch_axis[i] -= up[i] * along;

@@ -2198,8 +2198,8 @@ void test_device_motion() {
     expect(pad_axes[0] == 1.0f && pad_axes[1] == 3.0f && pad_axes[2] == -2.0f, "the screen's axes as a controller's");
 
     // The device tilts by 20 degrees, half a picture, from every way it is held: lying flat, half raised, upright, past
-    // upright. The edge that comes toward the player is where the pointer goes; turning it on the spot, like a steering
-    // wheel, is no aim.
+    // upright. Tilted to the right, its right edge away from the player, it aims right; its top edge raised toward the
+    // player, it aims up. Turning it on the spot, like a steering wheel, is no aim.
     {
         using namespace switch_hid;
         constexpr float kDegree = 3.14159265f / 180.0f;
@@ -2233,8 +2233,8 @@ void test_device_motion() {
             const auto top = tilt(held, {1.0f, 0.0f, 0.0f}), bottom = tilt(held, {-1.0f, 0.0f, 0.0f});
             const auto spin = tilt(held, {0.0f, 0.0f, 1.0f});
             const std::string how = " (held at " + std::to_string(static_cast<int>(held)) + " degrees)";
-            expect(about(right[0], 1.0f) && about(right[1], 0.0f), ("the right edge toward the player aims right" + how).c_str());
-            expect(about(left[0], -1.0f) && about(left[1], 0.0f), ("the left edge toward the player aims left" + how).c_str());
+            expect(about(right[0], -1.0f) && about(right[1], 0.0f), ("the right edge toward the player aims left" + how).c_str());
+            expect(about(left[0], 1.0f) && about(left[1], 0.0f), ("the left edge toward the player aims right" + how).c_str());
             expect(about(top[1], 16.0f / 9.0f) && about(top[0], 0.0f), ("the top edge toward the player aims up" + how).c_str());
             expect(about(bottom[1], -16.0f / 9.0f) && about(bottom[0], 0.0f), ("the bottom edge toward the player aims down" + how).c_str());
             expect(about(spin[0], 0.0f) && about(spin[1], 0.0f), ("turning it on the spot does not aim" + how).c_str());

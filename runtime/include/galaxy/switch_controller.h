@@ -235,7 +235,8 @@ void apply_gamecube_triggers(std::span<const std::uint8_t> report, std::array<st
 // rotation about the horizontal right axis (pitch) moves it up and down, so the
 // controller points the same way held flat or upright (JoyShockMapper's
 // "world space"). A device the player looks at while it turns (`by_screen`: a phone, a handheld) points by its
-// screen's own axes instead: the edge that comes toward the player is where the pointer goes, however the device is held.
+// screen's own axes instead, however the device is held: tilted to the right (its right edge goes down and away) it aims
+// right, and with its top edge raised toward the player it aims up.
 // About gravity, a phone held flat would answer to turning on the spot alone and never to a tilt to the side. A picture width is 40 degrees of yaw at sensitivity 1;
 // vertical gain keeps equal pixels per degree on the picture's shape as the
 // game draws it (display_aspect.h latched_content_aspect, on every host).

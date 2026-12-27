@@ -123,7 +123,7 @@ On Android, **CONTROLS** > **Use device motion with controller** (Auto by defaul
 
 Playing by touch on Android, **CONTROLS** also has **Gyro pointer** (off by default): tilting the device aims the Star Pointer while tapping and dragging go on working, with its own sensitivity, **Invert pointer up/down**, and a round button next to HOME that brings the pointer back to the middle. **Motion shake** (on) turns shake-to-spin off or on, with its sensitivity. The keys are `phone_gyro_pointer`, `phone_gyro_sensitivity`, `phone_invert_pointer_y`, `phone_shake` and `phone_shake_sensitivity`.
 
-The device's own sensors aim by its screen, for touch and for a controller alike: the edge you tilt toward yourself is where the pointer goes, however you hold the device.
+The device's own sensors aim by its screen, for touch and for a controller alike: tilt it to the right, its right edge away from you, and the pointer goes right; raise its top edge toward you and the pointer goes up. This is the same however you hold the device.
 
 Gyro aiming with a controller works whether you hold it flat or upright. At `gyro_sensitivity=1`, turning 40 degrees spans one full screen width. Nebula recalibrates gyro drift whenever the controller rests. Pointing past the viewport hides the pointer (like a Wii Remote), and turning back brings it back into view.
 
