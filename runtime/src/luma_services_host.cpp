@@ -8,6 +8,7 @@
 #include "galaxy/luma_capture_service.h"
 #include "galaxy/luma_fs_service.h"
 #include "galaxy/luma_net_service.h"
+#include "galaxy/luma_presence_service.h"
 #include "galaxy/luma_input_service.h"
 #include "galaxy/luma_mods_service.h"
 #include "galaxy/luma_system_platform.h"
@@ -162,6 +163,10 @@ bool provide_all(void* (*find_symbol)(const char*), void (*log)(const char*),
     }
     // The net services (services/net.md; layer 1: net.local).
     for (const LumaServiceProvider* const provider : galaxy::luma_net::providers(log)) {
+        provide(provider);
+    }
+    // The presence service (services/presence.md): a mod's status on Discord.
+    for (const LumaServiceProvider* const provider : galaxy::luma_presence::providers()) {
         provide(provider);
     }
     // The assets service (services/assets.md; layer 1: the game's files by path).

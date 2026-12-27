@@ -4,6 +4,7 @@
 #include "Game/Util/MathUtil.hpp"
 #include "Game/Util/SceneUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/System/NebulaMods.hpp"
 
 namespace {
     // The most star bits carried in a stage (999).
@@ -24,6 +25,10 @@ void GameDataTemporaryInGalaxy::resetPlayerRestartIdInfo() {
 }
 
 void GameDataTemporaryInGalaxy::setPlayerRestartIdInfo(const PlacementId& rPlayerRestartIdInfo) {
+    // Told only when it moves: a restart area says it every frame the player stands in it.
+    if (!(*mPlayerRestartIdInfo == rPlayerRestartIdInfo)) {
+        NebulaMods::fire(NEBULA_MOD_EVENT_CHECKPOINT, rPlayerRestartIdInfo.mId);
+    }
     *mPlayerRestartIdInfo = rPlayerRestartIdInfo;
 }
 

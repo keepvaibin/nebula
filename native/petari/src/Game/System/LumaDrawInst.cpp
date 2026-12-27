@@ -1278,6 +1278,21 @@ namespace luma {
                 }
             }
 
+            // ---- svc.state (LumaState.cpp) ----
+
+            u64 stateMark() {
+                return sNextHandle;
+            }
+
+            // Before the game's memory is put back: overrides made since `mark` end.
+            void stateRewinding(u64 mark) {
+                for (u32 i = 0; i < sHigh; i++) {
+                    if (sInsts[i].handle > mark) {
+                        end(sInsts[i], "restore", true);
+                    }
+                }
+            }
+
             void unswapForSave() {
                 for (u32 i = 0; i < sHigh && sLive != 0; i++) {
                     Inst& rInst = sInsts[i];

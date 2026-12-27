@@ -21,6 +21,7 @@
 #include "galaxy/math/slot_phase.h"
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/screenshot.h"
+#include "galaxy/render/xr_bridge.h"
 #include "galaxy/profiled_threads.h"
 #include "galaxy/signal_stack.h"
 #include "galaxy/whole_lines.h"
@@ -43,6 +44,7 @@
 #include "galaxy/asset_store.h"
 #include "galaxy/async_read.h"
 #include "galaxy/save_files.h"
+#include "galaxy/session_saves.h"
 #include "galaxy/crash_folder.h"
 #include "galaxy/crash_report.h"
 #include "galaxy/game_module.h"
@@ -66,6 +68,8 @@
 #include "galaxy/luma_mods_service.h"
 #include "galaxy/mod_support.h"
 #include "galaxy/mod_consent.h"
+#include "galaxy/launch_payload.h"
+#include "galaxy/mod_stack.h"
 #include "galaxy/mods.h"
 #include "galaxy/mod_crash.h"
 #include <luma_input.h>
@@ -147,6 +151,7 @@
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/texture_store.h"
 #if defined(NEBULA_HOST_RENDERER)
+#include "luma_system_host.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "render/core/frame_core.h"
 #include "galaxy/ui/launcher.h"
@@ -3036,6 +3041,9 @@ void svc_presence(void*, const uint16_t* galaxy, const uint16_t* star, int32_t p
     galaxy::discord::set_activity(activity);
 }
 
+// A mod's session save (save.session, galaxy/session_saves.h): svc_save_request's first answer while one is on.
+galaxy::SessionSaves gSessionSaves;
+
 // An achievement the save data meets: unlocked once (achievements.ini), with its English name. The game names it in
 // the played language itself (NebulaText). The headless host keeps no achievements.
 int svc_achievement(void*, const char* id, uint16_t* name, uint32_t capacity) {
@@ -3043,8 +3051,8 @@ int svc_achievement(void*, const char* id, uint16_t* name, uint32_t capacity) {
     (void)id, (void)name, (void)capacity;
     return 0;
 #else
-    // A benchmark unlocks nothing.
-    if (galaxy::bench::running()) return 0;
+    // A benchmark unlocks nothing, nor does a mod's session save: neither is the player's game.
+    if (galaxy::bench::running() || gSessionSaves.mode() != NEBULA_SAVE_SESSION_OFF) return 0;
     const galaxy::achievements::Info* info = id != nullptr ? galaxy::achievements::find(id) : nullptr;
     if (info == nullptr || !galaxy::achievements::unlock(id)) return 0;
     uint32_t i = 0;
@@ -3102,11 +3110,43 @@ int32_t svc_mod_achievement_unlocked(void*) {
 #endif
 }
 
+// svc.achievements' half (nebula_game_api.h). The headless host keeps no achievements.
+uint32_t svc_achievement_register(void*, const char* mod_id, const char* id, const char* name, const char* description,
+                                  uint32_t hidden) {
+#if !defined(NEBULA_HOST_RENDERER)
+    (void)mod_id, (void)id, (void)name, (void)description, (void)hidden;
+    return 0;
+#else
+    return galaxy::mods::register_mod_achievement(mod_id, id, name, description, hidden != 0) ? 1u : 0u;
+#endif
+}
+
+int32_t svc_achievement_mod_unlock(void*, const char* key) {
+#if !defined(NEBULA_HOST_RENDERER)
+    (void)key;
+    return -1;
+#else
+    if (galaxy::bench::running()) return 0;
+    return key != nullptr ? galaxy::mods::unlock_mod_achievement(key) : -1;
+#endif
+}
+
+void svc_achievement_by(void*, const char* id, const char* by) {
+#if defined(NEBULA_HOST_RENDERER)
+    if (id != nullptr && by != nullptr) galaxy::achievements::set_unlocked_by(id, by);
+#else
+    (void)id, (void)by;
+#endif
+}
+
 // The all-time counters the achievement board shows (stats.ini). The headless host keeps none.
 void svc_stat_add(void*, const char* name, uint64_t delta) {
 #if defined(NEBULA_HOST_RENDERER)
     // A benchmark counts nothing.
-    if (name != nullptr && !galaxy::bench::running()) galaxy::stats::add(name, delta);
+    // Nor is a session save's play the player's (save.session).
+    if (name != nullptr && !galaxy::bench::running() && gSessionSaves.mode() == NEBULA_SAVE_SESSION_OFF) {
+        galaxy::stats::add(name, delta);
+    }
 #else
     (void)name, (void)delta;
 #endif
@@ -3522,6 +3562,25 @@ uint32_t svc_mod_action_keys(void*, const char* mod_id, const char* action, char
                                  : spec.style == ButtonIconStyle::Nintendo    ? ControlScheme::SwitchPro
                                  : spec.style == ButtonIconStyle::PlayStation ? ControlScheme::PlayStation
                                                                               : ControlScheme::Xbox;
+    // No mod named (ui 1.5's "pad:<input>" keys): the player's binding of that game input, a keyboard's when the
+    // controller has none.
+    if (mod_id[0] == '\0') {
+        const auto target = galaxy::input::parse_game_input(action);
+        if (!target) return 0u;
+        const galaxy::input::ControlsConfig controls = galaxy::input::get_controls_config();
+        const auto first_on = [&](ControlScheme on) {
+            for (const galaxy::input::InputSource& source : controls.table(on)[*target]) {
+                if (!source.empty()) return galaxy::input::format_input_source(on, source);
+            }
+            return std::string();
+        };
+        std::string bound = first_on(scheme);
+        if (bound.empty()) bound = first_on(ControlScheme::Keyboard);
+        if (bound.starts_with("Position.")) bound.erase(0u, 9u);
+        if (bound.empty() || bound.size() + 1u > capacity) return 0u;
+        std::memcpy(text, bound.c_str(), bound.size() + 1u);
+        return static_cast<uint32_t>(bound.size());
+    }
     // As the controller in use has it; with nothing there, its keyboard key, never its option's id (MODQA-023).
     const std::string shown = galaxy::input::mod_actions::shown_keys(scheme, mod_id, action);
     if (shown.empty() || shown.size() + 1u > capacity) return 0u;
@@ -3742,6 +3801,22 @@ uint64_t svc_video_free_bytes(void*) {
     if (const std::uint64_t asked = galaxy::extensions::vram_budget_bytes(); asked != 0u) budget = asked;
     return budget > usage ? budget - usage : 0u;
 }
+// svc.xr (galaxy/render/xr_bridge.h).
+int32_t svc_xr_present(void*) {
+    return galaxy::xr::present() ? 1 : 0;
+}
+int32_t svc_xr_start(void*) {
+    return galaxy::xr::start();
+}
+void svc_xr_stop(void*) {
+    galaxy::xr::stop();
+}
+int32_t svc_xr_sample(void*, NebulaXrSample* sample) {
+    return galaxy::xr::sample(*sample) ? 1 : 0;
+}
+void svc_xr_haptic(void*, uint32_t hand, float amplitude, float seconds) {
+    galaxy::xr::haptic(hand, amplitude, seconds);
+}
 #else
 // With no renderer nothing is drawn: every id is 0 and a list is read by nobody.
 uint32_t svc_model_register(void*, const void*, uint32_t* first_mesh) {
@@ -3792,6 +3867,19 @@ int32_t svc_post_register(void*, const void*, uint32_t, uint32_t, uint32_t* prog
 }
 void svc_post_free(void*, uint32_t) {}
 uint64_t svc_video_free_bytes(void*) { return UINT64_MAX; }
+// svc.xr: with no renderer there is no picture for a headset.
+int32_t svc_xr_present(void*) {
+    return 0;
+}
+int32_t svc_xr_start(void*) {
+    return -1;
+}
+void svc_xr_stop(void*) {}
+int32_t svc_xr_sample(void*, NebulaXrSample* sample) {
+    *sample = NebulaXrSample{};
+    return 0;
+}
+void svc_xr_haptic(void*, uint32_t, float, float) {}
 #endif
 
 // The Mii library's file (mii_import.h) in the data folder; a Wii save folder's Mii database (or an earlier Nebula's)
@@ -3859,6 +3947,36 @@ NebulaMii nebula_mii(const galaxy::host::MiiFields& f) {
 
 uint32_t svc_mii_count(void*) {
     return galaxy::host::mii_library_count();
+}
+
+void svc_mii_decode(void*, const uint8_t* bytes, NebulaMii* mii) {
+    galaxy::host::MiiRecord record{};
+    std::memcpy(record.data(), bytes, record.size());
+    galaxy::host::fix_wii_mii(record);
+    *mii = nebula_mii(galaxy::host::decode_wii_mii(record));
+}
+
+void svc_mii_encode(void*, const NebulaMii* m, uint8_t* bytes) {
+    galaxy::host::MiiFields f{};
+#define NEBULA_MII_FIELD(name) f.name = m->name;
+    NEBULA_MII_FIELD(sex) NEBULA_MII_FIELD(birth_month) NEBULA_MII_FIELD(birth_day) NEBULA_MII_FIELD(favorite_color)
+    NEBULA_MII_FIELD(favorite) NEBULA_MII_FIELD(local_only) NEBULA_MII_FIELD(height) NEBULA_MII_FIELD(build)
+    NEBULA_MII_FIELD(face_type) NEBULA_MII_FIELD(face_color) NEBULA_MII_FIELD(face_texture) NEBULA_MII_FIELD(hair_type)
+    NEBULA_MII_FIELD(hair_color) NEBULA_MII_FIELD(hair_flip) NEBULA_MII_FIELD(eye_type) NEBULA_MII_FIELD(eye_color)
+    NEBULA_MII_FIELD(eye_scale) NEBULA_MII_FIELD(eye_rotate) NEBULA_MII_FIELD(eye_x) NEBULA_MII_FIELD(eye_y)
+    NEBULA_MII_FIELD(eyebrow_type) NEBULA_MII_FIELD(eyebrow_color) NEBULA_MII_FIELD(eyebrow_scale)
+    NEBULA_MII_FIELD(eyebrow_rotate) NEBULA_MII_FIELD(eyebrow_x) NEBULA_MII_FIELD(eyebrow_y) NEBULA_MII_FIELD(nose_type)
+    NEBULA_MII_FIELD(nose_scale) NEBULA_MII_FIELD(nose_y) NEBULA_MII_FIELD(mouth_type) NEBULA_MII_FIELD(mouth_color)
+    NEBULA_MII_FIELD(mouth_scale) NEBULA_MII_FIELD(mouth_y) NEBULA_MII_FIELD(mustache) NEBULA_MII_FIELD(beard_type)
+    NEBULA_MII_FIELD(beard_color) NEBULA_MII_FIELD(beard_scale) NEBULA_MII_FIELD(beard_y) NEBULA_MII_FIELD(glass_type)
+    NEBULA_MII_FIELD(glass_color) NEBULA_MII_FIELD(glass_scale) NEBULA_MII_FIELD(glass_y) NEBULA_MII_FIELD(mole_type)
+    NEBULA_MII_FIELD(mole_scale) NEBULA_MII_FIELD(mole_x) NEBULA_MII_FIELD(mole_y)
+#undef NEBULA_MII_FIELD
+    std::copy(std::begin(m->name), std::end(m->name), std::begin(f.name));
+    std::copy(std::begin(m->creator), std::end(m->creator), std::begin(f.creator));
+    std::copy(std::begin(m->create_id), std::end(m->create_id), std::begin(f.create_id));
+    const galaxy::host::MiiRecord record = galaxy::host::encode_wii_mii(f);
+    std::memcpy(bytes, record.data(), record.size());
 }
 
 int32_t svc_mii_record(void*, uint32_t place, NebulaMii* mii) {
@@ -4843,6 +4961,14 @@ bool saves_half_imported() {
 
 // gFs stays one worker taking its queue in order (FIFO): the game's save, save.global's luma/<id>.bin writes and a
 // broken file's luma/<id>.bin.broken copy rely on a later request never passing an earlier one.
+uint32_t svc_save_session(void*, uint32_t mode) {
+#if defined(NEBULA_HOST_RENDERER)
+    if (galaxy::bench::running()) return 0;
+#endif
+    gSessionSaves.set_mode(mode);
+    return 1;
+}
+
 void svc_save_request(void*, const NebulaSaveRequest* request) {
     gSaveOps.fetch_add(1, std::memory_order_relaxed);
 #if defined(NEBULA_HOST_RENDERER)
@@ -4852,6 +4978,12 @@ void svc_save_request(void*, const NebulaSaveRequest* request) {
         return;
     }
 #endif
+    // A mod's session save (save.session): in memory, answered before anything is queued for the disk.
+    if (std::int32_t done = 0; gSessionSaves.take(static_cast<int>(request->op), request->name != nullptr ? request->name : "",
+                                                   request->buffer, request->size, request->length, &done)) {
+        *request->status = done;
+        return;
+    }
     *request->status = NEBULA_SAVE_PENDING;
     gSavesPending.fetch_add(1, std::memory_order_acq_rel);
     const NebulaSaveRequest r = *request;
@@ -7918,6 +8050,9 @@ void read_launch_args(int argc, char** argv) {
             // A file manager's file address (the Linux menu entry's %u) or a path as typed.
             const std::string address = galaxy::file_address_path(galaxy::path_text(path_at(i + 1)));
             args.imports.push_back(address.empty() ? path_at(i + 1) : galaxy::text_path(address));
+        } else if (key == "--invite") {
+            // Travels with the imports, so a second start hands it to the running game (galaxy/launch_payload.h).
+            args.imports.push_back(galaxy::text_path(std::string(galaxy::launch_payload::kInvitePrefix) + galaxy::path_text(path_at(i + 1))));
         } else if (key == "--imports-taken") {
             imports_taken = argv[i + 1][0] == '1';
         } else if (key == "--safe-start") {
@@ -8031,6 +8166,7 @@ constexpr const char* kUsage =
     "\n"
     "Mods\n"
     "  --import FILE           imports a .luma or .lumas as dropping it on the window does (repeat for more)\n"
+    "  --invite TEXT           an invitation a mod reads (system.take_launch_payload); goes to a running game\n"
     "  --import-mod PATH       imports mods without starting the game, and prints the result as JSON\n"
     "  --remove-mod MOD-ID     removes an imported mod\n"
     "  --list-mods             prints the imported mods as JSON\n"
@@ -8368,7 +8504,7 @@ int main(int argc, char** argv) {
             module = arg_path(i + 1);
         } else if (key == "--diagnostics" || key == "--timeline" || key == "--data" || key == "--settings" ||
                    key == "--crash-dumps" || key == "--gpu-validation" || key == "--console-log" ||
-                   key == "--gpu-start-retry" || key == "--extension" || key == "--achievement-hook" || key == "--import" ||
+                   key == "--gpu-start-retry" || key == "--extension" || key == "--achievement-hook" || key == "--import" || key == "--invite" ||
                    key == "--imports-taken" ||
                    key == "--safe-start" || key == "--shipped-mods" || key == "--luma-facts" ||
                    key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
@@ -8596,6 +8732,8 @@ int main(int argc, char** argv) {
             galaxy::mods::apply_pending_updates(settings_folder / "mods");
             galaxy::mods::name_folders_by_id(settings_folder / "mods", settings_folder / "mods.ini");
             galaxy::mods::set_mods_folder(settings_folder / "mods", settings_folder / "mods.ini", game_id);
+            // The player's own list back, at the start after the one a mod's proposal had (mods.install 1.1).
+            if (galaxy::mods::restore_own_stack()) log_line("mods:", "your mod list is back, as before the proposed one");
             galaxy::mods::set_mods_store_file(gPak.store_file);
             // One scan for the start, in the language played (a .luma's layers and text follow it): the mods
             // mods.ini has on give their packs and movies from the first frame, and the same list is planned. The
@@ -8735,6 +8873,9 @@ int main(int argc, char** argv) {
     services.mod_achievement_count = svc_mod_achievement_count;
     services.mod_achievement = svc_mod_achievement;
     services.mod_achievement_unlocked = svc_mod_achievement_unlocked;
+#if defined(NEBULA_HOST_RENDERER)
+    nebula_host_system::install();  // system 1.3: the settings and screenshots mods may read
+#endif
     services.stat_add = svc_stat_add;
     services.stat_get = svc_stat_get;
     services.settings_view = svc_settings_view;
@@ -8753,6 +8894,11 @@ int main(int argc, char** argv) {
     services.post_register = svc_post_register;
     services.post_free = svc_post_free;
     services.video_free_bytes = svc_video_free_bytes;
+    services.xr_present = svc_xr_present;
+    services.xr_start = svc_xr_start;
+    services.xr_stop = svc_xr_stop;
+    services.xr_sample = svc_xr_sample;
+    services.xr_haptic = svc_xr_haptic;
     // A mod's request screen pauses the game as Start does (services/mods.md 9, services/save.md 8).
     galaxy::mods::set_screen_pause([] { gPauseRequest.store(true, std::memory_order_release); });
     services.test_frame_step = deterministic_mode() ? svc_test_frame_step : nullptr;
@@ -8772,6 +8918,8 @@ int main(int argc, char** argv) {
     services.submit_frame = svc_submit_frame;
     services.mii_count = svc_mii_count;
     services.mii_record = svc_mii_record;
+    services.mii_decode = svc_mii_decode;
+    services.mii_encode = svc_mii_encode;
     services.clock_ns = svc_clock_ns;
     services.calendar_ns = svc_calendar_ns;
     services.asset_find = svc_asset_find;
@@ -8792,6 +8940,10 @@ int main(int argc, char** argv) {
     services.frame_wait = svc_frame_wait;
     services.frame_begun = svc_frame_begun;
     services.save_request = svc_save_request;
+    services.save_session = svc_save_session;
+    services.achievement_register = svc_achievement_register;
+    services.achievement_mod_unlock = svc_achievement_mod_unlock;
+    services.achievement_by = svc_achievement_by;
     services.picture_interval_ns = svc_picture_interval_ns;
     services.load_cost = svc_load_cost;
     services.asset_read_ahead = svc_asset_read_ahead;
@@ -9144,6 +9296,7 @@ int main(int argc, char** argv) {
             break;
         }
         publish_sound_profile();
+        galaxy::luma_system::poll_settings();
         if (!first_frame && gSubmissions.load(std::memory_order_relaxed) != 0u) {
             first_frame = true;
             boot_mark("first game frame");

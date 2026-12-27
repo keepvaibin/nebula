@@ -111,6 +111,10 @@ galaxy_test(galaxy_crash_report_tests SOURCES ${rt}/crash_report_tests.cpp ${rt}
 
 # Settings, achievements, statistics and input.
 galaxy_test(galaxy_runtime_settings_tests SOURCES ${rt}/runtime_settings_tests.cpp LIBS galaxy_runtime_settings)
+# A mod's session save (save.session): where the game's save requests go.
+galaxy_test(galaxy_launch_payload_tests SOURCES ${rt}/launch_payload_tests.cpp)
+galaxy_test(galaxy_session_saves_tests SOURCES ${rt}/session_saves_tests.cpp)
+target_include_directories(galaxy_session_saves_tests PRIVATE "${galaxy_root}/native/include")
 galaxy_test(galaxy_achievements_tests SOURCES ${rt}/achievements_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_achievement_hook_tests SOURCES ${rt}/achievement_hook_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_live_pause_tests SOURCES ${rt}/live_pause_tests.cpp LIBS galaxy_runtime_settings)
@@ -225,6 +229,19 @@ galaxy_test(galaxy_unicode_paths_tests SOURCES ${rt}/unicode_paths_tests.cpp ${r
     LIBS galaxy_atomic_file nebula_archive)
 # Console mods the tests read as files (runtime/tests).
 target_compile_definitions(galaxy_mods_tests PRIVATE MODS_FIXTURES_DIR="${galaxy_root}/runtime/tests")
+# svc.xr's host side against the tests' stand-in OpenXR runtime (render/xr/xr_bridge_tests.cpp).
+if(WIN32 AND TARGET nebula_vulkan_headers)
+    add_library(galaxy_xr_test_runtime MODULE "${galaxy_root}/tools/test_driver/extension/xr_fake_runtime.cpp")
+    target_compile_features(galaxy_xr_test_runtime PRIVATE cxx_std_20)
+    target_include_directories(galaxy_xr_test_runtime SYSTEM PRIVATE "${galaxy_root}/third_party/openxr/include")
+    target_link_libraries(galaxy_xr_test_runtime PRIVATE nebula_vulkan_headers dxgi)
+    galaxy_test(galaxy_xr_bridge_tests SOURCES ${render_src}/xr/xr_bridge_tests.cpp ${render_src}/xr/xr_bridge.cpp
+        ${rt}/strict_json.cpp LIBS nebula_vulkan_headers d3d11 d3d12 dxgi advapi32)
+    target_include_directories(galaxy_xr_bridge_tests SYSTEM PRIVATE "${galaxy_root}/third_party/openxr/include")
+    target_include_directories(galaxy_xr_bridge_tests PRIVATE "${galaxy_root}/native/include")
+    target_compile_definitions(galaxy_xr_bridge_tests PRIVATE "XR_TEST_RUNTIME_DLL=L\"$<TARGET_FILE:galaxy_xr_test_runtime>\"")
+    add_dependencies(galaxy_xr_bridge_tests galaxy_xr_test_runtime)
+endif()
 # draw.post's registry (mod_post.cpp) without a device.
 galaxy_test(galaxy_mod_post_tests SOURCES ${render_src}/mod_post_tests.cpp ${render_src}/mod_post.cpp)
 
@@ -296,7 +313,8 @@ if(WIN32)
         "${galaxy_root}/native/host/crash_watch_tests.cpp")
     target_link_libraries(galaxy_settings_benchmark_page_tests PRIVATE shell32)
 endif()
-galaxy_test(galaxy_discord_presence_tests SOURCES ${rt}/discord_presence_tests.cpp ${rt}/discord_presence.cpp)
+galaxy_test(galaxy_discord_presence_tests SOURCES ${rt}/discord_presence_tests.cpp ${rt}/discord_presence.cpp ${rt}/strict_json.cpp ${rt}/luma_presence.cpp)
+target_include_directories(galaxy_discord_presence_tests PRIVATE "${galaxy_root}/native/include")
 
 # The renderer's parts that need no device.
 galaxy_test(galaxy_frame_interpolation_tests SOURCES ${render_src}/frame_interpolation_tests.cpp

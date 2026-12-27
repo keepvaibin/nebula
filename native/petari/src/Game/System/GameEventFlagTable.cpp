@@ -14,6 +14,7 @@ namespace {
     s32 sSetFlagCount = 0;
     s32 sAddedFlagCount = 0;
     GameEventFlag* sMergedFlags = nullptr;
+    bool sRowReplaced = false;
 
     static const GameEventFlag sGameEventFlagStatic[] = {
         {"AppearFlipPanelExGalaxy", GameEventFlag::Type_GalaxyOpenStar, 1, {0}, {0}, 0, {"FlipPanelExGalaxy"}, {0}},
@@ -297,7 +298,7 @@ namespace GameEventFlagTable {
     }
 
     const GameEventFlag* flags() {
-        if (::sAddedFlagCount == 0 && ::sSetFlagCount == 0) {
+        if (::sAddedFlagCount == 0 && ::sSetFlagCount == 0 && !::sRowReplaced) {
             return ::sGameEventFlagStatic;
         }
         if (::sMergedFlags == nullptr) {
@@ -327,6 +328,17 @@ namespace GameEventFlagTable {
             }
         }
         return ::sMergedFlags;
+    }
+
+    void replaceRow(const GameEventFlag& rRow) {
+        ::sRowReplaced = true;
+        flags();
+        for (s32 i = 0; i < getTableSize(); i++) {
+            if (MR::isEqualString(::sMergedFlags[i].mName, rRow.mName)) {
+                ::sMergedFlags[i] = rRow;
+                return;
+            }
+        }
     }
 
     s32 getTableSize() {

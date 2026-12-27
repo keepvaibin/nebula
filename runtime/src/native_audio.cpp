@@ -273,9 +273,12 @@ void NativeGameAudio::frame() {
     galaxy::input::speaker::Speaker& speaker = galaxy::input::speaker::game_speaker();
     if (speaker_start == speaker_target) {
         speaker.mix(out, s.mixer->rate(), audio.wiimote_speaker * speaker_target);
+        // A mod's own speaker-bus sound (audio 1.2): a second ring, so the game's and the mods' each have one writer.
+        galaxy::input::speaker::mod_speaker().mix(out, s.mixer->rate(), audio.wiimote_speaker * speaker_target);
     } else {
         s.speaker_frame.assign(frames * 2u, 0.0f);
         speaker.mix(s.speaker_frame, s.mixer->rate(), audio.wiimote_speaker);
+        galaxy::input::speaker::mod_speaker().mix(s.speaker_frame, s.mixer->rate(), audio.wiimote_speaker);
         for (std::size_t i = 0; i < frames; ++i) {
             const float gain = speaker_start + (speaker_target - speaker_start) * static_cast<float>(i + 1u) / static_cast<float>(frames);
             out[i * 2u] += s.speaker_frame[i * 2u] * gain;

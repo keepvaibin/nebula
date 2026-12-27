@@ -44,6 +44,9 @@ public:
     SoundMove* getParams() {
         return &mMove;
     }
+    NebulaList< SequenceSound >* getSeqList() {
+        return &mSeqList;
+    }
     bool isActive() const {
         return mSeqList.getNum() != 0;
     }

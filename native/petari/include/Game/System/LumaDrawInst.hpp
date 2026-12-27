@@ -19,6 +19,9 @@ namespace luma {
             // GameScene::calcAnim, after the game's animation, view and entry lists: the overrides onto this frame's
             // materials and draw poses. One load while no override lives.
             void frame();
+            // svc.state (LumaState.cpp): the newest handle so far; before a restore end what is newer; after it match the game to the table.
+            u64 stateMark();
+            void stateRewinding(u64 mark);
             // NebulaArena::destroy: overrides of actors in [pStart, pEnd) end, never touched again.
             // Before svc.state copies the game's memory: the overrides' textures come off the materials (the next frame puts
             // them on again), so no saved copy holds a texture that may be freed before it is loaded.

@@ -1,0 +1,21 @@
+{
+  "harness": 1,
+  "tests": [
+    "3960-state-planet",
+    "3961-state-stress",
+    "3962-state-checks",
+    "3963-state-water",
+    "3964-state-boss",
+    "3965-state-ride",
+    "3966-state-observatory",
+    "3967-state-2d",
+    "3968-state-ball",
+    "3969-state-garden",
+    "3970-state-alive",
+    "3971-state-power",
+    "3972-state-busy-boss",
+    "3973-state-busy-garden",
+    "3974-state-busy-dust",
+    "3975-state-things"
+  ]
+}

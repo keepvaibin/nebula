@@ -1,0 +1,130 @@
+{
+  "harness": 1,
+  "name": "2284-session-stage-change",
+  "about": "a session save kept through a change of stage: the game saves into it in a galaxy, the mod ends it from there, the player's save is as it was",
+  "proves": [
+    "services.save.session"
+  ],
+  "mods": [
+    "../mods/session-a"
+  ],
+  "saves": "saves",
+  "stage": {
+    "name": "FileSelect",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "limit_seconds": 400,
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6001
+      ]
+    },
+    {
+      "at": 660,
+      "new_file": 1
+    },
+    {
+      "at": 1060,
+      "stage": {
+        "name": "EggStarGalaxy",
+        "scenario": 1
+      }
+    },
+    {
+      "at": 1960,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6008
+      ]
+    },
+    {
+      "at": 1980,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6009
+      ]
+    },
+    {
+      "at": 2000,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6010
+      ]
+    },
+    {
+      "at": 2020,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6002
+      ]
+    },
+    {
+      "at": 2620,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6008
+      ]
+    },
+    {
+      "at": 2640,
+      "load_file": 1
+    },
+    {
+      "at": 3040,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6010
+      ]
+    },
+    {
+      "at": 3100,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.session-a.begin",
+      "is": 0
+    },
+    {
+      "fact": "mod.session-a.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.session-a.end",
+      "is": 0
+    },
+    {
+      "fact": "mod.session-a.now",
+      "is": 0
+    },
+    {
+      "log": "the session save is over"
+    },
+    {
+      "save_file": "RMGE/Nebula.sav",
+      "is": "same"
+    },
+    {
+      "no_log": "DEVICE REMOVED"
+    }
+  ]
+}

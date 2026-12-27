@@ -122,7 +122,8 @@ native_test(native_full_screen_blur_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/ful
 native_test(native_full_screen_blur_draw_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/full_screen_blur_draw_tests.cpp"
     "${game_src}/Screen/FullScreenBlur.cpp" "${game_src}/Util/DirectDraw.cpp" "${game_src}/Render/FrameList.cpp"
     "${game_src}/Render/Material.cpp" "${game_src}/Render/MaterialSources.cpp" "${game_src}/Render/Transform.cpp"
-    "${game_src}/Render/TypedDraw.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
+    "${game_src}/Render/TypedDraw.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c"
+    "${game_src}/System/NebulaHostHandles.cpp")
 # The screen effects' hand-over to the enhanced and traced pictures' lens (W4b): the original look keeps every copy, the
 # others none; each number in the lens's terms, header only.
 native_test(native_screen_lens_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/screen_lens_tests.cpp")
@@ -189,6 +190,11 @@ native_test(native_home_rules_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/home_rule
 target_include_directories(native_home_rules_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/home_rules")
 # Past its level's distance a thing in view stops and stays drawn: a model, and the members of a group that draws nothing.
 native_test(native_drawn_parts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/drawn_parts_tests.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/clipping_world.cpp" "${game_src}/LiveActor/ClippingJudge.cpp"
+    "${game_src}/LiveActor/ClippingActorInfo.cpp" "${game_src}/LiveActor/ClippingActorHolder.cpp"
+    "${game_src}/LiveActor/ClippingGroupHolder.cpp" "${game_src}/LiveActor/Spine.cpp")
+# svc.viewport: what only another view of the split screen sees runs and is drawn.
+native_test(native_view_clipping_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/view_clipping_tests.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/clipping_world.cpp" "${game_src}/LiveActor/ClippingJudge.cpp"
     "${game_src}/LiveActor/ClippingActorInfo.cpp" "${game_src}/LiveActor/ClippingActorHolder.cpp"
     "${game_src}/LiveActor/ClippingGroupHolder.cpp" "${game_src}/LiveActor/Spine.cpp")
@@ -272,7 +278,8 @@ native_test(native_sort_util_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sort_util_
 # id (a second writer's list in the same frame has its own), instance ids given when the material is made, not drawn.
 native_test(native_list_key_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/list_key_tests.cpp" "${game_src}/Render/FrameList.cpp"
     "${game_src}/Render/Material.cpp" "${game_src}/Render/MaterialSources.cpp" "${game_src}/Render/Transform.cpp"
-    "${game_src}/Render/TypedDraw.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
+    "${game_src}/Render/TypedDraw.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c"
+    "${game_src}/System/NebulaHostHandles.cpp")
 # A category's run (P-265): by index, its adds and removes made at its end in the order made.
 native_test(native_category_list_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/category_list_tests.cpp"
     "${game_src}/NameObj/NameObjCategoryList.cpp")
@@ -308,6 +315,8 @@ native_test(native_play_aids_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/play_aids_
 native_test(native_menu_focus_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/menu_focus_tests.cpp")
 # What a particle shows between two game frames, and what it is made of (header only).
 native_test(native_particle_motion_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/particle_motion_tests.cpp")
+# svc.state: the handle ledger and the checkpoint bytes (headers only).
+native_test(native_state_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/state_tests.cpp")
 # The places of a Mii face's levels (header only).
 native_test(native_mii_face_levels_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/mii_face_levels_tests.cpp")
 # A Mii's face arithmetic over every value: expressions and changes alter only what they name (header only).

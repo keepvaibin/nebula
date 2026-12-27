@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "sys-more",
+  "name": "sys-more",
+  "summary": "sys-more (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

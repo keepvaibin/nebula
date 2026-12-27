@@ -97,6 +97,12 @@ struct XInputMotors {
     std::uint16_t right = 0;  // high-frequency (light) motor
 };
 [[nodiscard]] XInputMotors xinput_motor_speeds(std::uint8_t level, std::uint8_t strength) noexcept;
+// input 1.6 rumble_ex: each motor at its own 0..kLevelSteps, at `strength` percent; both 0 is xinput_motor_speeds(level).
+[[nodiscard]] XInputMotors split_motor_speeds(std::uint8_t level, std::uint8_t low, std::uint8_t high,
+                                              std::uint8_t strength) noexcept;
+// Both Switch actuators with the low band at `low` and the high band at `high`, at the frequencies given (0: 160, 320 Hz).
+[[nodiscard]] std::array<std::uint8_t, 8> switch_pro_split_rumble(std::uint8_t low, std::uint8_t high, float low_hz,
+                                                                  float high_hz, std::uint8_t strength) noexcept;
 
 // The physical motor runs only while the motor level is above zero, the game has published
 // its state within kStallUs (a stalled game never leaves a motor running), the game window

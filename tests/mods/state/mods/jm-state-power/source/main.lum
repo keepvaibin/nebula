@@ -1,0 +1,74 @@
+// svc.state 1.0 across power-ups: a state taken without one takes it off again; a state taken with one puts it back after
+// it ended, and its time goes on from there.
+use svc.state
+
+var at = 0
+var pause = 0
+var ready = 0
+var saved: state.State? = none
+
+fn told(e: state.Event) {
+    match e {
+        state.Event.Captured(socket, status, value) => log fact "captured" status == none
+        state.Event.Restored(status, value) => log fact "restored" status == none
+    }
+}
+
+hook after MarioActor::movement() {
+    guard let mario = MarioAccess::getPlayerActor() else { return }
+    if not same(self, mario) {
+        return
+    }
+    if at == 0 {
+        if state.check_capture() == 0 {
+            ready += 1
+        } else {
+            ready = 0
+        }
+        if ready == 240 {
+            log fact "plain_before" not MR::isPlayerElementModeIce()
+            saved = state.capture(0, told)
+            at = 1
+        }
+        return
+    }
+    if at == 8 {
+        // The form's time ran on from the state: it ends by itself, after the time it had left.
+        if MR::isPlayerElementModeIce() {
+            pause += 1
+            return
+        }
+        log fact "ice_frames_left" pause
+        log fact "ice_ended_itself" true
+        log fact "done" true
+        at = 9
+        return
+    }
+    pause += 1
+    if pause < 90 {
+        return
+    }
+    pause = 0
+    at += 1
+    if at == 2 {
+        mario.setPlayerMode(3, false)    // PlayerMode_Ice
+    } else if at == 3 {
+        log fact "ice" MR::isPlayerElementModeIce()
+        guard let s = saved else { return }
+        state.restore(s, told)
+    } else if at == 4 {
+        log fact "plain_again" not MR::isPlayerElementModeIce()
+        mario.setPlayerMode(3, false)
+    } else if at == 5 {
+        saved = state.capture(1, told)
+    } else if at == 6 {
+        mario.setPlayerMode(0, false)    // the power-up ends
+    } else if at == 7 {
+        log fact "ended" not MR::isPlayerElementModeIce()
+        guard let s = saved else { return }
+        state.restore(s, told)
+    } else if at == 8 {
+        log fact "ice_back" MR::isPlayerElementModeIce()
+        pause = 0
+    }
+}

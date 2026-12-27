@@ -185,6 +185,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/render/mod_shader_build.cpp
     ${rt}/render/vk/mod_shader_compile_vk.cpp
     ${rt}/render/mod_post.cpp
+    ${rt}/render/xr/xr_bridge.cpp
     ${rt}/render/vk/mod_post_vk.cpp
     ${rt}/render/vk/mod_shader_present_vk.cpp
     ${rt}/render/vk/shader_compile_vk.cpp
@@ -212,6 +213,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/luma_fs.cpp
     ${rt}/luma_net.cpp
     ${rt}/luma_net_reach.cpp
+    ${rt}/luma_presence.cpp
     ${rt}/luma_assets.cpp
     ${rt}/luma_audio.cpp
     ${rt}/luma_capture.cpp
@@ -288,6 +290,7 @@ target_link_libraries(galaxy_render_vk PRIVATE nebula_bssl_ssl nebula_zinflate n
 set_property(SOURCE ${rt}/save_transfer.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${nebula_root}/native/petari/include")
 target_include_directories(galaxy_render_vk PUBLIC "${nebula_root}/runtime/src")
 target_include_directories(galaxy_render_vk PUBLIC "${nebula_root}/runtime/include")
+target_include_directories(galaxy_render_vk SYSTEM PRIVATE "${nebula_root}/third_party/openxr/include")
 target_include_directories(galaxy_render_vk PRIVATE "${nebula_root}/third_party/smaa" "${nebula_root}/native/include" "${galaxy_utility_spirv_dir}")
 # vk_mem_alloc.h leaves pointer nullability unannotated.
 target_compile_options(galaxy_render_vk PRIVATE -Wno-nullability-completeness)

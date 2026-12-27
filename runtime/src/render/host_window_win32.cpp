@@ -159,7 +159,8 @@ bool show_existing_instance(std::uint64_t key, unsigned wait_ms, const std::vect
                 std::wstring paths;
                 try {
                     for (const std::filesystem::path& path : imports) {
-                        paths += std::filesystem::absolute(path).wstring();
+                        // A link is no file: it goes as it was given (galaxy/launch_payload.h).
+                        paths += path.wstring().rfind(L"nebula:", 0) == 0 ? path.wstring() : std::filesystem::absolute(path).wstring();
                         paths.push_back(L'\0');
                     }
                 } catch (...) {

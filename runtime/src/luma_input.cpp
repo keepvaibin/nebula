@@ -15,6 +15,7 @@
 #include "galaxy/input/mouse_look_hold.h"
 #include "galaxy/guarded_steps.h"
 #include "galaxy/input/mod_raw_reports.h"
+#include "galaxy/input/key_codes.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/pointer_control.h"
 #include "galaxy/mod_log.h"
@@ -26,6 +27,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -55,8 +57,9 @@ constexpr std::size_t kInitialBytesMost = LUMA_INPUT_TEXT_MOST * 4u + 4u;  // a 
 constexpr std::size_t kDevicePathMost = 4096u;  // a device's path (dev.list's paths are far shorter)
 constexpr std::uint32_t kStateLeast = static_cast<std::uint32_t>(sizeof(LumaInputState));  // 1.0's whole struct
 static_assert(sizeof(LumaInputState) == 24u, "LumaInputState 1.0 is 24 bytes (luma_input.h)");
-constexpr std::uint32_t kGameLeast = static_cast<std::uint32_t>(sizeof(LumaInputGame));
-static_assert(sizeof(LumaInputGame) == 28u, "LumaInputGame 1.1 is 28 bytes (luma_input.h)");
+constexpr std::uint32_t kGameLeast = 28u;  // 1.1's whole struct; 1.6 grew it
+static_assert(offsetof(LumaInputGame, motion) == kGameLeast && sizeof(LumaInputGame) == 68u,
+              "LumaInputGame 1.1 is its first 28 bytes, 1.6 is 68 (luma_input.h)");
 constexpr std::uint32_t kLookLeast = static_cast<std::uint32_t>(sizeof(LumaInputLook));
 static_assert(sizeof(LumaInputLook) == 20u, "LumaInputLook 1.4 is 20 bytes (luma_input.h)");
 constexpr std::uint32_t kMouseLeast = static_cast<std::uint32_t>(sizeof(LumaInputMouse));
@@ -236,6 +239,7 @@ struct PlayerRead {
     std::uint32_t device = LUMA_INPUT_DEVICE_NONE;
     bool motor = false;         // the host drives a motor for that device
     std::uint64_t reads = 0;    // reads of this player, the clock of rumble
+    Hardware hardware{};        // input 1.6: the controller the host published
 };
 PlayerRead g_players[LUMA_INPUT_PLAYERS];  // game thread
 
@@ -249,7 +253,21 @@ Injection g_injections[LUMA_INPUT_PLAYERS];  // game thread
 
 LumaInputGame game_of(const NebulaInputSample& sample, std::uint32_t device, bool injected) {
     LumaInputGame game{};
-    game.size = kGameLeast;
+    game.size = sizeof(LumaInputGame);
+    game.motion = LUMA_INPUT_MOTION_TILT;
+    for (int i = 0; i < 3; ++i) {
+        game.tilt[i] = sample.lean[i];
+        game.sub_tilt[i] = sample.sub_lean[i];
+    }
+    if ((sample.pointer_measures & NEBULA_POINTER_ROLL) != 0u) {
+        game.motion |= LUMA_INPUT_MOTION_ROLL;
+        game.roll[0] = sample.roll[0];
+        game.roll[1] = sample.roll[1];
+    }
+    if ((sample.pointer_measures & NEBULA_POINTER_DISTANCE) != 0u) {
+        game.motion |= LUMA_INPUT_MOTION_DISTANCE;
+        game.distance = sample.distance;
+    }
     game.buttons = sample.buttons & LUMA_INPUT_BUTTONS_ALL;
     game.stick_x = sample.stick[0];
     game.stick_y = sample.stick[1];
@@ -279,6 +297,13 @@ struct ModRecord {
     std::uint32_t changed = 0;  // players whose device changed since the last delivery (bits)
     float rumble[LUMA_INPUT_PLAYERS] = {};
     std::uint64_t rumble_until[LUMA_INPUT_PLAYERS] = {};  // the game frame it stops at (g_frames)
+    // input 1.6
+    SplitRumble split[LUMA_INPUT_PLAYERS] = {};
+    std::uint64_t split_until[LUMA_INPUT_PLAYERS] = {};
+    LightChoice light[LUMA_INPUT_PLAYERS] = {};
+    std::uint64_t light_at[LUMA_INPUT_PLAYERS] = {};  // which call: the newest holds
+    std::uint32_t seats = 0;                          // 0: none asked
+    std::uint64_t seats_at = 0;
     bool orphan = false;  // ended while its node was queued: freed by drop
 };
 std::vector<ModRecord*> g_records;  // game thread
@@ -349,7 +374,7 @@ bool any_asked() {
             return true;
         }
         for (std::uint32_t player = 0; player < LUMA_INPUT_PLAYERS; ++player) {
-            if (record->rumble[player] > 0.0f) {
+            if (record->rumble[player] > 0.0f || record->split[player].low != 0u || record->split[player].high != 0u) {
                 return true;
             }
         }
@@ -1345,6 +1370,262 @@ std::int32_t input_capture_game_input(const LumaMod* mod, std::int32_t on) {
     return LUMA_OK;
 }
 
+// ---- input 1.6: seats, lights, rumble apart, motion, touch, the controller, keys -------------------------------------
+
+std::atomic<bool> g_hardware_wanted{false};
+std::atomic<std::uint32_t> g_seats{1u};
+std::uint64_t g_asked = 0;  // game thread: orders the mods' seats and lights
+struct Keys {
+    std::array<std::uint64_t, 4> now{}, before{};
+    std::uint64_t frame = 0;  // the game frame `now` was first published in
+    bool published = false;
+};
+Keys g_keys;  // game thread
+
+bool key_in(const std::array<std::uint64_t, 4>& keys, std::uint8_t vk) noexcept {
+    return ((keys[vk >> 6u] >> (vk & 63u)) & 1u) != 0u;
+}
+
+// The newest mod's number of seats, 1 with none.
+void choose_seats() noexcept {
+    std::uint32_t seats = 1u;
+    std::uint64_t newest = 0;
+    for (const ModRecord* record : g_records) {
+        if (record->seats != 0u && record->seats_at >= newest) {
+            newest = record->seats_at;
+            seats = record->seats;
+        }
+    }
+    g_seats.store(seats, std::memory_order_release);
+}
+
+// A player of a 1.6 call, after the thread's check.
+std::int32_t player_call(const LumaMod* mod, const char* where, std::uint32_t player) {
+    if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
+        return status;
+    }
+    return player < LUMA_INPUT_PLAYERS ? LUMA_OK : argument(mod, where, "player");
+}
+
+// An out struct of a 1.6 call: its size checked against the whole of 1.6's.
+template <typename T>
+std::int32_t ready_out(const LumaMod* mod, const char* where, const char* name, T* out, std::uint32_t* size) {
+    if (luma_struct_size(mod_kernel(), mod, out, size) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    return *size >= sizeof(T) ? LUMA_OK : struct_size(mod, where, name, *size, sizeof(T));
+}
+
+std::int32_t input_seats(const LumaMod* mod, std::uint32_t players) {
+    const char* const where = "input.seats";
+    if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
+        return status;
+    }
+    if (players < 1u || players > LUMA_INPUT_PLAYERS) {
+        return argument(mod, where, "players");
+    }
+    ModRecord* record = record_of(mod, true);
+    record->seats = players == 1u ? 0u : players;
+    record->seats_at = ++g_asked;
+    choose_seats();
+    return LUMA_OK;
+}
+
+std::int32_t input_set_light(const LumaMod* mod, std::uint32_t player, std::uint32_t red, std::uint32_t green,
+                             std::uint32_t blue) {
+    const char* const where = "input.set_light";
+    if (const std::int32_t status = player_call(mod, where, player); status != LUMA_OK) {
+        return status;
+    }
+    if (red > 255u || green > 255u || blue > 255u) {
+        return argument(mod, where, "color");
+    }
+    ModRecord* record = record_of(mod, true);
+    record->light[player] = {true, static_cast<std::uint8_t>(red), static_cast<std::uint8_t>(green),
+                             static_cast<std::uint8_t>(blue)};
+    record->light_at[player] = ++g_asked;
+    g_hardware_wanted.store(true, std::memory_order_release);
+    const Hardware& hardware = g_players[player].hardware;
+    return hardware.present && (hardware.capabilities & LUMA_INPUT_CAN_LIGHT) != 0u ? LUMA_OK : LUMA_E_ABSENT;
+}
+
+std::int32_t input_light_off(const LumaMod* mod, std::uint32_t player) {
+    if (const std::int32_t status = player_call(mod, "input.light_off", player); status != LUMA_OK) {
+        return status;
+    }
+    if (ModRecord* record = record_of(mod, false)) {
+        record->light[player] = {};
+    }
+    return LUMA_OK;
+}
+
+std::int32_t input_rumble_ex(const LumaMod* mod, std::uint32_t player, const LumaInputRumble* given) {
+    const char* const where = "input.rumble_ex";
+    if (const std::int32_t status = player_call(mod, where, player); status != LUMA_OK) {
+        return status;
+    }
+    LumaInputRumble rumble{};
+    if (galaxy::mod_memory::sized(mod_kernel(), mod, given, &rumble) != LUMA_OK) {
+        return argument(mod, where, "rumble");
+    }
+    if (rumble.size < sizeof(LumaInputRumble)) {
+        return struct_size(mod, where, "LumaInputRumble", rumble.size, sizeof(LumaInputRumble));
+    }
+    if (!(rumble.low >= 0.0f && rumble.low <= 1.0f) || !(rumble.high >= 0.0f && rumble.high <= 1.0f)) {
+        return argument(mod, where, "strength");
+    }
+    if (rumble.low_hz != 0.0f && !(rumble.low_hz >= 41.0f && rumble.low_hz <= 626.0f)) {
+        return argument(mod, where, "low_hz");
+    }
+    if (rumble.high_hz != 0.0f && !(rumble.high_hz >= 82.0f && rumble.high_hz <= 1252.0f)) {
+        return argument(mod, where, "high_hz");
+    }
+    if (!(rumble.seconds >= 0.0f && rumble.seconds <= kRumbleMostSeconds)) {
+        return argument(mod, where, "seconds");
+    }
+    if (!g_players[player].motor) {
+        return LUMA_E_ABSENT;
+    }
+    ModRecord* record = record_of(mod, true);
+    record->split[player] = {static_cast<std::uint8_t>(std::lround(rumble.low * 255.0f)),
+                             static_cast<std::uint8_t>(std::lround(rumble.high * 255.0f)), rumble.low_hz, rumble.high_hz};
+    record->split_until[player] = galaxy::input::rumble_end(g_frames.load(std::memory_order_relaxed), rumble.seconds);
+    g_active.store(true, std::memory_order_release);
+    return LUMA_OK;
+}
+
+std::int32_t input_motion(const LumaMod* mod, std::uint32_t player, LumaInputMotion* out) {
+    const char* const where = "input.motion";
+    if (const std::int32_t status = player_call(mod, where, player); status != LUMA_OK) {
+        return status;
+    }
+    std::uint32_t size = 0;
+    if (const std::int32_t status = ready_out(mod, where, "LumaInputMotion", out, &size); status != LUMA_OK) {
+        return status;
+    }
+    g_hardware_wanted.store(true, std::memory_order_release);
+    const PlayerRead& read = g_players[player];
+    LumaInputMotion answer{};
+    bool measured = false;
+    if (read.read) {
+        answer.has = read.raw.motion;
+        std::memcpy(answer.tilt, read.raw.tilt, sizeof(answer.tilt));
+        std::memcpy(answer.sub_tilt, read.raw.sub_tilt, sizeof(answer.sub_tilt));
+        std::memcpy(answer.roll, read.raw.roll, sizeof(answer.roll));
+        answer.distance = read.raw.distance;
+        measured = (answer.has & (LUMA_INPUT_MOTION_ROLL | LUMA_INPUT_MOTION_DISTANCE)) != 0u || answer.tilt[0] != 0.0f ||
+                   answer.tilt[1] != 0.0f;
+    }
+    if (read.hardware.gyro_valid) {
+        answer.has |= LUMA_INPUT_MOTION_GYRO;
+        std::memcpy(answer.gyro, read.hardware.gyro, sizeof(answer.gyro));
+        measured = true;
+    }
+    if (read.hardware.accel_valid) {
+        answer.has |= LUMA_INPUT_MOTION_ACCEL;
+        std::memcpy(answer.accel, read.hardware.accel, sizeof(answer.accel));
+        measured = true;
+    }
+    if (luma_struct_out(mod_kernel(), mod, out, size, answer) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    return measured ? LUMA_OK : LUMA_E_ABSENT;
+}
+
+std::int32_t input_touch(const LumaMod* mod, std::uint32_t player, LumaInputTouch* out) {
+    const char* const where = "input.touch";
+    if (const std::int32_t status = player_call(mod, where, player); status != LUMA_OK) {
+        return status;
+    }
+    std::uint32_t size = 0;
+    if (const std::int32_t status = ready_out(mod, where, "LumaInputTouch", out, &size); status != LUMA_OK) {
+        return status;
+    }
+    g_hardware_wanted.store(true, std::memory_order_release);
+    const Hardware& hardware = g_players[player].hardware;
+    LumaInputTouch answer{};
+    if (hardware.touch_surface && hardware.touch_down) {
+        answer.down = 1u;
+        answer.x = hardware.touch_x;
+        answer.y = hardware.touch_y;
+    }
+    if (luma_struct_out(mod_kernel(), mod, out, size, answer) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    return hardware.touch_surface ? LUMA_OK : LUMA_E_ABSENT;
+}
+
+std::int32_t input_controller_info(const LumaMod* mod, std::uint32_t player, LumaInputController* out) {
+    const char* const where = "input.controller_info";
+    if (const std::int32_t status = player_call(mod, where, player); status != LUMA_OK) {
+        return status;
+    }
+    std::uint32_t size = 0;
+    if (const std::int32_t status = ready_out(mod, where, "LumaInputController", out, &size); status != LUMA_OK) {
+        return status;
+    }
+    g_hardware_wanted.store(true, std::memory_order_release);
+    const Hardware& hardware = g_players[player].hardware;
+    LumaInputController answer{};
+    answer.battery = -1;
+    if (hardware.present) {
+        answer.icons = hardware.icons;
+        answer.capabilities = hardware.capabilities;
+        answer.battery = hardware.battery;
+        answer.charging = hardware.charging ? 1u : 0u;
+        answer.wireless = hardware.wireless ? 1u : 0u;
+        std::memcpy(answer.model, hardware.model, sizeof(answer.model));
+        answer.model[sizeof(answer.model) - 1u] = 0;
+    }
+    if (luma_struct_out(mod_kernel(), mod, out, size, answer) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    return hardware.present ? LUMA_OK : LUMA_E_ABSENT;
+}
+
+std::int32_t input_key_state(const LumaMod* mod, const char* key_given, LumaInputKey* out) {
+    const char* const where = "input.key_state";
+    if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
+        return status;
+    }
+    std::string name;
+    const std::int32_t name_read = galaxy::mod_memory::text(mod_kernel(), mod, key_given, 32u, &name);
+    if (name_read != LUMA_OK && name_read != LUMA_E_TOO_LARGE) {
+        return argument(mod, where, "key");
+    }
+    std::uint32_t size = 0;
+    if (const std::int32_t status = ready_out(mod, where, "LumaInputKey", out, &size); status != LUMA_OK) {
+        return status;
+    }
+    const std::optional<std::uint8_t> vk =
+        name_read == LUMA_OK ? galaxy::input::key_from_name(name) : std::nullopt;
+    if (!vk) {
+        return LUMA_E_NOT_FOUND;
+    }
+    g_hardware_wanted.store(true, std::memory_order_release);
+    LumaInputKey answer{};
+    // Text being typed is the player's alone, whatever was last published.
+    const bool typing = g_text_is_open.load(std::memory_order_acquire);
+    if (!typing) {
+        const bool down = key_in(g_keys.now, *vk);
+        const bool was = key_in(g_keys.before, *vk);
+        answer.down = down ? 1u : 0u;
+        answer.just_pressed = down && !was ? 1u : 0u;
+        answer.released = !down && was ? 1u : 0u;
+        const auto held = [](std::uint8_t a, std::uint8_t b, std::uint8_t c) {
+            return key_in(g_keys.now, a) || key_in(g_keys.now, b) || key_in(g_keys.now, c);
+        };
+        namespace keys = galaxy::input::keys;
+        answer.modifiers = (held(keys::SHIFT, keys::LSHIFT, keys::RSHIFT) ? LUMA_INPUT_MOD_SHIFT : 0u) |
+                           (held(keys::CONTROL, keys::LCONTROL, keys::RCONTROL) ? LUMA_INPUT_MOD_CTRL : 0u) |
+                           (held(keys::MENU, keys::LMENU, keys::RMENU) ? LUMA_INPUT_MOD_ALT : 0u);
+    }
+    if (luma_struct_out(mod_kernel(), mod, out, size, answer) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    return g_keys.published ? LUMA_OK : LUMA_E_ABSENT;
+}
+
 // ---- input.inject 1.0 ------------------------------------------------------------------------------------------------
 
 Injection* injection_of(const LumaMod* mod, LumaHandle handle) {
@@ -1411,7 +1692,11 @@ std::int32_t inject_set(const LumaMod* mod, LumaHandle handle, const LumaInputGa
     if (taken.size < kGameLeast) {
         return struct_size(mod, where, "LumaInputGame", taken.size, kGameLeast);
     }
-    taken.size = kGameLeast;
+    // A mod built for 1.1 gave 28 bytes: the fields past them read 0, no motion.
+    if (taken.size < sizeof(LumaInputGame)) {
+        taken.motion = 0u;
+    }
+    taken.size = sizeof(LumaInputGame);
     taken.buttons &= LUMA_INPUT_BUTTONS_ALL;
     taken.pointer_on = taken.pointer_on != 0u ? 1u : 0u;
     taken.shake = taken.shake != 0u ? 1u : 0u;
@@ -1419,6 +1704,21 @@ std::int32_t inject_set(const LumaMod* mod, LumaHandle handle, const LumaInputGa
     whole = held_in(taken.stick_y) && whole;
     whole = held_in(taken.pointer_x) && whole;
     whole = held_in(taken.pointer_y) && whole;
+    taken.motion &= LUMA_INPUT_MOTION_TILT | LUMA_INPUT_MOTION_ROLL | LUMA_INPUT_MOTION_DISTANCE;
+    if ((taken.motion & LUMA_INPUT_MOTION_TILT) != 0u) {
+        for (int i = 0; i < 3; ++i) {
+            whole = held_in(taken.tilt[i]) && whole;
+            whole = held_in(taken.sub_tilt[i]) && whole;
+        }
+    }
+    if ((taken.motion & LUMA_INPUT_MOTION_ROLL) != 0u) {
+        whole = held_in(taken.roll[0]) && whole;
+        whole = held_in(taken.roll[1]) && whole;
+    }
+    if ((taken.motion & LUMA_INPUT_MOTION_DISTANCE) != 0u && !(taken.distance >= 0.0f && taken.distance <= 1000.0f)) {
+        taken.motion &= ~static_cast<std::uint32_t>(LUMA_INPUT_MOTION_DISTANCE);
+        whole = false;
+    }
     if (!whole) {
         report(mod, where, 101u, "state");  // noted; the values as held go in
     }
@@ -1673,7 +1973,11 @@ void mod_gone(void*, const LumaMod* mod) {
         record->changed = 0;
         for (std::uint32_t player = 0; player < LUMA_INPUT_PLAYERS; ++player) {
             record->rumble[player] = 0.0f;
+            record->split[player] = {};
+            record->light[player] = {};
         }
+        record->seats = 0u;
+        choose_seats();
     }
     {
         const std::lock_guard<std::mutex> lock(g_text_mutex);
@@ -1726,6 +2030,14 @@ const LumaInputService kInput = {
     input_mouse_wheel,
     input_mouse_state,
     input_capture_game_input,
+    input_seats,
+    input_set_light,
+    input_light_off,
+    input_rumble_ex,
+    input_motion,
+    input_touch,
+    input_controller_info,
+    input_key_state,
 };
 
 const LumaInputInjectService kInject = {
@@ -1842,6 +2154,21 @@ void game_read(std::uint32_t player, NebulaInputSample* sample, std::uint32_t de
             sample->pointer[0] = state.pointer_x;
             sample->pointer[1] = state.pointer_y;
             sample->spin_presses = state.shake;
+            if ((state.motion & LUMA_INPUT_MOTION_TILT) != 0u) {
+                for (int i = 0; i < 3; ++i) {
+                    sample->lean[i] = state.tilt[i];
+                    sample->sub_lean[i] = state.sub_tilt[i];
+                }
+            }
+            if ((state.motion & LUMA_INPUT_MOTION_ROLL) != 0u) {
+                sample->pointer_measures |= NEBULA_POINTER_ROLL;
+                sample->roll[0] = state.roll[0];
+                sample->roll[1] = state.roll[1];
+            }
+            if ((state.motion & LUMA_INPUT_MOTION_DISTANCE) != 0u) {
+                sample->pointer_measures |= NEBULA_POINTER_DISTANCE;
+                sample->distance = state.distance;
+            }
         }
         injection.set = false;  // the next read is at rest unless the mod sets it again
     } else if (captured) {
@@ -1895,6 +2222,71 @@ void script_look(std::uint64_t frame, float yaw, float pitch) noexcept {
     g_script_look = frame + 1u;
     g_script_yaw = yaw;
     g_script_pitch = pitch;
+}
+
+bool hardware_wanted() noexcept {
+    return g_hardware_wanted.load(std::memory_order_acquire);
+}
+
+std::uint32_t seats_wanted() noexcept {
+    return g_seats.load(std::memory_order_acquire);
+}
+
+void publish_hardware(std::uint32_t player, const Hardware& hardware) noexcept {
+    if (player < LUMA_INPUT_PLAYERS) {
+        g_players[player].hardware = hardware;
+    }
+}
+
+void publish_keys(const std::array<std::uint64_t, 4>& keys, bool heard) noexcept {
+    const std::uint64_t frame = g_frames.load(std::memory_order_relaxed);
+    if (frame != g_keys.frame || !g_keys.published) {
+        g_keys.before = g_keys.now;
+        g_keys.frame = frame;
+    }
+    g_keys.now = heard ? keys : std::array<std::uint64_t, 4>{};
+    if (!heard) {
+        g_keys.before = {};  // a menu or a lost window is no press and no release
+    }
+    g_keys.published = true;
+}
+
+void player_gone(std::uint32_t player) noexcept {
+    if (player < LUMA_INPUT_PLAYERS) {
+        g_players[player] = PlayerRead{};
+    }
+}
+
+LightChoice light_choice(std::uint32_t player) noexcept {
+    LightChoice choice;
+    std::uint64_t newest = 0;
+    if (player < LUMA_INPUT_PLAYERS) {
+        for (const ModRecord* record : g_records) {
+            if (record->light[player].set && record->light_at[player] >= newest) {
+                newest = record->light_at[player];
+                choice = record->light[player];
+            }
+        }
+    }
+    return choice;
+}
+
+SplitRumble split_rumble(std::uint32_t player) noexcept {
+    SplitRumble strongest;
+    if (player >= LUMA_INPUT_PLAYERS || !g_active.load(std::memory_order_acquire)) {
+        return strongest;
+    }
+    const std::uint64_t now = g_frames.load(std::memory_order_relaxed);
+    for (ModRecord* record : g_records) {
+        SplitRumble& split = record->split[player];
+        if (now >= record->split_until[player]) {
+            split = {};
+        }
+        if (std::max(split.low, split.high) > std::max(strongest.low, strongest.high)) {
+            strongest = split;
+        }
+    }
+    return strongest;
 }
 
 std::uint8_t mod_rumble(std::uint32_t player) noexcept {

@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2704-udp",
-  "about": "UDP (1.1): a udp_open socket and a udp_connect socket over loopback: \"ping\" and an empty datagram one way, \"pong:ping\" back with send_to to the sender; the sender's address and port; SENT on each; the mistakes (send on udp_open, send_to on udp_connect, take on UDP, take_datagram outside a call: HANDLE; a far or v6 host: ARGUMENT; 65508 bytes: TOO_LARGE; net.internet udp_open and send_to: DENIED; its udp_connect to a loopback name: ERROR DENIED)",
+  "about": "UDP (1.1): a udp_open socket and a udp_connect socket over loopback: \"ping\" and an empty datagram one way, \"pong:ping\" back with send_to to the sender; the sender's address and port; SENT on each; the mistakes (send on udp_open, send_to on udp_connect, take on UDP, take_datagram outside a call: HANDLE; a far or v6 host: ARGUMENT; 65508 bytes: TOO_LARGE; net.internet udp_open: LUMA_OK (1.5), its send_to on net.local's socket: HANDLE; its udp_connect to a loopback name: ERROR DENIED)",
   "proves": [
     "services.net.local",
     "services.net.internet",
@@ -78,11 +78,11 @@
     },
     {
       "fact": "mod.net-udp.internet_udp_open",
-      "is": -5
+      "is": 0
     },
     {
       "fact": "mod.net-udp.internet_send_to",
-      "is": -5
+      "is": -3
     },
     {
       "fact": "mod.net-udp.internet_connect",

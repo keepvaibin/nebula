@@ -270,6 +270,8 @@ struct Device {
     bool rumble_waiting = false;  // CT5: a motor change held for the write gap
     std::uint8_t rumble_level = 0;
     std::uint8_t rumble_strength = 0;
+    MotorRun split{};       // the run asked for, with rumble_ex's two motors
+    MotorRun split_sent{};  // the one the last report carried
     std::uint16_t rumble_value = 0;  // PlayStation and Steam motor speed
     std::uint8_t ps_rumble_left = 0;  // a PlayStation pad's heavy motor (rumble_value: the light one)
     std::uint8_t rumble_sequence = 0;
@@ -342,6 +344,8 @@ struct Hub {
     std::uint64_t rumble_published_us = 0;
     RumbleRequest co_star_rumble_request{};  // player 2 (co-star), the same way
     std::uint64_t co_star_rumble_published_us = 0;
+    RumbleRequest seat_rumble_request[2]{};  // players 3 and 4 (input.seats)
+    std::uint64_t seat_rumble_published_us[2] = {};
     // The worker's completion port: created once and never replaced. publish_rumble_request posts a change to it from
     // the game thread, once until the worker has taken it (rumble_posted).
     UniqueHandle port;
@@ -1237,9 +1241,12 @@ PlayStationMotors playstation_motors(std::uint8_t level, std::uint8_t strength) 
 // The light bar's colour for this controller (haptics_bus.h): its player's light; in co-star mode the player colours.
 std::array<std::uint8_t, 3> wanted_light(const Device& device) noexcept {
     const CoStarRumble co_star = co_star_rumble();
-    const bool second = co_star.on && co_star.device == input::DeviceKey{device.scheme, static_cast<std::uint32_t>(device.slot)};
-    const std::uint32_t player = second ? 1u : 0u;
-    return input::haptics::light_of(player, input::haptics::bus().read(player), co_star.on);
+    const input::DeviceKey key{device.scheme, static_cast<std::uint32_t>(device.slot)};
+    const bool second = co_star.on && co_star.device == key;
+    bool seats = false;
+    const std::uint32_t seat = seat_of(key, &seats);
+    const std::uint32_t player = second ? 1u : seat;
+    return input::haptics::light_of(player, input::haptics::bus().read(player), co_star.on || seats);
 }
 // A DualSense ignores its light bar until the pairing animation is over.
 constexpr std::uint64_t kDualSenseBluetoothLightDelayUs = 4'000'000;
@@ -2443,6 +2450,12 @@ private:
             state.gravity = device.motion.gravity();
             state.gravity_valid = device.motion.gravity_ready();
         }
+        if (moved.imu_count != 0u) {
+            state.imu_sampled = true;
+            state.imu_sample = moved.imu[moved.imu_count - 1u];
+        }
+        state.touch_x = decoded.touch_x;
+        state.touch_y = decoded.touch_y;
         state.touch_live = decoded.touch_surface;
         state.touch_down = decoded.touch_surface && decoded.touch_down;
         state.touch_dx = std::clamp(state.touch_dx + touch_dx, -2.0f, 2.0f);
@@ -2457,15 +2470,17 @@ private:
     void service_rumble() {
         Hub& h = hub();
         AcquireSRWLockShared(&h.rumble_lock);
-        const RumbleRequest requests[2] = {h.rumble_request, h.co_star_rumble_request};
-        const std::uint64_t published[2] = {h.rumble_published_us, h.co_star_rumble_published_us};
+        const RumbleRequest requests[4] = {h.rumble_request, h.co_star_rumble_request, h.seat_rumble_request[0],
+                                           h.seat_rumble_request[1]};
+        const std::uint64_t published[4] = {h.rumble_published_us, h.co_star_rumble_published_us,
+                                            h.seat_rumble_published_us[0], h.seat_rumble_published_us[1]};
         ReleaseSRWLockShared(&h.rumble_lock);
         const std::uint64_t now = steady_us();
         const bool output = !rumble_output_disabled() && !h.rumble_shutdown.load(std::memory_order_acquire);
         // Each player's motor through the gate (a stale, unfocused or paused one stops), then each controller at its
         // own player's level: player 1's controller, and in co-star mode player 2's (rumble_route.h).
-        PlayerMotor players[2];
-        for (std::size_t p = 0; p < 2u; ++p) {
+        PlayerMotor players[4];
+        for (std::size_t p = 0; p < 4u; ++p) {
             input::rumble::GateInputs gate{};
             gate.game_motor_on = requests[p].level != 0u;
             gate.now_us = now;
@@ -2475,6 +2490,12 @@ private:
             gate.strength = requests[p].strength;
             const bool run = output && published[p] != 0u && input::rumble::motor_should_run(gate);
             players[p] = {requests[p].target, run ? requests[p].level : std::uint8_t{0}, requests[p].strength};
+            if (run) {
+                players[p].low = requests[p].low;
+                players[p].high = requests[p].high;
+                players[p].low_hz = requests[p].low_hz;
+                players[p].high_hz = requests[p].high_hz;
+            }
         }
         // XInput motors hold their speed: one call per change. A call that
         // fails (no controller in that slot) is not repeated until the
@@ -2486,8 +2507,8 @@ private:
             for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
                 const std::uint8_t bit = static_cast<std::uint8_t>(1u << slot);
                 if (want[slot].level != 0u) {
-                    const input::rumble::XInputMotors speeds =
-                        input::rumble::xinput_motor_speeds(want[slot].level, want[slot].strength);
+                    const input::rumble::XInputMotors speeds = input::rumble::split_motor_speeds(
+                        want[slot].level, want[slot].low, want[slot].high, want[slot].strength);
                     XINPUT_VIBRATION vibration{};
                     vibration.wLeftMotorSpeed = speeds.left;
                     vibration.wRightMotorSpeed = speeds.right;
@@ -2513,6 +2534,7 @@ private:
                                          ? device->partner->slot
                                          : device->slot;
             const MotorRun run = hid_device_run(players, {device->scheme, static_cast<std::uint32_t>(slot)});
+            device->split = run;
             if (service_hid_rumble(*device, run.level, run.level != 0u ? run.strength : requests[0].strength, now)) {
                 // CT5: a change waiting for its gap is looked at again in 5 ms, not at the next 25 ms refresh.
                 const DWORD period = device->rumble_waiting                            ? 5u
@@ -2590,7 +2612,8 @@ private:
         const bool want = level != 0u;
         if (!want && !device.rumble_on) return false;
         const bool changed = want != device.rumble_on ||
-                             (want && (level != device.rumble_level || strength != device.rumble_strength));
+                             (want && (level != device.rumble_level || strength != device.rumble_strength ||
+                                       !(device.split == device.split_sent)));
         const std::uint64_t since = now - device.rumble_sent_us;
         if (!changed && since < (pro2 ? kSwitch2RumbleRefreshUs : kSwitchRumbleRefreshUs)) return true;
         // CT5: a stop or a rise (the motor starting, or stronger) goes at once, one Pro Controller report interval
@@ -2634,7 +2657,12 @@ private:
                 ? input::rumble::build_joycon2_rumble_report(device.rumble_sequence++, level, strength, out)
             : pro2 ? input::rumble::build_switch2_rumble_report(device.rumble_sequence++, level, strength, out)
                  : input::rumble::build_switch_pro_rumble_report(
-                       device.packet++, input::rumble::switch_pro_motor_rumble(level, strength), out);
+                       device.packet++,
+                       want && (device.split.low != 0u || device.split.high != 0u)
+                           ? input::rumble::switch_pro_split_rumble(device.split.low, device.split.high,
+                                                                    device.split.low_hz, device.split.high_hz, strength)
+                           : input::rumble::switch_pro_motor_rumble(level, strength),
+                       out);
         if (built == 0u) {
             device.rumble_on = false;
             return false;
@@ -2645,6 +2673,7 @@ private:
         device.rumble_on = want;
         device.rumble_level = level;
         device.rumble_strength = strength;
+        device.split_sent = device.split;
         if (!want && device.slot < kMaxHidPads) {
             hub().hid_rumble_handles[device.slot].store(nullptr, std::memory_order_release);
         }
@@ -2655,12 +2684,17 @@ private:
     // rumble is repeated now and then, and changes are spaced for Bluetooth.
     bool service_playstation_rumble(Device& device, std::uint8_t level, std::uint8_t strength, std::uint64_t now) {
         if (device.failed) level = 0u;
-        const PlayStationMotors motors = playstation_motors(level, strength);
+        const input::rumble::XInputMotors speeds =
+            level == 0u ? input::rumble::XInputMotors{}
+                        : input::rumble::split_motor_speeds(level, device.split.low, device.split.high, strength);
+        const PlayStationMotors motors{static_cast<std::uint8_t>(speeds.left >> 8),
+                                       static_cast<std::uint8_t>(speeds.right >> 8)};
         const std::uint8_t motor = motors.right;
-        const bool want = motor != 0u;
+        const bool want = motor != 0u || motors.left != 0u;
         if (!want && !device.rumble_on) return false;
         // The light motor's speed stands for both: the heavy one follows from the same level and strength.
-        const bool changed = want != device.rumble_on || (want && motor != device.rumble_value);
+        const bool changed = want != device.rumble_on ||
+                             (want && (motor != device.rumble_value || motors.left != device.ps_rumble_left));
         const std::uint64_t since = now - device.rumble_sent_us;
         if (!changed && since < kPlayStationRumbleRefreshUs) return true;
         if (device.rumble_sent_us != 0u && since < kPlayStationRumbleGapUs) return true;
@@ -2932,6 +2966,8 @@ void publish_player_rumble(const RumbleRequest& request, RumbleRequest Hub::* sl
     h.*stamp = now;
     ReleaseSRWLockExclusive(&h.rumble_lock);
     const bool changed = previous.level != request.level || previous.strength != request.strength ||
+                         previous.low != request.low || previous.high != request.high ||
+                         previous.low_hz != request.low_hz || previous.high_hz != request.high_hz ||
                          !(previous.target == request.target) || previous.focused != request.focused ||
                          previous.paused != request.paused;
     if (changed && h.started.load(std::memory_order_acquire) && h.port &&
@@ -2944,6 +2980,23 @@ void publish_player_rumble(const RumbleRequest& request, RumbleRequest Hub::* sl
 
 void publish_rumble_request(const RumbleRequest& request) noexcept {
     publish_player_rumble(request, &Hub::rumble_request, &Hub::rumble_published_us);
+}
+
+void publish_seat_rumble_request(std::uint32_t player, const RumbleRequest& request) noexcept {
+    if (player < 2u || player > 3u) return;
+    Hub& h = hub();
+    const std::uint64_t now = steady_us();
+    AcquireSRWLockExclusive(&h.rumble_lock);
+    const RumbleRequest previous = h.seat_rumble_request[player - 2u];
+    h.seat_rumble_request[player - 2u] = request;
+    h.seat_rumble_published_us[player - 2u] = now;
+    ReleaseSRWLockExclusive(&h.rumble_lock);
+    if ((previous.level != request.level || !(previous.target == request.target)) &&
+        h.started.load(std::memory_order_acquire) && h.port &&
+        !h.rumble_posted.exchange(true, std::memory_order_acq_rel) &&
+        !PostQueuedCompletionStatus(h.port.get(), 0, kKeyRumble, nullptr)) {
+        h.rumble_posted.store(false, std::memory_order_release);
+    }
 }
 
 void publish_co_star_rumble_request(const RumbleRequest& request) noexcept {

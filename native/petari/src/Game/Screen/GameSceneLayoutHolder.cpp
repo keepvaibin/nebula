@@ -11,6 +11,7 @@
 #include "Game/Screen/NebulaAchievementBoard.hpp"
 #include "Game/Screen/NebulaAchievementToast.hpp"
 #include "Game/Screen/NebulaModLogNotice.hpp"
+#include "Game/Screen/NebulaModToast.hpp"
 #include "Game/Screen/NebulaModPanels.hpp"
 #include "Game/Screen/NoteCounter.hpp"
 #include "Game/Screen/OneUpBoard.hpp"
@@ -63,6 +64,7 @@ GameSceneLayoutHolder::GameSceneLayoutHolder()
     // The mod log's notice: only when the session has mods or something was said.
     NebulaModLogNotice::make();
     NebulaModPanels::make();
+    NebulaModToast::make();
     mAchievementBoard = nullptr;
     if (NebulaAchievementLuma::isHere()) {
         mAchievementBoard = new NebulaAchievementBoard();

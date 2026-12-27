@@ -62,6 +62,14 @@ const LumaServiceKernel& kernel() {
             return LUMA_OK;
         };
         out.copy_out = out.copy_in;
+
+        out.copy_text = [](const LumaMod*, const char* from, char* to, std::uint64_t room, std::uint64_t* length) -> std::int32_t {
+            std::uint64_t n = 0;
+            for (; n + 1u < room && from[n] != '\0'; ++n) to[n] = from[n];
+            to[n] = '\0';
+            *length = n;
+            return from[n] == '\0' ? LUMA_OK : LUMA_E_TOO_LARGE;
+        };
         out.mod_code = [](const LumaMod*, const void*) -> std::int32_t { return 1; };
         return out;
     }();
@@ -224,6 +232,50 @@ void a_hidden_window_lets_go() {
     check(g_microphone->close(mod("asker"), again) == LUMA_OK, "and it closes");
 }
 
+std::string g_asked_for;
+
+void the_list_and_a_chosen_one() {
+    const std::vector<capture::ListedDevice> two = {{"id-a", "Desk microphone", false, 0u},
+                                                    {"id-b", std::string(126, 'x') + "\xc3\xa9", true, 3u}};
+    capture::set_test_device_list(&two);
+    LumaAudioMicrophoneDevice out[3]{};
+    for (LumaAudioMicrophoneDevice& one : out) one.size = sizeof(one);
+    std::uint32_t found = 99;
+    check(g_microphone->devices(mod("lister"), out, 3u, &found) == LUMA_OK && found == 2u, "two microphones");
+    check(std::string(out[0].id) == "id-a" && std::string(out[0].name) == "Desk microphone" && out[0].is_default == 0u &&
+              out[1].is_default == 1u && out[1].kind == 3u,
+          "their ids, names, kinds and which is the default");
+    check(std::string(out[1].name) == std::string(126, 'x'), "a long name is cut at a whole character");
+    found = 99;
+    check(g_microphone->devices(mod("lister"), nullptr, 0u, &found) == LUMA_OK && found == 2u, "capacity 0 counts");
+    check(g_microphone->devices(mod("lister"), nullptr, 2u, &found) == LUMA_E_ARGUMENT, "a null out with room is refused");
+    check(g_microphone->devices(mod("lister"), out, 3u, nullptr) == LUMA_E_ARGUMENT, "a null found is refused");
+    out[0].size = 8u;
+    check(g_microphone->devices(mod("lister"), out, 3u, &found) == LUMA_E_ARGUMENT, "a short struct is refused");
+    capture::set_test_device_list(nullptr);
+
+    capture::set_test_device([](const capture::TestDevice& device) -> std::int32_t {
+        g_asked_for = device.id();
+        device.opened();
+        while (!device.leave()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return LUMA_OK;
+    });
+    LumaAudioMicrophoneDesc desc{};
+    desc.size = sizeof(desc);
+    desc.channels = 1u;
+    Got got;
+    LumaHandle handle = 0;
+    check(g_microphone->open_device(mod("chooser"), "id-b", &desc, on_event, &got, &handle) == LUMA_OK, "a chosen one opens");
+    check(until([] { return capture::devices_in_use().size() == 1u; }) && g_asked_for == "id-b", "the device of that id");
+    check(g_microphone->close(mod("chooser"), handle) == LUMA_OK && until([] { return capture::devices_in_use().empty(); }), "closed");
+    check(g_microphone->open_device(mod("chooser"), nullptr, &desc, on_event, &got, &handle) == LUMA_OK, "null is the default");
+    check(until([] { return capture::devices_in_use().size() == 1u; }) && g_asked_for.empty(), "no id asked for");
+    check(g_microphone->close(mod("chooser"), handle) == LUMA_OK, "closed again");
+    const std::string long_id(300, 'a');
+    check(g_microphone->open_device(mod("chooser"), long_id.c_str(), &desc, on_event, &got, &handle) == LUMA_E_ARGUMENT,
+          "an id of 300 bytes is refused");
+}
+
 }  // namespace
 
 int main() {
@@ -239,6 +291,7 @@ int main() {
     samples_reach_the_mod();
     the_player_sees_who();
     a_hidden_window_lets_go();
+    the_list_and_a_chosen_one();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

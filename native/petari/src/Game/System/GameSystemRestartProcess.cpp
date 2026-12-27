@@ -5,6 +5,7 @@
 #include "Game/System/GameSequenceFunction.hpp"
 #include "Game/System/GameSystemFunction.hpp"
 #include "Game/Screen/NebulaLauncher.hpp"
+#include "Game/System/LumaSaveSession.hpp"
 #include "Game/Util/Color.hpp"
 #include "Game/Util/DrawUtil.hpp"
 #include "Game/Util/LayoutUtil.hpp"
@@ -135,8 +136,12 @@ void GameSystemRestartProcess::exeIdle() {
             mHoldSteps = 0;
         }
     }
-    const NebulaLauncher::Reset reset =
+    NebulaLauncher::Reset reset =
         MR::isCurrentScene(SceneKind_Boot) ? NebulaLauncher::Reset_None : NebulaLauncher::takeReset();
+    // A mod's session save is entered, changed and left by the same reset (save.session).
+    if (reset == NebulaLauncher::Reset_None && !MR::isCurrentScene(SceneKind_Boot) && luma::save::takeSessionReset()) {
+        reset = NebulaLauncher::Reset_Fade;
+    }
     if (reset != NebulaLauncher::Reset_None) {
         mResetOperation = ResetOperation_ApplicationReset;
         mReloadSaves = true;
@@ -181,7 +186,7 @@ void GameSystemRestartProcess::exeWaitPrepareFadein() {
         MR::forceOpenSystemWipeFade();
     }
 
-    if (GameSystemFunction::isPreparedFadeinSystem()) {
+    if (GameSystemFunction::isPreparedFadeinSystem() && (!mReloadSaves || luma::save::sessionReady())) {
         setNerve(GET_NERVE(GameSystemRestartProcess, GameSystemRestartProcessFadein));
     }
 }
@@ -190,6 +195,8 @@ void GameSystemRestartProcess::exeFadein() {
     if (MR::isFirstStep(this)) {
         GameSystemFunction::restoreFromResetSaveDataHandleSequence();
         if (mReloadSaves) {
+            // Where saves go changes here, with the save sequence stopped and nothing on its way to the drive.
+            luma::save::applySession();
             GameSequenceFunction::startReloadSaveDataSequence();
         }
         // A diagnostics run's start stays black past the reset (exeIdle); any other fades in now.
@@ -207,6 +214,7 @@ void GameSystemRestartProcess::exeFadein() {
             return;
         }
         mReloadSaves = false;
+        luma::save::sessionRead();
         NebulaLauncher::resetDone();
     }
 

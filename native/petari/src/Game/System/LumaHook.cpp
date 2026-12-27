@@ -1,3 +1,4 @@
+#include "Game/System/NebulaArena.hpp"
 #include "Game/System/LumaHook.hpp"
 
 #include "Game/System/GameSystem.hpp"
@@ -163,6 +164,7 @@ namespace luma {
         void sortRows() {
             const u32 rows = static_cast<u32>(rowsEnd() - rowsBegin());
             const u32 flags = static_cast<u32>(flagsEnd() - flagsBegin());  // Flag records, pads between files included
+            const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
             sSorted = new const Function*[rows + 1];
             for (const Function* pRow = rowsBegin(); pRow != rowsEnd(); pRow++) {
                 // A linker may pad between the files' rows.
@@ -237,6 +239,7 @@ namespace luma {
             if (rows == 0) {
                 return;
             }
+            const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
             sNeedsSets = new NeedsSet[rows];
             u32 missing = 0;
             for (const NeedsRow* pRow = needsBegin(); pRow != needsEnd(); pRow++) {
@@ -379,6 +382,7 @@ namespace luma {
                 __atomic_store_n(pFunction->hooked, static_cast<unsigned char>(0), __ATOMIC_RELEASE);
             }
             if (pOld != nullptr) {
+                const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
                 Retired* const pRetired = new Retired;
                 pRetired->chain = pOld;
                 pRetired->next = sRetired;

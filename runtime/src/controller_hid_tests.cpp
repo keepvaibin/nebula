@@ -32,13 +32,19 @@
 #include <thread>
 #include <tlhelp32.h>
 
-// The worker asks these for a motor's stop and player 2's vibration: no Wii Remote and no second player here.
+// The worker asks these for a motor's stop, player 2's vibration and a seat: no Wii Remote, no second player and no mod here.
 namespace galaxy::host {
 bool real_wiimote_stop_rumble(std::uint32_t) noexcept {
     return false;
 }
 CoStarRumble co_star_rumble() noexcept {
     return {};
+}
+std::uint32_t seat_of(galaxy::input::DeviceKey, bool* in_use) noexcept {
+    if (in_use != nullptr) {
+        *in_use = false;
+    }
+    return 0u;
 }
 }  // namespace galaxy::host
 #endif

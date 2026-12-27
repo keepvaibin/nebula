@@ -449,6 +449,7 @@ namespace luma {
             // The checker a missing or freed texture draws: magenta and black squares, 8 x 8 texels.
             GameTexture* placeholder() {
                 if (sPlaceholder == nullptr) {
+                    const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
                     sPlaceholder = new GameTexture(8, 8, NEBULA_TEXTURE_LINEAR_RGBA8);
                     u8* const pImage = sPlaceholder->image();
                     for (u32 y = 0; y < 8; y++) {
@@ -1306,6 +1307,7 @@ namespace luma {
                     return status;
                 }
                 pSlot->info = ResTIMG::fromNative(*pInfo);
+                const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
                 pSlot->texture = new GameTexture();
                 pSlot->texture->set(&pSlot->info);
                 pSlot->handle = ++sNextHandle;
@@ -1345,6 +1347,7 @@ namespace luma {
                 if (pSlot == nullptr) {
                     return status;
                 }
+                const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
                 GameTexture* const pTexture = new GameTexture(w, h, NEBULA_TEXTURE_LINEAR_RGBA8);
                 if (pTexture->image() == nullptr) {
                     delete pTexture;
@@ -1738,7 +1741,7 @@ namespace luma {
             // One draw of the model at `matrix` in the frame now (a world point: the scene's camera and projection).
             void meshDraw(MeshModel& rMesh, const float matrix[12]) {
                 if (sMeshOpa == nullptr) {
-                    const NebulaArena::CurrentScope scope(Arenas::permanent());
+                    const NebulaArena::CurrentScope scope(NebulaArena::kept());
                     sMeshOpa = new ItemBuffer();
                     sMeshOpa->setNonSort();
                     sMeshXlu = new ItemBuffer();
@@ -1757,8 +1760,8 @@ namespace luma {
                 ItemBuffer* const pWasOpa = ModelSys::mDrawBuffer[0];
                 ItemBuffer* const pWasXlu = ModelSys::mDrawBuffer[1];
                 {
-                    // The buffers grow in the permanent arena whatever is current at the point.
-                    const NebulaArena::CurrentScope scope(Arenas::permanent());
+                    // The buffers grow in the kernel's arena whatever is current at the point (they outlive the scene).
+                    const NebulaArena::CurrentScope scope(NebulaArena::kept());
                     ModelSys::mDrawBuffer[0] = sMeshOpa;
                     ModelSys::mDrawBuffer[1] = sMeshXlu;
                     pModel->entry();

@@ -82,6 +82,14 @@ WORDS = {
     'NEBULA_MOD_EVENT_EFFECT_START': "An actor emitted a particle effect. `actor`: emitter; `name`: effect name in the actor's effect table.",
     'NEBULA_MOD_EVENT_SCREEN': 'A UI layout (HUD counter, menu, or message box) was shown (`value: 1`) or hidden (`value: 0`). `name`: internal layout name.',
     'NEBULA_MOD_EVENT_ACTOR_MESSAGE': 'An actor received a hit-sensor message (attack, stomp, push, grab). `actor`: receiver; `name`: receiver name; `value`: message ID (see [Messages](#messages-nebula_mod_event_actor_message)).',
+    'NEBULA_MOD_EVENT_PURPLE_COIN': 'A purple coin was collected. `value`: the purple coins the stage has given now.',
+    'NEBULA_MOD_EVENT_STAR_CHIP': 'A yellow or blue star chip was collected. `value`: the chips of its set collected now.',
+    'NEBULA_MOD_EVENT_CHECKPOINT': 'The place the player comes back to after a death moved (a checkpoint, the middle of a level). `value`: the start number.',
+    'NEBULA_MOD_EVENT_LAUNCH_STAR': 'A launch star or sling star shot the player. `actor`: the star; `name`: its name.',
+    'NEBULA_MOD_EVENT_GRAND_STAR': 'A Grand Star was collected and its cutscene began. `actor`: the star.',
+    'NEBULA_MOD_EVENT_HUNGRY_LUMA': 'A hungry Luma was given Star Bits. `actor`: the Luma; `value`: the Star Bits it still wants (`0`: full).',
+    'NEBULA_MOD_EVENT_FILE_LOAD': 'A save file was chosen and is being loaded. `value`: its number, 1 to 6.',
+    'NEBULA_MOD_EVENT_FILE_NEW': 'A new save file is being made. `value`: its number, 1 to 6.',
     'NEBULA_MOD_EVENT_PLAYER_ACTION': 'The player entered a special status (swimming, hanging, sliding, falling). `value`: status ID (see [Player actions](#player-actions-nebula_mod_event_player_action)).',
 }
 

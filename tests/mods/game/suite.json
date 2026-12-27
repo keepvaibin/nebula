@@ -19,6 +19,12 @@
     "7216-cuts-in-play-seen",
     "7217-text-replacements",
     "7218-text-taken-out",
-    "7219-text-save-bytes"
+    "7219-text-save-bytes",
+    "7220-game-live",
+    "7221-game-progress",
+    "7222-game-colliders",
+    "7223-game-taken-out",
+    "7224-game-warp",
+    "7225-game-seed"
   ]
 }

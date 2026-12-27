@@ -1,0 +1,334 @@
+{
+ "harness": 1,
+ "name": "7100-viewport-split",
+ "about": "svc.viewport 1.0: refusals, two views side by side, four views in quarters with the HUD in one, the game's picture again after the last view ends.",
+ "proves": [
+  "viewport.split"
+ ],
+ "mods": [
+  "../mods/w7-split"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 300,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 30,
+   "hold": [
+    "A"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "one"
+   },
+   "picture": "one",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "one"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4,
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "two"
+   },
+   "picture": "two",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "resize"
+   },
+   "window": [
+    960,
+    720
+   ],
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "narrow"
+   },
+   "picture": "narrow",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "restore"
+   },
+   "window": [
+    1280,
+    720
+   ],
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "restore"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4,
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "four"
+   },
+   "picture": "four",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "four"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4,
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "back"
+   },
+   "picture": "back",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "back"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4,
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "again"
+   },
+   "picture": "again",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "again"
+   },
+   "call": "MR::forceKillPlayerByAbyss",
+   "signature": "void()",
+   "args": [],
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "reborn"
+   },
+   "picture": "reborn",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "leave"
+   },
+   "take_out": "w7-split",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "leave"
+   },
+   "picture": "taken_out",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-split.shot",
+    "is": "leave"
+   },
+   "end": true,
+   "timeout": 7200
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.w7-split.bad_small",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-split.bad_outside",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-split.fifth",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-split.removed_area",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-split.views_after_death",
+   "is": true
+  },
+  {
+   "picture": "two",
+   "box": [
+    10,
+    640,
+    60,
+    60
+   ],
+   "mean_rgb": [
+    126,
+    120,
+    79
+   ],
+   "within": 20
+  },
+  {
+   "picture": "two",
+   "box": [
+    1180,
+    620,
+    90,
+    60
+   ],
+   "mean_rgb": [
+    225,
+    211,
+    88
+   ],
+   "within": 20
+  },
+  {
+   "picture": "four",
+   "box": [
+    10,
+    640,
+    60,
+    60
+   ],
+   "mean_rgb": [
+    2,
+    27,
+    54
+   ],
+   "within": 20
+  },
+  {
+   "picture": "four",
+   "box": [
+    1180,
+    620,
+    90,
+    60
+   ],
+   "mean_rgb": [
+    244,
+    213,
+    82
+   ],
+   "within": 20
+  },
+  {
+   "picture": "back",
+   "box": [
+    10,
+    640,
+    60,
+    60
+   ],
+   "mean_rgb": [
+    99,
+    184,
+    8
+   ],
+   "within": 20
+  },
+  {
+   "picture": "reborn",
+   "box": [
+    1180,
+    620,
+    90,
+    60
+   ],
+   "mean_rgb": [
+    45,
+    58,
+    64
+   ],
+   "within": 20
+  },
+  {
+   "picture": "reborn",
+   "box": [
+    10,
+    640,
+    60,
+    60
+   ],
+   "mean_rgb": [
+    245,
+    242,
+    98
+   ],
+   "within": 20
+  },
+  {
+   "picture": "taken_out",
+   "box": [
+    1180,
+    620,
+    90,
+    60
+   ],
+   "mean_rgb": [
+    218,
+    179,
+    67
+   ],
+   "within": 20
+  }
+ ]
+}

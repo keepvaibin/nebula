@@ -16,6 +16,10 @@ namespace luma {
             // GameSystem::update, right after the services' frame start: attached models whose actor died end, and
             // the harness's model.pose facts. One load while no mod has a model attached.
             void frame();
+            // svc.state (LumaState.cpp): the newest handle so far; before a restore end what is newer; after it match the game to the table.
+            u64 stateMark();
+            void stateRewinding(u64 mark);
+            void stateRewound();
             // NebulaArena::destroy, before its memory goes: models made in [pStart, pEnd), or on actors there, end
             // ("scene"), never touched again. One load while no model was ever attached.
             void released(const void* pStart, const void* pEnd);

@@ -957,6 +957,39 @@ namespace luma {
                 }
             }
 
+            // ---- svc.state (LumaState.cpp) ----
+
+            u64 stateMark() {
+                return sNextHandle;
+            }
+
+            // Before the game's memory is put back: effects started since `mark` end.
+            void stateRewinding(u64 mark) {
+                for (u32 i = 0; i < sHigh; i++) {
+                    Effect& rEffect = sEffects[i];
+                    if (rEffect.handle > mark) {
+                        if (rEffect.shell != nullptr) {
+                            rEffect.shell->emitter->forceDeleteEmitter();
+                        }
+                        end(rEffect, "restore");
+                    }
+                }
+            }
+
+            // After: an emitter no open effect uses is stopped.
+            void stateRewound() {
+                for (Shell* pShell = sShells; pShell != nullptr; pShell = pShell->next) {
+                    bool used = false;
+                    for (u32 i = 0; i < sHigh; i++) {
+                        used = used || (sEffects[i].handle != 0 && sEffects[i].shell == pShell);
+                    }
+                    if (!used) {
+                        pShell->emitter->forceDeleteEmitter();
+                    }
+                    pShell->busy = used;
+                }
+            }
+
             void released(const void* pStart, const void* pEnd) {
                 if (sShells == nullptr && sLive == 0) {
                     return;

@@ -34,7 +34,7 @@
             "required": false,
             "new": false,
             "why": "Sends your best times to the board.",
-            "text": "Se conecta a internet: api.example.org, *.example.net.",
+            "text": "Se conecta a internet: api.example.org, *.example.net. Los jugadores y servidores a los que te conectas pueden ver tu dirección de internet.",
             "roots": ""
           }
         ]

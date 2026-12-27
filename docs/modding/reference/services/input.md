@@ -25,19 +25,41 @@ The player's bindings are saved in the game's settings, and they are kept while 
 
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
-| `input` | 1.5 | None | `LUMA_SERVICE(slot, "input", "1.5")` | `use svc.input` |
+| `input` | 1.6 | None | `LUMA_SERVICE(slot, "input", "1.6")` | `use svc.input` |
 | `input.inject` | 1.0 | `input.inject` | `LUMA_SERVICE(slot, "input.inject", "1.0")` | `use svc.input.inject` |
 | `input.dev` | 1.0 | `input.devices` | `LUMA_SERVICE(slot, "input.dev", "1.0")` | `use svc.input.dev` |
 
 The header is `native/include/luma_input.h`. In LumaScript, a service is called by the last part of its name, such as `input.` for `input`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
+
+### Example
+
+This script writes a line to the log on Shift+F5. When a controller with a gyro is turned quickly, it turns the controller's light blue.
+
+```lumascript
+use svc.input
+
+on frame {
+    if let key = input.key_state("F5"), key.just_pressed != 0 {
+        if (key.modifiers & input.MOD_SHIFT) != 0 {
+            log "Shift+F5"
+        }
+    }
+    if let motion = input.motion(0), (motion.has & input.MOTION_GYRO) != 0, motion.gyro.y > 3.0 {
+        input.set_light(0, 0, 128, 255)
+    }
+}
+```
+
+The controller parts of `input` 1.6 (`set_light`, `rumble_ex`, `motion`, `touch` and `controller_info`) work on Windows. On other systems they answer `LUMA_E_ABSENT`, and in LumaScript `none` or `false`. `rumble_ex` uses its frequencies on a Switch Pro Controller only.
 
 ## Limits and constants
 
 | Name | Value | Description |
 |---|---|---|
 | `LUMA_INPUT_ACTIONS_MOST` | `64` | The most actions one mod has (its key options; luma.json allows 64 options of every kind). |
-| `LUMA_INPUT_PLAYERS` | `2` | The players a call names: 0 the main player, 1 the co-star (the second player's pointer). |
+| `LUMA_INPUT_PLAYERS` | `4` | The players a call names: 0 the main player, 1 the co-star (the second player's pointer), and from 1.6 players 2 and 3, the third and fourth controllers (seats). A mod built for 1.5 or earlier knew 2. |
 | `LUMA_INPUT_TEXT_MOST` | `4096` | The longest text a text request takes, in code points. |
+| `LUMA_INPUT_MODEL_MOST` | `64` |  |
 | `LUMA_INPUT_DEVICES_MOST` | `64` | The most devices `list` gives and the most a mod has open. |
 | `LUMA_INPUT_DEV_OPEN_MOST` | `8` | The most devices a mod has open. |
 | `LUMA_INPUT_REPORT_MOST` | `1024` | The longest report kept; a longer one is cut (flags 1 on its event). |
@@ -59,6 +81,8 @@ A controller port (1.2; `LUMA_INPUT_PLAYERS` of them). 4 bytes, a C enum.
 |---|---|
 | `LUMA_INPUT_PAD_MAIN = 0` | The main player's. |
 | `LUMA_INPUT_PAD_CO_STAR = 1` | The co-star's, the second controller. |
+| `LUMA_INPUT_PAD_THIRD = 2` | Needs service version 1.6 or later. The third controller (seats). |
+| `LUMA_INPUT_PAD_FOURTH = 3` | Needs service version 1.6 or later. The fourth. |
 
 ### `LumaInputPointerSource`
 
@@ -107,6 +131,18 @@ The kind of device a player plays with.
 
 ### Other constants
 
+1.6. Which motion fields hold a value (bits).
+
+| Name | Description |
+|---|---|
+| `LUMA_INPUT_MOTION_TILT = 1u << 0` |  |
+| `LUMA_INPUT_MOTION_ROLL = 1u << 1` |  |
+| `LUMA_INPUT_MOTION_DISTANCE = 1u << 2` |  |
+| `LUMA_INPUT_MOTION_GYRO = 1u << 3` | Motion only: `LumaInputMotion`.gyro. |
+| `LUMA_INPUT_MOTION_ACCEL = 1u << 4` | Motion only: `LumaInputMotion`.accel. |
+
+### Other constants
+
 | Name | Description |
 |---|---|
 | `LUMA_INPUT_MOUSE_LEFT = 1u << 0` |  |
@@ -134,6 +170,41 @@ The input events (`LumaEvent`.kind).
 | `LUMA_INPUT_EVENT_DEVICE = 1` | A player's device kind changed (watch_device): `value` the new `LUMA_INPUT_DEVICE_`*, `flags` the player. |
 | `LUMA_INPUT_EVENT_TEXT = 2` | A text request ended (text_request), `handle` the request: status `LUMA_OK` with `data` the UTF-8 text (no 0 at its end; `data_size` its bytes, `value` its code points), or `LUMA_E_CANCELLED` (the player canceled it, the mod did, another request took the keyboard, or the window lost the keyboard) with no data. |
 | `LUMA_INPUT_EVENT_REPORT = 3` | A raw report from an open device (input.dev open): `handle` the device, `data` the report as the device sent it (its report id first), `value` the reports dropped before it (0 normally), `flags` 1 when it was cut to `LUMA_INPUT_REPORT_MOST`; or status `LUMA_E_CLOSED` once when the device went away (no event after). |
+
+### Other constants
+
+1.6. The family a controller's button pictures belong to.
+
+| Name | Description |
+|---|---|
+| `LUMA_INPUT_ICONS_KEYBOARD = 0` |  |
+| `LUMA_INPUT_ICONS_XBOX = 1` |  |
+| `LUMA_INPUT_ICONS_SWITCH = 2` |  |
+| `LUMA_INPUT_ICONS_PLAYSTATION = 3` |  |
+| `LUMA_INPUT_ICONS_STEAM = 4` |  |
+| `LUMA_INPUT_ICONS_GENERIC = 5` |  |
+
+### Other constants
+
+1.6. What a controller has (bits).
+
+| Name | Description |
+|---|---|
+| `LUMA_INPUT_CAN_RUMBLE = 1u << 0` |  |
+| `LUMA_INPUT_CAN_HD_RUMBLE = 1u << 1` | `rumble_ex`'s frequencies reach it. |
+| `LUMA_INPUT_CAN_LIGHT = 1u << 2` | `set_light` reaches it. |
+| `LUMA_INPUT_CAN_GYRO = 1u << 3` |  |
+| `LUMA_INPUT_CAN_TOUCH = 1u << 4` |  |
+
+### Other constants
+
+1.6. The modifiers held with a key (bits).
+
+| Name | Description |
+|---|---|
+| `LUMA_INPUT_MOD_SHIFT = 1u << 0` |  |
+| `LUMA_INPUT_MOD_CTRL = 1u << 1` |  |
+| `LUMA_INPUT_MOD_ALT = 1u << 2` |  |
 
 ## Structures
 
@@ -171,6 +242,11 @@ Its size in version 1.1 is 28 bytes.
 | `uint8_t shake` | 1: a spin this read (a shake of either hand). |
 | `uint8_t device` | `LUMA_INPUT_DEVICE_`*; read only (inject ignores it). |
 | `uint8_t injected` | 1: a mod supplied it (input.inject); read only. |
+| `uint32_t motion` | 1.6. `LUMA_INPUT_MOTION_`*: which of the fields below hold a measure (inject: which to use). |
+| `float tilt[3]` | TILT: the main hand's lean from the player's neutral, a direction: right, forward, upright; (0, 0, 1) at rest. Star Ball and Manta Ray riding read it. |
+| `float sub_tilt[3]` | TILT: the sub hand's. |
+| `float roll[2]` | ROLL: the pointer's roll as the screen sees it, a unit vector, (1, 0) level. |
+| `float distance` | DISTANCE: from the screen, in sensor bar widths. |
 
 ### `LumaInputLook`
 
@@ -211,6 +287,80 @@ Its size in version 1.1 is 24 bytes.
 | `uint32_t max_length` | Code points, 1 to `LUMA_INPUT_TEXT_MOST`. |
 | `uint32_t reserved` | 0. |
 | `const char* initial` | UTF-8 the field starts with (cut to max_length); null: empty. |
+
+### `LumaInputRumble`
+
+1.6. Rumble with each motor on its own (rumble_ex).
+
+24 bytes.
+
+| Name | Description |
+|---|---|
+| `uint32_t size` | `sizeof(LumaInputRumble)`. |
+| `float low` | 0 to 1: the low (heavy, left) motor. |
+| `float high` | 0 to 1: the high (light, right) motor. |
+| `float low_hz` | HD rumble only: 41 to 626; 0: 160. |
+| `float high_hz` | HD rumble only: 82 to 1252; 0: 320. |
+| `float seconds` | 0 to 10 of game time; both motors 0 stops it. |
+
+### `LumaInputMotion`
+
+1.6. A player's motion sensors now (motion).
+
+68 bytes.
+
+| Name | Description |
+|---|---|
+| `uint32_t size` | `sizeof(LumaInputMotion)`. |
+| `uint32_t has` | `LUMA_INPUT_MOTION_`*. |
+| `float gyro[3]` | GYRO: turn rate in radians a second: pitch (about the pad's right), yaw (about up), roll. |
+| `float accel[3]` | ACCEL: in g: right, up out of the face, toward the player. |
+| `float tilt[3]` | TILT: as `LumaInputGame`.tilt. |
+| `float sub_tilt[3]` | TILT. |
+| `float roll[2]` | ROLL: a Wii Remote's pointer roll. |
+| `float distance` | DISTANCE: a Wii Remote's, sensor bar widths. |
+
+### `LumaInputTouch`
+
+1.6. The touchpad of a PlayStation or Steam controller (touch).
+
+16 bytes.
+
+| Name | Description |
+|---|---|
+| `uint32_t size` | `sizeof(LumaInputTouch)`. |
+| `uint32_t down` | 1: a finger is on it. |
+| `float x, y` | Where, 0 to 1 across it, from the left and from the top; 0 while up. |
+
+### `LumaInputController`
+
+1.6. A player's controller (controller_info).
+
+88 bytes.
+
+| Name | Description |
+|---|---|
+| `uint32_t size` | `sizeof(LumaInputController)`. |
+| `uint32_t icons` | `LUMA_INPUT_ICONS_`*. |
+| `uint32_t capabilities` | `LUMA_INPUT_CAN_`*. |
+| `int32_t battery` | Percent, 0 to 100; -1: it does not say. |
+| `uint32_t charging` | 1: on its cable and charging. |
+| `uint32_t wireless` | 1: Bluetooth or a radio receiver. |
+| `char model[LUMA_INPUT_MODEL_MOST]` | UTF-8, ends in 0. |
+
+### `LumaInputKey`
+
+1.6. A keyboard key's state (key_state).
+
+20 bytes.
+
+| Name | Description |
+|---|---|
+| `uint32_t size` | `sizeof(LumaInputKey)`. |
+| `uint32_t down` | 1: held. |
+| `uint32_t just_pressed` | 1: went down this game frame. |
+| `uint32_t released` | 1: went up this game frame. |
+| `uint32_t modifiers` | `LUMA_INPUT_MOD_`* held. |
 
 ### `LumaInputDeviceInfo`
 
@@ -470,6 +620,118 @@ int32_t capture_game_input(const LumaMod* mod, int32_t on);
 Needs `input` 1.5 or later.
 
 Call it on the game thread. `on` 1: the game (Mario, the camera, the game's menus) reads a controller at rest while this mod's own actions, game_raw, the mouse and look keep reading the player; 0 lets go. Each mod's on is kept: the newest holds, and its off or its mod's end gives it to the mod on before it (as look_mode). Let go while Settings or the HOME menu is open, held again after. `LUMA_OK`; `on` other than 0 or 1: `LUMA_E_ARGUMENT` (reported).
+
+### `seats`
+
+```lumascript
+input.seats(players: u32)
+```
+
+```c
+int32_t seats(const LumaMod* mod, uint32_t players);
+```
+
+Needs `input` 1.6 or later.
+
+Call it on the game thread. How many players have a controller of their own: 1 (as without a mod: every controller drives player 0, co-star mode's aside) to 4. With 2 or more, the controllers attached after the first become players 1, 2, 3 and stop driving player 0; read them with game(1..3) and drive extra players with player.set_input. The newest mod's number holds; 1, or its mod's end, gives it back to the mod before it. `LUMA_OK`; 0 or above 4: `LUMA_E_ARGUMENT` (reported).
+
+### `set_light`
+
+```lumascript
+input.set_light(player: u32, red: u32, green: u32, blue: u32) -> bool
+```
+
+```c
+int32_t set_light(const LumaMod* mod, uint32_t player, uint32_t red, uint32_t green, uint32_t blue);
+```
+
+Needs `input` 1.6 or later.
+
+Call it on the game thread. The color of the light bar of `player`'s controller (a DualSense's or DualShock 4's), each 0 to 255, until light_off or the mod's end; the newest mod's color holds. It shows while Nebula is in front. `LUMA_OK`; a controller without a light: `LUMA_E_ABSENT` (an answer; the color is kept for one that has it); a player of `LUMA_INPUT_PLAYERS` or more, a color above 255: `LUMA_E_ARGUMENT` (reported).
+
+### `light_off`
+
+```lumascript
+input.light_off(player: u32)
+```
+
+```c
+int32_t light_off(const LumaMod* mod, uint32_t player);
+```
+
+Needs `input` 1.6 or later.
+
+Call it on the game thread. `player`'s light is the game's again. `LUMA_OK`.
+
+### `rumble_ex`
+
+```lumascript
+input.rumble_ex(player: u32, rumble: input.Rumble) -> bool
+```
+
+```c
+int32_t rumble_ex(const LumaMod* mod, uint32_t player, const LumaInputRumble* rumble);
+```
+
+Needs `input` 1.6 or later.
+
+Call it on the game thread. As rumble, with the two motors (and HD rumble's frequencies) apart. It plays beside the game's own rumble, which stands back while this is stronger. `LUMA_OK`; a device without a motor: `LUMA_E_ABSENT`; a bad player, strength, frequency or time, a size below 24: `LUMA_E_ARGUMENT` (reported).
+
+### `motion`
+
+```lumascript
+input.motion(player: u32) -> input.Motion?
+```
+
+```c
+int32_t motion(const LumaMod* mod, uint32_t player, LumaInputMotion* out);
+```
+
+Needs `input` 1.6 or later.
+
+Call it on the game thread. `player`'s motion now. `LUMA_OK`; nothing to measure with: `LUMA_E_ABSENT` (has 0).
+
+### `touch`
+
+```lumascript
+input.touch(player: u32) -> input.Touch?
+```
+
+```c
+int32_t touch(const LumaMod* mod, uint32_t player, LumaInputTouch* out);
+```
+
+Needs `input` 1.6 or later.
+
+Call it on the game thread. `player`'s touchpad. `LUMA_OK`; no controller with one: `LUMA_E_ABSENT`.
+
+### `controller_info`
+
+```lumascript
+input.controller_info(player: u32) -> input.Controller?
+```
+
+```c
+int32_t controller_info(const LumaMod* mod, uint32_t player, LumaInputController* out);
+```
+
+Needs `input` 1.6 or later.
+
+Call it on the game thread. The controller `player` plays with. `LUMA_OK`; keyboard, touch screen or nobody: `LUMA_E_ABSENT`.
+
+### `key_state`
+
+```lumascript
+input.key_state(key: text) -> input.Key?
+```
+
+```c
+int32_t key_state(const LumaMod* mod, const char* key, LumaInputKey* out);
+```
+
+Needs `input` 1.6 or later.
+
+Call it on the game thread. The keyboard key named `key` (the names a key option takes: "A", "F5", "Space", "LeftShift"). While Settings or the HOME menu is open, text is being typed or Nebula is not in front, every key reads up. There is no history and no text. The first call asks Nebula to start reading, and can answer `LUMA_E_ABSENT` until the next frame (motion, touch and controller_info do the same). `LUMA_OK`; a device without a keyboard: `LUMA_E_ABSENT`; a name that is no key: `LUMA_E_NOT_FOUND`; a null argument or a size below 20: `LUMA_E_ARGUMENT` (reported).
 
 ## `input.inject` functions
 

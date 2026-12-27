@@ -4,6 +4,7 @@
 #include "Game/System/GameSystem.hpp"
 #include "Game/System/GameSystemObjHolder.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
+#include "Game/System/LumaPlayer.hpp"
 #include "Game/System/PlayerInput.hpp"
 #include "Game/System/InputPointer.hpp"
 #include "Game/Util/MemoryUtil.hpp"
@@ -45,6 +46,21 @@ u32 PlayerInputReader::takeSpinPresses(s32 hand) {
     const u32 presses = mSpinPresses[hand];
     mSpinPresses[hand] = 0;
     return presses;
+}
+
+void PlayerInputReader::inject(u32 hold, f32 stickX, f32 stickY, u32 spins) {
+    const u32 change = hold ^ mState.mHold;
+    mState.mHold = hold;
+    mState.mTrigger = change & hold;
+    mState.mRelease = change & ~hold;
+    mState.mHasMoveStick = true;
+    mState.mStick.set(stickX, stickY);
+    mSpinPresses[0] += spins;
+    mDevice.connected = 1;
+    mDevice.nunchuk = 1;
+    mDevice.battery = 4;
+    mValid = true;
+    mResetRequested = false;
 }
 
 // The state a reset leaves (a scene change): nothing held, the controller at rest, the pointer off.
@@ -139,6 +155,8 @@ void PlayerInputs::update() {
     updateReadDataOnly();
     updateProjectPadData();
 
+    luma::player::updateInputs();
+
     switch (mMode) {
     case INPUT_MODE_GAME:
         updateInGame();
@@ -175,9 +193,15 @@ namespace MR {
     PlayerInput* getPlayerInput(s32 channel) {
         if (channel == PLAYER_1) {
             if (const MarioActor* const pExtra = MarioAccess::getActingExtra(); pExtra != nullptr) {
-                PlayerInput* const pPad = ::getPlayerInputs()->getPlayerInput(pExtra->mInputChannel);
-                return pPad != nullptr ? pPad : ::getPlayerInputs()->mNone;
+                channel = pExtra->mInputChannel;
+                if (channel < 0) {
+                    return ::getPlayerInputs()->mNone;
+                }
             }
+        }
+        if (channel >= luma::player::cVirtualChannel) {
+            PlayerInput* const pVirtual = luma::player::virtualInput(channel);
+            return pVirtual != nullptr ? pVirtual : ::getPlayerInputs()->mNone;
         }
         return ::getPlayerInputs()->getPlayerInput(channel);
     }

@@ -4,6 +4,7 @@
 // RiivolutionPatcher.cpp, GPL-2.0-or-later): external paths, filename-only disc paths, option parameters, config
 // defaults and patch order are Riivolution's as Dolphin reproduces them.
 
+#include "galaxy/mod_stack.h"
 #include "galaxy/mods.h"
 #include "galaxy/mod_consent.h"
 #include "galaxy/mod_crash.h"
@@ -1318,6 +1319,113 @@ void set_mods_folder(const std::filesystem::path& folder, const std::filesystem:
     s.game_id = game_id;
 }
 
+namespace {
+
+std::mutex g_given_lock;
+std::atomic<std::uint64_t> g_given_count{0};
+// By "<mod id>\t<key>"; read from the file once for each file (tests move it).
+std::map<std::string, std::vector<GivenChoice>> g_given;  // under g_given_lock
+fs::path g_given_from;                                     // under g_given_lock
+
+fs::path given_file() {
+    Settings& s = settings();
+    const std::lock_guard<std::mutex> lock(s.mutex);
+    return s.file.empty() ? fs::path() : s.file.parent_path() / "mod-choices.ini";
+}
+
+// With g_given_lock. A line: mod, key, id, name, apart by tabs.
+void read_given_locked() {
+    const fs::path file = given_file();
+    if (file == g_given_from) return;
+    g_given_from = file;
+    g_given.clear();
+    std::istringstream in(file.empty() ? std::string() : read_text(file));
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::size_t a = line.find('\t');
+        const std::size_t b = a == std::string::npos ? a : line.find('\t', a + 1);
+        const std::size_t c = b == std::string::npos ? b : line.find('\t', b + 1);
+        if (c == std::string::npos || b == a + 1 || c == b + 1) continue;
+        g_given[line.substr(0, b)].push_back({line.substr(b + 1, c - b - 1), line.substr(c + 1)});
+    }
+}
+
+}  // namespace
+
+std::vector<GivenChoice> given_choices(std::string_view mod_id, std::string_view key) {
+    const std::lock_guard<std::mutex> lock(g_given_lock);
+    read_given_locked();
+    const auto it = g_given.find(std::string(mod_id) + "\t" + std::string(key));
+    return it == g_given.end() ? std::vector<GivenChoice>() : it->second;
+}
+
+bool set_given_choices(std::string_view mod_id, std::string_view key, std::vector<GivenChoice> choices) {
+    const std::lock_guard<std::mutex> lock(g_given_lock);
+    read_given_locked();
+    const std::string at = std::string(mod_id) + "\t" + std::string(key);
+    if (choices.empty()) {
+        if (g_given.erase(at) == 0u) return true;
+    } else {
+        std::vector<GivenChoice>& now = g_given[at];
+        const auto same = [](const GivenChoice& x, const GivenChoice& y) { return x.id == y.id && x.name == y.name; };
+        if (std::equal(now.begin(), now.end(), choices.begin(), choices.end(), same)) return true;
+        now = std::move(choices);
+    }
+    g_given_count.fetch_add(1, std::memory_order_release);
+    if (g_given_from.empty()) return false;
+    std::string text;
+    for (const auto& [name, list] : g_given) {
+        for (const GivenChoice& choice : list) text += name + "\t" + choice.id + "\t" + choice.name + "\n";
+    }
+    return io::write_file_atomically(g_given_from, text);
+}
+
+std::uint64_t given_choices_count() noexcept { return g_given_count.load(std::memory_order_acquire); }
+
+void forget_given_choices(std::string_view mod_id) {
+    std::vector<std::string> keys;
+    {
+        const std::lock_guard<std::mutex> lock(g_given_lock);
+        read_given_locked();
+        const std::string prefix = std::string(mod_id) + "\t";
+        for (const auto& [name, list] : g_given) {
+            if (name.starts_with(prefix)) keys.push_back(name.substr(prefix.size()));
+        }
+    }
+    for (const std::string& key : keys) (void)set_given_choices(mod_id, key, {});
+}
+
+void apply_given_choices(ModInfo& mod) {
+    for (ModOption& option : mod.options) {
+        if (option.kind != "choice") continue;
+        std::vector<GivenChoice> given = given_choices(mod.id, option.key);
+        if (given.empty()) continue;
+        const bool chosen = option.selected != 0u && option.selected <= option.choice_ids.size();
+        const std::string id = chosen ? option.choice_ids[option.selected - 1u] : std::string();
+        const std::string name = chosen ? option.choices[option.selected - 1u] : std::string();
+        option.choices.clear();
+        option.choice_ids.clear();
+        option.selected = option.must_choose ? 1u : 0u;  // an option with Off keeps it
+        option.gone = 0u;
+        bool found = false;
+        for (GivenChoice& choice : given) {
+            if (choice.id == id) {
+                found = true;
+                option.selected = static_cast<unsigned>(option.choice_ids.size()) + 1u;
+            }
+            option.choices.push_back(std::move(choice.name));
+            option.choice_ids.push_back(std::move(choice.id));
+        }
+        if (chosen && !found) {
+            option.choices.push_back(name);
+            option.choice_ids.push_back(id);
+            option.selected = option.gone = static_cast<unsigned>(option.choice_ids.size());
+        }
+        option.other_region.assign(option.choices.size(), false);
+    }
+}
+
 std::string mods_game_id() {
     Settings& s = settings();
     const std::lock_guard<std::mutex> lock(s.mutex);
@@ -2008,22 +2116,42 @@ std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles
                     option.name = entry.name.in(words);
                     option.section = entry.description.in(words);
                     unsigned start = 0u;
-                    for (const luma::Choice& choice : entry.choices) {
+                    const std::vector<GivenChoice> own =
+                        entry.kind == "choice" ? given_choices(mod.id, entry.id) : std::vector<GivenChoice>();
+                    for (const GivenChoice& choice : own) {
+                        option.choices.push_back(choice.name);
+                        option.choice_ids.push_back(choice.id);
+                        if (choice.id == entry.fallback) start = static_cast<unsigned>(option.choices.size());
+                    }
+                    if (!own.empty()) start = std::max(start, 1u);
+                    for (const luma::Choice& choice : own.empty() ? entry.choices : std::vector<luma::Choice>()) {
                         if (choice.id == "off") continue;
                         option.choices.push_back(choice.name.in(words));
                         option.choice_ids.push_back(choice.id);
                         if (choice.id == entry.fallback) start = static_cast<unsigned>(option.choices.size());
                     }
                     option.other_region.assign(option.choices.size(), false);
-                    option.must_choose = option.choices.size() == entry.choices.size();
+                    option.must_choose = std::none_of(entry.choices.begin(), entry.choices.end(),
+                                                      [](const luma::Choice& c) { return c.id == "off"; });
                     if (option.must_choose && start == 0u) start = 1u;
                     option.selected = start;
                     // A choice is kept by its id, so an update that adds choices doesn't move anyone's.
                     if (s != nullptr) {
                         if (const auto it_id = s->choice_ids.find(entry.id); it_id != s->choice_ids.end()) {
                             if (it_id->second == "off" && !option.must_choose) option.selected = 0u;
+                            bool found = false;
                             for (std::size_t c = 0; c < option.choice_ids.size(); ++c) {
-                                if (option.choice_ids[c] == it_id->second) option.selected = static_cast<unsigned>(c + 1u);
+                                if (option.choice_ids[c] == it_id->second) {
+                                    option.selected = static_cast<unsigned>(c + 1u);
+                                    found = true;
+                                }
+                            }
+                            // A given choice that is gone stays the player's (set_given_choices).
+                            if (!found && !own.empty()) {
+                                option.choices.push_back(it_id->second);
+                                option.choice_ids.push_back(it_id->second);
+                                option.other_region.push_back(false);
+                                option.selected = option.gone = static_cast<unsigned>(option.choice_ids.size());
                             }
                         } else if (const auto it_old = s->options.find(entry.id); it_old != s->options.end()) {
                             option.selected = std::min(it_old->second, static_cast<unsigned>(option.choices.size()));
@@ -2616,13 +2744,18 @@ constexpr std::string_view kMainSaveCopy = ".copy-main-save";
 
 std::string mod_settings_text(std::span<const ModInfo> mods) { return settings_text(mods, {}); }
 
-bool save_mod_settings(std::span<const ModInfo> mods, ui::EngineCaller) {
+namespace {
+// mods.ini written now: save_mod_settings, and the proposed list's own two writes (mod_stack.h).
+bool write_mod_list(std::span<const ModInfo> mods) {
     const fs::path file = mods_settings_file();
     if (file.empty() || made_unread(mods)) return false;
     const std::lock_guard<std::mutex> writing(settings::files_mutex());
     const std::optional<std::string> text = with_mods_not_listed(mod_settings_text(mods), file);
     return text && io::write_file_atomically(file, *text);
 }
+}  // namespace
+
+bool save_mod_settings(std::span<const ModInfo> mods, ui::EngineCaller) { return write_mod_list(mods); }
 
 std::string mod_profile_text(std::span<const ModInfo> mods) {
     std::ostringstream out;
@@ -2814,6 +2947,8 @@ bool set_mod_option(ModInfo& mod, std::string_view key, std::string_view value) 
             const std::string_view id = entry->kind == "toggle" ? std::string_view(value == "1" ? "on" : "off") : value;
             const auto found = std::find(option.choice_ids.begin(), option.choice_ids.end(), id);
             option.selected = found == option.choice_ids.end() ? 0u : static_cast<unsigned>(found - option.choice_ids.begin()) + 1u;
+            // A given list may not have the manifest's default: its first stands then.
+            if (option.selected == 0u && option.must_choose && !option.choice_ids.empty()) option.selected = 1u;
         } else {
             option.text = value;
         }
@@ -2956,6 +3091,10 @@ void write_answers(std::ostream& out, const ModInfo& mod) {
             const auto answer = mod.permission_answers.find(permission.name);
             if (answer == mod.permission_answers.end()) continue;
             write_answer(permission.name, answer->second);
+        }
+        // And the servers the player allowed it (net.internet's request_host), which no manifest declares.
+        for (const auto& [name, answer] : mod.permission_answers) {
+            if (name.starts_with("net.host:")) write_answer(name, answer);
         }
     } else {
         for (const auto& [name, answer] : mod.permission_answers) {
@@ -3881,6 +4020,156 @@ bool write_code_layers_record(const CodeLayers& record) {
 std::filesystem::path code_layers_restart_file() {
     const fs::path file = code_layers_file();
     return file.empty() ? fs::path() : fs::path(file).replace_filename("code-layers.started-again");
+}
+
+// ---- A proposed mod list (galaxy/mod_stack.h) ----
+
+namespace {
+
+// <mods>/.stack-proposal: "restore <0|1|2>" (0 none asked, 1 asked, 2 the proposal has had its start), then the list the
+// proposal left, as a profile's text.
+fs::path proposal_file() {
+    const fs::path folder = mods_folder();
+    return folder.empty() ? folder : folder / ".stack-proposal";
+}
+
+struct Proposal {
+    int restore = 0;
+    std::string applied;
+};
+
+std::optional<Proposal> read_proposal() {
+    const fs::path file = proposal_file();
+    std::error_code error;
+    if (file.empty() || !fs::is_regular_file(file, error)) return std::nullopt;
+    const std::string text = read_text(file);
+    const std::size_t end = text.find('\n');
+    if (end == std::string::npos || !text.starts_with("restore ") || end < 9u) return std::nullopt;
+    Proposal proposal;
+    proposal.restore = text[8] == '2' ? 2 : text[8] == '1' ? 1 : 0;
+    proposal.applied = text.substr(end + 1u);
+    return proposal;
+}
+
+bool write_proposal(const Proposal& proposal) {
+    const fs::path file = proposal_file();
+    return !file.empty() && io::write_file_atomically(file, "restore " + std::to_string(proposal.restore) + "\n" + proposal.applied);
+}
+
+}  // namespace
+
+std::optional<std::vector<StackEntry>> parse_stack(std::string_view text) {
+    std::vector<StackEntry> entries;
+    std::set<std::string> ids;
+    while (!text.empty()) {
+        const std::size_t end = text.find('\n');
+        std::string_view line = text.substr(0, end);
+        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1u);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        if (line.empty()) continue;
+        if ((line.front() != '+' && line.front() != '-') || line.size() < 2u || line.size() > 68u) return std::nullopt;
+        const std::string_view id = line.substr(1);
+        if (std::any_of(id.begin(), id.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20u || c == 0x7f; })) {
+            return std::nullopt;
+        }
+        if (!ids.insert(std::string(id)).second || entries.size() >= kStackEntriesMost) return std::nullopt;
+        entries.push_back({std::string(id), line.front() == '+'});
+    }
+    if (entries.empty()) return std::nullopt;
+    return entries;
+}
+
+bool StackPlan::changes_anything() const {
+    return std::any_of(changes.begin(), changes.end(), [](const StackChange& c) { return c.kind != StackChange::Kind::kMissing; });
+}
+
+namespace {
+// The name the Mods page shows a mod by.
+const std::string& stack_title(const ModInfo& mod) { return mod.pack_title.empty() ? mod.id : mod.pack_title; }
+}  // namespace
+
+StackPlan plan_stack(std::span<const ModInfo> now, std::span<const StackEntry> entries) {
+    StackPlan plan;
+    const auto fixed = [](const ModInfo& mod) { return mod.mandatory || mod.shadowed; };
+    std::vector<bool> taken(now.size(), false);
+    std::vector<std::size_t> from;  // the place each mod of the new list had
+    for (const StackEntry& entry : entries) {
+        std::size_t i = 0;
+        while (i < now.size() && (taken[i] || fixed(now[i]) || now[i].id != entry.id)) ++i;
+        if (i == now.size()) {
+            // One the player cannot turn (Official Dev Mode's) is there and stays as it is.
+            if (std::none_of(now.begin(), now.end(), [&](const ModInfo& mod) { return fixed(mod) && mod.id == entry.id; })) {
+                plan.changes.push_back({StackChange::Kind::kMissing, entry.id, entry.id});
+            }
+            continue;
+        }
+        taken[i] = true;
+        from.push_back(i);
+        plan.list.push_back(now[i]);
+        ModInfo& mod = plan.list.back();
+        if (mod.enabled != entry.on) {
+            plan.changes.push_back({entry.on ? StackChange::Kind::kOn : StackChange::Kind::kOff, mod.id, stack_title(mod)});
+            mod.enabled = entry.on;
+        }
+    }
+    const std::size_t named = plan.list.size();
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        if (taken[i]) continue;
+        from.push_back(i);
+        plan.list.push_back(now[i]);
+        ModInfo& mod = plan.list.back();
+        if (!fixed(mod) && mod.enabled) {
+            plan.changes.push_back({StackChange::Kind::kOff, mod.id, stack_title(mod)});
+            mod.enabled = false;
+        }
+    }
+    // A move is told for a mod that stays on and now loads before one of those it loaded after.
+    for (std::size_t a = 0; a < named; ++a) {
+        const ModInfo& mod = plan.list[a];
+        if (!mod.enabled || !now[from[a]].enabled) continue;
+        for (std::size_t b = a + 1u; b < named; ++b) {
+            if (plan.list[b].enabled && now[from[b]].enabled && from[b] < from[a]) {
+                plan.changes.push_back({StackChange::Kind::kMove, mod.id, stack_title(mod)});
+                break;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < plan.list.size(); ++i) plan.list[i].order = static_cast<unsigned>(i + 1u);
+    return plan;
+}
+
+bool apply_stack(const StackPlan& plan, std::span<const ModInfo> now, bool restore) {
+    const std::optional<Proposal> last = read_proposal();
+    const std::string current = mod_profile_text(now);
+    const bool own = !last || profile_compared(last->applied) != profile_compared(current);
+    if (own) {
+        const fs::path file = profile_file(kOwnList);
+        std::error_code error;
+        if (file.empty()) return false;
+        fs::create_directories(file.parent_path(), error);
+        if (error || !io::write_file_atomically(file, current)) return false;
+    }
+    // Written first: a game that ends between the two leaves a note about a list that never took, which the next
+    // proposal sees is not the one playing.
+    if (!write_proposal({restore ? 1 : 0, mod_profile_text(plan.list)})) return false;
+    return write_mod_list(plan.list);
+}
+
+bool restore_own_stack() {
+    std::optional<Proposal> proposal = read_proposal();
+    if (!proposal || proposal->restore == 0) return false;
+    if (proposal->restore == 1) {
+        proposal->restore = 2;
+        (void)write_proposal(*proposal);
+        return false;
+    }
+    ModSettings settings;
+    settings.list = scan_mods();
+    settings.blocked = blocked_mods();
+    if (!take_profile(settings, kOwnList) || !write_mod_list(settings.list)) return false;  // asked again next start
+    proposal->restore = 0;
+    (void)write_proposal(*proposal);
+    return true;
 }
 
 }  // namespace galaxy::mods

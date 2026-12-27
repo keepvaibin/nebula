@@ -1,0 +1,67 @@
+{
+  "harness": 1,
+  "name": "3961-state-stress",
+  "about": "svc.state 1.0: 100 restores, with the slot taken again every other round, while the player runs, jumps and spins through EggStarGalaxy. No refusal, and the game goes on after it.",
+  "proves": [
+    "state.stress"
+  ],
+  "mods": [
+    "../mods/jm-state-stress"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 600,
+  "steps": [
+    {
+      "after": {
+        "fact": "state.capture",
+        "exists": true
+      },
+      "stick": [
+        0.5,
+        -0.8
+      ],
+      "frames": 7000,
+      "timeout": 3600
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-stress.restores",
+        "is": 50
+      },
+      "picture": "half",
+      "timeout": 12000
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-stress.done",
+        "is": true
+      },
+      "picture": "end",
+      "timeout": 12000
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-stress.done",
+        "is": true
+      },
+      "end": true,
+      "timeout": 60
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-state-stress.done",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-stress.refusals",
+      "is": 0
+    }
+  ]
+}

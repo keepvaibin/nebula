@@ -53,6 +53,10 @@ NebulaArena* NebulaArena::makeCurrent() {
     return this;
 }
 
+NebulaArena* NebulaArena::kept() {
+    return root();
+}
+
 NebulaArena* NebulaArena::findFromRoot(void*) {
     return nullptr;
 }
@@ -257,6 +261,11 @@ namespace {
 
 NebulaCalendar::SaveTime NebulaCalendar::now() {
     return cNow;
+}
+
+// No session save in these programs (save.session).
+bool luma::save::sessionOn() {
+    return false;
 }
 
 void luma::save::fileStored(u32, const u8*, u32) {

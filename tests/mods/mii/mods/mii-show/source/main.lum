@@ -1,0 +1,23 @@
+// svc.mii 1.1 from LumaScript: Testa's icon (by ID) and the icon made from the exported record, side by side; the two
+// must show the same face. Bruno's record draws Bruno's.
+use svc.mii
+use svc.draw
+
+var said = false
+
+on draw draw.Point.HudAfter {
+    let rect = draw.Rect { x: 40.0, y: 130.0, w: 128.0, h: 128.0 }
+    if let face = mii.icon_of("80000001aabbccdd", mii.Expression.Smile) {
+        draw.image(face, rect, none, color(1.0, 1.0, 1.0, 1.0))
+    }
+    if let record = mii.export_bytes("80000001aabbccdd"), let face = mii.icon_bytes(record, mii.Expression.Smile) {
+        draw.image(face, draw.Rect { x: 180.0, y: 130.0, w: 128.0, h: 128.0 }, none, color(1.0, 1.0, 1.0, 1.0))
+        if not said {
+            said = true
+            log fact "drawn" true
+        }
+    }
+    if let record = mii.export_bytes("80000002aabbccdd"), let face = mii.icon_bytes(record, mii.Expression.Normal) {
+        draw.image(face, draw.Rect { x: 320.0, y: 130.0, w: 128.0, h: 128.0 }, none, color(1.0, 1.0, 1.0, 1.0))
+    }
+}

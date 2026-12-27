@@ -1,3 +1,4 @@
+#include "Game/System/NebulaMods.hpp"
 #include "Game/MapObj/PowerStar.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Camera/CameraTargetArg.hpp"
@@ -788,6 +789,7 @@ void PowerStar::exeWeakToWait() {
 void PowerStar::exeStageClearDemo() {
     if (MR::isFirstStep(this)) {
         if (mIsGrandStar) {
+            NebulaMods::fire(NEBULA_MOD_EVENT_GRAND_STAR, 0, this, mName);
             MR::requestGrandStarGetDemo();
         } else {
             MR::requestPowerStarGetDemo();

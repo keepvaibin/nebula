@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2961-player-extra",
-  "about": "player: make before a scene LUMA_E_STATE; on the stage three extra players with no input, the fourth LUMA_E_LIMIT, a wrong pad and a small init LUMA_E_ARGUMENT, remove LUMA_OK then LUMA_E_HANDLE, a make after it LUMA_OK",
+  "about": "player: make before a scene LUMA_E_STATE; on the stage fifteen extra players with no input, the sixteenth LUMA_E_LIMIT, a wrong pad and a small init LUMA_E_ARGUMENT, remove LUMA_OK then LUMA_E_HANDLE, a make after it LUMA_OK",
   "proves": [
     "services.player"
   ],
@@ -38,10 +38,10 @@
     },
     {
       "fact": "mod.pl-extra.made",
-      "is": 3
+      "is": 15
     },
     {
-      "fact": "mod.pl-extra.fourth",
+      "fact": "mod.pl-extra.over",
       "is": -4
     },
     {

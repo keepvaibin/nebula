@@ -47,4 +47,7 @@ private:
 // The speaker of player 1's controller: the game's speaker sound (speaker_samples) goes in, the audio output mixes it.
 Speaker& game_speaker() noexcept;
 
+// The mods' sound for the remote's speaker (audio's WIIMOTE_SPEAKER bus): its own ring, pushed by the audio frame.
+Speaker& mod_speaker() noexcept;
+
 }  // namespace galaxy::input::speaker

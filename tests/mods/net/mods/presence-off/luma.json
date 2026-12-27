@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "presence-off",
+  "name": "presence-off",
+  "summary": "presence-off (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

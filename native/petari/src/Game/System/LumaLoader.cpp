@@ -1,3 +1,4 @@
+#include "Game/System/NebulaArena.hpp"
 #include "Game/System/LumaLoader.hpp"
 #include "Game/System/LumaNeeds.hpp"
 
@@ -1860,7 +1861,12 @@ namespace luma {
         gSkipRefused = skipRefused;
         gNoResult = noResult;
         gNotNow = notNow;
-        LumaMod* const pMod = new LumaMod();
+        LumaMod* pNew;
+        {
+            const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state: never put back with the world
+            pNew = new LumaMod();
+        }
+        LumaMod* const pMod = pNew;
         copyText(pMod->name, sizeof(pMod->name), pId != nullptr ? pId : "");
         copyText(pMod->file, sizeof(pMod->file), pFile != nullptr ? pFile : "");
         pMod->info = pInfo;

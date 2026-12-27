@@ -1,0 +1,81 @@
+{
+  "harness": 1,
+  "name": "2970-player-cost-15",
+  "about": "15 extra players walking: all made, and the frame time without and with them (facts base_us, us)",
+  "proves": [
+    "services.player"
+  ],
+  "mods": [
+    "../mods/pl-cost-15"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 600,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4400
+      ]
+    },
+    {
+      "at": 1500,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4401
+      ]
+    },
+    {
+      "at": 1800,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4402
+      ]
+    },
+    {
+      "at": 3000,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4403
+      ]
+    },
+    {
+      "at": 3001,
+      "picture": "all"
+    },
+    {
+      "at": 3010,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.pl-cost-15.made",
+      "is": 15
+    },
+    {
+      "fact": "mod.pl-cost-15.us",
+      "exists": true
+    },
+    {
+      "fact": "mod.pl-cost-15.base_us",
+      "exists": true
+    }
+  ],
+  "settings": [
+    "GALAXY_MAX_FPS=0"
+  ],
+  "diagnostics": [
+    "present-stats"
+  ]
+}

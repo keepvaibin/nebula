@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2603-audio-stream",
-  "about": "a stream: NEED at once with the ring's room, a push takes what fits, NEED again once the mix played it down, samples that are not numbers play as silence (reported), the 5th stream LIMIT, close with drain, a push after close HANDLE",
+  "about": "a stream: NEED at once with the ring's room, a push takes what fits, NEED again once the mix played it down, samples that are not numbers play as silence (reported), the 17th stream LIMIT, close with drain, a push after close HANDLE",
   "proves": [
     "services.audio",
     "services.registry"
@@ -72,11 +72,11 @@
       "is": 4
     },
     {
-      "fact": "mod.audio-stream.opened_3",
-      "is": 3
+      "fact": "mod.audio-stream.opened_15",
+      "is": 15
     },
     {
-      "fact": "mod.audio-stream.open_5th",
+      "fact": "mod.audio-stream.open_17th",
       "is": -4
     },
     {
@@ -88,8 +88,8 @@
       "is": -3
     },
     {
-      "fact": "mod.audio-stream.closed_3",
-      "is": 3
+      "fact": "mod.audio-stream.closed_15",
+      "is": 15
     },
     {
       "fact": "mod.audio-stream.others",
@@ -100,7 +100,7 @@
       "times": 1
     },
     {
-      "log": "audio-stream: audio\\.stream_open reached its limit of 4; it did nothing\\.",
+      "log": "audio-stream: audio\\.stream_open reached its limit of 16; it did nothing\\.",
       "times": 1
     }
   ]

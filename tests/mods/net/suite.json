@@ -12,6 +12,11 @@
     "2709-net-address",
     "2710-net-http-size",
     "2711-bad-pointers",
-    "2712-net-ws-ping-flood"
+    "2712-net-ws-ping-flood",
+    "2713-net-host-allow",
+    "2713b-net-host-refuse",
+    "2714-presence-off",
+    "2715-net-host-kept",
+    "2716-net-host-asks-again"
   ]
 }

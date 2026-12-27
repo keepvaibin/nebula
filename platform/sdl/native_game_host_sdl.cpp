@@ -18,6 +18,7 @@
 #include "galaxy/input/live_controls_engine.h"
 #include "galaxy/input/stick_shape.h"
 #include "galaxy/input_bindings.h"
+#include "galaxy/luma_input_service.h"
 #include "galaxy/audio_mixer.h"
 #include "galaxy/native_audio.h"
 #include "galaxy/game_paths.h"
@@ -637,6 +638,26 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
                                sdl::co_star_mouse_offer(mouse_pointer, host_menu,
                                                         given.given ? &controls::extension_mouse_attached : &mouse_attached));
     const sdl::CoStarMouse co_star_mouse = sdl::co_star_mouse(co_star_route.by, finger, keys.mouse);
+    // input 1.6: players 3 and 4 (and 2 without co-star) take their controllers out of player 1's, when a mod asked.
+    static controls::Seats s_seats;
+    static controls::PadArrivals s_seat_arrivals;
+    std::array<controls::LivePad, sdl::kMaxPads + 1u> every_pad{};
+    std::size_t every_count = 0;
+    controls::SeatPads seat_pads{};
+    const std::size_t seats_wanted = galaxy::luma_input::seats_wanted();
+    if (galaxy::luma_input::hardware_wanted()) {
+        std::copy_n(pads.begin(), pad_count, every_pad.begin());
+        every_count = pad_count;
+        if (co_star_route.by == PlayerTwo::Controller) every_pad[every_count++] = co_star_route.pad;
+    }
+    if (seats_wanted >= 2u || s_seats.gave[1] || s_seats.gave[2] || s_seats.gave[3]) {
+        const std::span<controls::LivePad> left(pads.data(), pad_count);
+        (void)s_seat_arrivals.newest(left);
+        if (!host_menu) {
+            seat_pads = controls::take_seats(left, s_seat_arrivals.order(), seats_wanted,
+                                             co_star_route.by == PlayerTwo::Controller, s_seats);
+        }
+    }
 
     controls::LiveControlsFrame controls_frame{config, {}};
     controls_frame.pads = std::span<const controls::LivePad>(pads.data(), pad_count);
@@ -677,6 +698,17 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     SdlControlsHost host(finger, state, read, now, now_us);
     const controls::LiveControlsResult result = s_engine.sample(controls_frame, host);
     controls::play_co_star(co_star_route, config, co_star_mouse.player_two);
+    {
+        controls::PublishFrame publish{};
+        publish.pads = std::span<const controls::LivePad>(every_pad.data(), every_count);
+        publish.co_star = &co_star_route;
+        publish.seats = &seat_pads;
+        publish.config = &config;
+        publish.keys = &keys;
+        publish.focused = state.window_focused;
+        publish.menu = host_menu;
+        controls::publish_players(publish, s_seats);
+    }
     // Held only for a mouse that points here: a phone's finger is no mouse (Android's pointer capture is a mouse's).
     sdl::set_mouse_look(result.mouse_look && state.mouse_pointer && !given.given);
     in::PlayerInput snapshot = result.input;

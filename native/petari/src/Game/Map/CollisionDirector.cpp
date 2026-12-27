@@ -5,6 +5,7 @@
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/LumaGameMore.hpp"
 
 CollisionDirector::CollisionDirector() : NameObj("地形コリジョン"), mCategoryKeeper(), mCode() {
     lumacore::setClass(this, lumacore::kClassId< CollisionDirector >);
@@ -24,6 +25,8 @@ void CollisionDirector::initAfterPlacement() {
 }
 
 void CollisionDirector::movement() {
+    // Mods' colliders change before the parts move and before anything asks of them this step.
+    luma::game::applyColliders();
     for (s32 i = 0; i < CollisionCategory_Num; i++) {
         mCategoryKeeper[i]->movement();
     }

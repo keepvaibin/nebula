@@ -9,6 +9,8 @@
 #include "galaxy/luma_mods_service.h"
 #include "galaxy/mod_import.h"
 #include "galaxy/mod_log.h"
+#include "galaxy/mod_screens.h"
+#include "galaxy/mod_stack.h"
 #include "galaxy/mods.h"
 #include "galaxy/native_settings_pad.h"
 #include "galaxy/picked_files.h"
@@ -1209,6 +1211,58 @@ void a_held_mods_ini_keeps_what_a_mod_set(const std::filesystem::path& ini) {
            "what a mod set while mods.ini was held is written once it is free");
 }
 
+// mods.install 1.1's screen: what it shows of a proposed list, its answers, and the list it writes (no window here, so
+// the restart is refused after the write).
+void proposed_list() {
+    std::vector<std::int32_t> answers;
+    const auto ask = [&answers](const std::string& list) {
+        return galaxy::mods::ask_stack(list, "Loser", [&answers](std::int32_t status) { answers.push_back(status); });
+    };
+    std::vector<galaxy::mods::ModInfo> now = galaxy::mods::scan_mods();
+    std::string same;
+    for (const galaxy::mods::ModInfo& mod : now) {
+        if (!mod.mandatory && !mod.shadowed) same += (mod.enabled ? "+" : "-") + mod.id + "\n";
+    }
+    expect(ask("Winner\n") == LUMA_E_ARGUMENT, "the list: another form is refused");
+    expect(ask(same) == LUMA_E_EXISTS, "the list: as it is, no screen");
+    expect(!view().locked, "the list: nothing opened");
+    const std::string proposal = "+Helper\n+Winner\n+nothing-here\n";
+    expect(ask(proposal) == LUMA_PENDING, "the list: the screen opens");
+    expect(ask(proposal) == LUMA_E_BUSY, "the list: one question at a time");
+    NativeSettingsView v = view();
+    expect(v.locked, "the list: the screen is up");
+    const auto has = [&v](const char* label, const char* value) {
+        const int row = row_of(v, label);
+        return row >= 0 && v.rows[static_cast<std::size_t>(row)].value == value;
+    };
+    const bool shown = has("Helper", "TURN ON") && has("Loser", "TURN OFF") && has("nothing-here", "NOT INSTALLED") &&
+                       has("BRING MY LIST BACK AFTER", "ON");
+    expect(shown, "the list: each change and the mod the player lacks are shown, and the restore is on");
+    if (!shown) dump(v);
+    expect(press("NOT NOW"), "the list: NOT NOW is offered");
+    galaxy::mods::run_screen_answers();
+    expect(!view().locked && answers == std::vector<std::int32_t>{LUMA_E_DENIED}, "the list: NOT NOW answers no, once");
+    expect(galaxy::mods::scan_mods().size() == now.size() && ask(same) == LUMA_E_EXISTS, "the list: no changes nothing");
+
+    answers.clear();
+    expect(ask(proposal) == LUMA_PENDING, "the list: asked again");
+    v = view();
+    const int restore = row_of(v, "BRING MY LIST BACK AFTER");
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, restore);
+    (void)galaxy::render::native_settings_handle_window_key(0x27u, false);
+    v = view();
+    expect(has("BRING MY LIST BACK AFTER", "OFF"), "the list: the restore switches off");
+    expect(press("APPLY AND RESTART"), "the list: APPLY AND RESTART is offered");
+    galaxy::mods::run_screen_answers();
+    expect(answers == std::vector<std::int32_t>{LUMA_OK}, "the list: applied answers yes, once");
+    std::string after;
+    for (const galaxy::mods::ModInfo& mod : galaxy::mods::scan_mods()) {
+        if (mod.enabled && !mod.mandatory && !mod.shadowed && !galaxy::mods::built_in(mod)) after += mod.id + " ";
+    }
+    expect(after == "Helper Winner ", "the list: the two named are on, in its order, and no other");
+    if (after != "Helper Winner ") std::fprintf(stderr, "  on: %s\n", after.c_str());
+    expect(!galaxy::mods::restore_own_stack() && !galaxy::mods::restore_own_stack(), "the list: no restore was asked");
+}
 int main(int argc, char** argv) {
     // The menu asks which renderers start by starting this program again: no answer here, and no second test.
     if (argc > 1 && std::strcmp(argv[1], galaxy::render::kRendererCheckSwitch) == 0) return 1;
@@ -1344,6 +1398,7 @@ int main(int argc, char** argv) {
     import_finding_open(root / "dropped" / "drop-mod");
     lock_matrices(root / "dropped" / "drop-mod");
     code_question(root);
+    proposed_list();
     safe_start_leaves_packs_off(root);
     galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
     a_held_mods_ini_keeps_what_a_mod_set(galaxy::mods::mods_settings_file());

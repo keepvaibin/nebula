@@ -1,0 +1,149 @@
+{
+  "harness": 1,
+  "name": "3904-mii-bytes",
+  "about": "svc.mii 1.1: export_bytes, attach_head_bytes and icon_bytes with the test's Mii; bytes that are no Mii, wrong sizes and null pointers refused; a thousand noise records",
+  "proves": [
+    "mii.head"
+  ],
+  "mods": [
+    "../mods/mii-bytes",
+    "../mods/mii-show"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4801
+      ]
+    },
+    {
+      "at": 180,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4802
+      ]
+    },
+    {
+      "at": 240,
+      "picture": "head"
+    },
+    {
+      "at": 250,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4803
+      ]
+    },
+    {
+      "at": 330,
+      "picture": "after"
+    },
+    {
+      "at": 340,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.mii-bytes.export",
+      "is": 0
+    },
+    {
+      "fact": "mod.mii-bytes.bytes",
+      "is": 74
+    },
+    {
+      "fact": "mod.mii-bytes.name",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-bytes.unknown",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-bytes.empty",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-bytes.null_id",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-bytes.null_data",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-bytes.zeros",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-bytes.short",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-bytes.null_bytes",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-bytes.no_joint",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-bytes.attach",
+      "is": 0
+    },
+    {
+      "fact": "mod.mii-bytes.scale",
+      "is": 0
+    },
+    {
+      "fact": "mod.mii-bytes.icon_first",
+      "is": -7
+    },
+    {
+      "fact": "mod.mii-bytes.icon_zeros",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-bytes.icon_short",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-bytes.icon_expr",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-bytes.icon_later",
+      "is": 0
+    },
+    {
+      "fact": "mod.mii-bytes.icon_set",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-bytes.storm_odd",
+      "is": 0
+    },
+    {
+      "fact": "mod.mii-bytes.storm_taken",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-show.drawn",
+      "is": true
+    }
+  ],
+  "saves": "saves"
+}

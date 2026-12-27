@@ -47,6 +47,8 @@ namespace GameEventFlagTable {
     // Whether no row has this name (the game's or one added).
     bool isNameFree(const char* pName);
     void setFlag(const char*, u8, u16, u16, const char*, const char*);
+    // Puts rRow in place of the row of its name, at any time; rows keep their places (svc.game 1.2).
+    void replaceRow(const GameEventFlag& rRow);
     bool addHungryLuma(const char* pGalaxyName, s32 slot, s32 starBits);
     const char* getExclamationGalaxyNameFromIndex(int);
     bool isExist(const char*);

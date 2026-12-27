@@ -8,6 +8,7 @@
 #include <luma_service_provider.h>
 #include <nebula_game_api.h>
 
+#include <array>
 #include <cstdint>
 #include <span>
 
@@ -26,6 +27,42 @@ void game_read(std::uint32_t player, NebulaInputSample* sample, std::uint32_t de
 [[nodiscard]] std::uint8_t mod_rumble(std::uint32_t player) noexcept;
 // Game thread, as each game frame begins (svc_frame_begun): the look starts the frame from none, the rumbles count it.
 void frame_begun() noexcept;
+
+// ---- input 1.6: what a host with controllers publishes each game frame (input/co_star.h publish_players) -------
+
+// A player's controller, as the host sees it.
+struct Hardware {
+    bool present = false;       // a controller: the fields below describe it
+    char model[64] = {};        // UTF-8, ends in 0
+    std::uint32_t icons = 0;    // LUMA_INPUT_ICONS_*
+    std::uint32_t capabilities = 0;  // LUMA_INPUT_CAN_*
+    std::int32_t battery = -1;  // percent; -1: unknown
+    bool charging = false;
+    bool wireless = false;
+    bool gyro_valid = false, accel_valid = false, touch_surface = false, touch_down = false;
+    float gyro[3] = {};         // rad/s
+    float accel[3] = {};        // g
+    float touch_x = 0.0f, touch_y = 0.0f;
+};
+// True once a mod asked for hardware or keys: a host publishes nothing before.
+[[nodiscard]] bool hardware_wanted() noexcept;
+// How many players have a controller of their own (input.seats): 1 to 4.
+[[nodiscard]] std::uint32_t seats_wanted() noexcept;
+void publish_hardware(std::uint32_t player, const Hardware& hardware) noexcept;
+// The keys held, a bit each by virtual key; `heard` false (a menu, text, not in front) reads every key up.
+void publish_keys(const std::array<std::uint64_t, 4>& keys, bool heard) noexcept;
+// Nobody plays `player` any more (a seat without its controller): its reads end.
+void player_gone(std::uint32_t player) noexcept;
+struct LightChoice {
+    bool set = false;
+    std::uint8_t red = 0, green = 0, blue = 0;
+};
+[[nodiscard]] LightChoice light_choice(std::uint32_t player) noexcept;
+struct SplitRumble {
+    std::uint8_t low = 0, high = 0;       // 0..255, both 0: none
+    float low_hz = 0.0f, high_hz = 0.0f;  // 0: the motor's own
+};
+[[nodiscard]] SplitRumble split_rumble(std::uint32_t player) noexcept;
 // Game thread, at the mods' start (mod_plugins start_plugins), once the session's mods are recorded: every action of
 // the mods it started with (their key options) is declared, so the CONTROLS page lists them whether or not a mod with
 // code is on (MODQA-060). A later call does nothing. `log` says an action left out.

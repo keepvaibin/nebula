@@ -1,5 +1,6 @@
 #include "Game/System/SaveRequest.hpp"
 
+#include "Game/System/NebulaState.hpp"
 #include <nebula_game_api.h>
 
 extern "C" const NebulaHostServices* nebula_host(void);
@@ -46,6 +47,9 @@ void SaveRequest::start() {
     // NebulaAtomic< s32 > is standard-layout with its value as the only member: the host stores into that value.
     static_assert(sizeof(NebulaAtomic< s32 >) == sizeof(int32_t), "the host's status is the atomic's value");
     const NebulaSaveRequest request = {cOps[mType], mName, mBuffer, mSize, mReadLength, reinterpret_cast< int32_t* >(&mStatus)};
+    if (mType == Type_Write) {
+        NebulaState::noteSaveWrite();
+    }
     const NebulaHostServices* const host = nebula_host();
     host->save_request(host->user, &request);
 }

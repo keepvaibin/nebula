@@ -1,0 +1,71 @@
+{
+  "harness": 1,
+  "name": "3969-state-garden",
+  "about": "svc.state 1.0 on the Bee suit's stage (HoneyBeeKingdomGalaxy): captured, played on, restored and played again with the same input. tools/verify/state_compare.py reads the run's step hashes: both stretches are alike.",
+  "proves": [
+    "state.capture_restore"
+  ],
+  "mods": [
+    "../mods/jm-state"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "HoneyBeeKingdomGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 0,
+      "hash": "on"
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state.captured",
+        "is": true
+      },
+      "stick": [
+        0.4,
+        -0.9
+      ],
+      "frames": 100,
+      "timeout": 3600
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state.restored",
+        "is": true
+      },
+      "stick": [
+        0.4,
+        -0.9
+      ],
+      "frames": 100,
+      "timeout": 3600
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state.done",
+        "is": true
+      },
+      "end": true,
+      "timeout": 3600
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-state.captured",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state.restored",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state.done",
+      "is": true
+    }
+  ]
+}

@@ -14,10 +14,10 @@ To act at the moment itself, such as cancelling a hit, changing a count or playi
 | | |
 |---|---|
 | Name | `events` |
-| Version | 1.0 |
+| Version | 1.1 |
 | Header | `luma_events.h` |
 | Permission | None |
-| C import | `LUMA_SERVICE(slot, "events", "1.0")` |
+| C import | `LUMA_SERVICE(slot, "events", "1.1")` |
 | LumaScript | `use svc.events` |
 
 ## events functions
@@ -39,9 +39,44 @@ Game thread. Returns `LUMA_OK`.
 * `kinds` has the bit `1 << kind` for each event your mod wants (the kinds below). `LUMA_EVENTS_ALL` is every one.
 * At the start of a frame, your function gets every event of those kinds that happened since the last frame's start, in the order they happened, all in that frame's start. It is never called inside `watch`.
 * A later call replaces `kinds` and `fn`. `kinds` 0, or a null `fn`, stops the events; those not yet given are dropped.
-* A bit outside `LUMA_EVENTS_ALL` (bit 0, or 29 to 31): `LUMA_E_ARGUMENT`, reported (`Service.Argument`).
+* A bit outside `LUMA_EVENTS_ALL` (bit 0, or 29 to 31): `LUMA_E_ARGUMENT`, reported (`Service.Argument`). The kinds from 29 on are heard through `watch_kinds`.
 
 An event nothing watches costs the game one load and one branch. While a mod watches it, each raise copies the event once for each watching mod.
+
+### watch_kinds
+
+Since 1.1. Gets the game's events of `kinds`, the newer ones included.
+
+```c
+int32_t (*watch_kinds)(const LumaMod* mod, uint64_t kinds, LumaEventFn fn, void* user);
+```
+
+```lumascript
+events.watch_kinds(kinds: u64, fn(e: events.Event)?) -> bool
+```
+
+Game thread. As `watch`, but `kinds` has the bit `1 << kind` of a 64-bit number. `LUMA_EVENTS_ALL_KINDS` is every kind. A mod has one watch: `watch` and `watch_kinds` replace each other's kinds and function. A bit outside `LUMA_EVENTS_ALL_KINDS`: `LUMA_E_ARGUMENT`, reported (`Service.Argument`).
+
+This mod says when a hungry Luma is full.
+
+```lumascript
+use svc.events
+
+fn told(e: events.Event) {
+    match e {
+        events.Event.HungryLuma(data) => {
+            if data.value == 0 {
+                log "A hungry Luma is full."
+            }
+        }
+        else => {}
+    }
+}
+
+on start {
+    events.watch_kinds(events.ALL_KINDS, told)
+}
+```
 
 ## events limits
 
@@ -49,13 +84,14 @@ An event nothing watches costs the game one load and one branch. While a mod wat
 |---|---|---|---|
 | `LUMA_EVENTS_NAME_MOST` | `events.NAME_MOST` | 128 | The bytes of an event's name a `LumaEventsGame` holds, its NUL included. |
 | `LUMA_EVENTS_ALL` | `events.ALL` | 0x1FFFFFFE | Every kind `watch` takes. |
+| `LUMA_EVENTS_ALL_KINDS` | `events.ALL_KINDS` | 0x1FFFFFFFFE | Every kind `watch_kinds` takes (1.1). |
 | `LUMA_EVENTS_OTHER_THREAD` | `events.OTHER_THREAD` | 1 | `flags`: raised off the game thread. |
 
 ## events events
 
 Each event's `data` is a `LumaEventsGame`, valid during the call. `value` is the same number as the record's `value`. `handle` is 0. `status` is `LUMA_OK`, or `LUMA_E_MEMORY` when events between the previous one and this one were lost because there was no memory to keep them.
 
-The kinds are the header's `LumaEventsEvent`:
+The kinds are the header's `LumaEventsEvent`. Kinds 29 and up are since 1.1 and come only through `watch_kinds`.
 
 | Kind | Value | LumaScript case | What happened |
 |---|---|---|---|
@@ -87,6 +123,14 @@ The kinds are the header's `LumaEventsEvent`:
 | `LUMA_EVENTS_EVENT_SCREEN` | 26 | `events.Event.Screen(data)` | A screen layout was shown (`value` 1) or removed (`value` 0). `name` its name. |
 | `LUMA_EVENTS_EVENT_ACTOR_MESSAGE` | 27 | `events.Event.ActorMessage(data)` | An object received a message. `value` the message, `actor` the receiver, `name` its name. |
 | `LUMA_EVENTS_EVENT_PLAYER_ACTION` | 28 | `events.Event.PlayerAction(data)` | The player started an action. `value` the action. |
+| `LUMA_EVENTS_EVENT_PURPLE_COIN` | 29 | `events.Event.PurpleCoin(data)` | A purple coin was collected. `value` the stage's count now. |
+| `LUMA_EVENTS_EVENT_STAR_CHIP` | 30 | `events.Event.StarChip(data)` | A star chip was collected. `value` its set's count now. |
+| `LUMA_EVENTS_EVENT_CHECKPOINT` | 31 | `events.Event.Checkpoint(data)` | The place the player comes back to moved. `value` the start's number. |
+| `LUMA_EVENTS_EVENT_LAUNCH_STAR` | 32 | `events.Event.LaunchStar(data)` | A launch star shot the player. `actor` the star, `name` its name. |
+| `LUMA_EVENTS_EVENT_GRAND_STAR` | 33 | `events.Event.GrandStar(data)` | A Grand Star was collected. `actor` the star. |
+| `LUMA_EVENTS_EVENT_HUNGRY_LUMA` | 34 | `events.Event.HungryLuma(data)` | A hungry Luma was fed. `actor` the Luma, `value` the Star Bits still wanted (0: full). |
+| `LUMA_EVENTS_EVENT_FILE_LOAD` | 35 | `events.Event.FileLoad(data)` | A save file is being loaded. `value` its number, 1 to 6. |
+| `LUMA_EVENTS_EVENT_FILE_NEW` | 36 | `events.Event.FileNew(data)` | A new save file is being made. `value` its number, 1 to 6. |
 
 The numbers of messages and actions are listed in [Events](../events.md).
 
@@ -102,7 +146,7 @@ The numbers of messages and actions are listed in [Events](../events.md).
 | `value` | `int32_t` | `i32` | The kind's number. 0 where the kind has none. |
 | `flags` | `uint32_t` | `u32` | `LUMA_EVENTS_OTHER_THREAD` when the event was raised off the game thread. The game raises its events on the game thread, stage loads included. |
 | `name_size` | `uint32_t` | `u32` | The name's length in bytes without the NUL, even when `name` holds less. 0: no name. |
-| `actor` | `uint64_t` | `u64` | The object's address (a `LiveActor *`). 0 where the kind has none, or once its scene is gone. |
+| `actor` | `uint64_t` | `u64` | The object's address (a `LiveActor *`). 0 where the kind has none, or once its scene is gone. Since 1.1 the player's events (damage, miss, power-up, jump, spin, land, action) give the player's `MarioActor`, the game's own or an [extra player](player.md)'s. |
 | `name` | `char[128]` | `text` | The name as UTF-8, cut at 127 bytes. |
 
 The game keeps its objects until their scene (a stage, the title) ends. So `actor`, when it is not 0, is the object the event was raised for, still in memory. It may be dead (killed objects stay until the scene ends). Once the scene ended before the event was given, `actor` is 0.

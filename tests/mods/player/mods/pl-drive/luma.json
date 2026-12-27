@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "pl-drive",
+  "name": "pl-drive",
+  "summary": "pl-drive (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

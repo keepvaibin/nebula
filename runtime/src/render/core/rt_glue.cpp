@@ -1480,7 +1480,8 @@ void RenderCore::rt_mark_first_draw() {
 // RtFrameReport::why) it still builds structures ahead and records no pass.
 void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
     const bool warms = rt_ != nullptr && rt::rt_warming() && rt_->warming().running();
-    if (rt_ == nullptr || (!rt::rt_active() && !warms) || !scene_phase_ || pass.scene_view == NEBULA_NONE32 || pass.scene_camera == NEBULA_NONE32) {
+    if (rt_ == nullptr || (!rt::rt_active() && !warms) || !scene_phase_ || pass.scene_view == NEBULA_NONE32 || pass.scene_camera == NEBULA_NONE32 ||
+        (walk_.now->list->flags & NEBULA_FRAME_SPLIT_VIEWS) != 0u) {
         return;
     }
     const NebulaFrameList& list = *walk_.now->list;

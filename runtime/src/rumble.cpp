@@ -163,4 +163,27 @@ MotorLevels::Level MotorLevels::now(std::size_t player, bool in_front, std::uint
     return {static_cast<std::uint32_t>(value >> 32u), run ? level : 0u};
 }
 
+XInputMotors split_motor_speeds(std::uint8_t level, std::uint8_t low, std::uint8_t high, std::uint8_t strength) noexcept {
+    if (low == 0u && high == 0u) return xinput_motor_speeds(level, strength);
+    const auto speed = [strength](std::uint8_t motor) {
+        const std::uint32_t percent = strength > 100u ? 100u : strength;
+        return static_cast<std::uint16_t>(static_cast<std::uint32_t>(motor) * 257u * percent / 100u);
+    };
+    return {speed(low), speed(high)};
+}
+
+std::array<std::uint8_t, 8> switch_pro_split_rumble(std::uint8_t low, std::uint8_t high, float low_hz, float high_hz,
+                                                    std::uint8_t strength) noexcept {
+    const auto amplitude = [strength](std::uint8_t motor) {
+        const float percent = static_cast<float>(strength > 100u ? 100u : strength) / 100.0f;
+        return static_cast<float>(motor) / static_cast<float>(kLevelSteps) * percent * kSwitchLowAmplitudeMax;
+    };
+    const std::array<std::uint8_t, 4> side =
+        (low == 0u && high == 0u) || strength == 0u
+            ? kSwitchNeutralRumble
+            : encode_switch_hd_rumble(high_hz > 0.0f ? high_hz : kSwitchMotorHighHz, amplitude(high),
+                                      low_hz > 0.0f ? low_hz : kSwitchMotorLowHz, amplitude(low));
+    return {side[0], side[1], side[2], side[3], side[0], side[1], side[2], side[3]};
+}
+
 }  // namespace galaxy::input::rumble

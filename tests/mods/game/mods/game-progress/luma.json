@@ -1,0 +1,19 @@
+{
+  "format": "1.0",
+  "id": "game-progress",
+  "name": "game-progress",
+  "version": "1.0.0",
+  "summary": "game-progress (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "permissions": [
+    {
+      "name": "save.game",
+      "why": "The test gives and takes back stars."
+    }
+  ]
+}

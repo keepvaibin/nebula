@@ -1,0 +1,100 @@
+{
+  "harness": 1,
+  "name": "2243-screenshot",
+  "about": "system 1.3: a screenshot given to the mod (its pixels taken once, lit and opaque), a second while one is open refused, one saved to the player's folder, mistakes refused",
+  "proves": [
+    "services.system"
+  ],
+  "mods": [
+    "../mods/sys-shot"
+  ],
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 400,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4242
+      ]
+    },
+    {
+      "at": 460,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.sys-shot.shot",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-shot.shot_busy",
+      "is": -14
+    },
+    {
+      "fact": "mod.sys-shot.take_outside",
+      "is": -3
+    },
+    {
+      "fact": "mod.sys-shot.wide",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-shot.take_small",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-shot.take",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-shot.take_again",
+      "is": -3
+    },
+    {
+      "fact": "mod.sys-shot.lit",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-shot.opaque",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-shot.save",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-shot.save_again",
+      "is": -14
+    },
+    {
+      "fact": "mod.sys-shot.unknown_flag",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-shot.events",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-shot.cancel",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-shot.no_fn",
+      "is": -1
+    },
+    {
+      "log": "\\[screenshot\\] saved nebula-"
+    }
+  ]
+}

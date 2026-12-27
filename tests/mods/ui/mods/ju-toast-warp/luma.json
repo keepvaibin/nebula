@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "ju-toast-warp",
+  "name": "ju-toast-warp",
+  "version": "1.0.0",
+  "summary": "J's test mod ju-toast-warp.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

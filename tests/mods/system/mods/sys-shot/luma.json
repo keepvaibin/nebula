@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "sys-shot",
+  "name": "sys-shot",
+  "summary": "sys-shot (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

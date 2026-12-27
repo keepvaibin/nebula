@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "game-takeout",
+  "name": "game-takeout",
+  "version": "1.0.0",
+  "summary": "game-takeout (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

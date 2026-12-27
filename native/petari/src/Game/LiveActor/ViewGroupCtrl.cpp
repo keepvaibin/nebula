@@ -9,6 +9,8 @@
 #include "Game/Util/PlayerUtil.hpp"
 #include "Game/Util/SceneUtil.hpp"
 #include "Game/Map/StageSwitch.hpp"
+#include "Game/System/LumaViewport.hpp"
+#include <luma_viewport.h>
 #include <nebula_module.h>
 
 namespace {
@@ -80,6 +82,36 @@ void ViewGroupCtrl::update() {
             } else if (area->mObjArg1 == 4 && !(mPlanetsFromStart && area->mSwitchCtrl->isValidSwitchAppear())) {
                 entry->mIsPlayerInside = false;
                 entry->mIsHidden = true;
+            }
+        }
+    }
+
+    // svc.viewport: every view's player counts too, so a group is hidden only where each of them is in a hiding cube.
+    if (luma::viewport::on()) {
+        luma::viewport::ClipView views[LUMA_VIEWPORTS_MOST];
+        const u32 count = luma::viewport::clipViews(views, LUMA_VIEWPORTS_MOST);
+        for (u32 v = 0; v < count; v++) {
+            for (s32 group = 0; group < mMaxViewGroupId; group++) {
+                if (!mViewGroupData[group].mIsHidden) {
+                    continue;
+                }
+                bool hides = false;
+                for (s32 i = 0; i < mViewCubeMgr->getNumAreaObj(); i++) {
+                    AreaObj* area = mViewCubeMgr->getAreaObj(i);
+                    hides = hides || (area->mObjArg0 == group && area->mObjArg1 == 4 && area->isInVolume(views[v].place));
+                }
+                if (!hides) {
+                    mViewGroupData[group].mIsHidden = false;
+                }
+            }
+            for (s32 i = 0; i < mViewCubeMgr->getNumAreaObj(); i++) {
+                AreaObj* area = mViewCubeMgr->getAreaObj(i);
+                if (area->mObjArg0 >= 0 && area->mObjArg1 != 4 && area->isInVolume(views[v].place)) {
+                    ViewGroupCtrlDataEntry* entry = &mViewGroupData[area->mObjArg0];
+                    entry->mIsPlayerInside = true;
+                    entry->mIsNear = entry->mIsNear || area->mObjArg1 == 1;
+                    entry->mIsFar = entry->mIsFar || area->mObjArg1 == 3;
+                }
             }
         }
     }

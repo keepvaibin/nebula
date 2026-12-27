@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2702-tcp-mistakes",
-  "about": "a host outside the local network or a name, port 0, a null fn, local_network 2: ARGUMENT; 16 listeners then LIMIT; send on a listener, take outside DATA, close twice: HANDLE; a port nobody listens on: ERROR UNREACHABLE; a link-local fe80::1 without its zone and a zone on 127.0.0.1 ARGUMENT, fe80::1%1 taken (M-099)",
+  "about": "a host outside the local network or a name, port 0, a null fn, local_network 2: ARGUMENT; 64 listeners then LIMIT; send on a listener, take outside DATA, close twice: HANDLE; a port nobody listens on: ERROR UNREACHABLE; a link-local fe80::1 without its zone and a zone on 127.0.0.1 ARGUMENT, fe80::1%1 taken (M-099)",
   "proves": [
     "services.net.local",
     "services.registry"
@@ -88,10 +88,10 @@
     },
     {
       "fact": "mod.net-mistakes.listeners_made",
-      "is": 16
+      "is": 64
     },
     {
-      "fact": "mod.net-mistakes.listener_17",
+      "fact": "mod.net-mistakes.listener_past",
       "is": -4
     },
     {
@@ -130,7 +130,7 @@
       "times": 1
     },
     {
-      "log": "net-mistakes: net\\.local\\.tcp_listen reached its limit of 16; it did nothing\\.",
+      "log": "net-mistakes: net\\.local\\.tcp_listen reached its limit of 64; it did nothing\\.",
       "times": 1
     }
   ]

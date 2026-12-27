@@ -202,6 +202,7 @@ namespace ModelSys {
     u32 mViewRole;
     u32 mEntryNum;
     const f32 (*mViewOverride)[4] = nullptr;
+    u32 mViewOverrideRole = NEBULA_CAMERA_OTHER;
 
     u32 currentCamera() {
         return Frame::camera(mViewMtx, mViewRole);
@@ -862,7 +863,7 @@ u32 Model::addPoseBlock(ModelPose* pPose, const f32* pNormalScale) {
     block.flags = NEBULA_BLOCK_WORLD_ROWS;
     block.camera = ModelSys::mViewOverride != nullptr && pPose->mRole != NEBULA_CAMERA_MIRROR &&
                            pPose->mRole != NEBULA_CAMERA_SHADOW
-                       ? Frame::camera(ModelSys::mViewOverride, NEBULA_CAMERA_OTHER)
+                       ? Frame::camera(ModelSys::mViewOverride, ModelSys::mViewOverrideRole)
                        : Frame::camera(pPose->mView, pPose->mRole);
     block.calc_mode = pPose->mCalcMode;
     block.normals_from = pPose->mNormalFrom != nullptr ? poseBlock(pPose->mNormalFrom) : NEBULA_NONE32;

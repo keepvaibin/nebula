@@ -1,0 +1,212 @@
+{
+  "harness": 1,
+  "name": "2286-achievements",
+  "about": "achievements 1.0: a mod's own added, unlocked, dated and listed; mistakes; the game's held by hold_vanilla and by a session save, and given after; 256 of a mod's at most",
+  "proves": [
+    "services.achievements"
+  ],
+  "mods": [
+    "../mods/ach-a"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 200,
+  "steps": [
+    {
+      "at": 30,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6101
+      ]
+    },
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6102
+      ]
+    },
+    {
+      "at": 90,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6103
+      ]
+    },
+    {
+      "at": 700,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6105
+      ]
+    },
+    {
+      "at": 1400,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6104
+      ]
+    },
+    {
+      "at": 1500,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ach-a.add",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.added",
+      "is": 1
+    },
+    {
+      "fact": "mod.ach-a.again",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.added_once",
+      "is": 1
+    },
+    {
+      "fact": "mod.ach-a.bad_id",
+      "is": -1
+    },
+    {
+      "fact": "mod.ach-a.bad_name",
+      "is": -1
+    },
+    {
+      "fact": "mod.ach-a.locked",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.locked_date",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.unlock",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.unlock_again",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.unlocked",
+      "is": 1
+    },
+    {
+      "fact": "mod.ach-a.dated",
+      "is": 1
+    },
+    {
+      "fact": "mod.ach-a.unknown",
+      "is": -7
+    },
+    {
+      "fact": "mod.ach-a.unknown_read",
+      "is": -7
+    },
+    {
+      "fact": "mod.ach-a.bad_by",
+      "is": -1
+    },
+    {
+      "fact": "mod.ach-a.listed",
+      "is": 1
+    },
+    {
+      "fact": "mod.ach-a.past",
+      "is": -7
+    },
+    {
+      "fact": "mod.ach-a.bad_size",
+      "is": -1
+    },
+    {
+      "fact": "mod.ach-a.bad_out",
+      "is": -1
+    },
+    {
+      "fact": "mod.ach-a.game_first",
+      "is": 1
+    },
+    {
+      "fact": "mod.ach-a.game_locked",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.hold",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.held",
+      "is": -5
+    },
+    {
+      "fact": "mod.ach-a.held_locked",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.held_mine",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.release",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.given",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.given_read",
+      "is": 1
+    },
+    {
+      "fact": "mod.ach-a.session",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.in_session_state",
+      "is": 2
+    },
+    {
+      "fact": "mod.ach-a.in_session",
+      "is": -5
+    },
+    {
+      "fact": "mod.ach-a.in_session_locked",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.session_end",
+      "is": 0
+    },
+    {
+      "fact": "mod.ach-a.most",
+      "is": 254
+    },
+    {
+      "fact": "mod.ach-a.past_most",
+      "is": -4
+    },
+    {
+      "no_log": "DEVICE REMOVED"
+    }
+  ]
+}
