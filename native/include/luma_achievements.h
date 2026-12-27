@@ -23,7 +23,7 @@ typedef struct LumaAchievement {
     uint32_t size;          /* the mod sets sizeof(LumaAchievement) */
     char id[144];           /* the game's ("first_star"), the mod's own ("gold-run"), another mod's "mod:<mod>/<id>" */
     char name[128];         /* in the played language for the game's */
-    char description[256];
+    char description[256];  /* what it is for; empty when it has none */
     int32_t date;           /* 0 locked; year * 10000 + month * 100 + day unlocked; 1 unlocked on an unreadable day */
     uint32_t vanilla;       /* 1: the game's */
     uint32_t hidden;        /* 1: not listed on the board while locked */
