@@ -1370,7 +1370,7 @@ namespace {
 // Whether draw `item` is a part of a mod's Mii head the tracer takes as a mesh of its scene (`shader` its program's): a
 // standing mesh placed in the world by its draw's one row. A part drawn by its picture needs that picture: the face's, or
 // the finished one its head made (the second map).
-bool rt_mii_draw(const core::Registries& registries, const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t shader) {
+bool rt_mii_draw(core::Registries& registries, const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t shader) {
     if (shader != NEBULA_SHADER_MII_FACE || item.part < NEBULA_PART_MOD_MII || (item.flags & (NEBULA_ITEM_RING | NEBULA_ITEM_INSTANCES)) != 0u ||
         item.mesh >= registries.mesh_count() || registries.mesh(item.mesh).standing_positions == 0u || item.block >= list.block_count ||
         list.blocks == nullptr || list.blocks[item.block].calc_mode != 0u || item.constants >= list.constants_count || list.constants == nullptr) {
