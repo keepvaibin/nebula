@@ -250,7 +250,7 @@
     "services.assets.cook": "A file as the disc has it cooked by the game's cooker on its own thread and provided, or refused with the cooker's words",
     "services.assets.return": "assets 1.2: a provide that is withdrawn, or whose mod stops, gives its bytes back, unless their address may be held",
     "services.assets.modern": "assets 1.2: cook takes .glb, .gltf, .png and .wav sources and provides what an install would cook from them",
-    "services.input": "A mod's own actions (its luma.json key options), each following a game control until the player binds keys or buttons to it in Controls, read each game frame; up to four players' controls, a controller's light, motors, gyro and touchpad (Windows), and a keyboard key's state",
+    "services.input": "A mod's own actions (its luma.json key options), each following a game control until the player binds keys or buttons to it in Controls, read each game frame; up to four players' controls, a controller's light, motors, gyro and touchpad, and a keyboard key's state",
     "services.audio": "A mod's cooked sound effects played as voices (volume, pitch, bus, loop, 32 a mod, priority drops the 33rd, ENDED), and streams it fills with float frames at any rate (NEED, 16 a mod; placed in the world, volume and pitch), mixed into the game's output on its effects, ui, voice and music buses or the Wii Remote's speaker; a game sound replaced while the mod runs; music in layers that stay together",
     "audio.placeholder": "A sound name no file has, by play, play_at or music, plays the placeholder chime with LUMA_OK and a voice (as music once), with Content.MissingSound (624) one entry a name and one placeholder fact a name (references 4, 5.1)",
     "services.audio.music": "A mod's cooked sound as the game's music, fading the game's own out and back (music, music_restore)",
@@ -354,6 +354,7 @@
     "state.stress": "svc.state takes and restores a state over 100 rounds with the game's memory level and the handles level",
     "state.checkpoint": "svc.state exports a checkpoint, imports it, refuses a changed one and restores it in its stage only",
     "state.refuse": "svc.state refuses a capture or a restore where it cannot be right, says why, and changes nothing",
+    "services.together": "Every service at work at once in one mod, through 40 stages: nothing is refused, no device is lost, the memory stays level",
     "docs.examples": "Each example in docs/modding that is a whole mod builds with lumalink build and, in the game, does what its page says",
     "script.text.scratch": "A text a LumaScript mod makes while it runs, given to a game parameter the game only reads during the call (luma_texts.left does not list it), goes to the frame's scratch: a new text each frame for 10,000 frames does not grow the game's memory (N-1093)"
   }
