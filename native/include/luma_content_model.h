@@ -65,9 +65,9 @@ typedef struct LumaContentModelService {
        draw order), hidden while the actor is hidden or clipped. LUMA_OK and *out. A model in no store: the placeholder
        model, LUMA_OK, and Content.MissingModel in the mod log; a joint the actor's model lacks: its base, LUMA_OK, and
        Content.MissingJoint. A null or dead actor, an actor that is not one or has no model, an empty name, a follow
-       outside the enum, a null out: LUMA_E_ARGUMENT, reported; a place below 1.0's size: LUMA_E_ARGUMENT, reported
-       (Service.StructSize); LUMA_CONTENT_MODEL_MOST attached: LUMA_E_LIMIT, reported. Off the game thread:
-       LUMA_E_THREAD, reported; while the game takes the mod out: LUMA_E_CANCELLED. */
+       outside the enum, a null out, a place with a value that is not a number: LUMA_E_ARGUMENT, reported; a place below
+       1.0's size: LUMA_E_ARGUMENT, reported (Service.StructSize); LUMA_CONTENT_MODEL_MOST attached: LUMA_E_LIMIT,
+       reported. Off the game thread: LUMA_E_THREAD, reported; while the game takes the mod out: LUMA_E_CANCELLED. */
     int32_t (*attach)(const LumaMod* mod, LumaActor actor, LumaModelName model, LumaContentModelFollow follow,
                       const char* joint, const LumaPlace* place, LumaContentModel* out);
     /* 1.0. Game thread. Stops drawing it; the handle ends. LUMA_OK; an ended handle: LUMA_E_HANDLE, reported; off the

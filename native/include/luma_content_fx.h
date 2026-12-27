@@ -31,9 +31,9 @@ typedef struct LumaContentFxService {
        by `place` (null: none), followed each frame (`follow` true) or left where it started (false). LUMA_OK and *out.
        A name in no store: the placeholder effect, LUMA_OK, and Content.MissingEffect in the mod log; a joint the
        actor's model lacks: the base, LUMA_OK, and Content.MissingJoint. A null or dead actor, an actor that is not one,
-       an empty name, a null out: LUMA_E_ARGUMENT, reported; a place below 1.0's size: LUMA_E_ARGUMENT, reported
-       (Service.StructSize); LUMA_CONTENT_FX_MOST open: LUMA_E_LIMIT, reported. Off the game thread: LUMA_E_THREAD,
-       reported; while the game takes the mod out: LUMA_E_CANCELLED. */
+       an empty name, a null out, a place with a value that is not a number: LUMA_E_ARGUMENT, reported; a place below
+       1.0's size: LUMA_E_ARGUMENT, reported (Service.StructSize); LUMA_CONTENT_FX_MOST open: LUMA_E_LIMIT, reported. Off
+       the game thread: LUMA_E_THREAD, reported; while the game takes the mod out: LUMA_E_CANCELLED. */
     int32_t (*start)(const LumaMod* mod, LumaActor actor, LumaEffectName name, const char* joint, const LumaPlace* place,
                      bool follow, LumaContentFxEffect* out);
     /* 1.0. Game thread. As start, on a model the mod attached (models 7) at its joint or socket `socket` (null: the
