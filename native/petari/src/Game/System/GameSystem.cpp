@@ -47,6 +47,7 @@
 #include <nebula_math.h>
 #include "Game/Screen/NebulaMenuFocus.hpp"
 #include "Game/Screen/NebulaPrepare.hpp"
+#include "Game/NPC/NebulaMiiIcons.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
 #include "Game/Screen/NebulaDeviceSign.hpp"
 #include "Game/Screen/NebulaFrameCounter.hpp"
@@ -237,6 +238,8 @@ void GameSystem::drawFrame() {
 }
 
 void GameSystem::draw() {
+    // The Mii faces asked for, drawn before anything that shows one.
+    NebulaMiiIcons::draw();
     mSceneController->drawScene();
     drawOwn(Own_Sequence);
     mSequenceDirector->draw();
