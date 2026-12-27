@@ -23,6 +23,8 @@
 #include "Game/System/LumaSave.hpp"
 #include "Game/System/LumaTime.hpp"
 #include "Game/System/LumaModLog.hpp"
+// state
+#include "Game/System/LumaState.hpp"
 #include <luma.h>
 #include <luma_capture.h>
 #include <luma_draw_native.h>
@@ -89,6 +91,8 @@ namespace luma {
                 {"capture.camera", 1, 0, LUMA_CAPTURE_CAMERA_PERMISSION, "services-audio"},
                 {"inspect", 1, 0, nullptr, "services-inspect"},
                 {"game", 1, 1, nullptr, "services-game"},
+                // state
+                {"state", 1, 0, nullptr, "services-state"},
                 {nullptr, 0, 0, nullptr, nullptr},
             };
 
@@ -219,6 +223,8 @@ namespace luma {
                 // references.md 6, effects, models, animation, movies 6).
                 {"content", 620, 699}, {"anim", 620, 699},    {"movie", 620, 699},
                 {"inspect", 700, 719}, {"game", 720, 739},
+                // state
+                {"state", 860, 879},
             };
             bool rowBlock(const char* pName, u32* pFirst, u32* pLast) {
                 for (u32 i = 0; i < sizeof(cRowBlocks) / sizeof(cRowBlocks[0]); i++) {
@@ -911,6 +917,8 @@ namespace luma {
             (void)provide(luma::draw::light::provider());
             (void)provide(luma::draw::provider());
             (void)provide(luma::movie::provider());
+            // state
+            (void)provide(luma::state::provider());
             (void)provide(luma::draw::inst::provider());
             (void)provide(luma::draw::view::provider());
             (void)provide(luma::draw::post::provider());

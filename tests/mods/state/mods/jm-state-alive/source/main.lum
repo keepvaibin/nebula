@@ -1,0 +1,178 @@
+// svc.state 1.0 with other services' things alive: an extra player, an attached model, a screen, a draw override and a
+// view. Round 1: what was made after the capture ends at the restore, what was there stays. Round 2: what was ended
+// after the capture stays ended. Then ROUNDS more capture and restore rounds with all of it made and ended again.
+use svc.state
+use svc.player
+use svc.content.model as cm
+use svc.draw.inst
+use svc.draw.view
+use svc.ui
+
+let ROUNDS = 20
+
+var at = 0
+var pause = 0
+var ready = 0
+var saved: state.State? = none
+var answered = false
+var first: ref<LiveActor>? = none
+var second: ref<LiveActor>? = none
+var model_a: cm.Model? = none
+var model_b: cm.Model? = none
+var screen_a: ui.Screen? = none
+var screen_b: ui.Screen? = none
+var tint: inst.Inst? = none
+var region: view.Region? = none
+var rounds = 0
+
+fn told(e: state.Event) {
+    match e {
+        state.Event.Captured(socket, status, value) => { answered = status == none }
+        state.Event.Restored(status, value) => { answered = status == none }
+    }
+}
+
+fn make_player(actor: LiveActor, side: f32) -> ref<LiveActor>? {
+    let init = player.Init {
+        input: player.Input.None,
+        pad: 0,
+        pos: vec3(actor.mPosition.x + side, actor.mPosition.y + 200.0, actor.mPosition.z),
+        rot: vec3(0.0, 0.0, 0.0),
+    }
+    guard let made = player.make(init) else { return none }
+    return ref(made)
+}
+
+fn attach(actor: LiveActor, x: f32) -> cm.Model? {
+    let made = cm.attach(actor, model "cube", cm.Follow.Actor, none, none)
+    cm.set_place(made, cm.Pose { pos: vec3(x, 120.0, 0.0), rot: vec3(0.0, 0.0, 0.0), scale: vec3(1.0, 1.0, 1.0) })
+    return made
+}
+
+fn standing(actor: ref<LiveActor>?) -> bool {
+    guard let h = actor else { return false }
+    guard let a = h.get() else { return false }
+    return not MR::isDead(a) and not MR::isHiddenModel(a)
+}
+
+hook after MarioActor::movement() {
+    guard let mario = MarioAccess::getPlayerActor() else { return }
+    if not same(self, mario) {
+        return
+    }
+    if at == 0 {
+        if state.check_capture() == 0 {
+            ready += 1
+        } else {
+            ready = 0
+        }
+        if ready < 90 {
+            return
+        }
+        first = make_player(mario, 250.0)
+        model_a = attach(mario, 150.0)
+        screen_a = ui.open("PlayerLeft", ui.Layer.Hud)
+        tint = inst.of(mario)
+        region = view.create(64, 64, color(0, 0, 0, 0))
+        log fact "made" first != none and model_a != none
+        log fact "screen_made" screen_a != none
+        pause = 0
+        at = 1
+        return
+    }
+    pause += 1
+    if pause < 40 {
+        return
+    }
+    pause = 0
+    at += 1
+    if at == 2 {
+        saved = state.capture(0, told)
+    } else if at == 3 {
+        log fact "captured" answered
+        second = make_player(mario, -250.0)
+        model_b = attach(mario, -150.0)
+        screen_b = ui.open("PlayerLeft", ui.Layer.Hud)
+        if let t = tint {
+            inst.set_colour(t, color(255, 40, 40, 255))
+        }
+        log fact "second_made" second != none and model_b != none
+        log fact "shot" "before_back"
+    } else if at == 4 {
+        guard let s = saved else { return }
+        answered = false
+        state.restore(s, told)
+    } else if at == 5 {
+        log fact "restored" answered
+        log fact "first_stands" standing(first)
+        log fact "second_gone" not standing(second)
+        if let a = screen_a {
+            log fact "screen_stays" ui.alive(a)
+        }
+        if let b = screen_b {
+            log fact "screen_gone" not ui.alive(b)
+        }
+        log fact "shot" "after_back"
+    } else if at == 6 {
+        answered = false
+        saved = state.capture(0, told)
+    } else if at == 7 {
+        if let h = first {
+            if let p = h.get() { player.remove(p) }
+        }
+        if let m = model_a {
+            cm.detach(m)
+        }
+        if let a = screen_a {
+            ui.close(a)
+        }
+        log fact "removed" true
+    } else if at == 8 {
+        guard let s = saved else { return }
+        answered = false
+        state.restore(s, told)
+    } else if at == 9 {
+        log fact "restored_2" answered
+        log fact "removed_stays" not standing(first)
+        if let a = screen_a {
+            log fact "closed_stays" not ui.alive(a)
+        }
+        log fact "shot" "removed_stays"
+    } else if at >= 10 and rounds < ROUNDS {
+        // Made, captured, unmade, made again, restored: each round with fewer steps between.
+        let turn = (at - 10) % 4
+        if turn == 0 {
+            first = make_player(mario, 250.0)
+            model_a = attach(mario, 150.0)
+            screen_a = ui.open("PlayerLeft", ui.Layer.Hud)
+            saved = state.capture(0, told)
+        } else if turn == 1 {
+            if let h = first {
+                if let p = h.get() { player.remove(p) }
+            }
+            second = make_player(mario, -250.0)
+            model_b = attach(mario, -150.0)
+        } else if turn == 2 {
+            guard let s = saved else { return }
+            state.restore(s, told)
+        } else {
+            if second != none {
+                if standing(second) {
+                    log fact "round_wrong" rounds
+                }
+            }
+            if let m = model_a {
+                cm.detach(m)
+            }
+            if let a = screen_a {
+                ui.close(a)
+            }
+            rounds += 1
+        }
+    } else if rounds >= ROUNDS {
+        if at < 1000 {
+            log fact "done" true
+            at = 1000
+        }
+    }
+}

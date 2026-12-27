@@ -7,6 +7,8 @@
 #include "Game/System/LumaDraw.hpp"
 #include "Game/System/LumaMovie.hpp"
 #include "Game/System/LumaServices.hpp"
+// state
+#include "Game/System/LumaState.hpp"
 #include "Game/System/LumaTime.hpp"
 #include "Game/System/GameSystem.hpp"
 #include "Game/System/NebulaSaveImport.hpp"
@@ -199,6 +201,7 @@ void GameSystem::frameLoop() {
     NebulaLoadTrace::frame();
     // The frame's wait comes before its update, so the input it reads is drawn at once, not a frame later.
     NebulaFrameClock::sleepUntilFrame();
+    luma::state::frameBoundary();  // svc.state: captures and restores asked for; one load when none waits
     // The world clock (services/time.md 3, 4): this frame's world steps; 1 with no mod using time.
     const u32 worldSteps = luma::time::beginFrame();
     update();

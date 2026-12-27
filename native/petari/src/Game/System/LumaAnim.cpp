@@ -937,6 +937,21 @@ namespace luma {
             }
         }
 
+        // ---- svc.state (LumaState.cpp) ----
+
+        u64 stateMark() {
+            return sNextHandle;
+        }
+
+        // Before the game's memory is put back: plays started since `mark` are cancelled (their END event comes).
+        void stateRewinding(u64 mark) {
+            for (u32 i = 0; i < sHigh; i++) {
+                if (sPlays.at(i).handle > mark) {
+                    end(sPlays.at(i), LUMA_ANIM_SCENE);
+                }
+            }
+        }
+
         void released(const void* pStart, const void* pEnd) {
             if (sLive == 0) {
                 return;

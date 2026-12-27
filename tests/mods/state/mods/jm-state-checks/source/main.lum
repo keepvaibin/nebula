@@ -1,0 +1,91 @@
+// svc.state 1.0's refusals and checkpoints: each moment where a capture or a restore cannot be right says why and
+// changes nothing; exported bytes are checked whole on import.
+use svc.state
+
+var frames = 0
+var saved: state.State? = none
+var moved: state.State? = none
+var seen_cutscene = false
+var ready = 0
+var at = 0      // the step of the script below
+var pause = 0
+var bytes_kept = b""
+
+fn told(e: state.Event) {
+    match e {
+        state.Event.Captured(socket, status, value) => log fact "captured" status == none
+        state.Event.Restored(status, value) => log fact "restored" status == none
+    }
+}
+
+hook after GameSystem::update() {
+    frames += 1
+    let why = state.check_capture()
+    if why == 5 and not seen_cutscene {
+        seen_cutscene = true
+        log fact "cutscene_refused" state.capture(3, none) == none
+    }
+    if at == 0 {
+        if why == 0 {
+            ready += 1
+        } else {
+            ready = 0
+        }
+        if ready == 90 {
+            saved = state.capture(0, told)
+            log fact "slot_past_refused" state.capture(8, none) == none
+            at = 1
+        }
+        return
+    }
+    pause += 1
+    if pause < 30 {
+        return
+    }
+    pause = 0
+    at += 1
+    guard let s = saved else { return }
+    if at == 2 {
+        // The checkpoint: exported, imported, a changed byte refused.
+        let info = state.info(s)
+        log fact "info_stage" info.stage
+        if let data = state.export_bytes(s) {
+            log fact "export_size" data.len()
+            bytes_kept = data
+            var bad = data
+            bad[40] = bad[40] ^ 1
+            log fact "changed_refused" state.import_bytes(1, bad) == none
+            moved = state.import_bytes(1, data)
+            log fact "imported" moved != none
+            if let m = moved {
+                log fact "import_kind" state.info(m).kind
+            }
+        }
+    } else if at == 3 {
+        // A miss: the state taken before brings the player back.
+        if holds("stage") {
+            MR::forceKillPlayerByAbyss()
+        }
+    } else if at == 4 {
+        log fact "miss_capture_why" state.check_capture()
+        log fact "miss_restore_why" state.check_restore(s)
+        log fact "miss_restore" state.restore(s, told)
+    } else if at == 8 {
+        if let m = moved {
+            log fact "checkpoint_restore" state.restore(m, told)
+        }
+    } else if at == 10 {
+        // A second miss, left to run out: the stage loads again.
+        if holds("stage") {
+            MR::forceKillPlayerByAbyss()
+        }
+    } else if at >= 11 and at < 40 {
+        if state.check_restore(s) == 8 {
+            log fact "scene_why" 8
+            log fact "scene_restore_refused" not state.restore(s, told)
+            state.release(s)
+            saved = none
+            log fact "done" true
+        }
+    }
+}

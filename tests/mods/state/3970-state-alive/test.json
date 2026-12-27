@@ -1,0 +1,111 @@
+{
+  "harness": 1,
+  "name": "3970-state-alive",
+  "about": "svc.state 1.0 with an extra player, an attached model, a screen, a draw override and a view alive: what was made after a capture ends at the restore, what was ended stays ended, over 20 more rounds.",
+  "proves": [
+    "state.stress"
+  ],
+  "mods": [
+    "../mods/jm-state-alive"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 600,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.jm-state-alive.shot",
+        "is": "before_back"
+      },
+      "picture": "before_back",
+      "timeout": 6000
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-alive.shot",
+        "is": "after_back"
+      },
+      "picture": "after_back",
+      "timeout": 6000
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-alive.shot",
+        "is": "removed_stays"
+      },
+      "picture": "removed_stays",
+      "timeout": 6000
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-alive.done",
+        "is": true
+      },
+      "end": true,
+      "timeout": 12000
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-state-alive.made",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-alive.screen_made",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-alive.captured",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-alive.second_made",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-alive.restored",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-alive.first_stands",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-alive.second_gone",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-alive.screen_stays",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-alive.screen_gone",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-alive.restored_2",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-alive.removed_stays",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-alive.closed_stays",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-alive.done",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-alive.round_wrong",
+      "absent": true
+    }
+  ]
+}

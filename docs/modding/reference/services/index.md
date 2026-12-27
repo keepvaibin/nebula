@@ -50,6 +50,7 @@ Each page lists a service's limits, types, events and functions as its C header 
 | `player` | [player](player.md) | The player character. |
 | `inspect` | [inspect](inspect.md) | The stage list, the scene's actors, collision and gravity near a point, for tools. |
 | `game` | [game](game.md) | New galaxies, progression rows, object swaps, comet schedules, the player's constants and text replacements. |
+| `state` | [state](state.md) | Save states of the running stage: capture, restore and checkpoints. |
 
 ## Further reading
 
