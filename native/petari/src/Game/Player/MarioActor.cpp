@@ -1463,7 +1463,7 @@ void MarioActor::decLife(u16 amt) {
     if (mHealth) {
         // Once for each health lost: what hits a player with none left takes nothing.
         if (!mExtra) {
-            NebulaMods::fire(NEBULA_MOD_EVENT_PLAYER_DAMAGE, 1);
+            NebulaMods::fire(NEBULA_MOD_EVENT_PLAYER_DAMAGE, 1, this);
         }
         mHealth = ::cHitTakesAll ? 0 : mHealth - 1;
     }

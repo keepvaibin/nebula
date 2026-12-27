@@ -373,6 +373,7 @@ namespace MR {
 
     void incPurpleCoin() {
         ::getScenePlayingResult()->incPurpleCoin();
+        NebulaMods::fire(NEBULA_MOD_EVENT_PURPLE_COIN, ::getScenePlayingResult()->mPurpleCoinNum);
     }
 
     s32 getCoinNum() {

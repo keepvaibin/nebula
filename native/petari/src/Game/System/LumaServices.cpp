@@ -53,7 +53,7 @@ namespace luma {
             // service once that service is defined; none is yet.
             const CatalogRow cCatalog[] = {
                 {"time", 1, 0, nullptr, "services-time"},
-                {"events", 1, 0, nullptr, "services-events"},
+                {"events", 1, 1, nullptr, "services-events"},
                 {"system", 1, 2, nullptr, "services-system"},
                 {"system.clipboard", 1, 0, LUMA_SYSTEM_CLIPBOARD_PERMISSION, "services-system"},
                 {"system.links", 1, 0, LUMA_SYSTEM_LINKS_PERMISSION, "services-system"},

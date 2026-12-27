@@ -635,14 +635,15 @@ namespace NebulaMods {
             const bool swing = player && MR::isPlayerSwingAction();
             const bool ground = player && MR::isOnGroundPlayer();
             const bool rising = player && MR::isPlayerJumpRising();
+            void* const pPlayer = player ? MarioAccess::getPlayerActor() : nullptr;
             if (swing && !sSwingBefore) {
-                fire(NEBULA_MOD_EVENT_PLAYER_SPIN);
+                fire(NEBULA_MOD_EVENT_PLAYER_SPIN, 0, pPlayer);
             }
             if (rising && !sRisingBefore) {
-                fire(NEBULA_MOD_EVENT_PLAYER_JUMP);
+                fire(NEBULA_MOD_EVENT_PLAYER_JUMP, 0, pPlayer);
             }
             if (ground && !sGroundBefore) {
-                fire(NEBULA_MOD_EVENT_PLAYER_LAND);
+                fire(NEBULA_MOD_EVENT_PLAYER_LAND, 0, pPlayer);
             }
             sSwingBefore = swing;
             sGroundBefore = ground;

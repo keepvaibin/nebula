@@ -1,3 +1,4 @@
+#include "Game/System/NebulaMods.hpp"
 #include "Game/MapObj/SuperSpinDriver.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
@@ -685,6 +686,7 @@ void SuperSpinDriver::exeShootStart() {
     }
 
     if (MR::isFirstStep(this)) {
+        NebulaMods::fire(NEBULA_MOD_EVENT_LAUNCH_STAR, 0, this, mName);
         MR::startSound(mBindActor, "SE_PM_SPIN_ATTACK");
         MR::startCSSound("CS_SPIN_DRIVE_LONG", "SE_SY_CS_S_SPIN_DRV_START", 0);
         MR::startSound(this, "SE_OJ_S_SPIN_DRV_PREP_JUMP");

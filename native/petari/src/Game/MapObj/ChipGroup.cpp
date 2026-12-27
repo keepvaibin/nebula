@@ -1,3 +1,4 @@
+#include "Game/System/NebulaMods.hpp"
 #include "Game/MapObj/ChipGroup.hpp"
 #include "Game/Map/StageSwitch.hpp"
 #include "Game/MapObj/ChipBase.hpp"
@@ -171,6 +172,7 @@ void ChipGroup::noticeGet(ChipBase* pChip) {
         if (isMatch) {
             mChips[i].mIsGotten = true;
             mGotCount++;
+            NebulaMods::fire(NEBULA_MOD_EVENT_STAR_CHIP, mGotCount);
 
             if (isComplete()) {
                 MR::requestStartChipCompleteDemo(mChipType, mStageSwitchArg);
