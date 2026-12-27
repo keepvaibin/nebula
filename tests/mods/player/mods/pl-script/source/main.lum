@@ -1,0 +1,75 @@
+// player 1.2 from LumaScript: two extra players jump together; B's player table has a higher mJumpHeight
+// (player.set_tuning), so it rises higher than A.
+use svc.player
+
+var a: ref<LiveActor>? = none
+var b: ref<LiveActor>? = none
+var ticks = 0
+var from_a = vec3(0.0, 0.0, 0.0)
+var from_b = vec3(0.0, 0.0, 0.0)
+var rise_a = 0.0
+var rise_b = 0.0
+
+fn press(who: LiveActor, buttons: u32) {
+    player.set_input(who, player.InputState { buttons: buttons, stick: vec2(0.0, 0.0), flags: 0, direction: vec3(0.0, 0.0, 0.0) })
+}
+
+// One step of the game (not of loading screens, where frames pass far faster), counted on the game's own player.
+hook after MarioActor::movement() {
+    guard let me = MarioAccess::getPlayerActor() else { return }
+    if ref(self) != ref(me) {
+        return
+    }
+    // The players are made once the scene takes them; the clock of the rest starts then.
+    if a == none or b == none {
+        let down = me.mGravity
+        let side = vec3(down.y, -down.x, 0.0)
+        let at = me.mPosition
+        if a == none {
+            if let made = player.make(player.Init { input: player.Input.None, pad: 0, pos: at + side * 200.0, rot: vec3(0.0, 0.0, 0.0) }) {
+                a = ref(made)
+            }
+        }
+        if b == none {
+            if let made = player.make(player.Init { input: player.Input.None, pad: 0, pos: at - side * 200.0, rot: vec3(0.0, 0.0, 0.0) }) {
+                b = ref(made)
+            }
+        }
+        return
+    }
+    ticks += 1
+    guard let ha = a, let hb = b, let first = ha.get(), let second = hb.get() else {
+        // The scene they stood in ended (the game starts in others): make them again in the next.
+        a = none
+        b = none
+        ticks = 0
+        rise_a = 0.0
+        rise_b = 0.0
+        return
+    }
+    if ticks == 90 {
+        let high = [player.Constant { name: "mJumpHeight", index: 0, value: 40.0 }, player.Constant { name: "mJumpHeight", index: 1, value: 40.0 }]
+        log fact "tuned" player.set_tuning(second, player.Tuning { constants: high })
+    }
+    if ticks == 180 {
+        from_a = first.mPosition
+        from_b = second.mPosition
+        press(first, player.BUTTON_JUMP)
+        press(second, player.BUTTON_JUMP)
+    }
+    if ticks > 180 and ticks < 300 {
+        rise_a = max(rise_a, -dot(first.mPosition - from_a, first.mGravity))
+        rise_b = max(rise_b, -dot(second.mPosition - from_b, second.mGravity))
+    }
+    if ticks == 205 {
+        log fact "shot" true
+    }
+    if ticks == 300 {
+        press(first, 0)
+        press(second, 0)
+        log "pl-script: A rose {rise_a}, B rose {rise_b}"
+        log fact "jumped" rise_a > 60.0
+        log fact "higher" rise_b > rise_a * 1.2
+        log fact "done" true
+    }
+}

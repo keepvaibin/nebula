@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "pl-script",
+  "name": "pl-script",
+  "summary": "pl-script (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}
