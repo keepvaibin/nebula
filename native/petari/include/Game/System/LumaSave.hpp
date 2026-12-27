@@ -3,6 +3,7 @@
 // LumaCore's `save` service (docs/modding/reference/services/save.md): a mod's values in the game file loaded now, kept in
 // its game data's LUMA chunk (LumaSaveChunk) and written by the game's own saves.
 
+#include "Game/System/LumaSaveSession.hpp"
 #include <luma_service_provider.h>
 #include <nebula_types.h>
 
@@ -15,6 +16,8 @@ namespace luma {
         // SaveDataHandleSequence::startLoad: the player picked a file on the file-select screen; values are its from now
         // until the title (the FileSelect stage) comes back.
         void fileLoaded();
+        // The save was read again with no file picked (save.session): no file is loaded until the next pick.
+        void fileUnloaded();
 
         // The service's provider, registered by luma::services::provideOwn.
         const LumaServiceProvider* provider();

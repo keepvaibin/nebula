@@ -1,0 +1,89 @@
+{
+  "harness": 1,
+  "name": "2405-draw-project",
+  "about": "jd-project: draw 1.2's world_to_screen and screen_to_ray at 1280x720: a magenta cross on the screen lies on the green mark drawn in the world 200 over the player (picture f90)",
+  "proves": [
+    "draw.world_to_screen",
+    "draw.screen_to_ray"
+  ],
+  "mods": [
+    "../mods/jd-project"
+  ],
+  "window": [
+    1280,
+    720
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2410
+      ]
+    },
+    {
+      "at": 90,
+      "picture": "f90"
+    },
+    {
+      "at": 100,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jd-project.status",
+      "is": 0
+    },
+    {
+      "fact": "mod.jd-project.miss",
+      "at_most": 1
+    },
+    {
+      "fact": "mod.jd-project.len",
+      "is": 1000
+    },
+    {
+      "fact": "mod.jd-project.depth_err",
+      "at_most": 1
+    },
+    {
+      "fact": "mod.jd-project.behind",
+      "is": -7
+    },
+    {
+      "fact": "mod.jd-project.beside",
+      "is": 0
+    },
+    {
+      "fact": "mod.jd-project.beside_off",
+      "is": 1
+    },
+    {
+      "fact": "mod.jd-project.middle",
+      "at_most": 1
+    },
+    {
+      "fact": "mod.jd-project.nan",
+      "is": -1
+    },
+    {
+      "fact": "mod.jd-project.null",
+      "is": -1
+    },
+    {
+      "fact": "mod.jd-project.nan_ray",
+      "is": -1
+    },
+    {
+      "fact": "mod.jd-project.w",
+      "at_least": 830
+    }
+  ]
+}

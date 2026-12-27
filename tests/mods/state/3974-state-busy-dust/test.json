@@ -1,0 +1,755 @@
+{
+  "harness": 1,
+  "name": "3974-state-busy-dust",
+  "about": "svc.state 1.0: 100 restores while the player runs and jumps among enemies, particles and sound (StarDustGalaxy).",
+  "proves": [
+    "state.stress"
+  ],
+  "mods": [
+    "../mods/jm-state-stress"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "StarDustGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 600,
+  "steps": [
+    {
+      "at": 200,
+      "stick": [
+        0.0,
+        1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 285,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 300,
+      "stick": [
+        1.0,
+        0.2
+      ],
+      "frames": 80
+    },
+    {
+      "at": 385,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 400,
+      "stick": [
+        -0.9,
+        0.4
+      ],
+      "frames": 80
+    },
+    {
+      "at": 485,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 500,
+      "stick": [
+        0.2,
+        -1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 585,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 600,
+      "stick": [
+        0.0,
+        1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 685,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 700,
+      "stick": [
+        1.0,
+        0.2
+      ],
+      "frames": 80
+    },
+    {
+      "at": 785,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 800,
+      "stick": [
+        -0.9,
+        0.4
+      ],
+      "frames": 80
+    },
+    {
+      "at": 885,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 900,
+      "stick": [
+        0.2,
+        -1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 985,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 1000,
+      "stick": [
+        0.0,
+        1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 1085,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 1100,
+      "stick": [
+        1.0,
+        0.2
+      ],
+      "frames": 80
+    },
+    {
+      "at": 1185,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 1200,
+      "stick": [
+        -0.9,
+        0.4
+      ],
+      "frames": 80
+    },
+    {
+      "at": 1285,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 1300,
+      "stick": [
+        0.2,
+        -1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 1385,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 1400,
+      "stick": [
+        0.0,
+        1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 1485,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 1500,
+      "stick": [
+        1.0,
+        0.2
+      ],
+      "frames": 80
+    },
+    {
+      "at": 1585,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 1600,
+      "stick": [
+        -0.9,
+        0.4
+      ],
+      "frames": 80
+    },
+    {
+      "at": 1685,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 1700,
+      "stick": [
+        0.2,
+        -1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 1785,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 1800,
+      "stick": [
+        0.0,
+        1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 1885,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 1900,
+      "stick": [
+        1.0,
+        0.2
+      ],
+      "frames": 80
+    },
+    {
+      "at": 1985,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 2000,
+      "stick": [
+        -0.9,
+        0.4
+      ],
+      "frames": 80
+    },
+    {
+      "at": 2085,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 2100,
+      "stick": [
+        0.2,
+        -1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 2185,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 2200,
+      "stick": [
+        0.0,
+        1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 2285,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 2300,
+      "stick": [
+        1.0,
+        0.2
+      ],
+      "frames": 80
+    },
+    {
+      "at": 2385,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 2400,
+      "stick": [
+        -0.9,
+        0.4
+      ],
+      "frames": 80
+    },
+    {
+      "at": 2485,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 2500,
+      "stick": [
+        0.2,
+        -1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 2585,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 2600,
+      "stick": [
+        0.0,
+        1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 2685,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 2700,
+      "stick": [
+        1.0,
+        0.2
+      ],
+      "frames": 80
+    },
+    {
+      "at": 2785,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 2800,
+      "stick": [
+        -0.9,
+        0.4
+      ],
+      "frames": 80
+    },
+    {
+      "at": 2885,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 2900,
+      "stick": [
+        0.2,
+        -1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 2985,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 3000,
+      "stick": [
+        0.0,
+        1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 3085,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 3100,
+      "stick": [
+        1.0,
+        0.2
+      ],
+      "frames": 80
+    },
+    {
+      "at": 3185,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 3200,
+      "stick": [
+        -0.9,
+        0.4
+      ],
+      "frames": 80
+    },
+    {
+      "at": 3285,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 3300,
+      "stick": [
+        0.2,
+        -1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 3385,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 3400,
+      "stick": [
+        0.0,
+        1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 3485,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 3500,
+      "stick": [
+        1.0,
+        0.2
+      ],
+      "frames": 80
+    },
+    {
+      "at": 3585,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 3600,
+      "stick": [
+        -0.9,
+        0.4
+      ],
+      "frames": 80
+    },
+    {
+      "at": 3685,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 3700,
+      "stick": [
+        0.2,
+        -1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 3785,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 3800,
+      "stick": [
+        0.0,
+        1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 3885,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 3900,
+      "stick": [
+        1.0,
+        0.2
+      ],
+      "frames": 80
+    },
+    {
+      "at": 3985,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 4000,
+      "stick": [
+        -0.9,
+        0.4
+      ],
+      "frames": 80
+    },
+    {
+      "at": 4085,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 4100,
+      "stick": [
+        0.2,
+        -1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 4185,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 4200,
+      "stick": [
+        0.0,
+        1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 4285,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 4300,
+      "stick": [
+        1.0,
+        0.2
+      ],
+      "frames": 80
+    },
+    {
+      "at": 4385,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 4400,
+      "stick": [
+        -0.9,
+        0.4
+      ],
+      "frames": 80
+    },
+    {
+      "at": 4485,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 4500,
+      "stick": [
+        0.2,
+        -1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 4585,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 4600,
+      "stick": [
+        0.0,
+        1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 4685,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 4700,
+      "stick": [
+        1.0,
+        0.2
+      ],
+      "frames": 80
+    },
+    {
+      "at": 4785,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 4800,
+      "stick": [
+        -0.9,
+        0.4
+      ],
+      "frames": 80
+    },
+    {
+      "at": 4885,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 4900,
+      "stick": [
+        0.2,
+        -1.0
+      ],
+      "frames": 80
+    },
+    {
+      "at": 4985,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-stress.done",
+        "is": true
+      },
+      "end": true,
+      "timeout": 12000
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-state-stress.done",
+      "is": true
+    }
+  ]
+}

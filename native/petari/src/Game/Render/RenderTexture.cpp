@@ -288,6 +288,27 @@ namespace RenderTexture {
         }
     }
 
+    void rewinding(const u8* pStart, const u8* pSavedNext, const u8* pCurrentNext, const u8* pSaved) {
+        sGeneration++;
+        for (u32 i = 0; i < sRoom; i++) {
+            const u8* const pImage = static_cast< const u8* >(sTable[i].mImage);
+            if (sTable[i].mImage == nullptr || sTable[i].mImage == cGone || pImage < pStart || pImage >= pCurrentNext) {
+                continue;
+            }
+            if (pImage >= pSavedNext) {
+                const NebulaHostServices* const pHost = nebula_host();
+                pHost->texture_free(pHost->user, sTable[i].mId);
+                sTable[i].mImage = cGone;
+            } else if (!sTable[i].mTarget) {
+                const u64 size = sTable[i].mSize < static_cast< u64 >(pSavedNext - pImage) ? sTable[i].mSize
+                                                                                        : static_cast< u64 >(pSavedNext - pImage);
+                if (memcmp(pImage, pSaved + (pImage - pStart), static_cast< size_t >(size)) != 0) {
+                    sTable[i].mStale = true;
+                }
+            }
+        }
+    }
+
 #if defined(NEBULA_PLAIN_MODULE)
     namespace {
         // The range holding `at`, as an index into pRanges, or count: pByStart lists the ranges by start.

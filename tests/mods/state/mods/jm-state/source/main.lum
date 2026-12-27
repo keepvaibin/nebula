@@ -1,0 +1,56 @@
+// svc.state 1.0: a state is captured once play runs, the stage plays on for LENGTH steps, the state is restored and the
+// stage plays the same steps again. The test holds the same inputs both times, so both stretches must be alike
+// (tools/verify/state_compare.py over the run's step hashes).
+use svc.state
+
+let LENGTH = 150
+
+var ready = 0    // steps in a row a capture would be taken
+var saved: state.State? = none
+var stretch = 0  // 0: before; 1: after the capture; 2: the restore asked; 3: after the restore; 4: done
+var steps = 0
+
+fn told(e: state.Event) {
+    match e {
+        state.Event.Captured(socket, status, value) => {
+            log fact "captured" status == none
+            stretch = 1
+            steps = 0
+        }
+        state.Event.Restored(status, value) => {
+            log fact "restored" status == none
+            stretch = 3
+            steps = 0
+        }
+    }
+}
+
+hook after MarioActor::movement() {
+    if stretch == 0 {
+        if saved != none {
+            return
+        }
+        if state.check_capture() == 0 {
+            ready += 1
+        } else {
+            ready = 0
+        }
+        if ready == 240 {
+            saved = state.capture(0, told)
+            log fact "asked" saved != none
+        }
+        return
+    }
+    steps += 1
+    if steps != LENGTH {
+        return
+    }
+    if stretch == 1 {
+        guard let s = saved else { return }
+        log fact "back" state.restore(s, told)
+        stretch = 2
+    } else if stretch == 3 {
+        log fact "done" true
+        stretch = 4
+    }
+}

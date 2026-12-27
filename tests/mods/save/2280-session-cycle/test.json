@@ -1,0 +1,313 @@
+{
+  "harness": 1,
+  "name": "2280-session-cycle",
+  "about": "a session save begun, played (a new file, a value, the game's own save), exported, cleared, seeded back with the export and loaded, then ended: the player's Nebula.sav is byte for byte the seeded one",
+  "proves": [
+    "services.save.session"
+  ],
+  "mods": [
+    "../mods/session-a"
+  ],
+  "saves": "saves",
+  "stage": {
+    "name": "FileSelect",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "limit_seconds": 400,
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6013
+      ]
+    },
+    {
+      "at": 80,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6001
+      ]
+    },
+    {
+      "at": 680,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6008
+      ]
+    },
+    {
+      "at": 700,
+      "new_file": 1
+    },
+    {
+      "at": 1100,
+      "stage": {
+        "name": "EggStarGalaxy",
+        "scenario": 1
+      }
+    },
+    {
+      "at": 2000,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6009
+      ]
+    },
+    {
+      "at": 2030,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6011
+      ]
+    },
+    {
+      "at": 2330,
+      "pointer": [
+        0.64,
+        0.8
+      ],
+      "frames": 300
+    },
+    {
+      "at": 2390,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 2730,
+      "pointer": [
+        0.5,
+        0.8
+      ],
+      "frames": 100
+    },
+    {
+      "at": 2770,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 3010,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6004
+      ]
+    },
+    {
+      "at": 3030,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6006
+      ]
+    },
+    {
+      "at": 3050,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6003
+      ]
+    },
+    {
+      "at": 3650,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6012
+      ]
+    },
+    {
+      "at": 3670,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6005
+      ]
+    },
+    {
+      "at": 4270,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6012
+      ]
+    },
+    {
+      "at": 4290,
+      "load_file": 1
+    },
+    {
+      "at": 4690,
+      "stage": {
+        "name": "EggStarGalaxy",
+        "scenario": 1
+      }
+    },
+    {
+      "at": 5590,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6010
+      ]
+    },
+    {
+      "at": 5610,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6002
+      ]
+    },
+    {
+      "at": 6210,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6008
+      ]
+    },
+    {
+      "at": 6230,
+      "load_file": 1
+    },
+    {
+      "at": 6630,
+      "stage": {
+        "name": "EggStarGalaxy",
+        "scenario": 1
+      }
+    },
+    {
+      "at": 7530,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6014
+      ]
+    },
+    {
+      "at": 7590,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.session-a.no_end",
+      "is": -6
+    },
+    {
+      "fact": "mod.session-a.no_export",
+      "is": -6
+    },
+    {
+      "fact": "mod.session-a.no_seed",
+      "is": -6
+    },
+    {
+      "fact": "mod.session-a.no_clear",
+      "is": -6
+    },
+    {
+      "fact": "mod.session-a.no_state",
+      "is": 0
+    },
+    {
+      "fact": "mod.session-a.begin",
+      "is": 0
+    },
+    {
+      "fact": "mod.session-a.begin_twice",
+      "is": -14
+    },
+    {
+      "fact": "mod.session-a.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.session-a.export_magic",
+      "is": 1
+    },
+    {
+      "fact": "mod.session-a.export_room",
+      "is": 1
+    },
+    {
+      "fact": "mod.session-a.seed_junk",
+      "is": -15
+    },
+    {
+      "fact": "mod.session-a.seed_null",
+      "is": -1
+    },
+    {
+      "fact": "mod.session-a.seed_huge",
+      "is": -4
+    },
+    {
+      "fact": "mod.session-a.clear",
+      "is": 0
+    },
+    {
+      "fact": "mod.session-a.seed",
+      "is": 0
+    },
+    {
+      "fact": "mod.session-a.end",
+      "is": 0
+    },
+    {
+      "fact": "mod.session-a.kept",
+      "is": 24149
+    },
+    {
+      "fact": "mod.session-a.kept_after",
+      "is": -7
+    },
+    {
+      "fact": "mod.session-a.same",
+      "is": 1
+    },
+    {
+      "log": "a session save is on; Nebula.sav stays as it is"
+    },
+    {
+      "log": "the session save is over"
+    },
+    {
+      "save_file": "RMGE/Nebula.sav",
+      "is": "same"
+    },
+    {
+      "no_log": "DEVICE REMOVED"
+    }
+  ]
+}

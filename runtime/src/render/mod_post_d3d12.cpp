@@ -9,6 +9,7 @@
 #include "barriers_d3d12.h"
 #include "native_call_d3d12.h"
 #include "galaxy/render/mod_post.h"
+#include "galaxy/render/texture_store.h"
 
 #include <nebula_frame_list.h>
 
@@ -42,8 +43,8 @@ void texture_view(DescriptorRing& ring, ID3D12Resource* texture, DXGI_FORMAT for
 
 }  // namespace
 
-// The layout of mod_post.h: the block (32 words) at b0, the frame, depth and motion at t0 to t2, linear and point clamp
-// at s0 and s1.
+// The layout of mod_post.h: the block (32 words) at b0, the frame, depth and motion at t0 to t2, the pass's pictures at
+// t3 to t6, linear and point clamp at s0 and s1.
 bool RendererD3D12::ensure_mod_post_root() {
     if (mod_post_root_) {
         return true;
@@ -53,7 +54,7 @@ bool RendererD3D12::ensure_mod_post_root() {
     }
     D3D12_DESCRIPTOR_RANGE range{};
     range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-    range.NumDescriptors = 3;
+    range.NumDescriptors = 3 + kModPostImages;
     D3D12_ROOT_PARAMETER params[2]{};
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     params[0].Constants.ShaderRegister = 0;
@@ -136,7 +137,7 @@ ID3D12PipelineState* RendererD3D12::mod_post_pipeline(const ModPostProgram& prog
 }
 
 void RendererD3D12::record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
-                                    bool depth_known) {
+                                    bool depth_known, const TextureHandle* images, const TextureStore& store) {
     if (!picture || !live_->color || !ensure_mod_post_root()) {
         return;
     }
@@ -202,6 +203,11 @@ void RendererD3D12::record_mod_post(const ModPostProgram& program, ModPostConsta
     if (motion != nullptr) {
         constants.flags |= kModPostHasMotion;
     }
+    for (std::uint32_t i = 0; i < kModPostImages; ++i) {
+        if (images[i].resource != nullptr) {
+            constants.flags |= kModPostHasImage << i;
+        }
+    }
 
     BarriersD3D12 uses{command_list_.Get()};
     if (depth != nullptr) {
@@ -212,7 +218,7 @@ void RendererD3D12::record_mod_post(const ModPostProgram& program, ModPostConsta
     }
     uses.issue();
 
-    const DescriptorRing::Table table = srv_ring_.allocate(3);
+    const DescriptorRing::Table table = srv_ring_.allocate(3 + kModPostImages);
     const UINT step = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     D3D12_CPU_DESCRIPTOR_HANDLE slot = table.cpu;
     texture_view(srv_ring_, picture.Get(), picture->GetDesc().Format, slot);
@@ -227,6 +233,16 @@ void RendererD3D12::record_mod_post(const ModPostProgram& program, ModPostConsta
         texture_view(srv_ring_, motion, kMotionVectorFormat, slot);
     } else {
         null_view(srv_ring_, DXGI_FORMAT_R16G16_FLOAT, slot);
+    }
+    for (std::uint32_t i = 0; i < kModPostImages; ++i) {
+        slot.ptr += step;
+        // The store's own view of the picture (its format and channel order).
+        if (images[i].resource != nullptr) {
+            device_->CopyDescriptorsSimple(1, slot, store.backend().srv_cpu(images[i].srv_index),
+                                           D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        } else {
+            null_view(srv_ring_, DXGI_FORMAT_R8G8B8A8_UNORM, slot);
+        }
     }
 
     ID3D12GraphicsCommandList* const list = command_list_.Get();

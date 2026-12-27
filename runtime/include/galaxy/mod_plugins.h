@@ -263,6 +263,13 @@ void set_achievement_store(bool (*unlock)(std::string_view key)) noexcept;
 // The running mods' achievements, in the order start_plugins received them.
 [[nodiscard]] std::size_t mod_achievement_count() noexcept;
 [[nodiscard]] const AchievementToAdd* mod_achievement(std::size_t index) noexcept;
+// svc.achievements, game thread. register: the achievement "mod:<mod_id>/<id>" listed with the manifests' from now to the
+// run's end; a key already listed takes the new words. False: the mod has its most. unlock: by its key, 1 newly (its
+// index is then next_mod_achievement_unlocked's), 0 already, -1 none listed.
+inline constexpr std::size_t kRegisteredAchievementsMost = 256;
+[[nodiscard]] bool register_mod_achievement(std::string_view mod_id, std::string_view id, std::string_view name,
+                                            std::string_view description, bool hidden);
+[[nodiscard]] int unlock_mod_achievement(std::string_view key);
 // The index of an achievement unlocked since the last call (by a plugin or by its event), for the pop-up; -1 if none.
 [[nodiscard]] std::int32_t next_mod_achievement_unlocked() noexcept;
 // The NEBULA_MOD_EVENT_* value for an event name ("star_get"), or -1.

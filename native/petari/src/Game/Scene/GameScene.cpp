@@ -80,6 +80,7 @@
 #include "Game/Screen/NebulaAchievementBoard.hpp"
 #include "Game/Screen/NebulaAchievementToast.hpp"
 #include "Game/Screen/NebulaModLogNotice.hpp"
+#include "Game/Screen/NebulaModToast.hpp"
 #include "Game/Screen/NebulaModPanels.hpp"
 #include "Game/System/NebulaAchievements.hpp"
 #include "Game/Util/MessageUtil.hpp"
@@ -393,6 +394,7 @@ void GameScene::update() {
     if (MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder)) {
         NebulaModPanels::update();
         NebulaModLogNotice::update();
+        NebulaModToast::update();
     }
 }
 
@@ -729,6 +731,7 @@ void GameScene::draw2D() const {
     if (MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder)) {
         NebulaModPanels::draw();  // the mods' corner panels, under the notice
         NebulaModLogNotice::draw();
+        NebulaModToast::draw();
     }
     CategoryList::execute(MR::DrawType_LayoutOnPause);
     mPauseSeq->draw();

@@ -1,5 +1,6 @@
 #include "Game/System/LumaDraw.hpp"
 #include "Game/Screen/LayoutActor.hpp"
+#include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Ui/Layout.hpp"
 #include "Game/Ui/Picture.hpp"
 #include "Game/Ui/Material.hpp"
@@ -39,6 +40,9 @@
 #include "Game/Ui/UiCommon.hpp"
 #include "Game/Ui/WideTextWriter.hpp"
 #include "Game/Util/CameraUtil.hpp"
+#include "Game/Camera/CameraContext.hpp"
+#include "Game/Util/ScenePointRay.hpp"
+#include "Game/Util/SceneUtil.hpp"
 #include "Game/Util/DrawUtil.hpp"
 #include "Game/Util/HashUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
@@ -445,6 +449,7 @@ namespace luma {
             // The checker a missing or freed texture draws: magenta and black squares, 8 x 8 texels.
             GameTexture* placeholder() {
                 if (sPlaceholder == nullptr) {
+                    const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
                     sPlaceholder = new GameTexture(8, 8, NEBULA_TEXTURE_LINEAR_RGBA8);
                     u8* const pImage = sPlaceholder->image();
                     for (u32 y = 0; y < 8; y++) {
@@ -1302,6 +1307,7 @@ namespace luma {
                     return status;
                 }
                 pSlot->info = ResTIMG::fromNative(*pInfo);
+                const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
                 pSlot->texture = new GameTexture();
                 pSlot->texture->set(&pSlot->info);
                 pSlot->handle = ++sNextHandle;
@@ -1341,6 +1347,7 @@ namespace luma {
                 if (pSlot == nullptr) {
                     return status;
                 }
+                const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
                 GameTexture* const pTexture = new GameTexture(w, h, NEBULA_TEXTURE_LINEAR_RGBA8);
                 if (pTexture->image() == nullptr) {
                     delete pTexture;
@@ -1734,7 +1741,7 @@ namespace luma {
             // One draw of the model at `matrix` in the frame now (a world point: the scene's camera and projection).
             void meshDraw(MeshModel& rMesh, const float matrix[12]) {
                 if (sMeshOpa == nullptr) {
-                    const NebulaArena::CurrentScope scope(Arenas::permanent());
+                    const NebulaArena::CurrentScope scope(NebulaArena::kept());
                     sMeshOpa = new ItemBuffer();
                     sMeshOpa->setNonSort();
                     sMeshXlu = new ItemBuffer();
@@ -1753,8 +1760,8 @@ namespace luma {
                 ItemBuffer* const pWasOpa = ModelSys::mDrawBuffer[0];
                 ItemBuffer* const pWasXlu = ModelSys::mDrawBuffer[1];
                 {
-                    // The buffers grow in the permanent arena whatever is current at the point.
-                    const NebulaArena::CurrentScope scope(Arenas::permanent());
+                    // The buffers grow in the kernel's arena whatever is current at the point (they outlive the scene).
+                    const NebulaArena::CurrentScope scope(NebulaArena::kept());
                     ModelSys::mDrawBuffer[0] = sMeshOpa;
                     ModelSys::mDrawBuffer[1] = sMeshXlu;
                     pModel->entry();
@@ -1940,6 +1947,93 @@ namespace luma {
                 return LUMA_OK;
             }
 
+            // The picture's camera: null outside a scene.
+            CameraContext* sceneCamera() {
+                return MR::isExistSceneObj(SceneObj_CameraContext) ? MR::getSceneObj< CameraContext >(SceneObj_CameraContext)
+                                                                   : nullptr;
+            }
+
+            // The projection's two rows a point on the screen depends on (the third and fourth columns of x and y).
+            void projectionRows(const CameraContext& rCamera, f32* pP00, f32* pP02, f32* pP11, f32* pP12) {
+                Proj3f proj;
+                proj.set(rCamera.mProjection);
+                *pP00 = proj.toMtx44()[0][0];
+                *pP02 = proj.toMtx44()[0][2];
+                *pP11 = proj.toMtx44()[1][1];
+                *pP12 = proj.toMtx44()[1][2];
+            }
+
+            int32_t svcWorldToScreen(const LumaMod* pMod, const LumaDrawVec3* pPosGiven, LumaDrawVec3* pOut) {
+                const char* const pWhere = "draw.world_to_screen";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                LumaDrawVec3 pos;
+                if (pPosGiven == nullptr || sKernel->copy_in(pMod, &pos, pPosGiven, sizeof(pos)) != LUMA_OK || !finite(pos.x) ||
+                    !finite(pos.y) || !finite(pos.z)) {
+                    return badArgument(pMod, pWhere, "pos");
+                }
+                if (pOut == nullptr) {
+                    return badArgument(pMod, pWhere, "out");
+                }
+                const CameraContext* const pCamera = sceneCamera();
+                if (pCamera == nullptr) {
+                    return LUMA_E_STATE;
+                }
+                Vec3f view;
+                pCamera->getViewMtx().mult(Vec3f(pos.x, pos.y, pos.z), view);
+                LumaDrawVec3 out = {0.0f, 0.0f, -view.z};
+                const bool ahead = view.z < -1e-3f;
+                if (ahead) {
+                    f32 p00, p02, p11, p12;
+                    projectionRows(*pCamera, &p00, &p02, &p11, &p12);
+                    const f32 ndcX = (view.x * p00 + view.z * p02) / -view.z;
+                    const f32 ndcY = (view.y * p11 + view.z * p12) / -view.z;
+                    out.x = (ndcX + 1.0f) * 0.5f * static_cast< f32 >(MR::getScreenWidth());
+                    out.y = (1.0f - ndcY) * 0.5f * static_cast< f32 >(MR::getScreenHeight());
+                }
+                if (sKernel->copy_out(pMod, pOut, &out, sizeof(out)) != LUMA_OK) {
+                    return badArgument(pMod, pWhere, "out");
+                }
+                return ahead ? LUMA_OK : LUMA_E_NOT_FOUND;
+            }
+
+            int32_t svcScreenToRay(const LumaMod* pMod, float x, float y, LumaDrawRay* pOut) {
+                const char* const pWhere = "draw.screen_to_ray";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                if (!finite(x) || !finite(y)) {
+                    return badArgument(pMod, pWhere, "position");
+                }
+                if (pOut == nullptr) {
+                    return badArgument(pMod, pWhere, "out");
+                }
+                const CameraContext* const pCamera = sceneCamera();
+                if (pCamera == nullptr) {
+                    return LUMA_E_STATE;
+                }
+                f32 p00, p02, p11, p12;
+                projectionRows(*pCamera, &p00, &p02, &p11, &p12);
+                const Vec3f viewDir = ScenePointRay::calcViewDir(x, y, static_cast< f32 >(MR::getScreenWidth()),
+                                                                 static_cast< f32 >(MR::getScreenHeight()), p00, p02, p11, p12);
+                const Pos3f& rInverse = pCamera->getInvViewMtx();
+                Vec3f dir;
+                Vec3f origin;
+                rInverse.mult(Vec3f(0.0f, 0.0f, 0.0f), origin);
+                rInverse.mult(viewDir, dir);
+                dir.sub(origin);
+                const f32 length = std::sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+                if (!(length > 0.0f) || !finite(length)) {
+                    return LUMA_E_STATE;  // a camera mid-change with no usable projection
+                }
+                const LumaDrawRay ray = {{origin.x, origin.y, origin.z}, {dir.x / length, dir.y / length, dir.z / length}};
+                if (sKernel->copy_out(pMod, pOut, &ray, sizeof(ray)) != LUMA_OK) {
+                    return badArgument(pMod, pWhere, "out");
+                }
+                return LUMA_OK;
+            }
+
             const LumaDrawService cTable = {
                 {sizeof(LumaDrawService), LUMA_DRAW_MAJOR, LUMA_DRAW_MINOR},
                 svcAt,
@@ -1967,6 +2061,8 @@ namespace luma {
                 svcBillboard,
                 svcSetLifeIcon,
                 svcClearLifeIcon,
+                svcWorldToScreen,
+                svcScreenToRay,
             };
 
             // The service's rows (services/registry.md 11: draw's block, 470-569).

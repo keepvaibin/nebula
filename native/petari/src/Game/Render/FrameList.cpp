@@ -3271,14 +3271,19 @@ namespace Frame {
         __builtin_memcpy(&rPass.arg1, &ring, sizeof(rPass.arg1));
     }
 
-    void post(u32 program, const f32 (*pRows)[4]) {
+    void post(u32 program, const f32 (*pRows)[4], const u32* pTextures) {
         Grown< InstanceRow >& rRows = store()->mInstanceRows;
         const u32 first = rRows.mCount;
-        memcpy(rRows.addRun(4), pRows, 4 * sizeof(InstanceRow));
+        const u32 count = pTextures != nullptr ? 5u : 4u;
+        InstanceRow* const pTo = rRows.addRun(count);
+        memcpy(pTo, pRows, 4 * sizeof(InstanceRow));
+        if (pTextures != nullptr) {
+            memcpy(pTo + 4, pTextures, sizeof(InstanceRow));  // the pass's four pictures' texture ids (draw.post 1.1)
+        }
         NebulaFramePass& rPass = addPass(NEBULA_PASS_POST);
         rPass.arg0 = program;
         rPass.first_item = first;
-        rPass.item_count = 4;
+        rPass.item_count = count;
     }
 
     void native(u32 point, void (*fn)(void*, const NebulaFrame*), void* pUser) {

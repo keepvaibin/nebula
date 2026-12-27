@@ -1,0 +1,80 @@
+{
+  "harness": 1,
+  "name": "2283-session-crash-ending",
+  "about": "the game ends by a fault while the player's save is being read again after a session: it is as it was",
+  "proves": [
+    "services.save.session"
+  ],
+  "mods": [
+    "../mods/session-a"
+  ],
+  "saves": "saves",
+  "stage": {
+    "name": "FileSelect",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "limit_seconds": 400,
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6001
+      ]
+    },
+    {
+      "at": 660,
+      "new_file": 1
+    },
+    {
+      "at": 1060,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6023
+      ]
+    },
+    {
+      "at": 1080,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6002
+      ]
+    },
+    {
+      "at": 3080,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "crash: "
+    },
+    {
+      "fact": "mod.session-a.begin",
+      "is": 0
+    },
+    {
+      "fact": "mod.session-a.end",
+      "is": 0
+    },
+    {
+      "fact": "mod.session-a.crashing",
+      "is": 3
+    },
+    {
+      "save_file": "RMGE/Nebula.sav",
+      "is": "same"
+    },
+    {
+      "no_log": "DEVICE REMOVED"
+    }
+  ],
+  "ends": "crash"
+}

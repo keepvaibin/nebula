@@ -8,6 +8,7 @@
 #include "Game/Render/Model.hpp"
 #include "Game/Render/ModelData.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/LumaDraw.hpp"
 #include "Game/System/LumaModLog.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Util/JointUtil.hpp"
@@ -87,6 +88,14 @@ namespace luma {
                     bool show;
                 };
 
+                // A mod's texture on a map (set_texture), held until replaced or the override's end.
+                struct Tex {
+                    s32 material;      // kAllMaterials or kNoMaterial as Param's
+                    const char* name;  // the material's, as the model data holds it (null: every one)
+                    u32 map;
+                    const GameTexture* texture;
+                };
+
                 struct Inst {
                     LumaHandle handle;  // 0: a free slot
                     const LumaMod* mod;
@@ -108,6 +117,8 @@ namespace luma {
                     bool player;   // the actor is the player: `model` follows the one he is drawn with
                     PartAsk* asks;  // the player's parts asked for, newest last (malloc), or null
                     u32 askCount;
+                    Tex textures[LUMA_DRAW_INST_TEXTURES_MOST];
+                    u32 textureCount;
                 };
 
                 const LumaServiceKernel* sKernel = nullptr;
@@ -327,6 +338,12 @@ namespace luma {
                     return false;
                 }
 
+                // Where the override's copies are made: the actor's arena, so they go with its scene.
+                NebulaArena* arenaOf(const Inst& rInst) {
+                    NebulaArena* const pArena = NebulaArena::findFromRoot(rInst.actor);
+                    return pArena != nullptr ? pArena : NebulaArena::current();
+                }
+
                 // The materials as copies of the model's own, and their states (once).
                 bool ownMaterials(Inst& rInst) {
                     if (rInst.materials != nullptr) {
@@ -339,11 +356,7 @@ namespace luma {
                         return false;
                     }
                     rInst.materialCount = count;
-                    NebulaArena* pArena = NebulaArena::findFromRoot(rInst.actor);
-                    if (pArena == nullptr) {
-                        pArena = NebulaArena::current();
-                    }
-                    const NebulaArena::CurrentScope scope(pArena);
+                    const NebulaArena::CurrentScope scope(arenaOf(rInst));
                     for (u32 i = 0; i < count; i++) {
                         (void)rInst.model->ownMaterial(i);
                     }
@@ -402,6 +415,67 @@ namespace luma {
                             rState.wrote16[k] = value;
                         }
                         rState.seen = true;
+                    }
+                }
+
+                // ---- Textures ----
+
+                // Every map of the model's materials shows its overrides' newest texture, or its own again. A swap keeps
+                // the map's picture number of when the first texture went on, so a clip that moves it wins.
+                void writeTextures(Model* pModel) {
+                    const ModelData* const pData = pModel->getModelData();
+                    for (u32 i = 0; i < pData->getMaterialCount(); i++) {
+                        for (u32 map = 0; map < 8; map++) {
+                            const GameTexture* pShow = nullptr;
+                            LumaHandle newest = 0;
+                            if (pModel->getMaterial(i)->usesMap(map)) {
+                                for (u32 n = 0; n < sHigh; n++) {
+                                    const Inst& rInst = sInsts[n];
+                                    if (rInst.handle == 0 || rInst.model != pModel || rInst.handle < newest) {
+                                        continue;
+                                    }
+                                    for (u32 t = 0; t < rInst.textureCount; t++) {
+                                        const Tex& rTex = rInst.textures[t];
+                                        if (rTex.map == map && (rTex.material == kAllMaterials || rTex.material == static_cast< s32 >(i))) {
+                                            pShow = rTex.texture;  // the latest set wins
+                                            newest = rInst.handle;
+                                        }
+                                    }
+                                }
+                            }
+                            Material* pMaterial = pModel->getMaterial(i);
+                            if (pShow == nullptr) {
+                                if (pMaterial->mSwap != nullptr) {
+                                    pMaterial->mSwap->mTexture[map] = nullptr;
+                                }
+                                continue;
+                            }
+                            pMaterial = pModel->ownMaterial(i);
+                            if (pMaterial->mSwap == nullptr) {
+                                pMaterial->mSwap = new (NebulaArena::findFromRoot(pModel), 0) Material::TextureSwap();
+                                memset(pMaterial->mSwap, 0, sizeof(*pMaterial->mSwap));
+                            }
+                            if (pMaterial->mSwap->mTexture[map] == nullptr) {
+                                pMaterial->mSwap->mFileIndex[map] = pMaterial->getTextureIndex(map);
+                            }
+                            pMaterial->mSwap->mTexture[map] = pShow;
+                        }
+                    }
+                }
+
+                // The override's textures let go and taken off its model (`touch`: the model's memory stays).
+                void dropTextures(Inst& rInst, bool touch) {
+                    const u32 count = rInst.textureCount;
+                    if (count == 0) {
+                        return;
+                    }
+                    rInst.textureCount = 0;
+                    if (touch) {
+                        const NebulaArena::CurrentScope scope(arenaOf(rInst));
+                        writeTextures(rInst.model);
+                    }
+                    for (u32 t = 0; t < count; t++) {
+                        luma::draw::letGo(rInst.textures[t].texture);
                     }
                 }
 
@@ -636,6 +710,13 @@ namespace luma {
                 // The player is drawn with another model: the override leaves the old one and goes on with `pModel`.
                 void retarget(Inst& rInst, Model* pModel) {
                     takeOff(rInst, true);
+                    const u32 textures = rInst.textureCount;
+                    if (textures != 0) {
+                        rInst.textureCount = 0;
+                        const NebulaArena::CurrentScope scope(arenaOf(rInst));
+                        writeTextures(rInst.model);  // the old model's own again
+                        rInst.textureCount = textures;
+                    }
                     ::free(rInst.materials);
                     rInst.materials = nullptr;
                     rInst.materialCount = 0;
@@ -649,6 +730,10 @@ namespace luma {
                         Param& rParam = rInst.params[i];
                         rParam.material = rParam.name == nullptr ? kAllMaterials : materialOf(pModel->getModelData(), rParam.name);
                     }
+                    for (u32 i = 0; i < rInst.textureCount; i++) {
+                        Tex& rTex = rInst.textures[i];
+                        rTex.material = rTex.name == nullptr ? kAllMaterials : materialOf(pModel->getModelData(), rTex.name);
+                    }
                     if (rInst.askCount != 0) {
                         rInst.hidden = static_cast< u32* >(::calloc(rInst.meshCount / 32u + 1u, sizeof(u32)));
                         for (u32 i = 0; rInst.hidden != nullptr && i < rInst.askCount; i++) {
@@ -660,6 +745,7 @@ namespace luma {
                 // The override's end.
                 void end(Inst& rInst, const char* pWhy, bool touch) {
                     takeOff(rInst, touch);
+                    dropTextures(rInst, touch);
                     if (luma::modlog::facts()) {
                         char key[48];
                         nebula_snprintf(key, sizeof(key), "draw.inst.end.%llu", static_cast< unsigned long long >(rInst.handle));
@@ -843,16 +929,96 @@ namespace luma {
                     return LUMA_OK;
                 }
 
-                int32_t svcSetTexture(const LumaMod* pMod, LumaDrawInst inst, const char* pMaterial, uint32_t map,
+                int32_t svcSetTexture(const LumaMod* pMod, LumaDrawInst inst, const char* pMaterialGiven, uint32_t map,
                                       LumaDrawTexture texture) {
-                    (void)pMaterial;
-                    (void)map;
-                    (void)texture;
+                    const char* const pWhere = "draw.inst.set_texture";
                     Inst* pInst = nullptr;
-                    if (const s32 status = enterInst(pMod, "draw.inst.set_texture", inst, &pInst); status != LUMA_OK) {
+                    if (const s32 status = enterInst(pMod, pWhere, inst, &pInst); status != LUMA_OK) {
                         return status;
                     }
-                    return LUMA_E_ABSENT;  // 1.0's contract call; a draw texture on a model's map is a later 1.x
+                    char pMaterialText[1024];
+                    const char* const pMaterial = pMaterialGiven != nullptr ? pMaterialText : nullptr;
+                    if (pMaterialGiven != nullptr && luma_text_in(sKernel, pMod, pMaterialGiven, pMaterialText) != LUMA_OK) {
+                        report(pMod, pWhere, 101u, "material", nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    if (map >= 8) {
+                        report(pMod, pWhere, 101u, "map", nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    s32 material = kAllMaterials;
+                    const char* pFound = nullptr;
+                    const ModelData* pData = pInst->model->getModelData();
+                    if (pMaterial != nullptr) {
+                        material = materialOf(pData, pMaterial);
+                        if (material != kNoMaterial) {
+                            pFound = pData->getMaterialName(static_cast< u32 >(material));
+                        } else if (pInst->player) {
+                            const ModelData* const pOwn = MR::getModel(pInst->actor)->getModelData();
+                            const s32 own = materialOf(pOwn, pMaterial);
+                            pFound = own != kNoMaterial ? pOwn->getMaterialName(static_cast< u32 >(own)) : nullptr;
+                        }
+                    }
+                    // Some material asked for reads the map (the player's own body, when another form is drawn, is taken on trust).
+                    bool reads = pMaterial != nullptr && material == kNoMaterial && pFound != nullptr;
+                    for (u32 i = 0; !reads && i < pData->getMaterialCount(); i++) {
+                        reads = (pMaterial == nullptr || material == static_cast< s32 >(i)) && pInst->model->getMaterial(i)->usesMap(map);
+                    }
+                    if ((pMaterial != nullptr && pFound == nullptr) || !reads) {
+                        report(pMod, pWhere, 101u, "material", nullptr);
+                        return LUMA_E_NOT_FOUND;
+                    }
+                    const GameTexture* pTexture = nullptr;
+                    if (texture != 0) {
+                        pTexture = luma::draw::hold(pMod, texture);
+                        if (pTexture == nullptr) {
+                            report(pMod, pWhere, 102u, nullptr, nullptr);
+                            return LUMA_E_HANDLE;
+                        }
+                    }
+                    u32 at = pInst->textureCount;
+                    for (u32 i = 0; i < pInst->textureCount; i++) {
+                        if (pInst->textures[i].map == map && sameName(pInst->textures[i].name, pFound)) {
+                            at = i;
+                        }
+                    }
+                    const GameTexture* const pOld = at < pInst->textureCount ? pInst->textures[at].texture : nullptr;
+                    if (pTexture == nullptr) {
+                        if (pOld == nullptr) {
+                            return LUMA_OK;  // nothing of this override's there
+                        }
+                        for (u32 i = at + 1; i < pInst->textureCount; i++) {
+                            pInst->textures[i - 1] = pInst->textures[i];
+                        }
+                        pInst->textureCount--;
+                    } else {
+                        if (at == LUMA_DRAW_INST_TEXTURES_MOST) {
+                            luma::draw::letGo(pTexture);
+                            char most[16];
+                            nebula_snprintf(most, sizeof(most), "%u", LUMA_DRAW_INST_TEXTURES_MOST);
+                            report(pMod, pWhere, 104u, most, nullptr);
+                            return LUMA_E_LIMIT;
+                        }
+                        pInst->textures[at] = Tex{material, pFound, map, pTexture};
+                        if (at == pInst->textureCount) {
+                            pInst->textureCount++;
+                        }
+                    }
+                    {
+                        const NebulaArena::CurrentScope scope(arenaOf(*pInst));
+                        writeTextures(pInst->model);
+                    }
+                    if (pOld != nullptr) {
+                        luma::draw::letGo(pOld);  // after the model reads it no more
+                    }
+                    if (luma::modlog::facts()) {
+                        char key[48];
+                        nebula_snprintf(key, sizeof(key), "draw.inst.texture.%llu", static_cast< unsigned long long >(pInst->handle));
+                        char json[64];
+                        nebula_snprintf(json, sizeof(json), "{\"map\":%u,\"held\":%u}", map, pInst->textureCount);
+                        luma::modlog::fact(key, json);
+                    }
+                    return LUMA_OK;
                 }
 
                 int32_t svcSetVisible(const LumaMod* pMod, LumaDrawInst inst, const char* pPartGiven, int32_t on) {
@@ -1002,6 +1168,7 @@ namespace luma {
                         f32 m[4] = {1.0f, 1.0f, 1.0f, 1.0f};
                         f32 scale[3] = {1.0f, 1.0f, 1.0f};
                         bool colours = false;
+                        bool textures = false;
                         for (u32 n = i; n < sHigh; n++) {
                             Inst& rMember = sInsts[n];
                             if (rMember.handle == 0 || rMember.model != rInst.model || MR::isDead(rMember.actor)) {
@@ -1018,6 +1185,11 @@ namespace luma {
                                 scale[j] *= rMember.scale[j];
                             }
                             colours = colours || rMember.colour != 0xFFFFFFFFu || rMember.paramCount != 0;
+                            textures = textures || rMember.textureCount != 0;
+                        }
+                        if (textures) {
+                            const NebulaArena::CurrentScope scope(arenaOf(rInst));
+                            writeTextures(rInst.model);
                         }
                         if (colours || rInst.coloured) {
                             if (ownMaterials(rInst)) {
@@ -1103,6 +1275,40 @@ namespace luma {
                 }
                 if (scaled(scale) && pPose != nullptr && pPose->mJointCount != 0) {
                     scaleJoints(pPose, pBase, scale);
+                }
+            }
+
+            // ---- svc.state (LumaState.cpp) ----
+
+            u64 stateMark() {
+                return sNextHandle;
+            }
+
+            // Before the game's memory is put back: overrides made since `mark` end.
+            void stateRewinding(u64 mark) {
+                for (u32 i = 0; i < sHigh; i++) {
+                    if (sInsts[i].handle > mark) {
+                        end(sInsts[i], "restore", true);
+                    }
+                }
+            }
+
+            void unswapForSave() {
+                for (u32 i = 0; i < sHigh && sLive != 0; i++) {
+                    Inst& rInst = sInsts[i];
+                    if (rInst.handle == 0 || rInst.textureCount == 0 || MR::isDead(rInst.actor)) {
+                        continue;
+                    }
+                    const ModelData* const pData = rInst.model->getModelData();
+                    for (u32 m = 0; m < pData->getMaterialCount(); m++) {
+                        Material::TextureSwap* const pSwap = rInst.model->getMaterial(m)->mSwap;
+                        for (u32 t = 0; t < rInst.textureCount && pSwap != nullptr; t++) {
+                            const Tex& rTex = rInst.textures[t];
+                            if (rTex.material == kAllMaterials || rTex.material == static_cast< s32 >(m)) {
+                                pSwap->mTexture[rTex.map] = nullptr;
+                            }
+                        }
+                    }
                 }
             }
 

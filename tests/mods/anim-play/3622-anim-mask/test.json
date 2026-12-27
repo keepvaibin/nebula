@@ -1,0 +1,135 @@
+{
+  "harness": 1,
+  "name": "3622-anim-mask",
+  "about": "anim 1.2 mask_joint: the clip Bend on joint j10 of the mod chain bends only above it (picture masked); stopped, the chain is straight (straight); whole, it bends twice (whole); the player running from Spine1 up while he stands (player); the mod taken out leaves him standing (gone)",
+  "proves": [
+    "anim.mask"
+  ],
+  "mods": [
+    "../mods/ja-mask"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3601
+      ]
+    },
+    {
+      "at": 180,
+      "picture": "masked"
+    },
+    {
+      "at": 200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3602
+      ]
+    },
+    {
+      "at": 240,
+      "picture": "straight"
+    },
+    {
+      "at": 260,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3603
+      ]
+    },
+    {
+      "at": 300,
+      "picture": "whole"
+    },
+    {
+      "at": 320,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3604
+      ]
+    },
+    {
+      "at": 345,
+      "picture": "player"
+    },
+    {
+      "at": 360,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3605
+      ]
+    },
+    {
+      "at": 380,
+      "picture": "frozen"
+    },
+    {
+      "at": 390,
+      "take_out": "ja-mask"
+    },
+    {
+      "at": 460,
+      "picture": "gone"
+    },
+    {
+      "at": 480,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ja-mask.attach",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-mask.play",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-mask.stop",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-mask.missing",
+      "is": -7
+    },
+    {
+      "fact": "mod.ja-mask.whole",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-mask.player",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-mask.moved",
+      "is": 1
+    },
+    {
+      "fact": "mod.ja-mask.freeze",
+      "is": 0
+    },
+    {
+      "no_log": "GUARD"
+    }
+  ]
+}

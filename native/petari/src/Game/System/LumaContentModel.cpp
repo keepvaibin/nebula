@@ -99,6 +99,14 @@ namespace luma {
                         u8 map;
                         const LumaMod* mod;  // whose texture it is
                     } swaps[LUMA_CONTENT_MODEL_TEXTURES_MOST];
+                    // set_joint_pose: joints a mod holds at a place of the world (mod null: a free entry).
+                    struct Posed {
+                        const LumaMod* mod;
+                        u16 joint;
+                        u16 depth;  // below the root: parents are written before their children
+                        Mtx world;
+                    } poses[LUMA_CONTENT_MODEL_POSES_MOST];
+                    u32 posed;  // entries of `poses` in use
                 };
 
                 struct Attached {
@@ -290,22 +298,85 @@ namespace luma {
                     }
                 }
 
+                // ---- Posed joints ----
+
+                // `pJoint` and every joint below it moved by `rDelta`.
+                void moveBelow(Model* pModel, Joint* pJoint, const Mtx& rDelta) {
+                    Mtx moved;
+                    NebulaMtxConcat(rDelta, pModel->getAnmMtx(static_cast< int >(pJoint->getJntNo())), moved);
+                    pModel->setAnmMtx(static_cast< int >(pJoint->getJntNo()), moved);
+                    for (Joint* pChild = pJoint->getChild(); pChild != nullptr; pChild = pChild->getYounger()) {
+                        moveBelow(pModel, pChild, rDelta);
+                    }
+                }
+
+                // The joints the mod holds put at their places, the higher ones first, each with all below it.
+                void applyPoses(const Part* pPart, Model* pModel) {
+                    const ModelData* const pData = pModel->getModelData();
+                    u32 left = pPart->posed;
+                    for (u32 depth = 0; left != 0 && depth < 0x10000u; depth++) {
+                        for (const Part::Posed& rPosed : pPart->poses) {
+                            if (rPosed.mod == nullptr || rPosed.depth != depth) {
+                                continue;
+                            }
+                            left--;
+                            Mtx inverse;
+                            Mtx delta;
+                            // A joint of no size (a clip's scale 0) has nothing to carry over: it alone is written.
+                            if (NebulaMtxInverse(pModel->getAnmMtx(rPosed.joint), inverse) == 0) {
+                                pModel->setAnmMtx(rPosed.joint, rPosed.world);
+                                continue;
+                            }
+                            NebulaMtxConcat(rPosed.world, inverse, delta);
+                            moveBelow(pModel, pData->getJointAt(rPosed.joint), delta);
+                        }
+                    }
+                }
+
+                // How far below `pFrom` the joint `joint` is (0: it is `pFrom`); -1: not below it.
+                s32 depthOf(Joint* pFrom, u32 joint, s32 depth) {
+                    for (Joint* p = pFrom; p != nullptr; p = depth == 0 ? nullptr : p->getYounger()) {
+                        if (p->getJntNo() == joint) {
+                            return depth;
+                        }
+                        const s32 found = depthOf(p->getChild(), joint, depth + 1);
+                        if (found >= 0) {
+                            return found;
+                        }
+                    }
+                    return -1;
+                }
+
                 // Model::calc's callback, after the model's own pose: the host's pose, then set_place's on the whole of it.
                 void followSkeleton(Model* pModel, u32 view) {
                     (void)view;
                     Part* const pPart = reinterpret_cast< Part* >(pModel->mUserArea);
-                    if (pPart == nullptr || pPart->map == nullptr) {
+                    if (pPart == nullptr) {
                         return;
                     }
-                    takeHostPose(pPart, pModel);
-                    Mtx carry;
-                    if (!carriedBy(pPart, pModel, carry)) {
-                        return;
+                    if (pPart->map != nullptr) {
+                        takeHostPose(pPart, pModel);
+                        Mtx carry;
+                        if (carriedBy(pPart, pModel, carry)) {
+                            for (u32 i = 0; i < pModel->getModelData()->getJointCount(); i++) {
+                                Mtx moved;
+                                NebulaMtxConcat(carry, pModel->getAnmMtx(static_cast< int >(i)), moved);
+                                pModel->setAnmMtx(static_cast< int >(i), moved);
+                            }
+                        }
                     }
-                    for (u32 i = 0; i < pModel->getModelData()->getJointCount(); i++) {
-                        Mtx moved;
-                        NebulaMtxConcat(carry, pModel->getAnmMtx(static_cast< int >(i)), moved);
-                        pModel->setAnmMtx(static_cast< int >(i), moved);
+                    if (pPart->posed != 0) {
+                        applyPoses(pPart, pModel);
+                    }
+                }
+
+                // The joints held by `pMod` (null: any mod's) given back.
+                void dropPoses(Part* pPart, const LumaMod* pMod) {
+                    for (Part::Posed& rPosed : pPart->poses) {
+                        if (rPosed.mod != nullptr && (pMod == nullptr || rPosed.mod == pMod)) {
+                            rPosed.mod = nullptr;
+                            pPart->posed--;
+                        }
                     }
                 }
 
@@ -364,6 +435,8 @@ namespace luma {
                     pPart->low = nullptr;
                     pPart->hostLod = nullptr;
                     memset(pPart->swaps, 0, sizeof(pPart->swaps));
+                    memset(pPart->poses, 0, sizeof(pPart->poses));
+                    pPart->posed = 0;
                     // With the player, its decorations' lists (after the player's pose); else the map objects' (after
                     // every enemy's, NPC's and object's pose: SceneFunction::executeCalcAnimList).
                     const int drawBuffer = pHost == MR::getPlayerDemoActor() ? static_cast< int >(MR::DrawBufferType_PlayerDecoration) : -1;
@@ -661,8 +734,10 @@ namespace luma {
                             pPart->low->actor->makeActorDead();
                         }
                         dropSwaps(pPart);
+                        dropPoses(pPart, nullptr);
                         if (pPart->low != nullptr) {
                             dropSwaps(pPart->low);
+                            dropPoses(pPart->low, nullptr);
                         }
                         pPart->busy = false;
                     }
@@ -1471,6 +1546,131 @@ namespace luma {
                     return done;
                 }
 
+                int32_t svcSetJointPose(const LumaMod* pMod, LumaContentModel model, const char* pJointGiven,
+                                        const LumaContentModelPose* pGiven) {
+                    const char* const pWhere = "content.model.set_joint_pose";
+                    if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                        return status;
+                    }
+                    char joint[1024];
+                    joint[0] = 0;
+                    if (pJointGiven != nullptr &&
+                        (luma_text_in(sKernel, pMod, pJointGiven, joint) != LUMA_OK || joint[0] == 0)) {
+                        report(pMod, pWhere, 101u, "joint", nullptr, nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    LumaContentModelPose pose = {};
+                    if (pGiven != nullptr) {
+                        if (pJointGiven == nullptr) {
+                            report(pMod, pWhere, 101u, "joint", nullptr, nullptr);
+                            return LUMA_E_ARGUMENT;
+                        }
+                        if (!poseSize(pMod, pWhere, pGiven, "pose")) {
+                            return LUMA_E_ARGUMENT;
+                        }
+                        if (luma_struct_in(sKernel, pMod, pGiven, sizeof(pose), &pose) != LUMA_OK) {
+                            report(pMod, pWhere, 101u, "pose", nullptr, nullptr);
+                            return LUMA_E_ARGUMENT;
+                        }
+                        // Within the world's bounds: a place no matrix of the game holds is a mistake, not a pose.
+                        for (u32 i = 0; i < 3; i++) {
+                            if (!(std::fabs(pose.pos[i]) <= 1.0e7f) || !std::isfinite(pose.rot[i]) || !(std::fabs(pose.scale[i]) <= 1.0e4f)) {
+                                report(pMod, pWhere, 101u, "pose", nullptr, nullptr);
+                                return LUMA_E_ARGUMENT;
+                            }
+                        }
+                    }
+                    Attached* const pAttached = openOf(pMod, pWhere, model);
+                    if (pAttached == nullptr) {
+                        return LUMA_E_HANDLE;
+                    }
+                    Part* const pPart = pAttached->part;
+                    if (pPart == nullptr) {
+                        return pGiven == nullptr ? LUMA_OK : LUMA_E_NOT_FOUND;
+                    }
+                    Mtx world;
+                    if (pGiven != nullptr) {
+                        Pos3f at;  // composed as joint_pose reads it (Z x Y x X), then the scale of each axis
+                        at.identity();
+                        at.setRotate(Vec3f(pose.rot[0], pose.rot[1], pose.rot[2]) * PI_180);
+                        at.setTrans(Vec3f(pose.pos[0], pose.pos[1], pose.pos[2]));
+                        NebulaMtxCopy(at.toMtxPtr(), world);
+                        for (u32 row = 0; row < 3; row++) {
+                            for (u32 axis = 0; axis < 3; axis++) {
+                                world[row][axis] *= pose.scale[axis];
+                            }
+                        }
+                    }
+                    bool found = false;
+                    for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                        Model* const pModel = MR::getModel(p->actor);
+                        if (pModel == nullptr) {
+                            continue;
+                        }
+                        if (pJointGiven == nullptr) {
+                            dropPoses(p, nullptr);
+                            found = true;
+                        } else {
+                            const s32 index = pModel->getModelData()->findJoint(joint);
+                            if (index < 0) {
+                                continue;  // the far model may have fewer joints
+                            }
+                            found = true;
+                            Part::Posed* pEntry = nullptr;
+                            Part::Posed* pFree = nullptr;
+                            for (Part::Posed& rPosed : p->poses) {
+                                if (rPosed.mod != nullptr && rPosed.joint == index) {
+                                    pEntry = &rPosed;
+                                } else if (rPosed.mod == nullptr && pFree == nullptr) {
+                                    pFree = &rPosed;
+                                }
+                            }
+                            if (pGiven == nullptr) {
+                                if (pEntry != nullptr) {
+                                    pEntry->mod = nullptr;
+                                    p->posed--;
+                                }
+                            } else {
+                                if (pEntry == nullptr) {
+                                    if (pFree == nullptr) {
+                                        report(pMod, pWhere, 104u, "16", nullptr, nullptr);
+                                        return LUMA_E_LIMIT;
+                                    }
+                                    const s32 depth = depthOf(pModel->getModelData()->getJointAt(0), static_cast< u32 >(index), 0);
+                                    pEntry = pFree;
+                                    pEntry->joint = static_cast< u16 >(index);
+                                    pEntry->depth = static_cast< u16 >(depth < 0 ? 0 : depth);
+                                    p->posed++;
+                                }
+                                pEntry->mod = pMod;
+                                NebulaMtxCopy(world, pEntry->world);
+                            }
+                        }
+                        // The callback while joints are held; a skeleton's model has it for good.
+                        if (p->follow != LUMA_CONTENT_MODEL_SKELETON) {
+                            pModel->mUserArea = reinterpret_cast< uintptr_t >(p);
+                            pModel->mCalcCallBack = p->posed != 0 ? followSkeleton : nullptr;
+                        }
+                    }
+                    if (!found) {
+                        char column[1400];
+                        nebula_snprintf(column, sizeof(column), "%s/%s", pPart->archive, joint);
+                        sayContent(pMod, cMissingJointCode, "Content.MissingJoint", MR::getHashCode(column), "model", pPart->archive,
+                                   "found", joint);
+                        return LUMA_E_NOT_FOUND;
+                    }
+                    if (luma::modlog::facts() && pJointGiven != nullptr) {
+                        char key[64];
+                        nebula_snprintf(key, sizeof(key), "model.joint.%llu", static_cast< unsigned long long >(pAttached->handle));
+                        char json[160];
+                        nebula_snprintf(json, sizeof(json), "{\"posed\":%u,\"pos\":[%.2f,%.2f,%.2f]}", pPart->posed,
+                                        static_cast< double >(pose.pos[0]), static_cast< double >(pose.pos[1]),
+                                        static_cast< double >(pose.pos[2]));
+                        luma::modlog::fact(key, json);
+                    }
+                    return LUMA_OK;
+                }
+
                 const LumaContentModelService cTable = {
                     {sizeof(LumaContentModelService), LUMA_CONTENT_MODEL_MAJOR, LUMA_CONTENT_MODEL_MINOR},
                     svcAttach,
@@ -1483,6 +1683,7 @@ namespace luma {
                     svcSetTexture,
                     svcJointPose,
                     svcShare,
+                    svcSetJointPose,
                 };
 
                 // ---- The provider ----
@@ -1495,9 +1696,12 @@ namespace luma {
                             end(sAttached[i], "mod", true);
                         }
                     }
-                    // Its textures on models others share.
+                    // Its joints and textures on models others share.
                     for (Part* pPart = sParts; pPart != nullptr; pPart = pPart->next) {
                         for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                            if (p->posed != 0) {
+                                dropPoses(p, pMod);
+                            }
                             for (Part::Swapped& rSwap : p->swaps) {
                                 if (rSwap.texture == nullptr || rSwap.mod != pMod) {
                                     continue;
@@ -1551,10 +1755,62 @@ namespace luma {
                     if (rAttached.part != nullptr && rAttached.part->low != nullptr) {
                         followLevel(rAttached, facts);
                     }
+                    // Held joints' callback again each frame: a restored state may have put an old one back.
+                    if (Part* const pPart = rAttached.part;
+                        pPart != nullptr && pPart->posed != 0 && pPart->follow != LUMA_CONTENT_MODEL_SKELETON) {
+                        Model* const pModel = MR::getModel(pPart->actor);
+                        pModel->mUserArea = reinterpret_cast< uintptr_t >(pPart);
+                        pModel->mCalcCallBack = followSkeleton;
+                    }
                     if (facts && rAttached.part != nullptr && rAttached.frame < static_cast< u32 >(120)) {
                         poseFact(rAttached);
                     }
                     rAttached.frame++;
+                }
+            }
+
+            // ---- svc.state (LumaState.cpp): a restore puts the game back, not what the mods made ----
+
+            u64 stateMark() {
+                return sNextHandle;
+            }
+
+            // Before the game's memory is put back: what was attached since `mark` comes off, and the textures mods set go.
+            void stateRewinding(u64 mark) {
+                for (u32 i = 0; i < sHigh; i++) {
+                    Attached& rAttached = sAttached[i];
+                    if (rAttached.handle > mark) {
+                        end(rAttached, "restore", true);
+                    } else if (rAttached.handle != 0 && rAttached.part != nullptr) {
+                        dropSwaps(rAttached.part);
+                        if (rAttached.part->low != nullptr) {
+                            dropSwaps(rAttached.part->low);
+                        }
+                    }
+                }
+            }
+
+            // After: each part is as the table has it now, whatever it was when the state was taken.
+            void stateRewound() {
+                for (Part* pPart = sParts; pPart != nullptr; pPart = pPart->next) {
+                    bool used = false;
+                    for (u32 i = 0; i < sHigh; i++) {
+                        used = used || (sAttached[i].handle != 0 && sAttached[i].part == pPart);
+                    }
+                    pPart->busy = used;
+                    for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                        memset(p->swaps, 0, sizeof(p->swaps));  // let go before the memory was put back
+                    }
+                    if (used && MR::isDead(pPart->actor)) {
+                        pPart->actor->makeActorAppeared();
+                    } else if (!used) {
+                        if (!MR::isDead(pPart->actor)) {
+                            pPart->actor->makeActorDead();
+                        }
+                        if (pPart->low != nullptr && !MR::isDead(pPart->low->actor)) {
+                            pPart->low->actor->makeActorDead();
+                        }
+                    }
                 }
             }
 

@@ -1,0 +1,96 @@
+{
+  "harness": 1,
+  "name": "2714-presence-off",
+  "about": "presence 1.0 with DISCORD STATUS off (the default of a test run: nothing leaves the game): set and watch answer LUMA_OK, status is OFF, a secret without a party, a text of one byte, too long, with a line break or not UTF-8 and a null are ARGUMENT, nobody is invited unasked (ABSENT); the mod is left holding its status when the run ends",
+  "proves": [
+    "services.presence"
+  ],
+  "mods": [
+    "../mods/presence-off"
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4501
+      ]
+    },
+    {
+      "at": 60,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.presence-off.status_call",
+      "is": 0
+    },
+    {
+      "fact": "mod.presence-off.status",
+      "is": 0
+    },
+    {
+      "fact": "mod.presence-off.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.presence-off.set_secret_without_party",
+      "is": -1
+    },
+    {
+      "fact": "mod.presence-off.set_one_byte",
+      "is": -1
+    },
+    {
+      "fact": "mod.presence-off.set_long",
+      "is": -1
+    },
+    {
+      "fact": "mod.presence-off.set_control",
+      "is": -1
+    },
+    {
+      "fact": "mod.presence-off.set_bad_utf8",
+      "is": -1
+    },
+    {
+      "fact": "mod.presence-off.set_null",
+      "is": -1
+    },
+    {
+      "fact": "mod.presence-off.watch",
+      "is": 0
+    },
+    {
+      "fact": "mod.presence-off.reply_unasked",
+      "is": -6
+    },
+    {
+      "fact": "mod.presence-off.reply_two",
+      "is": -1
+    },
+    {
+      "fact": "mod.presence-off.reply_null",
+      "is": -1
+    },
+    {
+      "fact": "mod.presence-off.watch_stop",
+      "is": 0
+    },
+    {
+      "fact": "mod.presence-off.clear",
+      "is": 0
+    },
+    {
+      "fact": "mod.presence-off.clear_again",
+      "is": 0
+    },
+    {
+      "fact": "mod.presence-off.set_and_keep",
+      "is": 0
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "harness": 1,
+  "name": "3902-ui-toast-title",
+  "about": "A toast posted before any scene, over the title screen; a picture.",
+  "proves": [
+    "ui.open"
+  ],
+  "mods": [
+    "../mods/ju-toast-title"
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 600,
+      "picture": "title"
+    },
+    {
+      "at": 640,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ju-toast-title.title",
+      "is": 0
+    },
+    {
+      "fact": "ui.toast_shown",
+      "has": {
+        "mod": "ju-toast-title",
+        "title": "Welcome back"
+      },
+      "when": "any"
+    }
+  ]
+}

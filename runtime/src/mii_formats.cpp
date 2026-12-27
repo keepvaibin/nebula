@@ -824,6 +824,38 @@ MiiFields decode_wii_mii(const MiiRecord& r) noexcept {
     return m;
 }
 
+MiiRecord encode_wii_mii(const MiiFields& m) noexcept {
+    MiiRecord r{};
+    const std::pair<WiiField, u8> fields[] = {
+        {kSex, m.sex}, {kBirthMonth, m.birth_month}, {kBirthDay, m.birth_day}, {kFavoriteColor, m.favorite_color},
+        {kFavorite, m.favorite}, {kLocalOnly, m.local_only}, {kFaceType, m.face_type}, {kFaceColor, m.face_color},
+        {kFaceTex, m.face_texture}, {kHairType, m.hair_type}, {kHairColor, m.hair_color}, {kHairFlip, m.hair_flip},
+        {kEyeType, m.eye_type}, {kEyeColor, m.eye_color}, {kEyeScale, m.eye_scale}, {kEyeRotate, m.eye_rotate},
+        {kEyeX, m.eye_x}, {kEyeY, m.eye_y}, {kEyebrowType, m.eyebrow_type}, {kEyebrowColor, m.eyebrow_color},
+        {kEyebrowScale, m.eyebrow_scale}, {kEyebrowRotate, m.eyebrow_rotate}, {kEyebrowX, m.eyebrow_x},
+        {kEyebrowY, m.eyebrow_y}, {kNoseType, m.nose_type}, {kNoseScale, m.nose_scale}, {kNoseY, m.nose_y},
+        {kMouthType, m.mouth_type}, {kMouthColor, m.mouth_color}, {kMouthScale, m.mouth_scale}, {kMouthY, m.mouth_y},
+        {kMustacheType, m.mustache}, {kBeardType, m.beard_type}, {kBeardColor, m.beard_color},
+        {kBeardScale, m.beard_scale}, {kBeardY, m.beard_y}, {kGlassType, m.glass_type}, {kGlassColor, m.glass_color},
+        {kGlassScale, m.glass_scale}, {kGlassY, m.glass_y}, {kMoleType, m.mole_type}, {kMoleScale, m.mole_scale},
+        {kMoleX, m.mole_x}, {kMoleY, m.mole_y}};
+    for (const auto& [field, value] : fields) {
+        set_bits(r, field, value);
+    }
+    r[kHeight] = static_cast<std::byte>(m.height);
+    r[kBuild] = static_cast<std::byte>(m.build);
+    for (std::size_t i = 0; i < 10; ++i) {
+        r[kName + 2 * i] = static_cast<std::byte>(m.name[i] >> 8u);
+        r[kName + 2 * i + 1] = static_cast<std::byte>(m.name[i] & 0xFFu);
+        r[kCreator + 2 * i] = static_cast<std::byte>(m.creator[i] >> 8u);
+        r[kCreator + 2 * i + 1] = static_cast<std::byte>(m.creator[i] & 0xFFu);
+    }
+    for (std::size_t i = 0; i < 8; ++i) {
+        r[kCreateIdAt + i] = static_cast<std::byte>(m.create_id[i]);
+    }
+    return r;
+}
+
 void fix_wii_mii(MiiRecord& r) noexcept {
     static constexpr std::array<u8, 13> kDayMax{0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     const u32 month = get_bits(r, kBirthMonth);

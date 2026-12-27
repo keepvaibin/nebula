@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "ju-toast-title",
+  "name": "ju-toast-title",
+  "version": "1.0.0",
+  "summary": "J's test mod ju-toast-title.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "harness": 1,
+  "name": "2972-player-takeout",
+  "about": "a mod with fifteen extra players, tuning and pvp faults and is taken out in play: another mod can make fifteen at once, and the game goes on",
+  "proves": [
+    "services.player"
+  ],
+  "mods": [
+    "../mods/pl-fault",
+    "../mods/pl-after"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 90,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4410
+      ]
+    },
+    {
+      "at": 200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4413
+      ]
+    },
+    {
+      "at": 260,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4414
+      ]
+    },
+    {
+      "at": 420,
+      "picture": "after"
+    },
+    {
+      "at": 430,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.pl-fault.made",
+      "is": 15
+    },
+    {
+      "fact": "takeout.pl-fault",
+      "exists": true
+    },
+    {
+      "fact": "mod.pl-after.after",
+      "is": 15
+    },
+    {
+      "fact": "mod.pl-after.alive",
+      "is": 1
+    }
+  ],
+  "faults": [
+    {
+      "mod": "pl-fault"
+    }
+  ]
+}

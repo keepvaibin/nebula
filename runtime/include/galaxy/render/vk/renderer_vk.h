@@ -250,7 +250,7 @@ public:
     // draw.post (mod_post.h, mod_post_vk.cpp): `program` full screen over `picture` (the frame so far, from
     // take_frame_picture) into the scene target, in a pass of its own; `depth_known` the walker could give the depth terms.
     void record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
-                         bool depth_known);
+                         bool depth_known, const TextureHandle* images, const TextureStore& store);
     // draw.native (luma_draw_native.h): `call` with the device and the command buffer between passes, the scene target
     // (with its depth at a scene point); the projection's y row turned for Vulkan's clip space.
     void record_native_call(const NebulaCall& call, LumaDrawNativeFrame& frame, bool scene_point);

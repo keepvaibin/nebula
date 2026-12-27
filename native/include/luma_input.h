@@ -32,19 +32,22 @@ extern "C" {
 
 #define LUMA_INPUT_NAME "input"
 #define LUMA_INPUT_MAJOR 1u
-#define LUMA_INPUT_MINOR 5u
+#define LUMA_INPUT_MINOR 6u
 
 /* The most actions one mod has (its key options; luma-format allows 64 options of every kind). */
 #define LUMA_INPUT_ACTIONS_MOST 64u
-/* The players a call names: 0 the main player, 1 the co-star (the second player's pointer). */
-#define LUMA_INPUT_PLAYERS 2u
+/* The players a call names: 0 the main player, 1 the co-star (the second player's pointer), and from 1.6 players 2
+   and 3, the third and fourth controllers (seats). A mod built for 1.5 or earlier knew 2. */
+#define LUMA_INPUT_PLAYERS 4u
 /* The longest text a text request takes, in code points. */
 #define LUMA_INPUT_TEXT_MOST 4096u
 
 /* A controller port (1.2; LUMA_INPUT_PLAYERS of them). 4 bytes, a C enum. */
 typedef enum LumaInputPad {
     LUMA_INPUT_PAD_MAIN = 0,   /* the main player's */
-    LUMA_INPUT_PAD_CO_STAR = 1 /* the co-star's, the second controller */
+    LUMA_INPUT_PAD_CO_STAR = 1, /* the co-star's, the second controller */
+    LUMA_INPUT_PAD_THIRD = 2,   /* 1.6: the third controller (seats) */
+    LUMA_INPUT_PAD_FOURTH = 3   /* 1.6: the fourth */
 } LumaInputPad;
 
 /* What aims a player's pointer (1.2, pointer_source). */
@@ -98,6 +101,15 @@ enum {
     LUMA_INPUT_DEVICE_MOTION = 4        /* a Wii Remote */
 };
 
+/* 1.6. Which motion fields hold a value (bits). */
+enum {
+    LUMA_INPUT_MOTION_TILT = 1u << 0,
+    LUMA_INPUT_MOTION_ROLL = 1u << 1,
+    LUMA_INPUT_MOTION_DISTANCE = 1u << 2,
+    LUMA_INPUT_MOTION_GYRO = 1u << 3,  /* motion only: LumaInputMotion.gyro */
+    LUMA_INPUT_MOTION_ACCEL = 1u << 4  /* motion only: LumaInputMotion.accel */
+};
+
 /* A player's controller in one game frame, as the game reads it. */
 typedef struct LumaInputGame {
     uint32_t size;          /* sizeof(LumaInputGame) as the mod was built */
@@ -110,7 +122,14 @@ typedef struct LumaInputGame {
     uint8_t shake;          /* 1: a spin this read (a shake of either hand) */
     uint8_t device;         /* LUMA_INPUT_DEVICE_*; read only (inject ignores it) */
     uint8_t injected;       /* 1: a mod supplied it (input.inject); read only */
-} LumaInputGame;            /* 1.1: 28 bytes */
+    /* 1.6. */
+    uint32_t motion;        /* LUMA_INPUT_MOTION_*: which of the fields below hold a measure (inject: which to use) */
+    float tilt[3];          /* TILT: the main hand's lean from the player's neutral, a direction: right, forward, upright;
+                               (0, 0, 1) at rest. Star Ball and Manta Ray riding read it */
+    float sub_tilt[3];      /* TILT: the sub hand's */
+    float roll[2];          /* ROLL: the pointer's roll as the screen sees it, a unit vector, (1, 0) level */
+    float distance;         /* DISTANCE: from the screen, in sensor bar widths */
+} LumaInputGame;            /* 1.1: 28 bytes; 1.6: 68 bytes */
 
 /* 1.4. The main player's look in one game frame (look). */
 typedef struct LumaInputLook {
@@ -165,6 +184,80 @@ enum {
        LUMA_INPUT_REPORT_MOST; or status LUMA_E_CLOSED once when the device went away (no event after). */
     LUMA_INPUT_EVENT_REPORT = 3
 };
+
+/* 1.6. Rumble with each motor on its own (rumble_ex). */
+typedef struct LumaInputRumble {
+    uint32_t size;  /* sizeof(LumaInputRumble) */
+    float low;      /* 0 to 1: the low (heavy, left) motor */
+    float high;     /* 0 to 1: the high (light, right) motor */
+    float low_hz;   /* HD rumble only: 41 to 626; 0: 160 */
+    float high_hz;  /* HD rumble only: 82 to 1252; 0: 320 */
+    float seconds;  /* 0 to 10 of game time; both motors 0 stops it */
+} LumaInputRumble;  /* 24 bytes */
+
+/* 1.6. A player's motion sensors now (motion). */
+typedef struct LumaInputMotion {
+    uint32_t size;      /* sizeof(LumaInputMotion) */
+    uint32_t has;       /* LUMA_INPUT_MOTION_* */
+    float gyro[3];      /* GYRO: turn rate in radians a second: pitch (about the pad's right), yaw (about up), roll */
+    float accel[3];     /* ACCEL: in g: right, up out of the face, toward the player */
+    float tilt[3];      /* TILT: as LumaInputGame.tilt */
+    float sub_tilt[3];  /* TILT */
+    float roll[2];      /* ROLL: a Wii Remote's pointer roll */
+    float distance;     /* DISTANCE: a Wii Remote's, sensor bar widths */
+} LumaInputMotion;      /* 68 bytes */
+
+/* 1.6. The touchpad of a PlayStation or Steam controller (touch). */
+typedef struct LumaInputTouch {
+    uint32_t size; /* sizeof(LumaInputTouch) */
+    uint32_t down; /* 1: a finger is on it */
+    float x, y;    /* where, 0 to 1 across it, from the left and from the top; 0 while up */
+} LumaInputTouch;  /* 16 bytes */
+
+/* 1.6. The family a controller's button pictures belong to. */
+enum {
+    LUMA_INPUT_ICONS_KEYBOARD = 0,
+    LUMA_INPUT_ICONS_XBOX = 1,
+    LUMA_INPUT_ICONS_SWITCH = 2,
+    LUMA_INPUT_ICONS_PLAYSTATION = 3,
+    LUMA_INPUT_ICONS_STEAM = 4,
+    LUMA_INPUT_ICONS_GENERIC = 5
+};
+/* 1.6. What a controller has (bits). */
+enum {
+    LUMA_INPUT_CAN_RUMBLE = 1u << 0,
+    LUMA_INPUT_CAN_HD_RUMBLE = 1u << 1, /* rumble_ex's frequencies reach it */
+    LUMA_INPUT_CAN_LIGHT = 1u << 2,     /* set_light reaches it */
+    LUMA_INPUT_CAN_GYRO = 1u << 3,
+    LUMA_INPUT_CAN_TOUCH = 1u << 4
+};
+#define LUMA_INPUT_MODEL_MOST 64u
+/* 1.6. A player's controller (controller_info). */
+typedef struct LumaInputController {
+    uint32_t size;         /* sizeof(LumaInputController) */
+    uint32_t icons;        /* LUMA_INPUT_ICONS_* */
+    uint32_t capabilities; /* LUMA_INPUT_CAN_* */
+    int32_t battery;       /* percent, 0 to 100; -1: it does not say */
+    uint32_t charging;     /* 1: on its cable and charging */
+    uint32_t wireless;     /* 1: Bluetooth or a radio receiver */
+    char model[LUMA_INPUT_MODEL_MOST]; /* UTF-8, ends in 0 */
+} LumaInputController;     /* 88 bytes */
+
+/* 1.6. The modifiers held with a key (bits). */
+enum {
+    LUMA_INPUT_MOD_SHIFT = 1u << 0,
+    LUMA_INPUT_MOD_CTRL = 1u << 1,
+    LUMA_INPUT_MOD_ALT = 1u << 2
+};
+
+/* 1.6. A keyboard key's state (key_state). */
+typedef struct LumaInputKey {
+    uint32_t size;         /* sizeof(LumaInputKey) */
+    uint32_t down;         /* 1: held */
+    uint32_t just_pressed; /* 1: went down this game frame */
+    uint32_t released;     /* 1: went up this game frame */
+    uint32_t modifiers;    /* LUMA_INPUT_MOD_* held */
+} LumaInputKey;            /* 20 bytes */
 
 typedef struct LumaInputService {
     LumaServiceTable base;
@@ -260,6 +353,35 @@ typedef struct LumaInputService {
        Settings or the HOME menu is open, held again after. LUMA_OK; `on` other than 0 or 1: LUMA_E_ARGUMENT,
        reported. */
     int32_t (*capture_game_input)(const LumaMod* mod, int32_t on);
+    /* 1.6. Game thread. How many players have a controller of their own: 1 (as without a mod: every controller drives
+       player 0, co-star mode's aside) to 4. With 2 or more, the controllers attached after the first become players 1,
+       2, 3 and stop driving player 0; read them with game(1..3) and drive extra players with player.set_input. The
+       newest mod's number holds; 1, or its mod's end, gives it back to the mod before it. LUMA_OK; 0 or above 4:
+       LUMA_E_ARGUMENT, reported. */
+    int32_t (*seats)(const LumaMod* mod, uint32_t players);
+    /* 1.6. Game thread. The colour of the light bar of `player`'s controller (a DualSense's or DualShock 4's), each 0
+       to 255, until light_off or the mod's end; the newest mod's colour holds. It shows while Nebula is in front.
+       LUMA_OK; a controller without a light: LUMA_E_ABSENT (an answer; the colour is kept for one that has it); a
+       player of LUMA_INPUT_PLAYERS or more, a colour above 255: LUMA_E_ARGUMENT, reported. */
+    int32_t (*set_light)(const LumaMod* mod, uint32_t player, uint32_t red, uint32_t green, uint32_t blue);
+    /* 1.6. Game thread. `player`'s light is the game's again. LUMA_OK. */
+    int32_t (*light_off)(const LumaMod* mod, uint32_t player);
+    /* 1.6. Game thread. As rumble, with the two motors (and HD rumble's frequencies) apart. It plays beside the game's
+       own rumble, which stands back while this is stronger. LUMA_OK; a device without a motor: LUMA_E_ABSENT; a bad
+       player, strength, frequency or time, a size below 24: LUMA_E_ARGUMENT, reported. */
+    int32_t (*rumble_ex)(const LumaMod* mod, uint32_t player, const LumaInputRumble* rumble);
+    /* 1.6. Game thread. `player`'s motion now. LUMA_OK; nothing to measure with: LUMA_E_ABSENT (has 0). */
+    int32_t (*motion)(const LumaMod* mod, uint32_t player, LumaInputMotion* out);
+    /* 1.6. Game thread. `player`'s touchpad. LUMA_OK; no controller with one: LUMA_E_ABSENT. */
+    int32_t (*touch)(const LumaMod* mod, uint32_t player, LumaInputTouch* out);
+    /* 1.6. Game thread. The controller `player` plays with. LUMA_OK; keyboard, touch screen or nobody: LUMA_E_ABSENT. */
+    int32_t (*controller_info)(const LumaMod* mod, uint32_t player, LumaInputController* out);
+    /* 1.6. Game thread. The keyboard key named `key` (the names a key option takes: "A", "F5", "Space", "LeftShift").
+       While Settings or the HOME menu is open, text is being typed or Nebula is not in front, every key reads up.
+       There is no history and no text. The first call asks Nebula to start reading, and can answer LUMA_E_ABSENT until
+       the next frame (motion, touch and controller_info do the same). LUMA_OK; a device without a keyboard: LUMA_E_ABSENT; a name that is no key:
+       LUMA_E_NOT_FOUND; a null argument or a size below 20: LUMA_E_ARGUMENT, reported. */
+    int32_t (*key_state)(const LumaMod* mod, const char* key, LumaInputKey* out);
 } LumaInputService;
 
 /* ---- input.inject 1.0 (permission "input.inject") ---------------------------------------------------------------- */

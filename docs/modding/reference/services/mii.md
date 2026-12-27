@@ -16,9 +16,9 @@ A Mii's ID is 16 lower-case hex digits and stays the same for as long as the Mii
 | | |
 |---|---|
 | Name | `mii` |
-| Version | 1.0 |
+| Version | 1.1 |
 | Permission | None |
-| C import | `LUMA_SERVICE(slot, "mii", "1.0")` |
+| C import | `LUMA_SERVICE(slot, "mii", "1.1")` |
 | Header | `native/include/luma_mii.h` |
 | LumaScript | `use svc.mii` |
 
@@ -309,6 +309,66 @@ int32_t (*watch)(const LumaMod* mod, LumaEventFn fn, void* user);
 ```
 
 `fn` is called on the game thread once after the library changes; `e.kind` is `Changed` and `e.value` the number of Miis. A mod has one such function; `none` stops it.
+
+### `export_bytes`
+
+```lumascript
+mii.export_bytes(id: text) -> bytes?
+```
+
+```c
+int32_t (*export_bytes)(const LumaMod* mod, const char* id, const void** data, uint64_t* bytes);
+```
+
+1.1. The Wii Mii record of the Mii `id`: `LUMA_MII_RECORD_BYTES` (74) bytes, as a `.mii` file holds, good until the next call of `export_bytes`. Use it to send the player's Mii to other players, or to store it with a ghost.
+
+The record holds the Mii's name, its creator's name, its birthday and its ID, which names the console that made it. It leaves this computer only if your mod sends it, which needs a `net` permission.
+
+`LUMA_OK`; `""` or an ID no Mii has: `LUMA_E_NOT_FOUND` (not reported); a null id, data or bytes: `LUMA_E_ARGUMENT` (reported).
+
+### `attach_head_bytes`
+
+```lumascript
+mii.attach_head_bytes(actor: LiveActor, data: bytes, joint: text, place: mii.Place?) -> mii.Head?
+```
+
+```c
+int32_t (*attach_head_bytes)(const LumaMod* mod, LumaActor actor, const void* data, uint32_t size,
+                             const char* joint, const LumaPlace* place, LumaMiiHead* out);
+```
+
+1.1. `attach_head` with the Mii given as a record, such as another player's. The record is not added to the library. Every head function works on the handle.
+
+Bytes from a network can be anything. Bytes that are no Mii: `LUMA_E_FORMAT` (not reported). A null data or a size that is not 74: `LUMA_E_ARGUMENT` (reported). The other answers are `attach_head`'s.
+
+### `icon_bytes`
+
+```lumascript
+mii.icon_bytes(data: bytes, expr: mii.Expression) -> draw.Texture?
+```
+
+```c
+int32_t (*icon_bytes)(const LumaMod* mod, const void* data, uint32_t size, LumaMiiExpression expr,
+                      LumaDrawTexture* out);
+```
+
+1.1. `icon_of` with the Mii given as a record. Call it in each frame that draws the picture, and do not keep the texture: a mod has at most `LUMA_MII_BYTE_ICONS_MOST` (64) of these pictures, and past that the one asked for longest ago is drawn over.
+
+`LUMA_OK`; `LUMA_E_NOT_FOUND` until the picture is drawn; bytes that are no Mii: `LUMA_E_FORMAT`; a null data or out, a size that is not 74 or an unknown expression: `LUMA_E_ARGUMENT` (reported); no room for another picture this frame: `LUMA_E_LIMIT`.
+
+This script draws the first Mii's face from its record, as a game with other players would draw theirs.
+
+```lumascript
+use svc.mii
+use svc.draw
+
+on draw draw.Point.HudAfter {
+    guard let who = mii.at(0) else { return }
+    if let record = mii.export_bytes(who.id), let face = mii.icon_bytes(record, mii.Expression.Smile) {
+        draw.image(face, draw.Rect { x: 40.0, y: 40.0, w: 128.0, h: 128.0 }, none, color(1.0, 1.0, 1.0, 1.0))
+    }
+}
+```
 
 ## Further reading
 

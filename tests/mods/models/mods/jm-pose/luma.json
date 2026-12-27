@@ -1,0 +1,19 @@
+{
+  "format": "1.0",
+  "id": "jm-pose",
+  "name": "jm-pose",
+  "version": "1.0.0",
+  "summary": "J's test mod jm-pose.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "layers": [
+    {
+      "name": "base"
+    }
+  ],
+  "nebula": ">=2.0.1"
+}

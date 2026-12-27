@@ -1,0 +1,111 @@
+{
+  "harness": 1,
+  "name": "2517-hardware",
+  "about": "input 1.6 with no controller: seats 1 to 4, player 3 read, light/rumble/motion/touch/info answer ABSENT or OK, wrong values refused, the first key_state asks the host to read (ABSENT), a later one reads F2 up, injected tilt and distance reach the game's read",
+  "proves": [
+    "services.input"
+  ],
+  "mods": [
+    "../mods/in-hw"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.in-hw.motion_read",
+        "exists": true
+      },
+      "end": true,
+      "timeout": 1500
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.in-hw.seats_4",
+      "is": 0
+    },
+    {
+      "fact": "mod.in-hw.seats_0",
+      "is": 1
+    },
+    {
+      "fact": "mod.in-hw.seats_5",
+      "is": 1
+    },
+    {
+      "fact": "mod.in-hw.game_3",
+      "is": -6
+    },
+    {
+      "fact": "mod.in-hw.game_4",
+      "is": 1
+    },
+    {
+      "fact": "mod.in-hw.light_red_256",
+      "is": 1
+    },
+    {
+      "fact": "mod.in-hw.light_off",
+      "is": 0
+    },
+    {
+      "fact": "mod.in-hw.rumble_2",
+      "is": 1
+    },
+    {
+      "fact": "mod.in-hw.key_unknown",
+      "is": 1
+    },
+    {
+      "fact": "mod.in-hw.key_null",
+      "is": 1
+    },
+    {
+      "fact": "mod.in-hw.inject_begin",
+      "is": 0
+    },
+    {
+      "fact": "mod.in-hw.motion_read",
+      "at_least": 50
+    },
+    {
+      "fact": "mod.in-hw.key_down_frames",
+      "is": 0
+    },
+    {
+      "fact": "mod.in-hw.key_first",
+      "is": -6
+    },
+    {
+      "fact": "mod.in-hw.motion",
+      "is": -6
+    },
+    {
+      "fact": "mod.in-hw.touch",
+      "is": -6
+    },
+    {
+      "fact": "mod.in-hw.info",
+      "is": -6
+    },
+    {
+      "fact": "mod.in-hw.rumble_ex",
+      "is": -6
+    },
+    {
+      "fact": "mod.in-hw.light",
+      "is": -6
+    },
+    {
+      "fact": "mod.in-hw.end",
+      "is": 0
+    },
+    {
+      "fact": "mod.in-hw.key_later",
+      "is": 0
+    }
+  ]
+}

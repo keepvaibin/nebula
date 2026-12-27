@@ -1,0 +1,80 @@
+{
+  "harness": 1,
+  "name": "6903-events-kinds",
+  "about": "events 1.1: watch_kinds tells a purple coin, a new restart place once, and the player events with the player as actor; watch still refuses bit 29, watch_kinds bit 37",
+  "proves": [
+    "events.watch"
+  ],
+  "mods": [
+    "../mods/ev-kinds"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 90,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6903
+      ]
+    },
+    {
+      "at": 150,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6904
+      ]
+    },
+    {
+      "at": 200,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ev-kinds.old_bits",
+      "is": -1
+    },
+    {
+      "fact": "mod.ev-kinds.bad_kinds",
+      "is": -1
+    },
+    {
+      "fact": "mod.ev-kinds.watch",
+      "is": 0
+    },
+    {
+      "fact": "mod.ev-kinds.purple",
+      "is": 1
+    },
+    {
+      "fact": "mod.ev-kinds.checkpoint",
+      "is": 7
+    },
+    {
+      "fact": "mod.ev-kinds.checkpoint",
+      "count": 1
+    },
+    {
+      "fact": "mod.ev-kinds.actor_power",
+      "is": 1,
+      "when": "first"
+    },
+    {
+      "fact": "mod.ev-kinds.actor_damage",
+      "is": 1,
+      "when": "first"
+    },
+    {
+      "fact": "mod.ev-kinds.actor_miss",
+      "is": 1,
+      "when": "first"
+    }
+  ]
+}

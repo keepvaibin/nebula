@@ -1289,7 +1289,8 @@ fn permissions(m: &mut M, root: &Value, facts: &mut Facts) {
                 let hp = format!("{ptr}/hosts");
                 if !h.is_array() {
                     m.wrong(h, &hp, "permissions/hosts", "Expect.Array");
-                } else if h.items().is_empty() || h.items().len() > MAX_HOSTS {
+                // None: every server is asked for in play (net.internet's request_host, net 1.5).
+                } else if h.items().len() > MAX_HOSTS {
                     m.at(211, h, &hp, vec![("key", t(name.clone())), ("why", p("Perm.HostCount"))]);
                 }
                 let mut seen: Vec<String> = Vec::new();

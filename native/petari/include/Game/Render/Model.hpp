@@ -391,6 +391,8 @@ public:
     u32 mFlags;
     ModelCalcCallBack mCalcCallBack;
     uintptr_t mUserArea;
+    // A mod's own pose over the model's (anim 1.2): called in calc before mCalcCallBack; null with no mod.
+    ModelCalcCallBack mModCallBack;
     Vec mBaseScale;
     Mtx mBaseTransformMtx;
     Mtx mViewAtCalc;

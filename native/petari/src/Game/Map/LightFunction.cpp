@@ -158,11 +158,24 @@ void LightFunction::recordActorLightInfo(const ActorLightInfo* pInfo) {
     Frame::setLightRecord(&pInfo->mRecords[2], ::diffuseLight(alpha, Vec3f(0.0f, 0.0f, 0.0f)), true);
 }
 
+namespace {
+    // draw.light set_sun's: set at the frame's start, read by every load.
+    const LightFunction::ModSun* sModSun = nullptr;
+};  // namespace
+
+void LightFunction::setModSun(const ModSun* pSun) {
+    ::sModSun = pSun;
+}
+
 void LightFunction::loadActorLightInfo(const ActorLightInfo* pInfo) {
     for (u32 i = 0; i < 3; i++) {
         Frame::useLight(i, pInfo->mRecords[i]);
     }
     Frame::useAmbient(0, NebulaColor8(pInfo->mColor));
+    if (::sModSun != nullptr) {
+        Frame::useLight(0, *::sModSun->light);
+        Frame::useAmbient(0, ::sModSun->ambient);
+    }
 }
 
 void LightFunction::recordLightInfoCoin(const LightInfoCoin* pInfo) {
@@ -181,11 +194,34 @@ void LightFunction::loadLightInfoCoin(const LightInfoCoin* pInfo) {
     Frame::useLight(3, pInfo->mRecords[1]);
 }
 
+void LightFunction::spotAttn(f32 cone, f32 pOut[3]) {
+    const f32 edge = MR::cosDegree(cone);
+    if (cone < 5.0f) {
+        // GX's cosine spot. The sharp one's terms reach 4e7 at 1 degree, and a float sum of them is noise.
+        pOut[0] = -edge / (1.0f - edge);
+        pOut[1] = 1.0f / (1.0f - edge);
+        pOut[2] = 0.0f;
+        return;
+    }
+    // GX's sharp spot: 1 on the axis, 0 from the edge out, flat in the middle and soft at the edge.
+    const f32 d = (1.0f - edge) * (1.0f - edge);
+    pOut[0] = edge * (edge - 2.0f) / d;
+    pOut[1] = 2.0f / d;
+    pOut[2] = -1.0f / d;
+}
+
 void LightFunction::recordPointLight(Frame::LightRecord* pRecord, const PointLightInfo& rInfo) {
     NebulaLight obj = {};
     LightValues::pos(&obj, rInfo.mPos.x, rInfo.mPos.y, rInfo.mPos.z);
     LightValues::distAttn(&obj, rInfo.mRefDistance, rInfo.mRefBrightness, rInfo.mDistAttnFn);
-    LightValues::noSpot(&obj);
+    if (rInfo.mCone == 0.0f) {
+        LightValues::noSpot(&obj);
+    } else {
+        // The cosine the shaders take is between the direction to the light and the stored direction, which `dir` turns
+        // about.
+        spotAttn(rInfo.mCone, obj.angle);
+        LightValues::dir(&obj, rInfo.mAxis[0], rInfo.mAxis[1], rInfo.mAxis[2]);
+    }
     LightValues::color(&obj, rInfo.mColor);
     Frame::setLightRecord(pRecord, obj, false);
 }

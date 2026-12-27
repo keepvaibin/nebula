@@ -237,7 +237,7 @@ public:
     // draw.post (mod_post.h, mod_post_d3d11.cpp): `program` full screen over `picture` (the frame so far, from
     // take_frame_picture) into the scene target; `depth_known` the walker could give the depth terms. No motion here.
     void record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
-                         bool depth_known);
+                         bool depth_known, const TextureHandle* images, const TextureStore& store);
     // draw.native (luma_draw_native.h): `call` with the device and the immediate context between passes, the scene
     // target (with its depth at a scene point), on a context state of its own (the renderer's comes back after it).
     void record_native_call(const NebulaCall& call, LumaDrawNativeFrame& frame, bool scene_point);

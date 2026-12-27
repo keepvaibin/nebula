@@ -62,6 +62,21 @@ int main() {
     expect(id == 0u, "no compiler: id 0");
     expect(std::string(error).find("no compiler") != std::string::npos, "no compiler: said");
 
+    // A 2.0.0 program that declares a name of the pictures' gets the prelude without them; one that only calls them,
+    // or none, gets them.
+    const auto has_pictures = [](const char* body) {
+        return mod_post_source(body, false).find("float4 post_image(uint slot, float2 uv)") != std::string::npos;
+    };
+    expect(has_pictures("float4 post(PostIn i) { return scene(i.uv); }"), "a plain program: the pictures");
+    expect(has_pictures("float4 post(PostIn i) { float4 a = post_image(0, i.uv); return post_image_texel(0, int2(0, 0)); }"),
+           "a program that calls them: the pictures");
+    expect(has_pictures("float4 post(PostIn i) { if (i.uv.x < 1) { } else post_image(0, i.uv); return /* float */ post_image(0, i.uv); }"),
+           "calls after else and a comment: the pictures");
+    expect(!has_pictures("float4 post_image(uint s, float2 uv) { return 0; }\nfloat4 post(PostIn i) { return 0; }"),
+           "its own post_image: no pictures");
+    expect(!has_pictures("static float2 /* mine */\n post_image_size;\nfloat4 post(PostIn i) { return 0; }"),
+           "its own variable post_image_size: no pictures");
+
     set_mod_post_compiler(&fake_compiler, false);
     // No check installed: refused before any compile (M-162).
     expect(mod_post_register(text.data(), static_cast<std::uint32_t>(text.size()), 0u, &id, error, sizeof(error)) ==

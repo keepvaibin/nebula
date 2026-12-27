@@ -1,0 +1,64 @@
+{
+  "harness": 1,
+  "name": "2618-microphones",
+  "about": "audio.microphone 1.1: the microphones listed, counted alike, each with an id and a name, one the default; wrong calls refused; none opened",
+  "proves": [
+    "services.audio.microphone"
+  ],
+  "mods": [
+    "../mods/audio-mic"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4801
+      ]
+    },
+    {
+      "at": 30,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.audio-mic.status",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-mic.counted",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-mic.same",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-mic.whole",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-mic.one_default",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-mic.null_found",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-mic.null_out",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-mic.short",
+      "is": 1
+    }
+  ]
+}

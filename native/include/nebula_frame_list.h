@@ -433,7 +433,8 @@ typedef enum NebulaPassKind {
     NEBULA_PASS_SHOW,       /* the frame drawn so far is the picture this frame shows */
     NEBULA_PASS_SCENE_BEGIN, /* the 3D scene starts: `scene_camera`, `scene_view` */
     NEBULA_PASS_POST,        /* draw.post: program `arg0` (post_register) over the frame into a new picture, the frame
-                                from here; its params the 4 rows of instance_rows from `first_item` */
+                                from here; its params the 4 rows of instance_rows from `first_item`; with `item_count` 5 the
+                                row after them holds four texture ids (bits, 0 none): the pass's pictures */
     NEBULA_PASS_NATIVE,      /* draw.native: native_calls[first_item] called with the frame at draw point `arg0` */
     NEBULA_PASS_COPY_DEPTH,  /* the frame's depth so far becomes `target`'s picture at full precision, in the host's
                                 encoding (reversed: 1 nearest, 0 far); the frame goes on */

@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "game-seed",
+  "name": "game-seed",
+  "version": "1.0.0",
+  "summary": "game-seed (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

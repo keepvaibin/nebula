@@ -531,6 +531,9 @@ public:
         mCurrentTable = tbl;
     }
 
+    /// @brief This player's own two tables (player.set_tuning); null: the game's.
+    void useTables(MarioConstTable* pFirst, MarioConstTable* pSecond);
+
 private:
     /// @brief The array of player character constant tables.
     MarioConstTable* mTable[2];

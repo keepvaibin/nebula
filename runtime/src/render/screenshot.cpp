@@ -38,11 +38,15 @@ struct Job {
     std::uint32_t width = 0u;
     std::uint32_t height = 0u;
     std::vector<std::uint8_t> rgba;
+    Captured done;      // a mod's (empty: a press)
+    bool save = true;
 };
 
 struct Asked {
     std::tm when{};
     Clock::time_point at{};
+    Captured done;
+    bool save = true;
 };
 
 struct State {
@@ -109,6 +113,19 @@ void write_jobs() {
             s.jobs.pop_front();
             s.writing = 1u;
             folder = s.folder;
+        }
+        if (job.done) {
+            for (std::size_t i = 3u; i < job.rgba.size(); i += 4u) job.rgba[i] = 0xffu;
+            try {
+                job.done(job.width, job.height, job.save ? job.rgba : std::move(job.rgba));
+            } catch (const std::exception& error) {
+                std::cerr << "[screenshot] " << error.what() << '\n';
+            }
+            if (!job.save) {
+                const std::lock_guard<std::mutex> hold(s.lock);
+                s.writing = 0u;
+                continue;
+            }
         }
         std::filesystem::path file;
         try {
@@ -187,7 +204,9 @@ void set_folder(std::filesystem::path folder) {
     s.folder = std::move(folder);
 }
 
-bool request() {
+bool request() { return request(Captured{}, true); }
+
+bool request(Captured done, bool save) {
     g_used.store(true, std::memory_order_release);
     State& s = state();
     const std::lock_guard<std::mutex> hold(s.lock);
@@ -195,7 +214,7 @@ bool request() {
         std::cerr << "[screenshot] refused: " << kMost << " pictures still being saved\n";
         return false;
     }
-    s.asked.push_back({local_time(std::time(nullptr)), Clock::now()});
+    s.asked.push_back({local_time(std::time(nullptr)), Clock::now(), std::move(done), save});
     g_waiting.store(static_cast<unsigned>(s.asked.size()), std::memory_order_release);
     return true;
 }
@@ -275,6 +294,8 @@ void deliver(std::uint32_t width, std::uint32_t height, const std::uint8_t* rows
     if (s.taken.empty()) return;
     job.when = s.taken.front().when;
     job.asked = s.taken.front().at;
+    job.done = std::move(s.taken.front().done);
+    job.save = s.taken.front().save;
     s.taken.pop_front();
     s.jobs.push_back(std::move(job));
     if (s.thread) return;
@@ -284,27 +305,45 @@ void deliver(std::uint32_t width, std::uint32_t height, const std::uint8_t* rows
         std::thread(write_jobs).detach();
     } catch (const std::system_error&) {
         s.thread = false;
-        s.jobs.clear();
+        std::deque<Job> lost;
+        lost.swap(s.jobs);
         say(s, false, {});
+        hold.unlock();
+        for (Job& each : lost) {
+            if (each.done) each.done(0u, 0u, {});
+        }
     }
 }
 
 void abandon() {
     State& s = state();
-    const std::lock_guard<std::mutex> hold(s.lock);
-    if (!s.taken.empty()) s.taken.pop_front();
-    say(s, false, {});
-    std::cerr << "[screenshot] no picture could be copied\n";
+    Asked lost;
+    {
+        const std::lock_guard<std::mutex> hold(s.lock);
+        if (!s.taken.empty()) {
+            lost = std::move(s.taken.front());
+            s.taken.pop_front();
+        }
+        if (lost.save) say(s, false, {});
+        std::cerr << "[screenshot] no picture could be copied\n";
+    }
+    if (lost.done) lost.done(0u, 0u, {});
 }
 
 void abandon_all() {
     if (!g_used.load(std::memory_order_acquire)) return;
     State& s = state();
-    const std::lock_guard<std::mutex> hold(s.lock);
-    if (s.taken.empty()) return;
-    s.taken.clear();
-    say(s, false, {});
-    std::cerr << "[screenshot] the pictures under way went with the graphics device\n";
+    std::deque<Asked> lost;
+    {
+        const std::lock_guard<std::mutex> hold(s.lock);
+        if (s.taken.empty()) return;
+        lost.swap(s.taken);
+        say(s, false, {});
+        std::cerr << "[screenshot] the pictures under way went with the graphics device\n";
+    }
+    for (Asked& each : lost) {
+        if (each.done) each.done(0u, 0u, {});
+    }
 }
 
 bool wait(std::chrono::milliseconds limit) {

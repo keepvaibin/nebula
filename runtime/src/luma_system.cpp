@@ -7,7 +7,9 @@
 #include "galaxy/luma_system_platform.h"
 #include "galaxy/luma_mod_memory.h"
 
+
 #include "galaxy/host_extension.h"
+#include "galaxy/launch_payload.h"
 #include "galaxy/live_pause.h"
 #include "galaxy/mod_log.h"
 #include "galaxy/mods.h"
@@ -18,6 +20,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <string_view>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -58,6 +61,19 @@
 #pragma GCC diagnostic pop
 #endif
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
+#elif defined(__linux__) && !defined(__ANDROID__)
+#include <sys/random.h>
+#else
+#include <stdlib.h>
+#endif
+
 namespace galaxy::luma_system {
 namespace {
 
@@ -69,6 +85,18 @@ constexpr std::size_t kUrlMost = 2048u;                    // bytes of a link (i
 constexpr std::uint64_t kLinkSpacingNs = 10'000'000'000ull; // one link a mod in 10 seconds
 constexpr std::uint32_t kFactsLeast = 320u;                                                   // 1.0's whole struct
 constexpr std::uint32_t kDisplayLeast = static_cast<std::uint32_t>(sizeof(LumaSystemDisplay)); // 1.0's whole struct
+constexpr std::uint32_t kSettingsLeast = static_cast<std::uint32_t>(sizeof(LumaSystemSettings)); // 1.3's whole struct
+static_assert(sizeof(LumaSystemSettings) == 84u, "LumaSystemSettings 1.3 is 84 bytes (system.md)");
+constexpr std::uint32_t kWatchMost = 4u;                    // watches a mod
+constexpr std::uint64_t kRandomMost = 65536u;               // bytes a call
+constexpr std::uint32_t kCountersMost = 32u;                // a mod's own counters
+constexpr std::size_t kCounterNameMost = 20u;
+constexpr std::uint64_t kSaveSpacingNs = 1'000'000'000ull;  // one saved screenshot a mod in a second
+constexpr std::uint64_t kPollNs = 100'000'000ull;           // the watches look 10 times a second
+constexpr std::uint64_t kOnlineNs = 1'000'000'000ull;       // the system asked once a second at most
+// The game's own counters (NebulaAchievements.cpp cStatNames): read only here.
+constexpr std::string_view kGameCounters[] = {"jumps",      "spins",     "coins",   "star_bits",
+                                              "lives_lost", "game_overs", "one_ups", "play_seconds"};
 static_assert(offsetof(LumaSystemFacts, dev_mode) == kFactsLeast, "LumaSystemFacts 1.0 is 320 bytes (system.md section 2)");
 static_assert(sizeof(LumaSystemFacts) == 328u, "LumaSystemFacts 1.2 is 328 bytes");
 static_assert(sizeof(LumaSystemDisplay) == 56u, "LumaSystemDisplay 1.0 is 56 bytes (system.md section 2)");
@@ -320,6 +348,7 @@ struct Request {
     ModState* owner = nullptr;  // g_lock; null once the mod is gone (then nothing is posted or called for it)
     Request* next = nullptr;    // g_lock: the owner's list
     bool links = false;         // system.links; else system.clipboard
+    bool picture = false;       // system.screenshot
     bool cancelled = false;     // g_lock: the mod cancelled it (no event)
     bool answered = false;      // g_lock: posted
     bool taken = false;         // game thread, in the event's call
@@ -342,6 +371,10 @@ struct ModState {
     bool link_open = false;            // game thread
     bool linked = false;               // game thread
     std::uint64_t last_link_ns = 0;    // game thread
+    bool picture_open = false;         // game thread
+    std::uint64_t last_save_ns = 0;    // game thread
+    bool saved = false;                // game thread
+    std::atomic<std::uint64_t> random_at{0};  // the test run's sequence
     Request* first = nullptr;          // g_lock
 };
 
@@ -459,7 +492,9 @@ Request* open_request(ModState& state, const LumaMod* mod, bool links, std::uint
 
 // The request no longer counts against its mod's limits (game thread).
 void close_count(ModState& state, const Request& request) noexcept {
-    if (request.links) {
+    if (request.picture) {
+        state.picture_open = false;
+    } else if (request.links) {
         state.link_open = false;
     } else if (state.clipboard_open > 0u) {
         state.clipboard_open--;
@@ -472,7 +507,7 @@ void answer(Request* request) {
     // The Notes are the player's to see whatever the mod did meanwhile (section 6): a link the system took, and a read
     // that gave something to a mod still waiting for it.
     const bool link_opened = request->links && request->status == LUMA_OK;
-    const bool read = !request->links && request->status == LUMA_OK &&
+    const bool read = !request->links && !request->picture && request->status == LUMA_OK &&
                       (request->kind == LUMA_SYSTEM_CLIPBOARD_EVENT_TEXT || request->kind == LUMA_SYSTEM_CLIPBOARD_EVENT_IMAGE);
     const std::string mod_id = request->mod_id;
     const std::string site = request->site;
@@ -527,12 +562,13 @@ void deliver(LumaEventNode* node) {
         if (request->status == LUMA_OK) {
             if (request->kind == LUMA_SYSTEM_CLIPBOARD_EVENT_TEXT) {
                 event.value = request->text.size();
-            } else if (request->kind == LUMA_SYSTEM_CLIPBOARD_EVENT_IMAGE) {
+            } else if (request->kind == LUMA_SYSTEM_CLIPBOARD_EVENT_IMAGE || request->picture) {
                 event.value = (static_cast<std::uint64_t>(request->image.width) << 32u) | request->image.height;
             }
         }
         g_in_call = request;
-        kernel->call(node->mod, request->links ? kLinksName : kClipboardName, request->fn, request->user, &event);
+        kernel->call(node->mod, request->picture ? LUMA_SYSTEM_NAME : request->links ? kLinksName : kClipboardName,
+                     request->fn, request->user, &event);
         g_in_call = nullptr;
     }
     delete request;
@@ -1048,6 +1084,462 @@ std::int32_t links_cancel(const LumaMod* mod, LumaHandle handle) {
     return cancel_request(mod, handle, true, "system.links.cancel");
 }
 
+// ---- system 1.3 ----------------------------------------------------------------------------------------------------
+
+std::atomic<bool> g_has_hooks{false};
+HostHooks g_hooks;  // set before the first mod loads
+
+// The last settings seen (g_settings_lock): `changes` counts how often they differed.
+std::mutex g_settings_lock;
+LumaSystemSettings g_settings_last{};
+
+LumaSystemSettings read_settings() noexcept {
+    LumaSystemSettings now{};
+    if (g_has_hooks.load(std::memory_order_acquire) && g_hooks.settings != nullptr) {
+        g_hooks.settings(now);
+    }
+    now.size = sizeof(now);
+    const std::lock_guard<std::mutex> lock(g_settings_lock);
+    now.changes = g_settings_last.changes;
+    if (now.changes == 0u || std::memcmp(&now, &g_settings_last, sizeof(now)) != 0) {
+        now.changes++;
+        g_settings_last = now;
+    }
+    return now;
+}
+
+struct Watch {
+    const LumaMod* mod;
+    LumaHandle handle;
+    LumaEventFn fn;
+    void* user;
+    std::uint32_t seen;  // the `changes` its mod was last told of (or had when it began)
+};
+std::vector<Watch> g_watches;  // g_lock
+std::atomic<std::uint32_t> g_watch_count{0};
+std::atomic<std::uint64_t> g_next_poll_ns{0};
+
+struct WatchNode {
+    LumaEventNode event;
+    LumaHandle handle;
+    std::uint32_t changes;
+};
+
+void watch_deliver(LumaEventNode* node) {
+    WatchNode* const watch_node = reinterpret_cast<WatchNode*>(node);
+    LumaEventFn fn = nullptr;
+    void* user = nullptr;
+    {
+        const std::lock_guard<std::mutex> lock(g_lock);
+        for (const Watch& watch : g_watches) {
+            if (watch.handle == watch_node->handle && watch.mod == node->mod) {
+                fn = watch.fn;
+                user = watch.user;
+            }
+        }
+    }
+    const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire);
+    if (fn != nullptr && kernel != nullptr) {
+        LumaEvent event{};
+        event.size = sizeof(event);
+        event.kind = LUMA_SYSTEM_EVENT_SETTINGS;
+        event.handle = watch_node->handle;
+        event.value = watch_node->changes;
+        kernel->call(node->mod, LUMA_SYSTEM_NAME, fn, user, &event);
+    }
+    delete watch_node;
+}
+
+void watch_drop(LumaEventNode* node) {
+    delete reinterpret_cast<WatchNode*>(node);
+}
+
+void drop_watches(const LumaMod* mod) {  // g_lock
+    std::erase_if(g_watches, [mod](const Watch& watch) { return watch.mod == mod; });
+    g_watch_count.store(static_cast<std::uint32_t>(g_watches.size()), std::memory_order_release);
+}
+
+std::int32_t system_settings(const LumaMod* mod, LumaSystemSettings* out) {
+    const char* const where = "system.settings";
+    if (const std::int32_t status = enter(mod, where, true); status != LUMA_OK) {
+        return status;
+    }
+    std::uint32_t size = 0;
+    if (luma_struct_size(mod_kernel(), mod, out, &size) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    if (size < kSettingsLeast) {
+        return struct_size(mod, where, "LumaSystemSettings", size, kSettingsLeast);
+    }
+    if (luma_struct_out(mod_kernel(), mod, out, size, read_settings()) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    return LUMA_OK;
+}
+
+std::int32_t system_watch_settings(const LumaMod* mod, LumaEventFn fn, void* user, LumaHandle* out) {
+    const char* const where = "system.watch_settings";
+    if (const std::int32_t status = enter(mod, where, false); status != LUMA_OK) {
+        return status;
+    }
+    if (fn == nullptr) {
+        return argument(mod, where, "fn");
+    }
+    if (luma_out_ready(mod_kernel(), mod, out) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    std::uint32_t open = 0;
+    {
+        const std::lock_guard<std::mutex> lock(g_lock);
+        for (const Watch& watch : g_watches) {
+            open += watch.mod == mod ? 1u : 0u;
+        }
+    }
+    if (open >= kWatchMost) {
+        report(mod, where, 104u, "watches", "4");  // Service.Limit
+        return LUMA_E_LIMIT;
+    }
+    const LumaHandle handle = g_next_handle.fetch_add(1u, std::memory_order_relaxed);
+    if (luma_value_out(mod_kernel(), mod, out, handle) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    const std::uint32_t seen = read_settings().changes;
+    const std::lock_guard<std::mutex> lock(g_lock);
+    g_watches.push_back({mod, handle, fn, user, seen});
+    g_watch_count.store(static_cast<std::uint32_t>(g_watches.size()), std::memory_order_release);
+    return LUMA_OK;
+}
+
+bool system_bytes(std::uint8_t* out, std::size_t size) noexcept {
+#if defined(_WIN32)
+    return BCryptGenRandom(nullptr, out, static_cast<ULONG>(size), BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0;
+#elif defined(__linux__) && !defined(__ANDROID__)
+    for (std::size_t at = 0; at < size;) {
+        const ssize_t got = getrandom(out + at, size - at, 0);
+        if (got <= 0) {
+            return false;
+        }
+        at += static_cast<std::size_t>(got);
+    }
+    return true;
+#else
+    arc4random_buf(out, size);
+    return true;
+#endif
+}
+
+// The test run's bytes: splitmix64 over the mod's id (FNV-1a) and how many 8-byte words it has had.
+std::uint64_t fnv(std::string_view text) noexcept {
+    std::uint64_t hash = 0xcbf29ce484222325ull;
+    for (const char c : text) {
+        hash = (hash ^ static_cast<unsigned char>(c)) * 0x100000001b3ull;
+    }
+    return hash;
+}
+
+void test_bytes(ModState& state, std::uint8_t* out, std::size_t size) noexcept {
+    const std::uint64_t seed = fnv(state.id);
+    for (std::size_t at = 0; at < size; at += 8u) {
+        std::uint64_t z = seed + 0x9E3779B97F4A7C15ull * (state.random_at.fetch_add(1u) + 1u);
+        z = (z ^ (z >> 30u)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27u)) * 0x94D049BB133111EBull;
+        z ^= z >> 31u;
+        std::memcpy(out + at, &z, std::min<std::size_t>(8u, size - at));
+    }
+}
+
+// `data` filled with the system's bytes, or in a test run with the mod's fixed ones.
+std::int32_t random_fill(const LumaMod* mod, std::uint8_t* data, std::size_t size) noexcept {
+    if (deterministic()) {
+        ModState* state = state_of(mod);
+        if (state == nullptr) {
+            return LUMA_E_CANCELLED;
+        }
+        test_bytes(*state, data, size);
+        return LUMA_OK;
+    }
+    return system_bytes(data, size) ? LUMA_OK : LUMA_E_IO;
+}
+
+std::int32_t system_random_bytes(const LumaMod* mod, std::uint8_t* buf, std::uint32_t bytes) {
+    const char* const where = "system.random_bytes";
+    if (const std::int32_t status = enter(mod, where, true); status != LUMA_OK) {
+        return status;
+    }
+    if (bytes == 0u || bytes > kRandomMost) {
+        return argument(mod, where, "bytes");
+    }
+    if (buf == nullptr) {
+        return argument(mod, where, "buf");
+    }
+    std::vector<std::uint8_t> data;
+    try {
+        data.resize(static_cast<std::size_t>(bytes));
+    } catch (...) {
+        return LUMA_E_MEMORY;
+    }
+    if (const std::int32_t status = random_fill(mod, data.data(), data.size()); status != LUMA_OK) {
+        return status;
+    }
+    if (mod_kernel()->copy_out(mod, buf, data.data(), data.size()) != LUMA_OK) {
+        return argument(mod, where, "buf");
+    }
+    return LUMA_OK;
+}
+
+std::int32_t system_random(const LumaMod* mod, std::uint64_t* out) {
+    const char* const where = "system.random";
+    if (const std::int32_t status = enter(mod, where, true); status != LUMA_OK) {
+        return status;
+    }
+    if (luma_out_ready(mod_kernel(), mod, out) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    std::uint64_t value = 0;
+    if (const std::int32_t status = random_fill(mod, reinterpret_cast<std::uint8_t*>(&value), sizeof(value));
+        status != LUMA_OK) {
+        return status;
+    }
+    return luma_value_out(mod_kernel(), mod, out, value) == LUMA_OK ? LUMA_OK : argument(mod, where, "out");
+}
+
+std::atomic<std::uint64_t> g_online_until{0};
+std::atomic<std::uint32_t> g_online{0};
+
+std::int32_t system_is_online(const LumaMod* mod, std::uint32_t* out) {
+    const char* const where = "system.online";
+    if (const std::int32_t status = enter(mod, where, true); status != LUMA_OK) {
+        return status;
+    }
+    if (luma_out_ready(mod_kernel(), mod, out) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    std::uint32_t online = 1u;
+    if (!deterministic()) {
+        const std::uint64_t now = monotonic_ns();
+        if (now >= g_online_until.load()) {
+            const bool hooked = g_has_hooks.load(std::memory_order_acquire) && g_hooks.online != nullptr;
+            g_online.store(!hooked || g_hooks.online() ? 1u : 0u);
+            g_online_until.store(now + kOnlineNs);
+        }
+        online = g_online.load();
+    }
+    return luma_value_out(mod_kernel(), mod, out, online) == LUMA_OK ? LUMA_OK : argument(mod, where, "out");
+}
+
+// Whether this program keeps counters.
+bool counting() noexcept {
+    return g_has_hooks.load(std::memory_order_acquire) && g_hooks.stat_get != nullptr;
+}
+
+// The counter a mod's name names in stats.ini: a game counter's own, else "m<10 hex of the mod's id>_<name>". False: not a
+// name.
+bool counter_of(const LumaMod* mod, const char* name, std::string& stored, bool& game) noexcept {
+    char text[kCounterNameMost + 2u];
+    std::uint64_t length = 0;
+    if (name == nullptr || mod_kernel()->copy_text(mod, name, text, sizeof(text), &length) != LUMA_OK ||
+        !g_hooks.stat_valid(std::string_view(text, static_cast<std::size_t>(length))) ||
+        length > kCounterNameMost) {
+        return false;
+    }
+    const std::string_view asked(text, static_cast<std::size_t>(length));
+    game = std::find(std::begin(kGameCounters), std::end(kGameCounters), asked) != std::end(kGameCounters);
+    if (game) {
+        stored = asked;
+        return true;
+    }
+    const char* id = mod_kernel()->mod_id(mod);
+    char prefix[16];
+    std::snprintf(prefix, sizeof(prefix), "m%010llx_",
+                  static_cast<unsigned long long>(fnv(id != nullptr ? id : "") & 0xFFFFFFFFFFull));
+    stored = prefix;
+    stored += asked;
+    return true;
+}
+
+std::int32_t system_stats_add(const LumaMod* mod, const char* name, std::uint32_t delta) {
+    const char* const where = "system.stats_add";
+    if (const std::int32_t status = enter(mod, where, false); status != LUMA_OK) {
+        return status;
+    }
+    if (!counting()) {
+        return LUMA_E_ABSENT;
+    }
+    std::string stored;
+    bool game = false;
+    if (!counter_of(mod, name, stored, game)) {
+        return argument(mod, where, "name");
+    }
+    if (game) {
+        report(mod, where, 101u, "name");
+        return LUMA_E_DENIED;
+    }
+    if (g_has_hooks.load(std::memory_order_acquire) && g_hooks.benchmark_running != nullptr &&
+        g_hooks.benchmark_running()) {
+        return LUMA_OK;
+    }
+    if (g_hooks.stat_get(stored) == 0u) {
+        // A new counter (or one only ever added 0 to): no more than 32 of this mod's.
+        const std::string all = "\n" + g_hooks.stat_text();
+        const std::string prefix = "\n" + stored.substr(0, stored.find('_') + 1u);
+        std::uint32_t count = 0;
+        for (std::size_t at = all.find(prefix); at != std::string::npos; at = all.find(prefix, at + 1u)) {
+            count++;
+        }
+        if (delta != 0u && count >= kCountersMost) {
+            report(mod, where, 104u, "counters", "32");  // Service.Limit
+            return LUMA_E_LIMIT;
+        }
+    }
+    if (delta != 0u) {
+        g_hooks.stat_add(stored, delta);
+    }
+    return LUMA_OK;
+}
+
+std::int32_t system_stats_get(const LumaMod* mod, const char* name, std::uint64_t* out) {
+    const char* const where = "system.stats_get";
+    if (const std::int32_t status = enter(mod, where, false); status != LUMA_OK) {
+        return status;
+    }
+    if (!counting()) {
+        return LUMA_E_ABSENT;
+    }
+    std::string stored;
+    bool game = false;
+    if (!counter_of(mod, name, stored, game)) {
+        return argument(mod, where, "name");
+    }
+    if (luma_value_out(mod_kernel(), mod, out, std::uint64_t{g_hooks.stat_get(stored)}) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    return LUMA_OK;
+}
+
+std::int32_t system_screenshot(const LumaMod* mod, std::uint32_t flags, LumaEventFn fn, void* user, LumaHandle* out) {
+    const char* const where = "system.screenshot";
+    if (const std::int32_t status = enter(mod, where, false); status != LUMA_OK) {
+        return status;
+    }
+    if ((flags & ~LUMA_SYSTEM_SCREENSHOT_SAVE) != 0u) {
+        return argument(mod, where, "flags");
+    }
+    if (fn == nullptr) {
+        return argument(mod, where, "fn");
+    }
+    if (luma_out_ready(mod_kernel(), mod, out) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    if (!g_has_hooks.load(std::memory_order_acquire) || g_hooks.screenshot == nullptr) {
+        return LUMA_E_ABSENT;
+    }
+    ModState* state = state_of(mod);
+    if (state == nullptr) {
+        return LUMA_E_CANCELLED;
+    }
+    const bool save = (flags & LUMA_SYSTEM_SCREENSHOT_SAVE) != 0u;
+    const std::uint64_t now = monotonic_ns();
+    if (state->picture_open || (save && state->saved && now - state->last_save_ns < kSaveSpacingNs)) {
+        return LUMA_E_BUSY;
+    }
+    Request* const request = open_request(*state, mod, false, LUMA_SYSTEM_EVENT_PICTURE, fn, user);
+    if (request == nullptr) {
+        return LUMA_E_MEMORY;
+    }
+    request->picture = true;
+    state->picture_open = true;
+    state->clipboard_open--;  // counted as a picture, not a clipboard request
+    const auto withdraw = [state, request] {
+        state->picture_open = false;
+        {
+            const std::lock_guard<std::mutex> lock(g_lock);
+            unlink(request);
+        }
+        delete request;
+    };
+    if (luma_value_out(mod_kernel(), mod, out, request->handle) != LUMA_OK) {
+        withdraw();
+        return argument(mod, where, "out");
+    }
+    const bool taken = g_hooks.screenshot(
+        [request](std::uint32_t width, std::uint32_t height, std::vector<std::uint8_t> rgba) {
+            request->image.width = width;
+            request->image.height = height;
+            request->image.rgba = std::move(rgba);
+            request->status = width != 0u && height != 0u ? LUMA_OK : LUMA_E_IO;
+            answer(request);
+        },
+        save);
+    if (!taken) {
+        withdraw();
+        return LUMA_E_BUSY;
+    }
+    if (save) {
+        state->saved = true;
+        state->last_save_ns = now;
+    }
+    return LUMA_PENDING;
+}
+
+std::int32_t system_take_screenshot(const LumaMod* mod, LumaHandle handle, std::uint8_t* rgba, std::uint64_t size) {
+    const char* const where = "system.take_screenshot";
+    if (const std::int32_t status = enter(mod, where, false); status != LUMA_OK) {
+        return status;
+    }
+    Request* request = g_in_call;
+    if (request == nullptr || !request->picture || request->handle != handle || request->node.event.mod != mod ||
+        request->status != LUMA_OK || request->taken) {
+        report(mod, where, 102u);  // Service.Handle
+        return LUMA_E_HANDLE;
+    }
+    if (rgba == nullptr) {
+        return argument(mod, where, "rgba");
+    }
+    if (size < request->image.rgba.size()) {
+        return argument(mod, where, "size");
+    }
+    if (mod_kernel()->copy_out(mod, rgba, request->image.rgba.data(), request->image.rgba.size()) != LUMA_OK) {
+        return argument(mod, where, "rgba");
+    }
+    request->taken = true;
+    return LUMA_OK;
+}
+
+std::int32_t system_cancel(const LumaMod* mod, LumaHandle handle) {
+    const char* const where = "system.cancel";
+    if (const std::int32_t status = enter(mod, where, false); status != LUMA_OK) {
+        return status;
+    }
+    ModState* state = state_of(mod);
+    if (state == nullptr) {
+        return LUMA_E_CANCELLED;
+    }
+    bool found = false;
+    {
+        const std::lock_guard<std::mutex> lock(g_lock);
+        for (std::size_t i = 0; i < g_watches.size(); i++) {
+            if (g_watches[i].mod == mod && g_watches[i].handle == handle) {
+                g_watches.erase(g_watches.begin() + static_cast<std::ptrdiff_t>(i));
+                g_watch_count.store(static_cast<std::uint32_t>(g_watches.size()), std::memory_order_release);
+                found = true;
+                break;
+            }
+        }
+        for (Request* request = state->first; request != nullptr && !found; request = request->next) {
+            if (request->picture && request->handle == handle && !request->cancelled) {
+                request->cancelled = true;
+                state->picture_open = false;
+                found = true;
+            }
+        }
+    }
+    if (!found) {
+        report(mod, where, 102u);  // Service.Handle
+        return LUMA_E_HANDLE;
+    }
+    return LUMA_OK;
+}
+
 // ---- The providers -------------------------------------------------------------------------------------------------
 
 void mod_begin(void*, const LumaMod* mod) {
@@ -1077,6 +1569,8 @@ void mod_gone(void*, const LumaMod* mod) {
     }
     state->clipboard_open = 0;
     state->link_open = false;
+    state->picture_open = false;
+    drop_watches(mod);
     // Its live pause ends with it (its stop, a crash, its take-out).
     if (galaxy::live_pause::held_by(mod)) {
         galaxy::live_pause::forget(mod);
@@ -1100,11 +1594,49 @@ void registered(void*, const LumaServiceKernel* kernel) {
     g_kernel.store(kernel, std::memory_order_release);
 }
 
+// The payload looked at and not yet taken: take() gives each once, a script asks the length first. Game thread.
+std::optional<std::string> g_payload;
+
+std::int64_t system_take_launch_payload(const LumaMod* mod, char* out, std::uint64_t size) {
+    const char* const where = "system.take_launch_payload";
+    if (const std::int32_t status = enter(mod, where, false); status != LUMA_OK) {
+        return status;
+    }
+    if (out == nullptr && size != 0u) {
+        return argument(mod, where, "out");
+    }
+    if (!g_payload) {
+        g_payload = galaxy::launch_payload::take();
+    }
+    if (!g_payload) {
+        return LUMA_E_NOT_FOUND;
+    }
+    const std::int64_t length = static_cast<std::int64_t>(g_payload->size());
+    if (size > g_payload->size()) {
+        if (mod_kernel()->copy_out(mod, out, g_payload->c_str(), g_payload->size() + 1u) != LUMA_OK) {
+            return argument(mod, where, "out");
+        }
+        g_payload.reset();
+    }
+    return length;
+}
+
 const LumaSystemService kSystem = {
     {sizeof(LumaSystemService), LUMA_SYSTEM_MAJOR, LUMA_SYSTEM_MINOR},
     system_facts,
     system_display,
     system_set_live_pause,
+    system_settings,
+    system_watch_settings,
+    system_random_bytes,
+    system_random,
+    system_is_online,
+    system_stats_add,
+    system_stats_get,
+    system_screenshot,
+    system_take_screenshot,
+    system_cancel,
+    system_take_launch_payload,
 };
 
 const LumaSystemClipboardService kClipboard = {
@@ -1147,6 +1679,42 @@ void set_platform(const Platform* platform) noexcept {
 
 LumaSystemDisplay current_display() noexcept {
     return read_display();
+}
+
+void set_host_hooks(const HostHooks& hooks) noexcept {
+    g_hooks = hooks;
+    g_has_hooks.store(true, std::memory_order_release);
+}
+
+void poll_settings() noexcept {
+    if (g_watch_count.load(std::memory_order_acquire) == 0u) {
+        return;
+    }
+    const std::uint64_t now = monotonic_ns();
+    if (now < g_next_poll_ns.load()) {
+        return;
+    }
+    g_next_poll_ns.store(now + kPollNs);
+    const std::uint32_t changes = read_settings().changes;
+    const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire);
+    const std::lock_guard<std::mutex> lock(g_lock);
+    for (Watch& watch : g_watches) {
+        if (watch.seen == changes || kernel == nullptr) {
+            continue;
+        }
+        WatchNode* node = new (std::nothrow) WatchNode{{}, watch.handle, changes};
+        if (node == nullptr) {
+            continue;
+        }
+        node->event.mod = watch.mod;
+        node->event.deliver = watch_deliver;
+        node->event.drop = watch_drop;
+        if (kernel->post(&node->event) != LUMA_OK) {
+            delete node;
+            continue;
+        }
+        watch.seen = changes;
+    }
 }
 
 void set_cutouts(std::span<const ui::Cutout> cutouts) noexcept {

@@ -1,0 +1,14 @@
+{
+  "format": "1.0",
+  "id": "fl-scene",
+  "name": "fl-scene",
+  "version": "1.0.0",
+  "summary": "FB's test mod fl-scene.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "nebula": ">=2.0.1"
+}

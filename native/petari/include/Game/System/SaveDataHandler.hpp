@@ -43,6 +43,9 @@ public:
     // the same bound isLoadStuck says so (SV8). A write the drive refused is tried once more by itself before it is
     // answered failed (SV1).
     bool isDone();
+    // Nothing is with the host and nothing waits to be: a write answered as stuck counts until the host ends it. Where
+    // saves go may then change (save.session).
+    bool isIdle();
     SaveRequest::Result getLastResult() const;
     // SV8: the read asked last has been with the host cStuckNs and is still waited for (isDone false): the load asks the
     // player whether to wait on (keepWaiting) or play without saving.
@@ -113,6 +116,8 @@ public:
     // The save in memory in Nebula.sav's form, as the next save writes it (new[]; the caller deletes it). False: no
     // memory.
     bool makeSave(u8** ppSave, u32* pLength);
+    // A Nebula.sav (new[], as makeSave's) whose only files are user `user`'s three parts of an export (splitExport).
+    bool makeSaveOfExport(int user, const u8* const ppParts[], const u32 pSizes[], u8** ppSave, u32* pLength);
     // A Nebula.sav these make: each file (cFileNum, by user then kind) pointing into it, empty when it has no row for
     // one. False: not one.
     static bool splitSave(const u8* pSave, u32 length, const u8* ppParts[], u32 pSizes[]);

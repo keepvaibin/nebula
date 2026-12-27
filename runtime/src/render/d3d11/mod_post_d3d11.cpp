@@ -6,6 +6,7 @@
 #include "galaxy/render/d3d11/renderer_d3d11.h"
 
 #include "galaxy/render/mod_post.h"
+#include "galaxy/render/texture_store.h"
 
 #include <nebula_frame_list.h>
 
@@ -46,7 +47,7 @@ const RendererD3D11::ModPostShaders* RendererD3D11::mod_post_stages(const ModPos
 // The layout of mod_post.h: the block at b0, the frame, depth and motion at t0 to t2, linear and point clamp at s0 and
 // s1. Into the scene target's pass views (the multisampled colour with MSAA), every sample of a pixel the same value.
 void RendererD3D11::record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
-                                    bool depth_known) {
+                                    bool depth_known, const TextureHandle* images, const TextureStore& store) {
     if (!picture || !picture->view || !live_->color) {
         return;
     }
@@ -99,6 +100,11 @@ void RendererD3D11::record_mod_post(const ModPostProgram& program, ModPostConsta
     if (depth != nullptr) {
         constants.flags |= kModPostHasDepth;
     }
+    for (std::uint32_t i = 0; i < kModPostImages; ++i) {
+        if (images[i].resource != nullptr) {
+            constants.flags |= kModPostHasImage << i;
+        }
+    }
     const d3d11::Context::ConstantPlace block = d3d11::Context::get().put_constants(&constants, sizeof(constants));
     if (block.buffer == nullptr) {
         return;
@@ -107,8 +113,11 @@ void RendererD3D11::record_mod_post(const ModPostProgram& program, ModPostConsta
     ID3D11RenderTargetView* const rtv = live_->rtv();
     ctx->OMSetRenderTargets(1u, &rtv, nullptr);
     d3d11::bind_place(ctx, d3d11::kPixelConstants, 0u, block);
-    ID3D11ShaderResourceView* const views[3] = {picture->view.Get(), depth, nullptr};
-    ctx->PSSetShaderResources(0u, 3u, views);
+    ID3D11ShaderResourceView* views[3 + kModPostImages] = {picture->view.Get(), depth, nullptr};
+    for (std::uint32_t i = 0; i < kModPostImages; ++i) {
+        views[3 + i] = images[i].resource != nullptr ? store.backend().view_at(images[i].srv_index) : nullptr;
+    }
+    ctx->PSSetShaderResources(0u, 3u + kModPostImages, views);
     ID3D11SamplerState* const samplers[2] = {linear_clamp_.Get(), point_clamp_.Get()};
     ctx->PSSetSamplers(0u, 2u, samplers);
     ctx->IASetInputLayout(nullptr);
@@ -124,8 +133,8 @@ void RendererD3D11::record_mod_post(const ModPostProgram& program, ModPostConsta
     ctx->OMSetDepthStencilState(depth_uses_[static_cast<std::size_t>(DepthUse::None)].Get(), 0u);
     ctx->Draw(3u, 0u);
     // The inputs let go (the picture is a target again later, the depth the scene's), the targets too.
-    ID3D11ShaderResourceView* const none[3] = {};
-    ctx->PSSetShaderResources(0u, 3u, none);
+    ID3D11ShaderResourceView* const none[3 + kModPostImages] = {};
+    ctx->PSSetShaderResources(0u, 3u + kModPostImages, none);
     ctx->OMSetRenderTargets(0u, nullptr, nullptr);
     live_->color_dirty |= live_->samples > 1u;
     // The draws after it bind their own state again; the scene pass opens with their first.

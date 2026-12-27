@@ -1,0 +1,142 @@
+{
+  "harness": 1,
+  "name": "3215-model-pose",
+  "about": "content.model 1.3 set_joint_pose on the mod's own 20-block chain beside the player: j10 posed aside takes the blocks above it along (picture posed, against straight and back); every refusal; 16 joints, the 17th LIMIT; the mod taken out with a joint held (picture gone)",
+  "proves": [
+    "model.pose"
+  ],
+  "mods": [
+    "../mods/jm-pose"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3201
+      ]
+    },
+    {
+      "at": 180,
+      "picture": "straight"
+    },
+    {
+      "at": 200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3202
+      ]
+    },
+    {
+      "at": 260,
+      "picture": "posed"
+    },
+    {
+      "at": 280,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3203
+      ]
+    },
+    {
+      "at": 340,
+      "picture": "back"
+    },
+    {
+      "at": 360,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3204
+      ]
+    },
+    {
+      "at": 420,
+      "picture": "posed2"
+    },
+    {
+      "at": 430,
+      "take_out": "jm-pose"
+    },
+    {
+      "at": 500,
+      "picture": "gone"
+    },
+    {
+      "at": 520,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-pose.attach",
+      "is": 0
+    },
+    {
+      "fact": "mod.jm-pose.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.jm-pose.missing",
+      "is": -7
+    },
+    {
+      "fact": "mod.jm-pose.nojoint",
+      "is": -1
+    },
+    {
+      "fact": "mod.jm-pose.nan",
+      "is": -1
+    },
+    {
+      "fact": "mod.jm-pose.small",
+      "is": -1
+    },
+    {
+      "fact": "mod.jm-pose.handle",
+      "is": -3
+    },
+    {
+      "fact": "mod.jm-pose.back",
+      "is": 0
+    },
+    {
+      "fact": "mod.jm-pose.sixteen",
+      "is": 16
+    },
+    {
+      "fact": "mod.jm-pose.over",
+      "is": -4
+    },
+    {
+      "fact": "mod.jm-pose.again",
+      "is": 0
+    },
+    {
+      "fact": "mod.jm-pose.all",
+      "is": 0
+    },
+    {
+      "fact": "mod.jm-pose.after",
+      "is": 0
+    },
+    {
+      "no_log": "GUARD"
+    }
+  ]
+}

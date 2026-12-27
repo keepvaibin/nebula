@@ -21,7 +21,7 @@ extern "C" {
 
 #define LUMA_GAME_NAME "game"
 #define LUMA_GAME_MAJOR 1u
-#define LUMA_GAME_MINOR 1u
+#define LUMA_GAME_MINOR 2u
 
 /* The most comets one dome's schedule lists. */
 #define LUMA_GAME_COMETS_MOST 64u
@@ -105,6 +105,48 @@ typedef struct LumaGameComet {
     uint32_t purple_coins; /* 1: the purple coin comet; 0: the dome's next comet of the other kinds */
 } LumaGameComet;           /* 1.0: 72 bytes */
 
+/* 1.2. A runtime collider (add_collider). */
+typedef LumaHandle LumaGameCollider;
+/* 1.2. Colliders standing at once, all mods together; triangles of one mesh; triangles of all the colliders a stage
+   holds. */
+#define LUMA_GAME_COLLIDERS_MOST 128u
+#define LUMA_GAME_COLLIDER_TRIANGLES_MOST 2048u
+#define LUMA_GAME_COLLIDER_TRIANGLES_ALL_MOST 16384u
+
+typedef enum LumaGameColliderShape {
+    LUMA_GAME_COLLIDER_BOX = 0,
+    LUMA_GAME_COLLIDER_SPHERE = 1,
+    LUMA_GAME_COLLIDER_MESH = 2
+} LumaGameColliderShape;
+
+/* 1.2. Where a collider is and how big. World units (100 is about Mario's height and a half). */
+typedef struct LumaGameColliderDesc {
+    uint32_t size;       /* sizeof(LumaGameColliderDesc) as the mod was built */
+    uint32_t shape;      /* a LumaGameColliderShape */
+    float position[3];   /* its middle; a mesh's points are from here */
+    float rotation[3];   /* degrees about x, y and z, as the game's placements turn */
+    float half_size[3];  /* a box: half its width, height and depth, 1 to 100000; else 0 */
+    float radius;        /* a sphere: 1 to 100000; else 0 */
+    uint32_t coord_count;    /* a mesh: the numbers in coords, 3 a point; else 0 */
+    const float* coords;     /* a mesh's points as x, y, z after each other, from position; else null. Read during the
+                                call */
+    uint32_t corner_count;   /* a mesh: the numbers in corners, 3 a triangle; else 0 */
+    const uint32_t* corners; /* a mesh's triangles, each as the three numbers of its points (from 0); a triangle's front
+                                is where they run counterclockwise; else null. Read during the call */
+} LumaGameColliderDesc;      /* 1.2: 80 bytes on 64-bit systems */
+
+/* 1.2. The progress of the file in play. */
+typedef struct LumaGameProgress {
+    uint32_t size;          /* sizeof(LumaGameProgress) as the mod was built */
+    uint32_t power_stars;   /* Power Stars the file has */
+    uint32_t grand_stars;   /* bit 0 Grand Star 1, to bit 6 Grand Star 7 */
+    uint32_t green_stars;   /* bits 0 to 2 */
+    uint32_t open_domes;    /* 0 to 6 */
+    uint32_t luigi_unlocked; /* 1: the file can be played as Luigi */
+    uint32_t playing_luigi; /* 1: it is being played as Luigi */
+    uint32_t protected_save; /* 1: a save session is on, so changes never reach the player's file */
+} LumaGameProgress;         /* 1.2: 32 bytes */
+
 typedef struct LumaGameService {
     LumaServiceTable base;
     /* 1.0. In the mod's start. Adds a galaxy, and its hungry Luma when hungry_slot is not -1. LUMA_OK; after the
@@ -159,6 +201,91 @@ typedef struct LumaGameService {
        bytes or a control character: LUMA_E_ARGUMENT, reported; past the limits of add_text_replacement: LUMA_E_LIMIT,
        reported. */
     int32_t (*set_player_name_replacement)(const LumaMod* mod, const char* replacement);
+    /* 1.2. The functions below change and read, during play, what the four functions above set in the mod's start. A
+       change lasts until the mod ends: its stop, a crash or its take-out gives back what was there before. */
+    /* 1.2. As set_object_change, at any time: from the next object made (a stage's objects from its next load), where
+       `where` names `object` the game makes `becomes`, or nothing for a null or "" becomes; `object` itself as becomes
+       shows the original. LUMA_OK. A where out of range or a bad text: LUMA_E_ARGUMENT, reported; more than 256
+       different names among all mods' changes: LUMA_E_LIMIT, reported. */
+    int32_t (*change_object)(const LumaMod* mod, uint32_t where, const char* object, const char* becomes);
+    /* 1.2. What `where` makes of `object` now, into out (size bytes, NUL included), and returns its length in bytes:
+       `object` itself where nothing changes it, "" where nothing is made. A where out of range, a bad object, a null
+       out or size 0: LUMA_E_ARGUMENT, reported. */
+    int64_t (*object_change)(const LumaMod* mod, uint32_t where, const char* object, char* out, uint64_t size);
+    /* 1.2. Changes what unlocks a progression row the game or a mod already has, at any time. The row and its new
+       kind must be LUMA_GAME_FLAG_STARS, GALAXY_STARS or TWO_FLAGS: the other kinds are fixed once the game is up.
+       LUMA_OK. A name no row has: LUMA_E_NOT_FOUND; a galaxy or a row it names that there is none of:
+       LUMA_E_NOT_FOUND; both answers, not reported. Another kind, a number out of range, TWO_FLAGS rows that would
+       depend on themselves: LUMA_E_ARGUMENT, reported; more than 256 changes among all mods: LUMA_E_LIMIT,
+       reported. */
+    int32_t (*change_event_flag)(const LumaMod* mod, const LumaGameFlag* flag);
+    /* 1.2. The row `name` as it is now, into *out (out->size set by the mod). LUMA_OK; no such row: LUMA_E_NOT_FOUND,
+       not reported; a bad name or out: LUMA_E_ARGUMENT, reported. */
+    int32_t (*event_flag)(const LumaMod* mod, const char* name, LumaGameFlag* out);
+    /* 1.2. As set_comet_schedule for dome 1 to 6 or a dome a mod added at the start, at any time: the dome begins its
+       new schedule at the top. LUMA_OK. A galaxy there is none of, or a dome with no schedule: LUMA_E_NOT_FOUND, not
+       reported; a null comets, a count of 0 or past LUMA_GAME_COMETS_MOST: LUMA_E_ARGUMENT, reported; before the game
+       made its schedules (in the mod's start): LUMA_E_STATE, reported (use set_comet_schedule there). */
+    int32_t (*change_comet_schedule)(const LumaMod* mod, uint32_t dome, const LumaGameComet* comets, uint32_t count);
+    /* 1.2. Dome `dome`'s schedule as it is now: up to capacity comets into out, and how many there are into *count.
+       LUMA_OK; a dome with no schedule: LUMA_E_NOT_FOUND, not reported; a null count, or a null out with a capacity:
+       LUMA_E_ARGUMENT, reported; in the mod's start: LUMA_E_STATE, reported. */
+    int32_t (*comet_schedule)(const LumaMod* mod, uint32_t dome, LumaGameComet* out, uint32_t capacity, uint32_t* count);
+    /* 1.2. The progress of the file in play. LUMA_OK; no file in play (the title, the file select, the mod's start):
+       LUMA_E_STATE, not reported; a null out or a size below 1.2's: LUMA_E_ARGUMENT, reported. */
+    int32_t (*progress)(const LumaMod* mod, LumaGameProgress* out);
+    /* 1.2. *out 1 when the file has the Power Star `star` (1 to the galaxy's count) of `galaxy`. LUMA_OK; a galaxy
+       that keeps no stars or a star it lacks: LUMA_E_NOT_FOUND, not reported; no file in play: LUMA_E_STATE, not
+       reported; a bad galaxy or out: LUMA_E_ARGUMENT, reported. */
+    int32_t (*power_star)(const LumaMod* mod, const char* galaxy, uint32_t star, uint32_t* out);
+    /* 1.2. Gives (on 1) or takes away (on 0) that star. It changes the player's save: the mod needs the permission
+       save.game, or a save session must be on (svc.save.session), where nothing reaches the player's file; else
+       LUMA_E_DENIED, reported. Statuses otherwise as power_star's; on past 1: LUMA_E_ARGUMENT, reported. */
+    int32_t (*set_power_star)(const LumaMod* mod, const char* galaxy, uint32_t star, uint32_t on);
+    /* 1.2. Grand Star `number` (1 to 7), as set_power_star: the Grand Stars the file has open the Observatory's domes.
+       LUMA_OK; a number out of range or on past 1: LUMA_E_ARGUMENT, reported; else as set_power_star. */
+    int32_t (*set_grand_star)(const LumaMod* mod, uint32_t number, uint32_t on);
+    /* 1.2. Green Star `number` (1 to 3), as set_grand_star. LUMA_OK. */
+    int32_t (*set_green_star)(const LumaMod* mod, uint32_t number, uint32_t on);
+    /* 1.2. Opens the first `count` domes (0 to 6): Grand Stars 1 to count are given and the rest of 1 to 6 taken away.
+       LUMA_OK; a count past 6: LUMA_E_ARGUMENT, reported; else as set_power_star. */
+    int32_t (*set_open_domes)(const LumaMod* mod, uint32_t count);
+    /* 1.2. *out 1 when the progression row `name` is on for the file in play. LUMA_OK; no such row:
+       LUMA_E_NOT_FOUND, not reported; no file in play: LUMA_E_STATE, not reported; a bad name or out:
+       LUMA_E_ARGUMENT, reported. */
+    int32_t (*story_flag)(const LumaMod* mod, const char* name, uint32_t* out);
+    /* 1.2. Turns the progression row `name` on or off for the file in play, whatever its conditions. Only a row the
+       save keeps can be turned (LUMA_E_DENIED, not reported, for one worked out from others: change what it is worked
+       out from). Permission and statuses as set_power_star. LUMA_OK. */
+    int32_t (*set_story_flag)(const LumaMod* mod, const char* name, uint32_t on);
+    /* 1.2. Lets the file play as Luigi on the file select (on 1) or not (on 0). Permission and statuses as
+       set_power_star. LUMA_OK. */
+    int32_t (*set_luigi_unlocked)(const LumaMod* mod, uint32_t on);
+    /* 1.2. Leaves for `stage`, mission `scenario` (1 to 8), at its start point `spawn` (0: the usual start), at the
+       next step, as stepping into a galaxy does. LUMA_OK; a stage there is none of: LUMA_E_NOT_FOUND, not reported; not
+       in a stage, or one already being left: LUMA_E_BUSY, not reported; a bad stage, a scenario or spawn out of range:
+       LUMA_E_ARGUMENT, reported. */
+    int32_t (*warp)(const LumaMod* mod, const char* stage, uint32_t scenario, uint32_t spawn);
+    /* 1.2. Sets the state of the game's random numbers, which its actors and scripts draw from: from here the same
+       calls give the same numbers, so two runs with the same inputs play the same. A value random_state gave before
+       puts that moment back. LUMA_OK. */
+    int32_t (*seed_random)(const LumaMod* mod, uint32_t seed);
+    /* 1.2. *out the state now, for seed_random. LUMA_OK; a null out: LUMA_E_ARGUMENT, reported. */
+    int32_t (*random_state)(const LumaMod* mod, uint32_t* out);
+    /* 1.2. Adds solid ground to the stage: a box, a sphere or a mesh, that players and objects stand on and bump into
+       as the stage's own. It is there until remove_collider, the stage's end or the mod's end. LUMA_OK with *out. Not in a stage, or while it
+       loads: LUMA_E_STATE, not reported. A null desc or out, a number that is not finite or out of range, a mesh with
+       no triangle, a corner past the points, a triangle with no area: LUMA_E_ARGUMENT, reported. Over
+       LUMA_GAME_COLLIDERS_MOST at once, a mesh over LUMA_GAME_COLLIDER_TRIANGLES_MOST triangles, or over
+       LUMA_GAME_COLLIDER_TRIANGLES_ALL_MOST in the stage in all: LUMA_E_LIMIT, reported. */
+    int32_t (*add_collider)(const LumaMod* mod, const LumaGameColliderDesc* desc, LumaGameCollider* out);
+    /* 1.2. Moves and turns a collider from the next step; what stands on it is carried along. rotation in degrees. LUMA_OK;
+       a handle that is not one of the mod's standing colliders: LUMA_E_HANDLE, reported; a number that is not finite:
+       LUMA_E_ARGUMENT, reported. */
+    int32_t (*move_collider)(const LumaMod* mod, LumaGameCollider collider, const float position[3], const float rotation[3]);
+    /* 1.2. Takes a collider away from the next step; what stood on it falls. LUMA_OK; a handle that is not one of the
+       mod's standing colliders: LUMA_E_HANDLE, reported. */
+    int32_t (*remove_collider)(const LumaMod* mod, LumaGameCollider collider);
 } LumaGameService;
 
 #ifdef __cplusplus

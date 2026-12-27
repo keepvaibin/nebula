@@ -17,7 +17,7 @@ extern "C" {
 
 #define LUMA_AUDIO_MICROPHONE_NAME "audio.microphone"
 #define LUMA_AUDIO_MICROPHONE_MAJOR 1u
-#define LUMA_AUDIO_MICROPHONE_MINOR 0u
+#define LUMA_AUDIO_MICROPHONE_MINOR 1u
 #define LUMA_AUDIO_MICROPHONE_PERMISSION "audio.microphone"
 #define LUMA_CAPTURE_CAMERA_NAME "capture.camera"
 #define LUMA_CAPTURE_CAMERA_MAJOR 1u
@@ -25,6 +25,7 @@ extern "C" {
 #define LUMA_CAPTURE_CAMERA_PERMISSION "capture.camera"
 
 #define LUMA_AUDIO_MICROPHONE_BLOCK_FRAMES 1024u /* frames in a SAMPLES block */
+#define LUMA_AUDIO_MICROPHONE_DEVICES_MOST 32u   /* 1.1: the most microphones devices lists */
 #define LUMA_CAPTURE_CAMERA_WIDTH_MOST 3840u
 #define LUMA_CAPTURE_CAMERA_HEIGHT_MOST 2160u
 #define LUMA_CAPTURE_CAMERA_FPS_MOST 60u
@@ -38,6 +39,25 @@ typedef enum LumaAudioMicrophoneEvent {
                                                 system refused it), LUMA_E_IO (unplugged, taken by another program).
                                                 The handle is closed after it. */
 } LumaAudioMicrophoneEvent;
+
+/* 1.1. How a microphone is attached, where the system says (Android); else UNKNOWN. */
+enum {
+    LUMA_AUDIO_MICROPHONE_KIND_UNKNOWN = 0,
+    LUMA_AUDIO_MICROPHONE_KIND_BUILT_IN = 1,
+    LUMA_AUDIO_MICROPHONE_KIND_WIRED = 2,
+    LUMA_AUDIO_MICROPHONE_KIND_USB = 3,
+    LUMA_AUDIO_MICROPHONE_KIND_BLUETOOTH = 4
+};
+
+/* 1.1. One microphone of the list (devices). */
+typedef struct LumaAudioMicrophoneDevice {
+    uint32_t size;       /* sizeof(LumaAudioMicrophoneDevice) */
+    uint32_t is_default; /* 1: the one `open` takes now (0 for all on Android, which does not say) */
+    uint32_t kind;       /* LUMA_AUDIO_MICROPHONE_KIND_* */
+    uint32_t reserved;
+    char id[256];   /* what open_device takes, UTF-8: good while it stays plugged in */
+    char name[128]; /* the system's name of it, UTF-8, ends in 0 */
+} LumaAudioMicrophoneDevice; /* 400 bytes */
 
 /* The camera's events (LumaEvent.kind); `handle` is the open's. */
 typedef enum LumaCaptureCameraEvent {
@@ -65,6 +85,18 @@ typedef struct LumaAudioMicrophoneService {
                     LumaHandle* out);
     /* Closes it; no event after. A handle not the mod's: LUMA_E_HANDLE, reported. */
     int32_t (*close)(const LumaMod* mod, LumaHandle microphone);
+    /* 1.1. The microphones there are now, up to `capacity` into out[] (each with its size set by the mod), and how
+       many there are into *found (may exceed capacity; at most LUMA_AUDIO_MICROPHONE_DEVICES_MOST). It asks the
+       system, which takes some milliseconds: call it when the player opens your list, not each frame. LUMA_OK;
+       LUMA_E_ABSENT where Nebula cannot list them (iPhone, iPad and Mac); a null found, a null out with capacity
+       above 0, or a size below 400 in an entry: LUMA_E_ARGUMENT, reported. */
+    int32_t (*devices)(const LumaMod* mod, LumaAudioMicrophoneDevice* out, uint32_t capacity, uint32_t* found);
+    /* 1.1. As open, the microphone `id` of the list (null or "": the default, as open). One that is not there any
+       more ends with ENDED LUMA_E_ABSENT. An id of 256 bytes or more: LUMA_E_ARGUMENT, reported; a named one where
+       Nebula cannot list them: LUMA_E_ABSENT. */
+    /* events: SAMPLES(socket, status, data, value, flags), ENDED(socket, status) */
+    int32_t (*open_device)(const LumaMod* mod, const char* id, const LumaAudioMicrophoneDesc* desc, LumaEventFn fn,
+                           void* user, LumaHandle* out);
 } LumaAudioMicrophoneService;
 
 typedef struct LumaCaptureCameraDesc {

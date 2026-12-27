@@ -22,6 +22,9 @@ namespace galaxy::render {
 enum : std::uint32_t { kModPostReadsDepth = 1u, kModPostReadsMotion = 2u, kModPostReadsAll = 3u };
 // ModPostConstants::flags: what the frame has for the inputs read (a missing one reads as far / no motion).
 enum : std::uint32_t { kModPostHasDepth = 1u, kModPostHasMotion = 2u };
+// A pass's pictures (draw.post 1.1): slot k is bound where the flags have kModPostHasImage << k.
+enum : std::uint32_t { kModPostHasImage = 4u };
+inline constexpr std::uint32_t kModPostImages = 4u;
 // The constant block, 8 rows of 16 bytes: D3D12 root constants at b0, Vulkan push constants (128 bytes, the least
 // every Vulkan device gives).
 struct ModPostConstants {
@@ -41,8 +44,9 @@ struct ModPostConstants {
 static_assert(sizeof(ModPostConstants) == 128u);
 inline constexpr std::uint32_t kModPostConstantWords = sizeof(ModPostConstants) / 4u;
 
-// The binding layout both backends draw with: frame t0, depth t1, motion t2, linear clamp s0, point clamp s1, the
-// block b0. On Vulkan set 0: the frame binding 0, depth 1, motion 2, the samplers 3 and 4, the block push constants.
+// The binding layout the backends draw with: frame t0, depth t1, motion t2, the pass's pictures t3 to t6, linear clamp
+// s0, point clamp s1, the block b0. On Vulkan set 0: the frame binding 0, depth 1, motion 2, the samplers 3 and 4, the
+// pictures 5 to 8, the block push constants.
 struct ModPostProgram {
     std::uint32_t id = 0u;
     std::uint32_t reads = 0u;

@@ -436,16 +436,26 @@ namespace luma {
                 return give(pMod, pWhere, mii, pOut);
             }
 
-            int32_t svcAttachHead(const LumaMod* pMod, LumaActor actor, const char* pIdGiven, const char* pJointGiven,
-                                  const LumaPlace* pPlaceGiven, LumaMiiHead* pOut) {
-                const char* const pWhere = "mii.attach_head";
-                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
-                    return status;
+            // A record the mod gave, as the game takes it: LUMA_OK and *pOut, or the status (reported where it is the mod's
+            // mistake; bytes that are no Mii are not: they may come from the network).
+            s32 recordOf(const LumaMod* pMod, const char* pWhere, const void* pData, u32 size, ::Mii::Character* pOut) {
+                uint8_t record[LUMA_MII_RECORD_BYTES];
+                if (pData == nullptr || size != LUMA_MII_RECORD_BYTES ||
+                    sKernel->copy_in(pMod, record, pData, sizeof(record)) != LUMA_OK) {
+                    return bad(pMod, pWhere, "data");
                 }
-                char id[64];
-                if (pIdGiven == nullptr || luma_text_in(sKernel, pMod, pIdGiven, id) == LUMA_E_ARGUMENT) {
-                    return bad(pMod, pWhere, "id");
+                const NebulaHostServices* const pServices = nebula_host();
+                if (pServices->mii_decode == nullptr) {
+                    return LUMA_E_ABSENT;
                 }
+                *pOut = ::Mii::Character{};
+                pServices->mii_decode(pServices->user, record, pOut);
+                return ::Mii::isValid(*pOut) ? LUMA_OK : LUMA_E_FORMAT;
+            }
+
+            // A head of the Mii `pMiiGiven`, or (null) of the library's `pId`: the rest of attach_head and attach_head_bytes.
+            s32 attach(const LumaMod* pMod, const char* pWhere, LumaActor actor, const char* pId, const ::Mii::Character* pMiiGiven,
+                       const char* pJointGiven, const LumaPlace* pPlaceGiven, LumaMiiHead* pOut) {
                 char joint[64];
                 if (pJointGiven == nullptr || luma_text_in(sKernel, pMod, pJointGiven, joint) != LUMA_OK) {
                     return bad(pMod, pWhere, "joint");
@@ -465,7 +475,10 @@ namespace luma {
                     return bad(pMod, pWhere, "actor");
                 }
                 ::Mii::Character mii;
-                if (!miiOf(id, &mii) || (joint[0] != 0 && MR::getModelData(pHost)->findJoint(joint) < 0)) {
+                if (pMiiGiven != nullptr) {
+                    mii = *pMiiGiven;
+                }
+                if ((pMiiGiven == nullptr && !miiOf(pId, &mii)) || (joint[0] != 0 && MR::getModelData(pHost)->findJoint(joint) < 0)) {
                     return LUMA_E_NOT_FOUND;
                 }
                 u32 open = 0;
@@ -493,7 +506,7 @@ namespace luma {
                 rEntry.host = pHost;
                 memcpy(rEntry.joint, joint, sizeof(rEntry.joint));
                 restTurnUndone(pHost, joint, rEntry.upright);
-                memcpy(rEntry.id, id, sizeof(rEntry.id));
+                nebula_snprintf(rEntry.id, sizeof(rEntry.id), "%s", pId);  // "": a record's head, which the library never changes
                 rEntry.place = place;
                 rEntry.scale = 1.0f;
                 rEntry.mii = mii;
@@ -514,11 +527,99 @@ namespace luma {
                     char name[96];
                     luma::modlog::jsonString(name, sizeof(name), joint);
                     char json[200];
-                    nebula_snprintf(json, sizeof(json), "{\"id\":\"%.16s\",\"joint\":%s}", id, name);
+                    nebula_snprintf(json, sizeof(json), "{\"id\":\"%.16s\",\"joint\":%s}", rEntry.id, name);
                     fact("attach", rEntry.handle, json);
                 }
                 (void)luma_value_out(sKernel, pMod, pOut, rEntry.handle);
                 return LUMA_OK;
+            }
+
+            int32_t svcAttachHead(const LumaMod* pMod, LumaActor actor, const char* pIdGiven, const char* pJointGiven,
+                                  const LumaPlace* pPlaceGiven, LumaMiiHead* pOut) {
+                const char* const pWhere = "mii.attach_head";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                char id[64];
+                if (pIdGiven == nullptr || luma_text_in(sKernel, pMod, pIdGiven, id) == LUMA_E_ARGUMENT) {
+                    return bad(pMod, pWhere, "id");
+                }
+                return attach(pMod, pWhere, actor, id, nullptr, pJointGiven, pPlaceGiven, pOut);
+            }
+
+            int32_t svcAttachHeadBytes(const LumaMod* pMod, LumaActor actor, const void* pData, uint32_t size,
+                                       const char* pJointGiven, const LumaPlace* pPlaceGiven, LumaMiiHead* pOut) {
+                const char* const pWhere = "mii.attach_head_bytes";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                ::Mii::Character mii;
+                if (const s32 status = recordOf(pMod, pWhere, pData, size, &mii); status != LUMA_OK) {
+                    return status;
+                }
+                return attach(pMod, pWhere, actor, "", &mii, pJointGiven, pPlaceGiven, pOut);
+            }
+
+            int32_t svcExportBytes(const LumaMod* pMod, const char* pIdGiven, const void** ppData, uint64_t* pBytes) {
+                const char* const pWhere = "mii.export_bytes";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                char id[64];
+                if (pIdGiven == nullptr || luma_text_in(sKernel, pMod, pIdGiven, id) == LUMA_E_ARGUMENT) {
+                    return bad(pMod, pWhere, "id");
+                }
+                if (luma_out_ready(sKernel, pMod, ppData) != LUMA_OK) {
+                    return bad(pMod, pWhere, "data");
+                }
+                if (luma_out_ready(sKernel, pMod, pBytes) != LUMA_OK) {
+                    return bad(pMod, pWhere, "bytes");
+                }
+                ::Mii::Character mii;
+                if (!miiOf(id, &mii)) {
+                    return LUMA_E_NOT_FOUND;
+                }
+                const NebulaHostServices* const pServices = nebula_host();
+                if (pServices->mii_encode == nullptr) {
+                    return LUMA_E_ABSENT;
+                }
+                static uint8_t sRecord[LUMA_MII_RECORD_BYTES];  // the game thread's, until the next export
+                pServices->mii_encode(pServices->user, &mii, sRecord);
+                (void)luma_value_out(sKernel, pMod, ppData, static_cast< const void* >(sRecord));
+                (void)luma_value_out(sKernel, pMod, pBytes, static_cast< uint64_t >(sizeof(sRecord)));
+                return LUMA_OK;
+            }
+
+            int32_t svcIconBytes(const LumaMod* pMod, const void* pData, uint32_t size, LumaMiiExpression expression,
+                                 LumaDrawTexture* pOut) {
+                const char* const pWhere = "mii.icon_bytes";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                u32 face = 0;
+                memcpy(&face, &expression, sizeof(face));
+                if (luma_out_ready(sKernel, pMod, pOut) != LUMA_OK) {
+                    return bad(pMod, pWhere, "out");
+                }
+                if (face >= ::Mii::FaceCount) {
+                    return bad(pMod, pWhere, "expr");
+                }
+                ::Mii::Character mii;
+                if (const s32 status = recordOf(pMod, pWhere, pData, size, &mii); status != LUMA_OK) {
+                    return status;
+                }
+                bool full = false;
+                const GameTexture* const pPicture = NebulaMiiIcons::findOwned(mii, face, pMod, LUMA_MII_BYTE_ICONS_MOST, &full);
+                if (pPicture == nullptr) {
+                    return full ? LUMA_E_LIMIT : LUMA_E_NOT_FOUND;
+                }
+                LumaHandle handle = 0;
+                const s32 status = luma::draw::borrowTexture(pMod, pWhere, pPicture, NebulaMiiIcons::cSide * 2,
+                                                             NebulaMiiIcons::cSide * 2, &handle);
+                if (status == LUMA_OK) {
+                    (void)luma_value_out(sKernel, pMod, pOut, static_cast< LumaDrawTexture >(handle));
+                }
+                return status;
             }
 
             int32_t svcSetExpression(const LumaMod* pMod, LumaMiiHead head, LumaMiiExpression expression) {
@@ -792,12 +893,16 @@ namespace luma {
                 svcIcon,
                 svcIconOf,
                 svcWatch,
+                svcExportBytes,
+                svcAttachHeadBytes,
+                svcIconBytes,
             };
 
             // ---- The provider ----
 
             void modGone(void* pUser, const LumaMod* pMod) {
                 (void)pUser;
+                NebulaMiiIcons::release(pMod);
                 for (u32 i = 0; i < sHigh; i++) {
                     if (sHeads[i].handle != 0 && sHeads[i].mod == pMod) {
                         end(sHeads[i], "mod", true);
@@ -1003,6 +1108,21 @@ namespace luma {
             style.alphaTest = 0;
             style.pass = PassStates::use(NEBULA_FACTOR_SRC_ALPHA, NEBULA_FACTOR_INV_SRC_ALPHA, 1, NEBULA_COMPARE_LEQUAL, 1, NEBULA_CULL_NONE, 1, 2);
             drawPass(style, false);
+        }
+
+        // ---- svc.state (LumaState.cpp) ----
+
+        u64 stateMark() {
+            return sNextHandle;
+        }
+
+        // Before the game's memory is put back: heads put on since `mark` come off.
+        void stateRewinding(u64 mark) {
+            for (u32 i = 0; i < sHigh; i++) {
+                if (sHeads[i].handle > mark) {
+                    end(sHeads[i], "restore", true);
+                }
+            }
         }
 
         void released(const void* pStart, const void* pEnd) {

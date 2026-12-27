@@ -2,7 +2,7 @@
 /* LumaCore's content.model service (docs/modding/how-tos/adding-models.md): a model drawn with an actor of the game,
    following its base, one of its joints, or its whole skeleton by joint name; shown, hidden, detached; the player's
    parts listed. 1.2: an attached model moved, its materials shown, hidden and given other textures, and any actor's
-   joint read. Import: LUMA_SERVICE(slot, "content.model", "1.0"). */
+   joint read. 1.3: an attached model's joints posed by the mod. Import: LUMA_SERVICE(slot, "content.model", "1.0"). */
 #ifndef LUMA_CONTENT_MODEL_H
 #define LUMA_CONTENT_MODEL_H
 
@@ -19,12 +19,14 @@ extern "C" {
 
 #define LUMA_CONTENT_MODEL_NAME "content.model"
 #define LUMA_CONTENT_MODEL_MAJOR 1u
-#define LUMA_CONTENT_MODEL_MINOR 2u
+#define LUMA_CONTENT_MODEL_MINOR 3u
 
 /* Models one mod has attached and not yet detached, at once. */
 #define LUMA_CONTENT_MODEL_MOST 64u
 /* Textures one attached model holds in place of its own, at once. */
 #define LUMA_CONTENT_MODEL_TEXTURES_MOST 16u
+/* 1.3: joints of one attached model posed by set_joint_pose, at once. */
+#define LUMA_CONTENT_MODEL_POSES_MOST 16u
 
 /* A model a mod attached: owned by the mod, ended by detach, by its actor's death, by its scene's end, or by the
    mod's. */
@@ -133,6 +135,17 @@ typedef struct LumaContentModelService {
        LUMA_OK. An ended handle, or one of another mod: LUMA_E_HANDLE, reported. Off the game thread:
        LUMA_E_THREAD, reported; while the game takes the mod out: LUMA_E_CANCELLED. */
     int32_t (*share)(const LumaMod* mod, LumaContentModel model);
+    /* 1.3. Game thread. The joint `joint` (null: every joint the model holds, with a null pose) of the attached
+       model stands at `pose` (null: the joint given back) in the world (its size set by the mod; position, turn and scale as joint_pose gives them) from the game's next step on, whatever the model's clip
+       or the actor's skeleton does; the joints below it keep their places relative to it. Set it again each step for a
+       joint that moves (a head that looks, a hand that reaches). LUMA_OK. A joint the model lacks, or a model that shows nothing:
+       LUMA_E_NOT_FOUND, Content.MissingJoint in the mod log. An ended handle: LUMA_E_HANDLE, reported; a null joint
+       with a pose, a pose below this size or with a value that is not a number: LUMA_E_ARGUMENT, reported; more than
+       LUMA_CONTENT_MODEL_POSES_MOST joints of one model: LUMA_E_LIMIT, reported. Off the game thread:
+       LUMA_E_THREAD, reported; while the game takes the mod out: LUMA_E_CANCELLED. A shared model takes it from
+       any mod; a mod's end gives back the joints it posed. */
+    int32_t (*set_joint_pose)(const LumaMod* mod, LumaContentModel model, const char* joint,
+                              const LumaContentModelPose* pose);
 } LumaContentModelService;
 
 #ifdef __cplusplus

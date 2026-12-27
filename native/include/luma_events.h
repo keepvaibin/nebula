@@ -2,7 +2,7 @@
 /* LumaCore's events service (docs/modding/reference/services/events.md): the game's events (a coin, a star, a stage
    starting, an object killed, a sound starting) told to a mod at the start of the frame after they happened, where its
    code may do anything. To act at the moment itself (cancel a hit, change a count), hook the function that raises the
-   event (docs/modding/reference/events.md names each). No permission. Import: LUMA_SERVICE(slot, "events", "1.0"). */
+   event (docs/modding/reference/events.md names each). No permission. Import: LUMA_SERVICE(slot, "events", "1.0"); watch_kinds needs "1.1". */
 #ifndef LUMA_EVENTS_H
 #define LUMA_EVENTS_H
 
@@ -16,7 +16,7 @@ extern "C" {
 
 #define LUMA_EVENTS_NAME "events"
 #define LUMA_EVENTS_MAJOR 1u
-#define LUMA_EVENTS_MINOR 0u
+#define LUMA_EVENTS_MINOR 1u
 
 /* The bytes of an event's name a LumaEventsGame holds, its NUL included. */
 #define LUMA_EVENTS_NAME_MOST 128u
@@ -25,7 +25,7 @@ extern "C" {
 #define LUMA_EVENTS_OTHER_THREAD 1u /* raised off the game thread (the game raises its events on the game thread, stage loads included) */
 
 /* The game's events (LumaEvent.kind), as docs/modding/reference/events.md lists them; watch's `kinds` has bit
-   (1 << kind) for each. Each kind's data is a LumaEventsGame. */
+   (1 << kind) for each (kinds from 29 on: watch_kinds, 1.1). Each kind's data is a LumaEventsGame. */
 typedef enum LumaEventsEvent {
     LUMA_EVENTS_EVENT_STAGE_FRAME = 1,        /* data, a LumaEventsGame (valid during the call): a frame of a stage ran */
     LUMA_EVENTS_EVENT_STAGE_START = 2,        /* data, a LumaEventsGame (valid during the call): a stage started; name the stage, value the mission */
@@ -54,11 +54,22 @@ typedef enum LumaEventsEvent {
     LUMA_EVENTS_EVENT_EFFECT_START = 25,      /* data, a LumaEventsGame (valid during the call): an object started an effect; actor the object, name the effect */
     LUMA_EVENTS_EVENT_SCREEN = 26,            /* data, a LumaEventsGame (valid during the call): a screen layout was shown (value 1) or removed (value 0); name its name */
     LUMA_EVENTS_EVENT_ACTOR_MESSAGE = 27,     /* data, a LumaEventsGame (valid during the call): an object received a message; value the message, actor the receiver, name its name */
-    LUMA_EVENTS_EVENT_PLAYER_ACTION = 28      /* data, a LumaEventsGame (valid during the call): the player started an action; value the action */
+    LUMA_EVENTS_EVENT_PLAYER_ACTION = 28,     /* data, a LumaEventsGame (valid during the call): the player started an action; value the action */
+    /* 1.1, heard through watch_kinds only. */
+    LUMA_EVENTS_EVENT_PURPLE_COIN = 29,  /* data, a LumaEventsGame (valid during the call): a purple coin was collected; value the stage's count now */
+    LUMA_EVENTS_EVENT_STAR_CHIP = 30,    /* data, a LumaEventsGame (valid during the call): a star chip was collected; value its set's count now */
+    LUMA_EVENTS_EVENT_CHECKPOINT = 31,   /* data, a LumaEventsGame (valid during the call): the place the player comes back to moved; value the start's number */
+    LUMA_EVENTS_EVENT_LAUNCH_STAR = 32,  /* data, a LumaEventsGame (valid during the call): a launch star shot the player; actor the star, name its name */
+    LUMA_EVENTS_EVENT_GRAND_STAR = 33,   /* data, a LumaEventsGame (valid during the call): a Grand Star was collected */
+    LUMA_EVENTS_EVENT_HUNGRY_LUMA = 34,  /* data, a LumaEventsGame (valid during the call): a hungry Luma was fed; actor the Luma, value the Star Bits still wanted (0: full) */
+    LUMA_EVENTS_EVENT_FILE_LOAD = 35,    /* data, a LumaEventsGame (valid during the call): a save file is being loaded; value its number, 1 to 6 */
+    LUMA_EVENTS_EVENT_FILE_NEW = 36      /* data, a LumaEventsGame (valid during the call): a new save file is being made; value its number, 1 to 6 */
 } LumaEventsEvent;
 
 /* Every kind watch takes: bits 1 to 28. */
 #define LUMA_EVENTS_ALL 0x1FFFFFFEu
+/* 1.1. Every kind watch_kinds takes: bits 1 to 36. */
+#define LUMA_EVENTS_ALL_KINDS 0x1FFFFFFFFEull
 
 /* One game event as it happened (LumaEvent.data of every kind). */
 typedef struct LumaEventsGame {
@@ -66,7 +77,9 @@ typedef struct LumaEventsGame {
     int32_t value;      /* the kind's number (LumaEvent.value holds it too); 0 where the kind has none */
     uint32_t flags;     /* LUMA_EVENTS_OTHER_THREAD */
     uint32_t name_size; /* the name's length in bytes, without the NUL, even when `name` holds less (0: no name) */
-    uint64_t actor;     /* the object's address (a LiveActor *); 0 where the kind has none, or once its scene is gone */
+    uint64_t actor;     /* the object's address (a LiveActor *); 0 where the kind has none, or once its scene is gone.
+                           1.1: the player's events (damage, miss, power-up, jump, spin, land, action) give the player's
+                           MarioActor, the game's own or an extra one */
     char name[128];     /* the name, UTF-8 with a NUL, cut at LUMA_EVENTS_NAME_MOST - 1 bytes */
 } LumaEventsGame;
 
@@ -86,6 +99,17 @@ typedef struct LumaEventsService {
        POWER_STAR_APPEAR(data), TALK_LINE(data), TALK_CHOICE(data), CUTSCENE_PART(data), CAMERA_CHANGE(data),
        SOUND_START(data), EFFECT_START(data), SCREEN(data), ACTOR_MESSAGE(data), PLAYER_ACTION(data) */
     int32_t (*watch)(const LumaMod* mod, uint32_t kinds, LumaEventFn fn, void* user);
+    /* 1.1. As watch, with the kinds from 29 on: `kinds` has bit (1ull << LUMA_EVENTS_EVENT_*), LUMA_EVENTS_ALL_KINDS
+       for all. A mod has one watch: watch and watch_kinds replace each other's kinds, fn and user. LUMA_OK. A bit
+       outside LUMA_EVENTS_ALL_KINDS: LUMA_E_ARGUMENT, reported (Service.Argument "kinds"). */
+    /* events: STAGE_FRAME(data), STAGE_START(data), PLAYER_DAMAGE(data), PLAYER_MISS(data), POWER_UP(data), COIN(data),
+       STAR_BIT(data), STAR_GET(data), CUTSCENE_START(data), CUTSCENE_END(data), ACTOR_APPEAR(data), ACTOR_KILL(data),
+       PLAYER_SPIN(data), PLAYER_JUMP(data), PLAYER_LAND(data), PAUSE(data), STAGE_END(data), GAME_SAVE(data),
+       POWER_STAR_APPEAR(data), TALK_LINE(data), TALK_CHOICE(data), CUTSCENE_PART(data), CAMERA_CHANGE(data),
+       SOUND_START(data), EFFECT_START(data), SCREEN(data), ACTOR_MESSAGE(data), PLAYER_ACTION(data),
+       PURPLE_COIN(data), STAR_CHIP(data), CHECKPOINT(data), LAUNCH_STAR(data), GRAND_STAR(data), HUNGRY_LUMA(data),
+       FILE_LOAD(data), FILE_NEW(data) */
+    int32_t (*watch_kinds)(const LumaMod* mod, uint64_t kinds, LumaEventFn fn, void* user);
 } LumaEventsService;
 
 #ifdef __cplusplus

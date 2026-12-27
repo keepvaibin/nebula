@@ -41,6 +41,7 @@ enum class SettingsScreen : unsigned {
     ModImporting,     // a mod being imported, or the file dialog open for one
     SaveAsk,          // a save import read or asked about
     SaveWriting,      // a save import being written (the game starts again after it)
+    ModStack,         // a mod proposes a mod list: apply it and restart?
     Count,
 };
 
@@ -88,7 +89,7 @@ enum class SettingsKeyRoute : unsigned {
     }
     const bool looks = screen == Screen::ModPage || screen == Screen::ModLog;  // shows something; left with Back
     const bool asks = screen == Screen::ModOffer || screen == Screen::ModInstall || screen == Screen::ModCrash ||
-                      screen == Screen::ModCommon || screen == Screen::ModConsent;
+                      screen == Screen::ModCommon || screen == Screen::ModConsent || screen == Screen::ModStack;
     const bool busy = screen == Screen::ModImporting || screen == Screen::SaveWriting;
     switch (key) {
     case SettingsKey::F1:
@@ -168,6 +169,7 @@ struct SettingsScreenLook {
     case SettingsScreen::ModImporting: set("MODS", "IMPORT", nullptr, false, SettingsFooter::None, ""); break;
     case SettingsScreen::SaveAsk: set("GENERAL", "IMPORT SAVES", nullptr, false, SettingsFooter::Back, "CANCEL"); break;
     case SettingsScreen::SaveWriting: set("GENERAL", "IMPORT SAVES", nullptr, false, SettingsFooter::None, ""); break;
+    case SettingsScreen::ModStack: set("MODS", nullptr, nullptr, true, SettingsFooter::Back, "NOT NOW"); break;
     case SettingsScreen::None:
     case SettingsScreen::Count: break;
     }

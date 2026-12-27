@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "ji-more",
+  "name": "ji-more",
+  "version": "1.0.0",
+  "summary": "J's test mod ji-more.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

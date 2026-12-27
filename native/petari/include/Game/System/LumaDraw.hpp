@@ -52,8 +52,10 @@ namespace luma {
         // A picture the game keeps (a Mii's face) as a texture of the mod's: the same handle while the mod holds one for
         // it; texture_free lets the handle go, never the picture. LUMA_OK and *pOut, or LUMA_E_LIMIT, reported.
         s32 borrowTexture(const LumaMod* pMod, const char* pWhere, const GameTexture* pTexture, u32 w, u32 h, LumaHandle* pOut);
-        // The mod's texture of that handle, kept alive until letGo even when the mod frees it (content.model
-        // set_texture); null: no such texture of the mod's, or no memory.
+        // The mod's draw.Texture handle as the game's texture object (GameTexture::site() for a layout pane's TexMap,
+        // getWidth/getHeight), for whatever shows a mod's picture: content.model set_texture, ui.set_pane_texture. It is
+        // kept alive until letGo even when the mod frees it or ends; call letGo once for each hold that gave a picture.
+        // A view's picture (draw.view) too. Null: no such texture of the mod's, or no memory. Game thread.
         const GameTexture* hold(const LumaMod* pMod, LumaHandle handle);
         void letGo(const GameTexture* pTexture);
         // The life counter's portrait pane ("PicMario") of one layout: what a mod's portrait replaced.

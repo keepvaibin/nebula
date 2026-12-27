@@ -1,0 +1,109 @@
+{
+  "harness": 1,
+  "name": "2812-assets-cook-modern",
+  "about": "assets 1.2: a PNG, a WAV and a .glb cooked while the game runs, then the texture drawn at the top left, the tone played and the blue quad drawn beside the player (picture shown); cut and hostile files are FORMAT with the cooker's words",
+  "proves": [
+    "services.assets.modern"
+  ],
+  "mods": [
+    "../mods/assets-modern"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4801
+      ]
+    },
+    {
+      "at": 260,
+      "picture": "shown"
+    },
+    {
+      "at": 280,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.assets-modern.asked",
+      "is": 7
+    },
+    {
+      "fact": "mod.assets-modern.png",
+      "is": 0
+    },
+    {
+      "fact": "mod.assets-modern.texture",
+      "is": 0
+    },
+    {
+      "fact": "mod.assets-modern.wav",
+      "is": 0
+    },
+    {
+      "fact": "mod.assets-modern.play",
+      "is": 0
+    },
+    {
+      "fact": "mod.assets-modern.glb",
+      "is": 0
+    },
+    {
+      "fact": "mod.assets-modern.mesh",
+      "is": 0
+    },
+    {
+      "fact": "mod.assets-modern.cut_glb",
+      "is": -15
+    },
+    {
+      "fact": "mod.assets-modern.cut_png",
+      "is": -15
+    },
+    {
+      "fact": "mod.assets-modern.bad_wav",
+      "is": -15
+    },
+    {
+      "fact": "mod.assets-modern.leaving",
+      "is": -15
+    },
+    {
+      "fact": "mod.assets-modern.cut_glb_words",
+      "is": 1
+    },
+    {
+      "fact": "mod.assets-modern.cut_png_words",
+      "is": 1
+    },
+    {
+      "fact": "mod.assets-modern.bad_wav_words",
+      "is": 1
+    },
+    {
+      "fact": "mod.assets-modern.leaving_words",
+      "is": 1
+    },
+    {
+      "no_log": "there is no sound"
+    },
+    {
+      "no_log": "there is no texture"
+    },
+    {
+      "no_log": "GUARD"
+    }
+  ]
+}

@@ -1,0 +1,156 @@
+{
+  "harness": 1,
+  "name": "2465-light-sun-fog",
+  "about": "draw.light 1.1: the mod's sun (sun) and fog (fog) replace the scene's; given back the picture is as at first (back); set again and the mod taken out (gone)",
+  "proves": [
+    "draw.light.scene"
+  ],
+  "mods": [
+    "../mods/fl-scene"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 50,
+      "picture": "bare"
+    },
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2461
+      ]
+    },
+    {
+      "at": 100,
+      "picture": "sun"
+    },
+    {
+      "at": 110,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2462
+      ]
+    },
+    {
+      "at": 150,
+      "picture": "fog"
+    },
+    {
+      "at": 160,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2463
+      ]
+    },
+    {
+      "at": 200,
+      "picture": "back"
+    },
+    {
+      "at": 210,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2464
+      ]
+    },
+    {
+      "at": 250,
+      "picture": "again"
+    },
+    {
+      "at": 260,
+      "take_out": "fl-scene"
+    },
+    {
+      "at": 320,
+      "picture": "gone"
+    },
+    {
+      "at": 330,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fl-scene.sun",
+      "is": 0
+    },
+    {
+      "fact": "mod.fl-scene.fog",
+      "is": 0
+    },
+    {
+      "fact": "mod.fl-scene.sun_back",
+      "is": 0
+    },
+    {
+      "fact": "mod.fl-scene.fog_back",
+      "is": 0
+    },
+    {
+      "fact": "mod.fl-scene.sun_again",
+      "is": 0
+    },
+    {
+      "fact": "mod.fl-scene.fog_again",
+      "is": 0
+    },
+    {
+      "fact": "draw.light.sun",
+      "has": {
+        "mod": "fl-scene",
+        "set": true
+      },
+      "when": "any"
+    },
+    {
+      "fact": "draw.light.sun",
+      "has": {
+        "mod": "fl-scene",
+        "set": false
+      },
+      "when": "any"
+    },
+    {
+      "fact": "draw.light.fog",
+      "has": {
+        "mod": "fl-scene",
+        "set": true
+      },
+      "when": "any"
+    },
+    {
+      "fact": "draw.light.sun",
+      "has": {
+        "set": false
+      },
+      "when": "last"
+    },
+    {
+      "fact": "draw.light.fog",
+      "has": {
+        "set": false
+      },
+      "when": "last"
+    },
+    {
+      "no_log": "GUARD"
+    }
+  ]
+}

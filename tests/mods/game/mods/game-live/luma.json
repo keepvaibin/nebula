@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "game-live",
+  "name": "game-live",
+  "version": "1.0.0",
+  "summary": "game-live (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

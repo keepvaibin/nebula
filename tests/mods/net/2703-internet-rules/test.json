@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2703-internet-rules",
-  "about": "net.internet without a public host: a host luma.json does not name and a \"*.\" entry's parent: DENIED with Net.HostNotNamed; a wrong letter, port 0, null host: ARGUMENT; the 16 sockets count both services; a net.local handle is not net.internet's (HANDLE); net.internet does not listen (DENIED); a name whose addresses are this machine's and a loopback address: ERROR DENIED; a name that does not exist, also through a \"*.\" entry with a final dot: ERROR NOT_FOUND; no other event",
+  "about": "net.internet without a public host: a host luma.json does not name and a \"*.\" entry's parent: DENIED with Net.HostNotNamed; a wrong letter, port 0, null host: ARGUMENT; the 64 sockets count both services; a net.local handle is not net.internet's (HANDLE); net.internet does not listen (DENIED); a name whose addresses are this machine's and a loopback address: ERROR DENIED; a name that does not exist, also through a \"*.\" entry with a final dot: ERROR NOT_FOUND; no other event",
   "proves": [
     "services.net.local",
     "services.net.internet",
@@ -57,7 +57,7 @@
     },
     {
       "fact": "mod.net-internet.listeners_made",
-      "is": 16
+      "is": 64
     },
     {
       "fact": "mod.net-internet.limit_shared",
@@ -81,7 +81,7 @@
     },
     {
       "fact": "mod.net-internet.listeners_closed",
-      "is": 16
+      "is": 64
     },
     {
       "fact": "mod.net-internet.loopback_name",
@@ -153,7 +153,7 @@
       "times": 1
     },
     {
-      "log": "net-internet: net\\.internet\\.tcp_connect reached its limit of 16; it did nothing\\.",
+      "log": "net-internet: net\\.internet\\.tcp_connect reached its limit of 64; it did nothing\\.",
       "times": 1
     }
   ]

@@ -8,13 +8,20 @@
 #include "galaxy/input/controls_engine.h"
 #include "galaxy/input/host_input.h"
 #include "galaxy/input/stick_shape.h"
+#include "galaxy/input/haptics_bus.h"
 #include "galaxy/input_bindings.h"
+#include "galaxy/luma_input_service.h"
 #include "galaxy/native_input.h"
 #include "galaxy/pointer_control.h"
 #include "galaxy/runtime_settings.h"
 
+#include <string_view>
+#include <luma_input.h>
+#include <nebula_game_api.h>
+
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <mutex>
 #include <optional>
 
@@ -27,6 +34,11 @@ PlayerTwo g_co_star_by = PlayerTwo::Nobody;   // guarded by g_co_star_lock
 galaxy::input::PlayerInput g_co_star_input{};  // guarded by g_co_star_lock
 CoStarRumble g_co_star_rumble{};               // guarded by g_co_star_lock
 std::uint8_t g_co_star_level = 0;              // guarded by g_co_star_lock
+struct SeatMotor {
+    std::optional<galaxy::input::DeviceKey> device;
+    std::uint8_t strength = 0;
+};
+std::array<SeatMotor, 4> g_seat_motors{};  // players 3 and 4; guarded by g_co_star_lock
 
 // Player 2, the input sample's thread only (IN2): the controller that is player 2 (kept while it stays connected, so a
 // controller attached later never takes its place), its pointer, back at the middle whenever player 2 begins, and the
@@ -126,6 +138,15 @@ void play_co_star(const CoStarRoute& route, const galaxy::input::ControlsConfig&
         player.buttons.down = held(GameInput::DpadDown);
         player.buttons.left = held(GameInput::DpadLeft);
         player.buttons.right = held(GameInput::DpadRight);
+        if (galaxy::luma_input::seats_wanted() >= 2u) {
+            // input.seats: player 2 walks too (the game's co-star only points; an extra player takes the stick).
+            const in::StickValue stick = in::nunchuk_stick(logic.stick_x, logic.stick_y);
+            player.stick_x = stick.x;
+            player.stick_y = stick.y;
+            player.buttons.c = held(GameInput::C);
+            player.buttons.z = held(GameInput::Z);
+            player.shake = held(GameInput::Shake);
+        }
         rumble = {true, key_of(route.pad), tuning.vibration ? tuning.rumble : std::uint8_t{0}};
     } else if (route.by == PlayerTwo::Mouse) {
         const bool on_picture = mouse_sample.window_focused && mouse_sample.projected.visible;
@@ -150,7 +171,217 @@ std::size_t PadArrivals::newest(std::span<const LivePad> pads) {
     return pads.size();
 }
 
+SeatPads take_seats(std::span<LivePad> pads, std::span<const galaxy::input::DeviceKey> order, std::size_t wanted,
+                    bool second_taken, Seats& seats) {
+    SeatPads taken{};
+    const auto find = [&pads](const galaxy::input::DeviceKey& key) {
+        for (std::size_t i = 0; i < pads.size(); ++i) {
+            if (pads[i].sample.connected && key_of(pads[i]) == key) return i;
+        }
+        return pads.size();
+    };
+    for (std::size_t player = 1; player < kSeatPlayers; ++player) {
+        if (player >= wanted || (player == 1u && second_taken) ||
+            (seats.device[player] && find(*seats.device[player]) == pads.size())) {
+            seats.device[player].reset();
+            seats.pressed[player] = 0u;
+        }
+    }
+    // Player 1 keeps the longest attached controller left that no seat holds.
+    std::optional<galaxy::input::DeviceKey> first;
+    const auto seated = [&seats](const galaxy::input::DeviceKey& key) {
+        return std::any_of(seats.device.begin(), seats.device.end(), [&](const auto& held) { return held == key; });
+    };
+    for (const galaxy::input::DeviceKey& key : order) {
+        if (!first && !seated(key) && find(key) != pads.size()) first = key;
+    }
+    for (std::size_t player = 1; player < wanted && player < kSeatPlayers; ++player) {
+        if (player == 1u && second_taken) continue;
+        if (!seats.device[player]) {
+            for (const galaxy::input::DeviceKey& key : order) {
+                if (key != first && !seated(key) && find(key) != pads.size()) {
+                    seats.device[player] = key;
+                    break;
+                }
+            }
+        }
+        if (seats.device[player]) {
+            const std::size_t index = find(*seats.device[player]);
+            taken[player] = pads[index];
+            pads[index] = {};
+        }
+    }
+    return taken;
+}
+
+galaxy::input::PlayerInput seat_input(const LivePad& pad, const galaxy::input::ControlsConfig& config,
+                                      std::uint32_t& pressed) {
+    namespace in = galaxy::input;
+    using in::GameInput;
+    const in::SchemeTuning& tuning = config.tune(pad.sample.scheme);
+    const in::LogicalInput logic = in::evaluate_pad_bindings(
+        config.table(pad.sample.scheme), pad.sample, in::usable_trigger_threshold(tuning.trigger_threshold), pressed, false);
+    pressed = logic.pressed;
+    const auto held = [&logic](GameInput target) { return logic.held(target); };
+    in::PlayerInput input{};
+    input.buttons.a = held(GameInput::A) || held(GameInput::JumpBack);
+    input.buttons.b = held(GameInput::B);
+    input.buttons.one = held(GameInput::One);
+    input.buttons.two = held(GameInput::Two);
+    input.buttons.plus = held(GameInput::Plus);
+    input.buttons.minus = held(GameInput::Minus);
+    input.buttons.home = held(GameInput::Home);
+    input.buttons.up = held(GameInput::DpadUp);
+    input.buttons.down = held(GameInput::DpadDown);
+    input.buttons.left = held(GameInput::DpadLeft);
+    input.buttons.right = held(GameInput::DpadRight);
+    input.buttons.c = held(GameInput::C);
+    input.buttons.z = held(GameInput::Z);
+    const in::StickValue stick = in::nunchuk_stick(logic.stick_x, logic.stick_y);
+    input.stick_x = stick.x;
+    input.stick_y = stick.y;
+    input.shake = held(GameInput::Shake) || pad.shake_remote;
+    return input;
+}
+
+namespace {
+
+std::uint32_t icons_of(galaxy::input::ControlScheme scheme) noexcept {
+    using galaxy::input::ControlScheme;
+    switch (scheme) {
+    case ControlScheme::Keyboard: return LUMA_INPUT_ICONS_KEYBOARD;
+    case ControlScheme::Xbox: return LUMA_INPUT_ICONS_XBOX;
+    case ControlScheme::SwitchPro:
+    case ControlScheme::SwitchPro2: return LUMA_INPUT_ICONS_SWITCH;
+    case ControlScheme::PlayStation: return LUMA_INPUT_ICONS_PLAYSTATION;
+    case ControlScheme::Steam: return LUMA_INPUT_ICONS_STEAM;
+    case ControlScheme::Generic: break;
+    }
+    return LUMA_INPUT_ICONS_GENERIC;
+}
+
+galaxy::luma_input::Hardware hardware_of(const PublishFrame& frame, const galaxy::input::DeviceKey& key) {
+    using galaxy::input::ControlScheme;
+    galaxy::luma_input::Hardware hardware{};
+    const LivePad* pad = nullptr;
+    for (const LivePad& each : frame.pads) {
+        if (each.sample.connected && key_of(each) == key) pad = &each;
+    }
+    if (pad == nullptr) return hardware;
+    hardware.present = true;
+    hardware.icons = icons_of(key.scheme);
+    hardware.capabilities = LUMA_INPUT_CAN_RUMBLE;
+    if (key.scheme == ControlScheme::SwitchPro) hardware.capabilities |= LUMA_INPUT_CAN_HD_RUMBLE;
+    if (key.scheme == ControlScheme::PlayStation && frame.lights) hardware.capabilities |= LUMA_INPUT_CAN_LIGHT;
+    for (const galaxy::input::ControllerInfo& info : frame.infos) {
+        if (info.scheme != key.scheme || info.slot != key.slot) continue;
+        const std::string_view model = info.model != nullptr ? info.model : "";
+        hardware.model[model.copy(hardware.model, sizeof(hardware.model) - 1u)] = '\0';
+        hardware.battery = info.battery.known() ? static_cast<std::int32_t>(info.battery.percent) : -1;
+        hardware.charging = info.battery.charging;
+        hardware.wireless = info.link == galaxy::input::ControllerLink::Bluetooth ||
+                            info.link == galaxy::input::ControllerLink::Wireless;
+        if (info.sensors && info.gyro) hardware.capabilities |= LUMA_INPUT_CAN_GYRO;
+        if (info.touch && (key.scheme == ControlScheme::PlayStation || key.scheme == ControlScheme::Steam)) {
+            hardware.capabilities |= LUMA_INPUT_CAN_TOUCH;
+        }
+    }
+    if (pad->raw_motion) {
+        hardware.accel_valid = true;
+        std::copy(std::begin(pad->accel_g), std::end(pad->accel_g), hardware.accel);
+        hardware.gyro_valid = !pad->gyro_missing;
+        if (hardware.gyro_valid) std::copy(std::begin(pad->gyro_rad), std::end(pad->gyro_rad), hardware.gyro);
+    }
+    hardware.touch_surface = pad->touch_surface;
+    hardware.touch_down = pad->touch_surface && pad->touch_held;
+    hardware.touch_x = hardware.touch_down ? pad->touch_at[0] : 0.0f;
+    hardware.touch_y = hardware.touch_down ? pad->touch_at[1] : 0.0f;
+    return hardware;
+}
+
+NebulaInputSample sample_of(const galaxy::input::PlayerInput& input, bool spin) noexcept {
+    NebulaInputSample sample{};
+    sample.buttons = galaxy::input::button_bits(input.buttons);
+    sample.stick[0] = input.stick_x;
+    sample.stick[1] = input.stick_y;
+    sample.lean[2] = 1.0f;
+    sample.sub_lean[2] = 1.0f;
+    sample.spin_presses = spin ? 1u : 0u;
+    return sample;
+}
+
+}  // namespace
+
+void publish_players(const PublishFrame& frame, Seats& seats) {
+    namespace service = galaxy::luma_input;
+    std::array<std::optional<galaxy::input::DeviceKey>, kSeatPlayers> device{};
+    device[0] = frame.main;
+    if (frame.co_star != nullptr && frame.co_star->by == PlayerTwo::Controller) device[1] = key_of(frame.co_star->pad);
+    for (std::size_t player = 1; player < kSeatPlayers; ++player) {
+        const bool seated = frame.seats != nullptr && (*frame.seats)[player].has_value();
+        if (!seated) {
+            if (seats.gave[player]) {
+                service::player_gone(static_cast<std::uint32_t>(player));
+                seats.gave[player] = false;
+                seats.shaken[player] = false;
+            }
+            continue;
+        }
+        const LivePad& pad = *(*frame.seats)[player];
+        device[player] = key_of(pad);
+        galaxy::input::PlayerInput input = seat_input(pad, *frame.config, seats.pressed[player]);
+        if (frame.menu) input = {};
+        NebulaInputSample sample = sample_of(input, input.shake && !seats.shaken[player]);
+        seats.shaken[player] = input.shake;
+        service::game_read(static_cast<std::uint32_t>(player), &sample, LUMA_INPUT_DEVICE_PAD, frame.motors);
+        seats.gave[player] = true;
+    }
+    {
+        const std::lock_guard<std::mutex> lock(g_co_star_lock);
+        for (std::size_t player = 2; player < kSeatPlayers; ++player) {
+            const bool seated = frame.seats != nullptr && (*frame.seats)[player].has_value();
+            g_seat_motors[player] = {};
+            if (seated) {
+                const galaxy::input::SchemeTuning& tuning = frame.config->tune((*frame.seats)[player]->sample.scheme);
+                g_seat_motors[player] = {device[player], tuning.vibration ? tuning.rumble : std::uint8_t{0}};
+            }
+        }
+    }
+    if (!service::hardware_wanted()) return;
+    for (std::uint32_t player = 0; player < kSeatPlayers; ++player) {
+        service::publish_hardware(player, device[player] ? hardware_of(frame, *device[player]) : service::Hardware{});
+        if (frame.lights) {
+            const service::LightChoice choice = service::light_choice(player);
+            galaxy::input::haptics::Light light{};
+            if (choice.set && frame.focused) light = {true, {choice.red, choice.green, choice.blue}};
+            galaxy::input::haptics::bus().light(player, light);
+        }
+    }
+    if (frame.keys != nullptr) service::publish_keys(frame.keys->keys, frame.focused && !frame.menu && !service::text_open());
+}
+
 }  // namespace controls
+
+std::uint32_t seat_of(galaxy::input::DeviceKey device, bool* in_use) noexcept {
+    const std::lock_guard<std::mutex> lock(g_co_star_lock);
+    std::uint32_t found = 0u;
+    bool any = false;
+    for (std::uint32_t player = 2; player < 4u; ++player) {
+        if (!g_seat_motors[player].device) continue;
+        any = true;
+        if (*g_seat_motors[player].device == device) found = player;
+    }
+    if (in_use != nullptr) *in_use = any;
+    return found;
+}
+
+bool seat_motor(std::uint32_t player, galaxy::input::DeviceKey* device, std::uint8_t* strength) noexcept {
+    const std::lock_guard<std::mutex> lock(g_co_star_lock);
+    if (player < 2u || player >= 4u || !g_seat_motors[player].device) return false;
+    *device = *g_seat_motors[player].device;
+    *strength = g_seat_motors[player].strength;
+    return true;
+}
 
 void native_game_co_star_rumble(std::uint8_t level) noexcept {
     const std::lock_guard<std::mutex> lock(g_co_star_lock);

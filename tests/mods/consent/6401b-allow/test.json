@@ -49,7 +49,7 @@
             "required": false,
             "new": false,
             "why": "Sends your best times to the board.",
-            "text": "Connects to the internet: api.example.org, *.example.net.",
+            "text": "Connects to the internet: api.example.org, *.example.net. Players and servers you connect to can see your internet address.",
             "roots": ""
           }
         ]

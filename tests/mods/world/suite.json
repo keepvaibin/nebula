@@ -8,10 +8,12 @@
     "2454-mesh",
     "2455-many-meshes",
     "2456-inst-two-mods",
+    "2457-inst-texture",
     "2458-inst-forms",
     "2471-view",
     "2472-view-args",
     "2473-view-stage",
+    "2474-view-big",
     "2481-post",
     "2482-post-many-mods",
     "2491-native",
@@ -20,6 +22,8 @@
     "2493-native-late-take-out",
     "2495-native-trace",
     "2475-mirror-main",
-    "2483-post-in-a-pack"
+    "2483-post-in-a-pack",
+    "2484-post-passes",
+    "2485-post-old-names"
   ]
 }

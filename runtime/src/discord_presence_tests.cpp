@@ -1,9 +1,13 @@
 // Discord Rich Presence: the IPC frames and JSON the worker sends (galaxy/discord_presence.h).
 #include "galaxy/discord_presence.h"
+#include "galaxy/luma_presence_service.h"
+
+#include <luma_presence.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -38,7 +42,10 @@ public:
         unsigned opcode;
         std::string json;
     };
-    FakeDiscord(std::string base, bool silent) : base_(std::move(base)), silent_(silent) {
+    // `script`: once a frame holds `first`, the frames `second` are sent after it (once).
+    using Script = std::vector<std::pair<std::string, std::string>>;
+    FakeDiscord(std::string base, bool silent, Script script = {})
+        : base_(std::move(base)), silent_(silent), script_(std::move(script)) {
 #if defined(_WIN32)
         const std::string name = base_ + "0";
         pipe_ = CreateNamedPipeA(name.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 65536,
@@ -140,6 +147,12 @@ private:
             if (opcode == 0u && !silent_) {
                 send_all(galaxy::discord::frame(1u, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\"}"));
             }
+            for (auto& [when, answer] : script_) {
+                if (!when.empty() && json.find(when) != std::string::npos) {
+                    send_all(answer);
+                    when.clear();
+                }
+            }
         }
 #if defined(_WIN32)
         (void)DisconnectNamedPipe(pipe_);
@@ -151,6 +164,7 @@ private:
 
     std::string base_;
     bool silent_;
+    Script script_;
     bool listening_ = false;
 #if defined(_WIN32)
     HANDLE pipe_ = INVALID_HANDLE_VALUE;
@@ -228,6 +242,273 @@ void stop_during_handshake() {
     expect(!cleared, "RC9: nothing was shown, so nothing is sent but the close");
     detail::set_pipe_for_tests({});
 }
+
+// ---- svc.presence (luma_presence.cpp) against the stand-in ----
+
+std::mutex g_posted_lock;
+std::vector<LumaEventNode*> g_posted;
+int g_reports = 0;
+
+const LumaServiceKernel& kernel() {
+    static const LumaServiceKernel k = [] {
+        LumaServiceKernel out{};
+        out.size = sizeof(out);
+        out.mod_id = [](const LumaMod*) { return "presence-tests"; };
+        out.mod_live = [](const LumaMod*) -> std::int32_t { return 1; };
+        out.game_thread = []() -> std::int32_t { return 1; };
+        out.report = [](const LumaMod*, const char* where, std::uint32_t code, const char* const*, std::uint32_t) {
+            std::printf("  (report %u at %s)\n", code, where);
+            ++g_reports;
+        };
+        out.unknown_mod = [](const char*) {};
+        out.post = [](LumaEventNode* node) -> std::int32_t {
+            const std::lock_guard<std::mutex> lock(g_posted_lock);
+            g_posted.push_back(node);
+            return LUMA_OK;
+        };
+        out.call = [](const LumaMod*, const char*, LumaEventFn fn, void* user, const LumaEvent* event) -> std::int32_t {
+            fn(user, event);
+            return LUMA_OK;
+        };
+        out.copy_in = [](const LumaMod*, void* dest, const void* source, std::uint64_t size) -> std::int32_t {
+            std::memcpy(dest, source, static_cast<std::size_t>(size));
+            return LUMA_OK;
+        };
+        out.copy_out = out.copy_in;
+        out.copy_text = [](const LumaMod*, const char* text, char* to, std::uint64_t cap, std::uint64_t* length) -> std::int32_t {
+            std::size_t size = 0;
+            while (size + 1u < cap && text[size] != '\0') ++size;
+            std::memcpy(to, text, size);
+            to[size] = '\0';
+            if (length != nullptr) *length = size;
+            return text[size] == '\0' ? LUMA_OK : LUMA_E_TOO_LARGE;
+        };
+        out.mod_code = [](const LumaMod*, const void*) -> std::int32_t { return 1; };
+        return out;
+    }();
+    return k;
+}
+
+struct Got {
+    std::vector<std::string> joins;
+    std::vector<LumaPresenceJoin> asks;
+};
+void on_presence(void* user, const LumaEvent* event) {
+    Got& got = *static_cast<Got*>(user);
+    if (event->kind == LUMA_PRESENCE_EVENT_JOIN) {
+        got.joins.emplace_back(static_cast<const LumaPresenceJoin*>(event->data)->secret);
+    } else if (event->kind == LUMA_PRESENCE_EVENT_JOIN_REQUEST) {
+        got.asks.push_back(*static_cast<const LumaPresenceJoin*>(event->data));
+    }
+}
+void frames() {
+    std::vector<LumaEventNode*> now;
+    {
+        const std::lock_guard<std::mutex> lock(g_posted_lock);
+        now.swap(g_posted);
+    }
+    for (LumaEventNode* node : now) node->deliver(node);
+}
+
+bool g_status_on = true;
+
+void events_of_the_wire() {
+    using namespace galaxy::discord;
+    Event e;
+    expect(read_event("{\"cmd\":\"DISPATCH\",\"evt\":\"ACTIVITY_JOIN\",\"data\":{\"secret\":\"abc\"}}", e) &&
+               e.kind == Event::Join && e.secret == "abc",
+           "a join event is read");
+    expect(read_event("{\"cmd\":\"DISPATCH\",\"evt\":\"ACTIVITY_JOIN_REQUEST\",\"data\":{\"user\":{\"id\":\"42\","
+                      "\"username\":\"ab\",\"global_name\":\"Zo\xC3\xAB \\ud83c\\udf1f\",\"avatar\":null}}}",
+                      e) &&
+               e.kind == Event::JoinRequest && e.user_id == "42" && e.user_name == "Zo\xC3\xAB \xF0\x9F\x8C\x9F",
+           "a join request is read, its name in any script");
+    const char* const bad[] = {
+        "",
+        "{",
+        "[]",
+        "{\"cmd\":\"DISPATCH\",\"evt\":\"ACTIVITY_JOIN\",\"data\":{\"secret\":5}}",
+        "{\"cmd\":\"DISPATCH\",\"evt\":\"ACTIVITY_JOIN\",\"data\":{\"secret\":\"a\\u0000b\"}}",
+        "{\"cmd\":\"DISPATCH\",\"evt\":\"ACTIVITY_JOIN\",\"data\":{\"secret\":\"a\\nb\"}}",
+        "{\"cmd\":\"DISPATCH\",\"evt\":\"ACTIVITY_JOIN\",\"data\":{\"secret\":\"\xC0\xAF\"}}",
+        "{\"cmd\":\"DISPATCH\",\"evt\":\"ACTIVITY_JOIN_REQUEST\",\"data\":{\"user\":{\"id\":\"4x\",\"username\":\"ab\"}}}",
+        "{\"cmd\":\"SET_ACTIVITY\",\"evt\":\"ACTIVITY_JOIN\",\"data\":{\"secret\":\"abc\"}}",
+    };
+    for (const char* text : bad) expect(!read_event(text, e), "a frame of another form is no event");
+    expect(!read_event("{\"cmd\":\"DISPATCH\",\"evt\":\"ACTIVITY_JOIN\",\"data\":{\"secret\":\"" +
+                           std::string(129, 'a') + "\"}}",
+                       e),
+           "a secret longer than Discord's is refused");
+    expect(!read_event(std::string(100000, '['), e), "a deep frame is refused");
+
+    Activity a{"Dome", "Two of four"};
+    a.party_id = "p1";
+    a.party_size = 2;
+    a.party_max = 4;
+    a.join_secret = "s3cret";
+    a.start = 100;
+    a.end = 200;
+    a.large_text = "Big";
+    a.small_image = "star";
+    a.small_text = "Small";
+    const std::string json = set_activity_json(1u, a, 5, 1u, false);
+    for (const char* part : {"\"party\":{\"id\":\"p1\",\"size\":[2,4]}", "\"secrets\":{\"join\":\"s3cret\"}",
+                             "\"timestamps\":{\"start\":100,\"end\":200}", "\"large_text\":\"Big\"",
+                             "\"small_image\":\"star\",\"small_text\":\"Small\""}) {
+        expect(json.find(part) != std::string::npos, part);
+    }
+}
+
+#if defined(_WIN32) || defined(NEBULA_TEST_SOCKET)
+void presence_service() {
+    using namespace galaxy::discord;
+    const LumaServiceProvider* const provider = galaxy::luma_presence::providers().front();
+    provider->registered(provider->user, &kernel());
+    const auto* const presence = reinterpret_cast<const LumaPresenceService*>(provider->table);
+    const LumaMod* const mod = reinterpret_cast<const LumaMod*>(&g_posted_lock);
+    const LumaMod* const other = reinterpret_cast<const LumaMod*>(&g_posted);
+
+    const auto event = [](const char* evt, const std::string& data) {
+        return frame(1u, std::string("{\"cmd\":\"DISPATCH\",\"evt\":\"") + evt + "\",\"data\":" + data + "}");
+    };
+    const std::string script =
+        frame(3u, "{\"ping\":1}") + frame(1u, "not json") + event("ACTIVITY_JOIN", "{\"secret\":\"party-7\"}") +
+        event("ACTIVITY_JOIN_REQUEST", "{\"user\":{\"id\":\"1234\",\"username\":\"friend\"}}");
+    FakeDiscord discord(test_base("service"), false, {{"\"ACTIVITY_JOIN_REQUEST\",\"args\"", script}});
+    expect(discord.listening(), "presence: the stand-in listens");
+    detail::set_pipe_for_tests(test_base("service"));
+    set_enabled_provider([] { return g_status_on; });
+    set_activity(Activity{"Good Egg Galaxy", "Dino Piranha"});
+    start("123");
+    expect(discord.wait_for("Good Egg Galaxy", std::chrono::seconds(5)), "presence: the game's status first");
+    expect(!discord.wait_for("SUBSCRIBE", std::chrono::milliseconds(300)), "presence: no subscription without a mod");
+
+    LumaPresenceActivity activity{};
+    activity.size = sizeof(activity);
+    activity.details = "Race night";
+    activity.party_id = "party-7";
+    activity.party_size = 1;
+    activity.party_max = 4;
+    activity.join_secret = "secret-7";
+    LumaPresenceActivity bad = activity;
+    bad.party_size = 5;
+    expect(presence->set(mod, &bad) == LUMA_E_ARGUMENT, "presence: more players than places is refused");
+    bad = activity;
+    bad.party_id = nullptr;
+    bad.party_max = 0;
+    bad.party_size = 0;
+    expect(presence->set(mod, &bad) == LUMA_E_ARGUMENT, "presence: a secret without a party is refused");
+    bad = activity;
+    bad.details = "x";
+    expect(presence->set(mod, &bad) == LUMA_E_ARGUMENT, "presence: a text of one byte is refused");
+    bad = activity;
+    bad.state = "\xff\xfe";
+    expect(presence->set(mod, &bad) == LUMA_E_ARGUMENT, "presence: a text that is not UTF-8 is refused");
+    const std::string long_text(129, 'a');
+    bad.state = long_text.c_str();
+    expect(presence->set(mod, &bad) == LUMA_E_ARGUMENT, "presence: a text of 129 bytes is refused");
+    bad = activity;
+    bad.size = 8;
+    expect(presence->set(mod, &bad) == LUMA_E_ARGUMENT, "presence: a short struct is refused");
+
+    expect(presence->set(mod, &activity) == LUMA_OK, "presence: a status is set");
+    expect(discord.wait_for("Race night", std::chrono::seconds(5)), "presence: the mod's status is shown");
+    expect(presence->set(other, &activity) == LUMA_E_BUSY && presence->clear(other) == LUMA_E_BUSY &&
+               presence->watch(other, on_presence, nullptr) == LUMA_E_BUSY,
+           "presence: a second mod gets BUSY");
+    set_activity(Activity{"Honeyhive Galaxy", ""});
+    expect(!discord.wait_for("Honeyhive", std::chrono::milliseconds(1500)), "presence: the game's status waits under the mod's");
+
+    std::uint32_t where = 9;
+    expect(presence->status(mod, &where) == LUMA_OK && where == LUMA_PRESENCE_SHOWN, "presence: connected");
+    expect(presence->reply(mod, "1234", 1) == LUMA_E_ABSENT, "presence: nobody asked yet: no invite");
+    Got got;
+    expect(presence->watch(mod, on_presence, &got) == LUMA_OK, "presence: watching");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while ((got.joins.empty() || got.asks.empty()) && std::chrono::steady_clock::now() < deadline) {
+        frames();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    expect(got.joins.size() == 1u && got.joins[0] == "party-7", "presence: the join event arrives with its secret");
+    expect(got.asks.size() == 1u && std::strcmp(got.asks[0].id, "1234") == 0 && std::strcmp(got.asks[0].name, "friend") == 0,
+           "presence: the join request arrives with the person");
+    expect(discord.wait_for("\"ping\":1", std::chrono::seconds(2)), "presence: a ping is answered");
+    expect(presence->reply(mod, "999", 1) == LUMA_E_ABSENT, "presence: an id that did not ask is not invited");
+    expect(presence->reply(mod, "1234", 1) == LUMA_OK, "presence: the person is invited");
+    expect(discord.wait_for("SEND_ACTIVITY_JOIN_INVITE\",\"args\":{\"user_id\":\"1234\"}", std::chrono::seconds(5)),
+           "presence: the invite goes to Discord");
+    expect(presence->reply(mod, "1234", 0) == LUMA_E_ABSENT, "presence: a request is answered once");
+
+    expect(presence->clear(mod) == LUMA_OK, "presence: cleared");
+    expect(discord.wait_for("Honeyhive", std::chrono::seconds(5)), "presence: the game's status again after clear");
+    expect(presence->set(other, &activity) == LUMA_E_BUSY, "presence: held while the mod still watches");
+    expect(presence->watch(mod, nullptr, nullptr) == LUMA_OK, "presence: stops watching");
+    LumaPresenceActivity second = activity;
+    second.details = "Second mod";
+    expect(presence->set(other, &second) == LUMA_OK, "presence: free for another mod");
+    expect(discord.wait_for("Second mod", std::chrono::seconds(5)), "presence: and shown");
+    set_activity(Activity{"Battlerock Galaxy", ""});
+    provider->mod_gone(provider->user, other);
+    expect(discord.wait_for("Battlerock", std::chrono::seconds(5)), "presence: the game's status when the mod stops");
+
+    // DISCORD STATUS off: nothing more is sent, the calls still answer.
+    g_status_on = false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    second.details = "Never sent";
+    expect(presence->set(mod, &second) == LUMA_OK, "presence: set answers with the setting off");
+    expect(!discord.wait_for("Never sent", std::chrono::milliseconds(1500)), "presence: nothing reaches Discord when off");
+    expect(presence->status(mod, &where) == LUMA_OK && where == LUMA_PRESENCE_OFF, "presence: status says off");
+    provider->mod_gone(provider->user, mod);
+    g_status_on = true;
+    expect(stop(std::chrono::milliseconds(2500)), "presence: the worker stops");
+    detail::set_pipe_for_tests({});
+}
+
+// Discord takes 5 status changes in 20 s (here in 3): of twelve in a moment five go out, then the last one alone.
+void status_changes_are_counted() {
+    using namespace galaxy::discord;
+    FakeDiscord discord(test_base("rate"), false);
+    expect(discord.listening(), "rate: the stand-in listens");
+    detail::set_pipe_for_tests(test_base("rate"));
+    detail::set_updates_time_for_tests(3000);
+    const auto sent = [&discord] {
+        int n = 0;
+        for (const FakeDiscord::Frame& f : discord.frames()) n += f.json.find("SET_ACTIVITY") != std::string::npos;
+        return n;
+    };
+    set_activity(Activity{"Burst 0.", ""});
+    start("123");
+    expect(discord.wait_for("Burst 0.", std::chrono::seconds(5)), "rate: the first is shown");
+    for (int i = 1; i <= 12; ++i) {
+        set_activity(Activity{"Burst " + std::to_string(i) + ".", ""});
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    expect(sent() == 5, "rate: five changes and no more");
+    expect(discord.wait_for("Burst 12.", std::chrono::seconds(8)), "rate: the last one follows when it may");
+    expect(sent() == 6, "rate: and none of those between");
+    expect(stop(std::chrono::milliseconds(2500)), "rate: the worker stops");
+    detail::set_updates_time_for_tests(20000);
+    detail::set_pipe_for_tests({});
+}
+
+// A frame that says it is a megabyte long: the worker leaves at once instead of waiting for it.
+void a_frame_too_long_ends_the_connection() {
+    using namespace galaxy::discord;
+    const std::string header("\x01\0\0\0\0\0\x10\0", 8u);
+    FakeDiscord discord(test_base("long"), false, {{"Long frame", header + "{\"cmd\":"}});
+    expect(discord.listening(), "long: the stand-in listens");
+    detail::set_pipe_for_tests(test_base("long"));
+    set_activity(Activity{"Long frame", ""});
+    start("123");
+    expect(discord.wait_for("Long frame", std::chrono::seconds(5)), "long: the status is shown");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    while (!discord.ended() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    expect(discord.ended(), "long: the worker closes the pipe");
+    expect(stop(std::chrono::milliseconds(2500)), "long: the worker stops");
+    detail::set_pipe_for_tests({});
+}
+#endif
 #endif
 
 }  // namespace
@@ -265,6 +546,10 @@ int main() {
 #if defined(_WIN32) || defined(NEBULA_TEST_SOCKET)
     stop_clears_and_joins();
     stop_during_handshake();
+    presence_service();
+    status_changes_are_counted();
+    a_frame_too_long_ends_the_connection();
+    events_of_the_wire();
 #endif
     // A stop with nothing started is done at once.
     expect(stop(std::chrono::milliseconds(10)), "stop without a worker");

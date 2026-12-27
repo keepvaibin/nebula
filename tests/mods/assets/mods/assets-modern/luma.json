@@ -1,0 +1,14 @@
+{
+  "format": "1.0",
+  "id": "assets-modern",
+  "name": "assets-modern",
+  "summary": "assets-modern (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  },
+  "nebula": ">=2.0.1"
+}

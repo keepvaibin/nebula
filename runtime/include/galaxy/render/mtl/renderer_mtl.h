@@ -299,7 +299,7 @@ public:
     // draw.post (mod_post.h, mod_post_mtl.mm): `program` full screen into the scene target, reading `picture` (the frame
     // so far), the scene's depth when `depth_known` and its motion.
     void record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
-                         bool depth_known);
+                         bool depth_known, const TextureHandle* images, const TextureStore& store);
     // draw.native (luma_draw_native.h, renderer_mtl_native.mm): `call` with the device, the host's queue, the frame's
     // command buffer and the scene target, between the scene's passes.
     void record_native_call(const NebulaCall& call, LumaDrawNativeFrame& frame, bool scene_point);

@@ -426,22 +426,22 @@ Vec3f& MarioModule::getCamDirZ() const {
 void MarioModule::startPadVib(u32 strength) {
     switch (strength) {
     case 1:
-        if (mActor->mInputChannel >= 0) {
+        if (mActor->mInputChannel >= 0 && mActor->mInputChannel < 2) {
             MR::tryRumblePadVeryWeak(mActor, mActor->mInputChannel);
         }
         return;
     case 0:
-        if (mActor->mInputChannel >= 0) {
+        if (mActor->mInputChannel >= 0 && mActor->mInputChannel < 2) {
             MR::tryRumblePadWeak(mActor, mActor->mInputChannel);
         }
         return;
     case 2:
-        if (mActor->mInputChannel >= 0) {
+        if (mActor->mInputChannel >= 0 && mActor->mInputChannel < 2) {
             MR::tryRumblePadMiddle(mActor, mActor->mInputChannel);
         }
         return;
     case 3:
-        if (mActor->mInputChannel >= 0) {
+        if (mActor->mInputChannel >= 0 && mActor->mInputChannel < 2) {
             MR::tryRumblePadStrong(mActor, mActor->mInputChannel);
         }
         return;
@@ -451,7 +451,7 @@ void MarioModule::startPadVib(u32 strength) {
 }
 
 void MarioModule::startPadVib(const char* pStrength) {
-    if (mActor->mInputChannel >= 0) {
+    if (mActor->mInputChannel >= 0 && mActor->mInputChannel < 2) {
         MR::tryRumblePad(mActor, pStrength, mActor->mInputChannel);
     }
 }

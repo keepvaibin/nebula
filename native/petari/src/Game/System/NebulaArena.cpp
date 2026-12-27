@@ -38,6 +38,10 @@ NebulaArena* NebulaArena::sCurrent;
 NebulaArena* NebulaArena::sRoot;
 
 namespace {
+    NebulaArena* sKept;
+}  // namespace
+
+namespace {
     // The arenas have no lock while only the game thread allocates and frees (NebulaArena.hpp). Two threads inside the
     // global new or delete at once would corrupt a free list without a sign; this flag makes the overlap a stop that
     // says so (P-012). Plain stores: no cost a lock or an atomic would add to every allocation. The thread
@@ -220,26 +224,41 @@ NebulaArena* NebulaArena::create(NebulaArena* pParent) {
     return pArena;
 }
 
-void NebulaArena::destroy(NebulaArena* pArena) {
+void NebulaArena::releaseRange(const void* pStart, const void* pEnd) {
     // The mods' weak references to objects in it read null from here (LumaCore.weak), whatever a hook below does.
-    luma::weak::released(pArena->mStart, pArena->mEnd);
+    luma::weak::released(pStart, pEnd);
     // Mods that keep objects forget those in it, before any of them or its memory goes.
-    lumacore::released(pArena->mStart, pArena->mEnd);
+    lumacore::released(pStart, pEnd);
     // The mods' effects on actors in it (content.fx): ended, never touched again.
-    luma::content::fx::released(pArena->mStart, pArena->mEnd);
+    luma::content::fx::released(pStart, pEnd);
     // The mods' attached models made in it or on actors in it (content.model): ended, never touched again.
-    luma::content::model::released(pArena->mStart, pArena->mEnd);
-    luma::mii::released(pArena->mStart, pArena->mEnd);
+    luma::content::model::released(pStart, pEnd);
+    luma::mii::released(pStart, pEnd);
     // The mods' overrides of actors in it (draw.inst): ended, never touched again.
-    luma::draw::inst::released(pArena->mStart, pArena->mEnd);
-    luma::draw::released(pArena->mStart, pArena->mEnd);  // draw.mesh's models made in it
-    luma::draw::view::released(pArena->mStart, pArena->mEnd);  // views stop following actors in it
-    luma::viewport::released(pArena->mStart, pArena->mEnd);   // svc.viewport's views likewise
+    luma::draw::inst::released(pStart, pEnd);
+    luma::draw::released(pStart, pEnd);  // draw.mesh's models made in it
+    luma::draw::view::released(pStart, pEnd);  // views stop following actors in it
+    luma::viewport::released(pStart, pEnd);   // svc.viewport's views likewise
     // The mods' screens made in it (ui): ended, never touched again.
-    luma::ui::released(pArena->mStart, pArena->mEnd);
-    luma::anim::released(pArena->mStart, pArena->mEnd);
+    luma::ui::released(pStart, pEnd);
+    luma::anim::released(pStart, pEnd);
     // The mods' extra players made in it (player): forgotten.
-    luma::player::released(pArena->mStart, pArena->mEnd);
+    luma::player::released(pStart, pEnd);
+}
+
+NebulaArena* NebulaArena::kept() {
+    if (sKept == nullptr) {
+        sKept = create(sRoot);
+        sKept->setName("kept");
+    }
+    return sKept;
+}
+
+void NebulaArena::destroy(NebulaArena* pArena) {
+    releaseRange(pArena->mStart, pArena->mEnd);
+    if (pArena == sKept) {
+        sKept = nullptr;
+    }
 
     // Its objects first: one that owns a child arena destroys it itself.
     pArena->destroyOwned();
@@ -455,6 +474,40 @@ void operator delete(void* pData) {
 
 void operator delete[](void* pData) {
     NebulaArena::free(pData, nullptr);
+}
+
+s32 NebulaArena::list(NebulaArena** pArenas, s32 max) {
+    for (s32 i = 0; i < sArenaCount && i < max; i++) {
+        pArenas[i] = sArenas[i];
+    }
+    return sArenaCount;
+}
+
+u32 NebulaArena::recordBytes() {
+    return static_cast< u32 >(sizeof(NebulaArena));
+}
+
+void NebulaArena::record(void* pRecord) const {
+    memcpy(pRecord, static_cast< const void* >(this), sizeof(NebulaArena));
+}
+
+u64 NebulaArena::recordedHandedOut(const void* pRecord) const {
+    u8* pNext;
+    memcpy(&pNext, static_cast< const u8* >(pRecord) + offsetof(NebulaArena, mNext), sizeof(pNext));
+    return static_cast< u64 >(pNext - mStart);
+}
+
+void NebulaArena::rewind(const void* pRecord, const void* pBytes) {
+    const u64 handed = recordedHandedOut(pRecord);
+    u8* const pNext = mStart + handed;
+    u8* const pCommitted = mCommitted;
+    if (mNext > pNext) {
+        releaseRange(pNext, mNext);
+        memset(pNext, 0, static_cast< size_t >(mNext - pNext));
+    }
+    memcpy(mStart, pBytes, static_cast< size_t >(handed));
+    memcpy(static_cast< void* >(this), pRecord, sizeof(NebulaArena));
+    mCommitted = pCommitted;  // memory committed since stays committed
 }
 
 // Last in the file, so the line numbers of the code above stay as they were. This file reads and writes memory it keeps

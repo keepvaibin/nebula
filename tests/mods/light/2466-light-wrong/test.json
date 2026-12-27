@@ -1,0 +1,135 @@
+{
+  "harness": 1,
+  "name": "2466-light-wrong",
+  "about": "draw.light 1.1: every refusal of set_sun, set_fog and a cone",
+  "proves": [
+    "draw.light.refusals"
+  ],
+  "mods": [
+    "../mods/fl-wrong"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2461
+      ]
+    },
+    {
+      "at": 120,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fl-wrong.sun_small",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.sun_no_way",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.sun_nan",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.sun_colour",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.sun_ambient",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.fog_small",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.fog_begin",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.fog_nan",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.fog_order",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.fog_far",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.fog_colour",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.cone_narrow",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.cone_wide",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.cone_nan",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.no_way",
+      "is": -1
+    },
+    {
+      "fact": "mod.fl-wrong.sun_null",
+      "is": 0
+    },
+    {
+      "fact": "mod.fl-wrong.fog_null",
+      "is": 0
+    },
+    {
+      "fact": "mod.fl-wrong.none_written",
+      "is": 1
+    },
+    {
+      "no_log": "GUARD"
+    },
+    {
+      "fact": "mod.fl-wrong.cone_least",
+      "is": 0
+    },
+    {
+      "fact": "mod.fl-wrong.cone_most",
+      "is": 0
+    },
+    {
+      "fact": "draw.light.1",
+      "has": {
+        "spot_axis": 1.0,
+        "spot_edge": 0.0
+      },
+      "when": "any"
+    },
+    {
+      "fact": "draw.light.2",
+      "has": {
+        "spot_axis": 1.0,
+        "spot_edge": 0.0
+      },
+      "when": "any"
+    }
+  ]
+}

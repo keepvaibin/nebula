@@ -22,6 +22,7 @@
 #include <cmath>
 #include <limits>
 #include <cstring>
+#include <deque>
 #include <string>
 #include <filesystem>
 #include <cstdint>
@@ -65,6 +66,9 @@ void* (*g_find_symbol)(const char*) = nullptr;
 void (*g_log)(const char*) = nullptr;
 // The running mods' achievements; those unlocked and not yet shown, in order.
 std::vector<AchievementToAdd> g_achievements;
+// The achievements mods register as they run (svc.achievements), listed after the manifests'. Game thread. A deque: an
+// entry's words stay where they are as others are added.
+std::deque<AchievementToAdd> g_registered;
 // Each one known to be unlocked (now or in an earlier run): an event that matches it again costs nothing.
 std::unique_ptr<std::atomic<bool>[]> g_achievement_done;
 // Per event: the achievements whose "when" names it (their indexes), and how many of them are still locked. Its
@@ -182,7 +186,8 @@ constexpr const char* kEventNames[] = {
     "frame", "stage_frame", "stage_start", "player_damage", "player_miss", "power_up", "coin", "star_bit", "star_get",
     "cutscene_start", "cutscene_end", "actor_appear", "actor_kill", "player_spin", "player_jump", "player_land", "pause",
     "stage_end", "game_save", "power_star_appear", "talk_line", "talk_choice", "cutscene_part", "camera_change",
-    "sound_start", "effect_start", "screen", "actor_message", "player_action",
+    "sound_start", "effect_start", "screen", "actor_message", "player_action", "purple_coin", "star_chip", "checkpoint",
+    "launch_star", "grand_star", "hungry_luma", "file_load", "file_new",
 };
 static_assert(sizeof(kEventNames) / sizeof(kEventNames[0]) == NEBULA_MOD_EVENT_COUNT, "an event without its name");
 
@@ -1899,11 +1904,53 @@ void set_achievement_store(bool (*unlock)(std::string_view key)) noexcept {
 }
 
 std::size_t mod_achievement_count() noexcept {
-    return g_achievements.size();
+    return g_achievements.size() + g_registered.size();
 }
 
 const AchievementToAdd* mod_achievement(std::size_t index) noexcept {
-    return index < g_achievements.size() ? &g_achievements[index] : nullptr;
+    if (index < g_achievements.size()) return &g_achievements[index];
+    index -= g_achievements.size();
+    return index < g_registered.size() ? &g_registered[index] : nullptr;
+}
+
+bool register_mod_achievement(std::string_view mod_id, std::string_view id, std::string_view name,
+                              std::string_view description, bool hidden) {
+    const std::string prefix = "mod:" + std::string(mod_id) + "/";
+    const std::string key = prefix + std::string(id);
+    std::size_t of_mod = 0;
+    std::string mod_name(mod_id);
+    AchievementToAdd* known = nullptr;
+    for (std::size_t i = 0; i < mod_achievement_count(); ++i) {
+        AchievementToAdd& at = i < g_achievements.size() ? g_achievements[i] : g_registered[i - g_achievements.size()];
+        if (!at.key.starts_with(prefix)) continue;
+        mod_name = at.mod_name;
+        of_mod += i < g_achievements.size() ? 0u : 1u;
+        if (at.key == key) known = &at;
+    }
+    if (known == nullptr) {
+        if (of_mod >= kRegisteredAchievementsMost) return false;
+        known = &g_registered.emplace_back();
+        known->mod_id = mod_id;
+        known->key = key;
+        known->mod_name = std::move(mod_name);
+    }
+    // A manifest's achievement too: the words the mod says now.
+    known->name = name;
+    known->description = description;
+    known->hidden = hidden;
+    return true;
+}
+
+int unlock_mod_achievement(std::string_view key) {
+    for (std::size_t i = 0; i < mod_achievement_count(); ++i) {
+        if (mod_achievement(i)->key != key) continue;
+        if (i < g_achievements.size()) return unlock_achievement_at(i) ? 1 : 0;
+        if (g_achievement_store == nullptr || !g_achievement_store(key)) return 0;
+        const std::lock_guard<std::mutex> lock(g_unlocked_mutex);
+        g_unlocked.push_back(static_cast<std::int32_t>(i));
+        return 1;
+    }
+    return -1;
 }
 
 std::int32_t next_mod_achievement_unlocked() noexcept {

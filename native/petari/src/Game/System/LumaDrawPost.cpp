@@ -1,4 +1,7 @@
 #include "Game/System/LumaDrawPost.hpp"
+#include "Game/System/LumaDrawLight.hpp"
+#include "Game/Render/GameTexture.hpp"
+#include "Game/System/LumaDraw.hpp"
 #include "Game/System/LumaModEnum.hpp"
 #include "Game/System/LumaGrowTable.hpp"
 
@@ -18,8 +21,9 @@
 //
 // A program is a slot of one table across mods: the host's compiled program (post_register over the text of the mod's
 // cooked <name>.post), what it reads and its params' defaults. A mod has one slot in each stage: the program it runs
-// there and its 16 parameter floats. Each frame, at each stage, the mods' slots in Mods-list order (bottom first) each
-// append one NEBULA_PASS_POST: the host's program, and its four parameter rows in the list's instance rows.
+// there and its 16 parameter floats. Each frame, at each stage, the mods' slots in Mods-list order (bottom first, a
+// mod's passes from 0 up) each append one NEBULA_PASS_POST: the host's program, its four parameter rows in the list's
+// instance rows and, where the pass has pictures, a fifth row with their texture ids.
 //
 // No cost with no mod: stage() is one load while no slot is set there.
 
@@ -27,6 +31,7 @@ namespace luma {
     namespace draw {
         namespace post {
             namespace {
+                u32 sFogProgram = 0;  // the built-in fog pass (fogProgram), kept for the run
                 const u32 kParams = LUMA_DRAW_POST_PARAMS_MOST;
                 const u32 cMissingCode = 540;  // Draw.Post.Missing {found}
                 const u32 cCompileCode = 541;  // Draw.Post.Compile {found, detail}
@@ -45,7 +50,9 @@ namespace luma {
                     const LumaMod* mod;  // null: free
                     LumaHandle program;
                     s32 order;           // the mod's place in the Mods list, this frame
+                    u32 pass;            // 0 to LUMA_DRAW_POST_PASSES_MOST - 1
                     f32 params[kParams];
+                    const GameTexture* textures[LUMA_DRAW_POST_TEXTURES_MOST];  // held (draw::hold), or null
                 };
 
                 const LumaServiceKernel* sKernel = nullptr;
@@ -117,9 +124,10 @@ namespace luma {
                     return nullptr;
                 }
 
-                Slot* slotOf(const LumaMod* pMod, u32 stage) {
+                // The mod's slot for `pass`; with a null mod, any free slot.
+                Slot* slotOf(const LumaMod* pMod, u32 stage, u32 pass) {
                     for (u32 i = 0; i < sSlotHigh[stage]; i++) {
-                        if (sSlots[stage].at(i).mod == pMod) {
+                        if (sSlots[stage].at(i).mod == pMod && (pMod == nullptr || sSlots[stage].at(i).pass == pass)) {
                             return &sSlots[stage].at(i);
                         }
                     }
@@ -127,15 +135,22 @@ namespace luma {
                 }
 
                 void freeSlot(u32 stage, Slot& rSlot) {
+                    for (const GameTexture* pTexture : rSlot.textures) {
+                        if (pTexture != nullptr) {
+                            luma::draw::letGo(pTexture);
+                        }
+                    }
                     rSlot = Slot();
                     sUsed[stage]--;
                 }
 
                 void freeProgram(Program& rProgram) {
                     for (u32 stage = 0; stage < LUMA_DRAW_POST_STAGES; stage++) {
-                        Slot* const pSlot = slotOf(rProgram.mod, stage);
-                        if (pSlot != nullptr && pSlot->program == rProgram.handle) {
-                            freeSlot(stage, *pSlot);
+                        for (u32 pass = 0; pass < LUMA_DRAW_POST_PASSES_MOST; pass++) {
+                            Slot* const pSlot = slotOf(rProgram.mod, stage, pass);
+                            if (pSlot != nullptr && pSlot->program == rProgram.handle) {
+                                freeSlot(stage, *pSlot);
+                            }
                         }
                     }
                     const NebulaHostServices* const pHost = nebula_host();
@@ -194,12 +209,16 @@ namespace luma {
                     return true;
                 }
 
-                void slotFact(u32 stage, const LumaMod* pMod, LumaHandle program) {
+                void slotFact(u32 stage, u32 pass, const LumaMod* pMod, LumaHandle program) {
                     if (!luma::modlog::facts()) {
                         return;
                     }
                     char key[32];
-                    nebula_snprintf(key, sizeof(key), "draw.post.%u", stage);
+                    if (pass == 0) {
+                        nebula_snprintf(key, sizeof(key), "draw.post.%u", stage);
+                    } else {
+                        nebula_snprintf(key, sizeof(key), "draw.post.%u.%u", stage, pass);
+                    }
                     char mod[160];
                     luma::modlog::jsonString(mod, sizeof(mod), sKernel->mod_id(pMod));
                     char json[128];
@@ -309,21 +328,23 @@ namespace luma {
                     return LUMA_OK;
                 }
 
-                int32_t svcSet(const LumaMod* pMod, LumaDrawPostStage stage, LumaDrawPostProgram handle) {
-                    const char* const pWhere = "draw.post.set";
+                s32 setPass(const LumaMod* pMod, const char* pWhere, LumaDrawPostStage stage, u32 pass, LumaDrawPostProgram handle) {
                     if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
                         return status;
                     }
                     if (modEnum(stage) >= LUMA_DRAW_POST_STAGES) {
                         return badArgument(pMod, pWhere, "stage");
                     }
+                    if (pass >= LUMA_DRAW_POST_PASSES_MOST) {
+                        return badArgument(pMod, pWhere, "pass");
+                    }
                     const u32 s = static_cast< u32 >(stage);
-                    Slot* pSlot = slotOf(pMod, s);
+                    Slot* pSlot = slotOf(pMod, s, pass);
                     if (handle == 0) {
                         if (pSlot != nullptr) {
                             freeSlot(s, *pSlot);
                         }
-                        slotFact(s, pMod, 0);
+                        slotFact(s, pass, pMod, 0);
                         return LUMA_OK;
                     }
                     const Program* const pProgram = programOf(pMod, handle);
@@ -332,7 +353,7 @@ namespace luma {
                         return LUMA_E_HANDLE;
                     }
                     if (pSlot == nullptr) {
-                        pSlot = slotOf(nullptr, s);
+                        pSlot = slotOf(nullptr, s, 0);
                         if (pSlot == nullptr) {
                             pSlot = sSlots[s].reserve(sSlotHigh[s]);
                             if (pSlot == nullptr) {
@@ -342,21 +363,33 @@ namespace luma {
                             sSlotHigh[s]++;
                         }
                         pSlot->mod = pMod;
+                        pSlot->pass = pass;
                         sUsed[s]++;
                     }
                     pSlot->program = handle;
                     memcpy(pSlot->params, pProgram->defaults, sizeof(pSlot->params));
-                    slotFact(s, pMod, handle);
+                    slotFact(s, pass, pMod, handle);
                     return LUMA_OK;
                 }
 
-                int32_t svcParams(const LumaMod* pMod, LumaDrawPostStage stage, const float* pValuesGiven, uint32_t count) {
-                    const char* const pWhere = "draw.post.params";
+                int32_t svcSet(const LumaMod* pMod, LumaDrawPostStage stage, LumaDrawPostProgram handle) {
+                    return setPass(pMod, "draw.post.set", stage, 0, handle);
+                }
+
+                int32_t svcSetPass(const LumaMod* pMod, LumaDrawPostStage stage, uint32_t pass, LumaDrawPostProgram handle) {
+                    return setPass(pMod, "draw.post.set_pass", stage, pass, handle);
+                }
+
+                s32 paramsPass(const LumaMod* pMod, const char* pWhere, LumaDrawPostStage stage, u32 pass, const float* pValuesGiven,
+                               u32 count) {
                     if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
                         return status;
                     }
                     if (modEnum(stage) >= LUMA_DRAW_POST_STAGES) {
                         return badArgument(pMod, pWhere, "stage");
+                    }
+                    if (pass >= LUMA_DRAW_POST_PASSES_MOST) {
+                        return badArgument(pMod, pWhere, "pass");
                     }
                     if (count > kParams) {
                         return badArgument(pMod, pWhere, "count");
@@ -373,13 +406,66 @@ namespace luma {
                             return badArgument(pMod, pWhere, "values");
                         }
                     }
-                    Slot* const pSlot = slotOf(pMod, static_cast< u32 >(stage));
+                    Slot* const pSlot = slotOf(pMod, static_cast< u32 >(stage), pass);
                     if (pSlot == nullptr) {
                         report(pMod, pWhere, cEmptyCode, nullptr);
                         return LUMA_E_STATE;
                     }
                     if (count != 0) {
                         memcpy(pSlot->params, pValues, count * sizeof(f32));
+                    }
+                    return LUMA_OK;
+                }
+
+                int32_t svcParams(const LumaMod* pMod, LumaDrawPostStage stage, const float* pValues, uint32_t count) {
+                    return paramsPass(pMod, "draw.post.params", stage, 0, pValues, count);
+                }
+
+                int32_t svcParamsPass(const LumaMod* pMod, LumaDrawPostStage stage, uint32_t pass, const float* pValues,
+                                      uint32_t count) {
+                    return paramsPass(pMod, "draw.post.params_pass", stage, pass, pValues, count);
+                }
+
+                int32_t svcSetTexture(const LumaMod* pMod, LumaDrawPostStage stage, uint32_t pass, uint32_t slot, LumaHandle texture) {
+                    const char* const pWhere = "draw.post.set_texture";
+                    if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                        return status;
+                    }
+                    if (modEnum(stage) >= LUMA_DRAW_POST_STAGES) {
+                        return badArgument(pMod, pWhere, "stage");
+                    }
+                    if (pass >= LUMA_DRAW_POST_PASSES_MOST) {
+                        return badArgument(pMod, pWhere, "pass");
+                    }
+                    if (slot >= LUMA_DRAW_POST_TEXTURES_MOST) {
+                        return badArgument(pMod, pWhere, "slot");
+                    }
+                    Slot* const pSlot = slotOf(pMod, static_cast< u32 >(stage), pass);
+                    if (pSlot == nullptr) {
+                        report(pMod, pWhere, cEmptyCode, nullptr);
+                        return LUMA_E_STATE;
+                    }
+                    const GameTexture* pTexture = nullptr;
+                    if (texture != 0) {
+                        pTexture = luma::draw::hold(pMod, texture);
+                        if (pTexture == nullptr) {
+                            report(pMod, pWhere, 102u, nullptr);
+                            return LUMA_E_HANDLE;
+                        }
+                        // A view's picture is a target of the frame: the pass would have to name it among its reads.
+                        if ((pTexture->frameTexture().texture & NEBULA_TEXTURE_TARGET) != 0) {
+                            luma::draw::letGo(pTexture);
+                            return badArgument(pMod, pWhere, "texture");
+                        }
+                    }
+                    if (pSlot->textures[slot] != nullptr) {
+                        luma::draw::letGo(pSlot->textures[slot]);
+                    }
+                    pSlot->textures[slot] = pTexture;
+                    if (luma::modlog::facts()) {
+                        char key[48];
+                        nebula_snprintf(key, sizeof(key), "draw.post.texture.%u.%u.%u", static_cast< u32 >(stage), pass, slot);
+                        luma::modlog::fact(key, pTexture != nullptr ? "{\"held\":1}" : "{\"held\":0}");
                     }
                     return LUMA_OK;
                 }
@@ -404,6 +490,9 @@ namespace luma {
                     svcSet,
                     svcParams,
                     svcProgramFree,
+                    svcSetPass,
+                    svcParamsPass,
+                    svcSetTexture,
                 };
 
                 // ---- The provider ----
@@ -442,7 +531,33 @@ namespace luma {
                 };
             }  // namespace
 
+            u32 fogProgram() {
+                // draw.light's fog, over every surface by its distance, whatever its material draws.
+                static const char cFog[] =
+                    "float4 post(PostIn i) {\n"
+                    "    float4 c = scene(i.uv);\n"
+                    "    float f = saturate((depth(i.uv) - post_params[0].x) / (post_params[0].y - post_params[0].x));\n"
+                    "    return float4(lerp(c.rgb, post_params[1].rgb, f), c.a);\n"
+                    "}\n";
+                const NebulaHostServices* const pHost = nebula_host();
+                if (sFogProgram == 0 && pHost->post_register != nullptr) {
+                    char error[512];
+                    u32 host = 0;
+                    if (pHost->post_register(pHost->user, reinterpret_cast< const u8* >(cFog), sizeof(cFog) - 1, 1u, &host, error,
+                                             sizeof(error)) == NEBULA_POST_OK) {
+                        sFogProgram = host;
+                    }
+                }
+                return sFogProgram;
+            }
+
             void stage(u32 stage) {
+                if (stage == LUMA_DRAW_POST_WORLD && sFogProgram != 0) {
+                    f32 params[4][4] = {};
+                    if (luma::draw::light::fog(params)) {
+                        Frame::post(sFogProgram, reinterpret_cast< const f32(*)[4] >(params), nullptr);
+                    }
+                }
                 if (stage >= LUMA_DRAW_POST_STAGES || sUsed[stage] == 0) {
                     return;
                 }
@@ -460,7 +575,8 @@ namespace luma {
                 for (u32 i = 1; i < count; i++) {
                     const Slot moving = sCalling.at(i);
                     u32 j = i;
-                    while (j > 0 && sCalling.at(j - 1).order < moving.order) {
+                    while (j > 0 && (sCalling.at(j - 1).order < moving.order ||
+                                     (sCalling.at(j - 1).order == moving.order && sCalling.at(j - 1).pass > moving.pass))) {
                         sCalling.at(j) = sCalling.at(j - 1);
                         j--;
                     }
@@ -470,7 +586,13 @@ namespace luma {
                     const Slot& rCall = sCalling.at(i);
                     const Program* const pProgram = programOf(rCall.mod, rCall.program);
                     if (pProgram != nullptr) {
-                        Frame::post(pProgram->host, reinterpret_cast< const f32(*)[4] >(rCall.params));
+                        u32 textures[LUMA_DRAW_POST_TEXTURES_MOST];
+                        bool any = false;
+                        for (u32 k = 0; k < LUMA_DRAW_POST_TEXTURES_MOST; k++) {
+                            textures[k] = rCall.textures[k] != nullptr ? rCall.textures[k]->frameTexture().texture : 0u;
+                            any = any || textures[k] != 0u;
+                        }
+                        Frame::post(pProgram->host, reinterpret_cast< const f32(*)[4] >(rCall.params), any ? textures : nullptr);
                     }
                 }
             }
