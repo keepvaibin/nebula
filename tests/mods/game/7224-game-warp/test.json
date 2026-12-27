@@ -1,0 +1,95 @@
+{
+  "harness": 1,
+  "name": "7224-game-warp",
+  "about": "game 1.2: warp leaves and loads the stage again; the old scene's collider is gone and its handle stale, a new one stands",
+  "proves": [
+    "services.game"
+  ],
+  "mods": [
+    "../mods/game-warp"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 70,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4242
+      ]
+    },
+    {
+      "at": 600,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4243
+      ]
+    },
+    {
+      "at": 610,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4244
+      ]
+    },
+    {
+      "at": 640,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.game-warp.mario",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-warp.add",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-warp.tris_before",
+      "is": 12
+    },
+    {
+      "fact": "mod.game-warp.warp",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-warp.mario_after",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-warp.tris_after",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-warp.old_handle",
+      "is": -3
+    },
+    {
+      "fact": "mod.game-warp.add_again",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-warp.tris_again",
+      "is": 12
+    }
+  ]
+}

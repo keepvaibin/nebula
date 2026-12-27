@@ -1,0 +1,54 @@
+{
+  "harness": 1,
+  "name": "7225-game-seed",
+  "about": "game 1.2: a run seeded with seed_random: at frame 3000 the random state and every actor's place, the same in a second run of the same inputs",
+  "proves": [
+    "services.game"
+  ],
+  "mods": [
+    "../mods/game-seed"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 3000,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4242
+      ]
+    },
+    {
+      "at": 3030,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.game-seed.seed",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-seed.state",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-seed.actors",
+      "is": 0
+    }
+  ],
+  "limit_seconds": 300
+}

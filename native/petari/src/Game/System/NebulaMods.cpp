@@ -1,3 +1,4 @@
+#include "Game/System/LumaGameMore.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "nebula_text_tags.h"
 #include "Game/System/NebulaArena.hpp"
@@ -652,6 +653,10 @@ namespace NebulaMods {
     }
 
     const char* objectBecomes(s32 where, const char* pName) {
+        // A change made during play (svc.game 1.2) covers one made at the start.
+        if (const char* pBecomes = nullptr; luma::game::runtimeObjectChange(where, pName, &pBecomes)) {
+            return pBecomes;
+        }
         // The last said is the mod highest on the list's.
         for (int i = sObjectChanges.mCount - 1; i >= 0; i--) {
             const ObjectChange& rChange = sObjectChanges.mItems[i];
