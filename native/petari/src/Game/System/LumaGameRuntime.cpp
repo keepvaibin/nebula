@@ -742,6 +742,19 @@ namespace luma {
             }
         }
 
+        u64 stateMark() {
+            return more::colliderStateMark();
+        }
+
+        void stateRewinding(u64 mark) {
+            more::colliderStateRewinding(mark);
+        }
+
+        void stateRewound() {
+            more::sWarpPending = false;
+            more::colliderStateRewound();
+        }
+
         void sceneGone() {
             more::forgetColliders();
             more::sWarpPending = false;

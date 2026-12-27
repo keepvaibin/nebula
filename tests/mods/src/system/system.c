@@ -359,6 +359,14 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("bits_differ", bits != more);
         lt_fact("random_null", sys->random_bytes(lt_mod, 0, 4));
         lt_fact("random_unmapped", sys->random_bytes(lt_mod, (uint8_t*)LT_UNMAPPED, 4));
+        /* A run started with no invitation and no link: none waits. */
+        {
+            char payload[16] = {0};
+            lt_fact("payload_length", sys->take_launch_payload(lt_mod, 0, 0));
+            lt_fact("payload", sys->take_launch_payload(lt_mod, payload, sizeof(payload)));
+            lt_fact("payload_head", payload[0]);
+            lt_fact("payload_null", sys->take_launch_payload(lt_mod, 0, 4));
+        }
         uint32_t online = 7;
         lt_fact("online", sys->online(lt_mod, &online));
         lt_fact("online_value", online);

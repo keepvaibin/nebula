@@ -2,6 +2,7 @@
 
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/Map/ColliderWorld.hpp"
 #include "Game/Map/CollisionDirector.hpp"
 #include "Game/Map/CollisionParts.hpp"
 #include "Game/Map/KCollision.hpp"
@@ -14,7 +15,8 @@
 
 // game.add_collider and its two neighbours. A call checks and keeps what was asked; the stage's collision is changed
 // only at the start of its own step (applyColliders, from CollisionDirector::movement), never while the game walks its
-// lists. A part and its arrays are the scene's: a removed one's are used again, and they go with the scene.
+// lists. A part and its arrays are the scene's (ColliderWorld): a removed one's are used again, and they go with the
+// scene. The table of who has which collider is the mods', and a save state does not put it back (stateRewound).
 namespace luma {
     namespace game {
         namespace more {
@@ -40,17 +42,13 @@ namespace luma {
                     bool mRemove;  // to be taken out
                     f32 mPosition[3];
                     f32 mRotation[3];
-                    f32* mPoints;  // 9 floats a triangle, kept (malloc) until it is in the stage
+                    f32* mPoints;  // 9 floats a triangle, kept (malloc) while the collider lives
                     u32 mTriangles;
-                    // The scene's: a part and room for mRoom triangles, used again by a later collider.
-                    CollisionParts* mParts;
-                    KCLFile* mFile;
-                    u32* mList;
-                    u32 mRoom;
+                    u64 mSerial;  // the order colliders were added in
                 };
                 Slot sSlots[LUMA_GAME_COLLIDERS_MOST];
-                LiveActor* sHost = nullptr;
-                u32 sRoomUsed = 0;  // triangles of room the scene holds
+                u64 sSerial = 0;
+                u64 sMark = 0;  // of the save state being restored
                 bool sPending = false;
 
                 bool finite3(const float* pValues, f32 most) {
@@ -150,8 +148,8 @@ namespace luma {
                 }
 
                 // The arrays and the one-leaf octree of the slot's triangles, as DynamicCollisionObj makes its own.
-                void writeModel(Slot& rSlot) {
-                    KCLFile* pFile = rSlot.mFile;
+                void writeModel(const Slot& rSlot, ColliderPart& rPart) {
+                    KCLFile* pFile = rPart.mFile;
                     const u32 count = rSlot.mTriangles;
                     Vec3f min(rSlot.mPoints[0], rSlot.mPoints[1], rSlot.mPoints[2]);
                     Vec3f max(min);
@@ -201,11 +199,11 @@ namespace luma {
                         rPrism.mEdgeIndices[2] = i * 4 + 3;
                         rPrism.mAttribute = i + 1;
                     }
-                    rSlot.mList[0] = 0;  // not read
+                    rPart.mList[0] = 0;  // not read
                     for (u32 i = 0; i < count; i++) {
-                        rSlot.mList[i + 1] = count - i;
+                        rPart.mList[i + 1] = count - i;
                     }
-                    rSlot.mList[count + 1] = 0;
+                    rPart.mList[count + 1] = 0;
                     pFile->mTriangleNum = static_cast< s32 >(count);
 
                     // The one block's width: the highest bit of the largest extent.
@@ -230,36 +228,78 @@ namespace luma {
                                   rSlot.mRotation[1], rSlot.mRotation[2]);
                 }
 
-                void build(Slot& rSlot) {
-                    if (rSlot.mParts == nullptr) {
-                        const u32 room = rSlot.mTriangles;
-                        rSlot.mRoom = room;
-                        rSlot.mFile = new KCLFile();
-                        rSlot.mFile->mPos = new Vec3f[room];
-                        rSlot.mFile->mNorms = new Vec3f[room * 4];
-                        rSlot.mFile->mPrisms = new KC_PrismData[room + 1];
+                ColliderPart* partOf(s32 slot) {
+                    for (u32 i = 0; gColliderWorld != nullptr && i < gColliderWorld->mCount; i++) {
+                        if (gColliderWorld->mPart[i].mSlot == slot) {
+                            return &gColliderWorld->mPart[i];
+                        }
+                    }
+                    return nullptr;
+                }
+
+                // Room for `triangles` for the slot: the smallest free part that has it, else a new one. False: the
+                // scene's room is spent.
+                bool reserve(s32 slot, u32 triangles) {
+                    if (gColliderWorld == nullptr) {
+                        NebulaArena* const pScene = Arenas::scene();
+                        if (pScene == nullptr) {
+                            return false;
+                        }
+                        const NebulaArena::CurrentScope scope(pScene);
+                        gColliderWorld = new ColliderWorld();
+                        gColliderWorld->mHost = nullptr;
+                        gColliderWorld->mCount = 0;
+                        gColliderWorld->mRoomUsed = 0;
+                    }
+                    ColliderPart* pBest = nullptr;
+                    for (u32 i = 0; i < gColliderWorld->mCount; i++) {
+                        ColliderPart& rPart = gColliderWorld->mPart[i];
+                        if (rPart.mSlot < 0 && rPart.mRoom >= triangles && (pBest == nullptr || rPart.mRoom < pBest->mRoom)) {
+                            pBest = &rPart;
+                        }
+                    }
+                    if (pBest == nullptr) {
+                        if (gColliderWorld->mCount >= ColliderWorld::cParts ||
+                            gColliderWorld->mRoomUsed + triangles > LUMA_GAME_COLLIDER_TRIANGLES_ALL_MOST) {
+                            return false;
+                        }
+                        pBest = &gColliderWorld->mPart[gColliderWorld->mCount++];
+                        *pBest = ColliderPart{nullptr, nullptr, nullptr, triangles, -1};
+                        gColliderWorld->mRoomUsed += triangles;
+                    }
+                    pBest->mSlot = slot;
+                    return true;
+                }
+
+                void build(Slot& rSlot, ColliderPart& rPart) {
+                    if (rPart.mParts == nullptr) {
+                        const u32 room = rPart.mRoom;
+                        rPart.mFile = new KCLFile();
+                        rPart.mFile->mPos = new Vec3f[room];
+                        rPart.mFile->mNorms = new Vec3f[room * 4];
+                        rPart.mFile->mPrisms = new KC_PrismData[room + 1];
                         u32* pOctree = new u32[1];
                         pOctree[0] = 1u << 31;
-                        rSlot.mFile->mOctree = pOctree;
-                        rSlot.mList = new u32[room + 2];
-                        rSlot.mFile->mLists = rSlot.mList;
-                        rSlot.mFile->mThickness = 40.0f;
-                        rSlot.mFile->mBlockXShift = -1;
-                        rSlot.mFile->mBlockXYShift = -1;
-                        writeModel(rSlot);
+                        rPart.mFile->mOctree = pOctree;
+                        rPart.mList = new u32[room + 2];
+                        rPart.mFile->mLists = rPart.mList;
+                        rPart.mFile->mThickness = 40.0f;
+                        rPart.mFile->mBlockXShift = -1;
+                        rPart.mFile->mBlockXYShift = -1;
+                        writeModel(rSlot, rPart);
                         Pos3f mtx;
                         matrixOf(rSlot, &mtx);
-                        rSlot.mParts = new CollisionParts();
-                        rSlot.mParts->init(mtx, sHost->getSensor("body"), rSlot.mFile, nullptr, CollisionCategory_Map, true);
+                        rPart.mParts = new CollisionParts();
+                        rPart.mParts->init(mtx, gColliderWorld->mHost->getSensor("body"), rPart.mFile, nullptr, CollisionCategory_Map, true);
                     } else {
-                        writeModel(rSlot);
+                        writeModel(rSlot, rPart);
                     }
                     Pos3f mtx;
                     matrixOf(rSlot, &mtx);
-                    rSlot.mParts->resetAllMtxPrivate(mtx);
-                    rSlot.mParts->mServer->calcFarthestVertexDistance();
-                    rSlot.mParts->updateBoundingSphereRange(Vec3f(1.0f, 1.0f, 1.0f));
-                    MR::validateCollisionParts(rSlot.mParts);
+                    rPart.mParts->resetAllMtxPrivate(mtx);
+                    rPart.mParts->mServer->calcFarthestVertexDistance();
+                    rPart.mParts->updateBoundingSphereRange(Vec3f(1.0f, 1.0f, 1.0f));
+                    MR::validateCollisionParts(rPart.mParts);
                 }
 
                 void release(Slot& rSlot) {
@@ -286,24 +326,26 @@ namespace luma {
                     if (rSlot.mOwner == nullptr) {
                         continue;
                     }
+                    ColliderPart* const pPart = partOf(static_cast< s32 >(&rSlot - sSlots));
                     if (rSlot.mRemove) {
-                        if (rSlot.mParts != nullptr && !rSlot.mAdd) {
-                            MR::invalidateCollisionParts(rSlot.mParts);
+                        if (pPart != nullptr) {
+                            if (pPart->mParts != nullptr && !rSlot.mAdd) {
+                                MR::invalidateCollisionParts(pPart->mParts);
+                            }
+                            pPart->mSlot = -1;
                         }
                         release(rSlot);
-                    } else if (rSlot.mAdd) {
-                        if (sHost == nullptr) {
-                            sHost = new ColliderHost();
+                    } else if (pPart != nullptr && rSlot.mAdd) {
+                        if (gColliderWorld->mHost == nullptr) {
+                            gColliderWorld->mHost = new ColliderHost();
                         }
-                        build(rSlot);
-                        free(rSlot.mPoints);
-                        rSlot.mPoints = nullptr;
+                        build(rSlot, *pPart);
                         rSlot.mAdd = rSlot.mMove = false;
-                    } else if (rSlot.mMove) {
+                    } else if (pPart != nullptr && rSlot.mMove) {
                         Pos3f mtx;
                         matrixOf(rSlot, &mtx);
-                        rSlot.mParts->setMtx(mtx);
-                        rSlot.mParts->mIsUpdateOnce = true;
+                        pPart->mParts->setMtx(mtx);
+                        pPart->mParts->mIsUpdateOnce = true;
                         rSlot.mMove = false;
                     }
                 }
@@ -323,14 +365,46 @@ namespace luma {
                     if (rSlot.mOwner != nullptr) {
                         release(rSlot);
                     }
-                    rSlot.mParts = nullptr;
-                    rSlot.mFile = nullptr;
-                    rSlot.mList = nullptr;
-                    rSlot.mRoom = 0;
                 }
-                sHost = nullptr;
-                sRoomUsed = 0;
+                gColliderWorld = nullptr;
                 sPending = false;
+            }
+
+            u64 colliderStateMark() {
+                return sSerial;
+            }
+
+            // Before a save state is put back: what was added since it was taken goes.
+            void colliderStateRewinding(u64 mark) {
+                sMark = mark;
+                for (Slot& rSlot : sSlots) {
+                    if (rSlot.mOwner != nullptr && (rSlot.mRemove || rSlot.mSerial > sMark)) {
+                        release(rSlot);
+                    }
+                }
+            }
+
+            // After: the scene holds the parts as they were then. All are taken out, and each collider that lives on is
+            // made again at the next step, where the mod last put it.
+            void colliderStateRewound() {
+                for (u32 i = 0; gColliderWorld != nullptr && i < gColliderWorld->mCount; i++) {
+                    ColliderPart& rPart = gColliderWorld->mPart[i];
+                    if (rPart.mParts != nullptr) {
+                        MR::invalidateCollisionParts(rPart.mParts);
+                    }
+                    rPart.mSlot = -1;
+                }
+                for (Slot& rSlot : sSlots) {
+                    if (rSlot.mOwner == nullptr) {
+                        continue;
+                    }
+                    if (reserve(static_cast< s32 >(&rSlot - sSlots), rSlot.mTriangles)) {
+                        rSlot.mAdd = true;
+                        sPending = true;
+                    } else {
+                        release(rSlot);
+                    }
+                }
             }
 
             int32_t addCollider(const LumaMod* pMod, const LumaGameColliderDesc* pDesc, LumaGameCollider* pOut) {
@@ -389,37 +463,15 @@ namespace luma {
                 if (!inStage()) {
                     return LUMA_E_STATE;
                 }
-                // A free slot whose kept part has room, else one with none.
                 Slot* pSlot = nullptr;
                 for (Slot& rSlot : sSlots) {
-                    if (rSlot.mOwner != nullptr) {
-                        continue;
-                    }
-                    if (rSlot.mParts != nullptr && rSlot.mRoom >= triangles &&
-                        (pSlot == nullptr || pSlot->mParts == nullptr || rSlot.mRoom < pSlot->mRoom)) {
+                    if (rSlot.mOwner == nullptr) {
                         pSlot = &rSlot;
-                    } else if (rSlot.mParts == nullptr && pSlot == nullptr) {
-                        pSlot = &rSlot;
-                    }
-                }
-                if (pSlot == nullptr) {
-                    // Every free slot's part is too small: one gets a new part (the old one stays in the scene's memory,
-                    // counted until the scene ends).
-                    for (Slot& rSlot : sSlots) {
-                        if (rSlot.mOwner == nullptr) {
-                            pSlot = &rSlot;
-                            pSlot->mParts = nullptr;
-                            break;
-                        }
+                        break;
                     }
                 }
                 if (pSlot == nullptr) {
                     report(pMod, pWhere, 104u, "128");
-                    return LUMA_E_LIMIT;
-                }
-                const bool fresh = pSlot->mParts == nullptr;
-                if (fresh && sRoomUsed + triangles > LUMA_GAME_COLLIDER_TRIANGLES_ALL_MOST) {
-                    report(pMod, pWhere, 104u, "16384");
                     return LUMA_E_LIMIT;
                 }
                 f32* const pPoints = static_cast< f32* >(malloc(static_cast< size_t >(triangles) * 9 * sizeof(f32)));
@@ -469,16 +521,19 @@ namespace luma {
                     }
                 }
                 const u32 slot = static_cast< u32 >(pSlot - sSlots);
+                if (!reserve(static_cast< s32 >(slot), triangles)) {
+                    free(pPoints);
+                    report(pMod, pWhere, 104u, "16384");
+                    return LUMA_E_LIMIT;
+                }
                 pSlot->mOwner = pMod;
+                pSlot->mSerial = ++sSerial;
                 pSlot->mAdd = true;
                 memcpy(pSlot->mPosition, desc.position, sizeof(pSlot->mPosition));
                 memcpy(pSlot->mRotation, desc.rotation, sizeof(pSlot->mRotation));
                 pSlot->mPoints = pPoints;
                 pSlot->mTriangles = triangles;
                 sPending = true;
-                if (fresh) {
-                    sRoomUsed += triangles;
-                }
                 const LumaGameCollider handle = handleOf(slot);
                 return luma_value_out(sKernel, pMod, pOut, handle) == LUMA_OK ? LUMA_OK : badArgument(pMod, pWhere, "out");
             }

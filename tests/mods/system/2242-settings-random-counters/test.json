@@ -25,6 +25,22 @@
   ],
   "expect": [
     {
+      "fact": "mod.sys-more.payload_length",
+      "is": -7
+    },
+    {
+      "fact": "mod.sys-more.payload",
+      "is": -7
+    },
+    {
+      "fact": "mod.sys-more.payload_head",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-more.payload_null",
+      "is": -1
+    },
+    {
       "fact": "mod.sys-more.settings",
       "is": 0
     },
