@@ -231,7 +231,7 @@ private:
 // tracks. The game frees it once mReleased says the audio thread has let go.
 class MePlayer {
 public:
-    // The console's room: every track's reader held 8 call and loop entries (AudMeSeqReader). No phrase gets less.
+    // The console's room: every track's reader held 8 call and loop entries. No phrase gets less.
     static const u32 cLeastStack = 8;
 
     static u32 bytes(u32 tracks, u32 stack);
