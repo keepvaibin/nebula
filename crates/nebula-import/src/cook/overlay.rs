@@ -717,7 +717,7 @@ fn write_overlay_locked(game_id: &str, changes: &[Change], patches: &PlanPatches
     pak.set_len(end)?;
     pak.sync_all().context("the mods' store cannot be flushed to storage")?;
     drop(pak);
-    fs::rename(&temporary, output).with_context(|| format!("{} cannot be replaced", output.display()))?;
+    crate::destination::put_in_place(&temporary, output).with_context(|| format!("{} cannot be replaced", output.display()))?;
     crate::destination::flush_folder_of(output);
     Ok(failed)
 }
