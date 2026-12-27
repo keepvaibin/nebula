@@ -140,7 +140,8 @@ def ends(work):
 
 
 # The tests a key itself is the subject of, and how many each presses: Escape is Not now, Escape leaves a page and the menu, Space opens
-# a log entry. None walks to a row by counting presses: the next change of the page that moves a row would break it (M-178).
+# a log entry, Space lifts a mod, the arrows carry it and Space puts it down. None walks to a row by counting presses: the next
+# change of the page that moves a row would break it (M-178).
 COUNTED_KEYS = json.loads((HERE / "menu_key_tests.json").read_text(encoding="utf-8"))
 
 
