@@ -111,6 +111,7 @@ namespace MR {
 namespace ModelSys {
     Mtx mViewMtx;
     u32 mViewRole;
+    void (*mViewEffect)(u8 camera, Mtx44 out) = nullptr;  // no view of svc.viewport draws here
     u32 currentCamera() {
         return NEBULA_NONE32;
     }

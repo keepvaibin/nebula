@@ -227,6 +227,9 @@ namespace ModelSys {
     // The role of the blocks under mViewOverride: NEBULA_CAMERA_OTHER (draw.view), NEBULA_CAMERA_SCENE (svc.viewport, the
     // scene itself from another camera).
     extern u32 mViewOverrideRole;
+    // While a view of svc.viewport or svc.xr is drawn, under a camera or a shape that need not be the step's: gives the
+    // effect matrix a CoordCamera names of that view's camera (MaterialDraw::ownSources). Else null.
+    extern void (*mViewEffect)(u8 camera, Mtx44 out);
 
     // G3.4 (P-040, P-146): the scene's calcAnim pass. Between the two, a model's pose that nothing outside it reads waits
     // (Model::waitPose); endPoses makes the waiting ones on the workers, each with its own walk state, before anything

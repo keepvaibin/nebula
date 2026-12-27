@@ -1,5 +1,4 @@
 #include "Game/Render/Material.hpp"
-#include "Game/Camera/CameraContext.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/LookChoices.hpp"
@@ -587,7 +586,7 @@ namespace {
 
     u32 viewMatrices(const Material* pMaterial) {
         u32 count = 0;
-        for (u32 c = 0; CameraContext::sViewDraws && c < pMaterial->mSources.getSlotCount(); c++) {
+        for (u32 c = 0; ModelSys::mViewEffect != nullptr && c < pMaterial->mSources.getSlotCount(); c++) {
             count += viewMatrix(pMaterial, c) != nullptr ? 1 : 0;
         }
         return count;
@@ -659,7 +658,7 @@ const NebulaFrameSource* MaterialDraw::ownSources(u32* pCount) const {
         if (pMatrix != nullptr && !edited) {
             Mtx44 effect;
             Mtx made;
-            cameraEffectMtx(pMatrix->getCamera(), effect);
+            ModelSys::mViewEffect(pMatrix->getCamera(), effect);
             pMatrix->makeWith(effect, made);
             add(NEBULA_SOURCE_COORD, c, 3, made[0]);
         }

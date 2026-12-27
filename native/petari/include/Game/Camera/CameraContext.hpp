@@ -23,8 +23,6 @@ public:
     // svc.xr: an eye's off-centre projection, a shift in clip space beside the shake's; 0 outside an eye's drawing.
     static f32 sViewShiftX;
     static f32 sViewShiftY;
-    // svc.viewport and svc.xr: one of their views is being drawn, under a camera or a shape that need not be the step's.
-    static bool sViewDraws;
 
     f32 getNearZ() const {
         return mNearZ;

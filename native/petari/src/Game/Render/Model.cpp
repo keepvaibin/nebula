@@ -204,6 +204,7 @@ namespace ModelSys {
     u32 mEntryNum;
     const f32 (*mViewOverride)[4] = nullptr;
     u32 mViewOverrideRole = NEBULA_CAMERA_OTHER;
+    void (*mViewEffect)(u8 camera, Mtx44 out) = nullptr;
 
     u32 currentCamera() {
         return Frame::camera(mViewMtx, mViewRole);

@@ -9,7 +9,6 @@
 #include "Game/System/LumaCore.hpp"
 
 f32 CameraContext::sViewAspect = 0.0f;
-bool CameraContext::sViewDraws = false;
 f32 CameraContext::sViewShiftX = 0.0f;
 f32 CameraContext::sViewShiftY = 0.0f;
 
