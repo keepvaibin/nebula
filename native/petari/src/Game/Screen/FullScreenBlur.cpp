@@ -55,8 +55,9 @@ namespace MR {
     }
 
     void drawFullScreenBlur(f32 param1, f32 param2, u8 param3, u8 param4) {
-        // The enhanced and traced pictures sweep their own light toward the middle (ScreenLens.hpp): no copy of the
-        // screen, no blur texture kept from frame to frame.
+        // A picture that takes the screen effects' record sweeps its own light toward the middle (ScreenLens.hpp): no copy of
+        // the screen, no blur texture kept from frame to frame. No look's picture takes it now (RenderCore::picture_takes),
+        // so the layers below are the blur of every look.
         if (!ScreenLens::fullScreenBlurCopies(NebulaHost::option(NEBULA_OPTION_LOOK), GameLightSignal::pictureTakes())) {
             ScreenLens::sweep(ScreenLens::record(), param1, param2, param3, param4, NebulaFrameClock::cLayoutWidth);
             return;
