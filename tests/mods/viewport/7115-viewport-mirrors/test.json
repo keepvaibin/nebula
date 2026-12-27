@@ -1,0 +1,222 @@
+{
+ "harness": 1,
+ "name": "7115-viewport-mirrors",
+ "about": "Split views over a mirror: Beach Bowl's frozen lake from one camera, drawn as the game's whole picture, as one view's, as two views' and as a narrow view's. The mirror shows the same things at the same places in each; before, the first of two views had a dark mirror, and a view with a camera of its own read the mirror's picture at the game camera's places.",
+ "proves": [
+  "viewport.split"
+ ],
+ "mods": [
+  "../mods/jm-mirrors",
+  "../../world/mods/fm-mirror"
+ ],
+ "stage": {
+  "name": "HeavenlyBeachGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 300,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 100,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    2756
+   ]
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mirrors.shot",
+    "is": "main"
+   },
+   "picture": "main",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mirrors.shot",
+    "is": "own"
+   },
+   "picture": "own",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mirrors.shot",
+    "is": "pair"
+   },
+   "picture": "pair",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mirrors.shot",
+    "is": "narrow"
+   },
+   "picture": "narrow",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mirrors.shot",
+    "is": "end"
+   },
+   "end": true,
+   "timeout": 7200
+  }
+ ],
+ "expect": [
+  {
+   "picture": "main",
+   "box": [
+    200,
+    340,
+    60,
+    40
+   ],
+   "mean_rgb": [
+    123,
+    134,
+    129
+   ],
+   "within": 14
+  },
+  {
+   "picture": "main",
+   "box": [
+    390,
+    236,
+    40,
+    20
+   ],
+   "mean_rgb": [
+    88,
+    105,
+    138
+   ],
+   "within": 16
+  },
+  {
+   "picture": "own",
+   "box": [
+    200,
+    340,
+    60,
+    40
+   ],
+   "mean_rgb": [
+    123,
+    134,
+    129
+   ],
+   "within": 14
+  },
+  {
+   "picture": "own",
+   "box": [
+    390,
+    236,
+    40,
+    20
+   ],
+   "mean_rgb": [
+    88,
+    105,
+    138
+   ],
+   "within": 16
+  },
+  {
+   "picture": "pair",
+   "box": [
+    100,
+    350,
+    30,
+    20
+   ],
+   "mean_rgb": [
+    123,
+    134,
+    129
+   ],
+   "within": 14
+  },
+  {
+   "picture": "pair",
+   "box": [
+    195,
+    298,
+    20,
+    10
+   ],
+   "mean_rgb": [
+    88,
+    105,
+    138
+   ],
+   "within": 16
+  },
+  {
+   "picture": "pair",
+   "box": [
+    740,
+    350,
+    30,
+    20
+   ],
+   "mean_rgb": [
+    123,
+    134,
+    129
+   ],
+   "within": 14
+  },
+  {
+   "picture": "pair",
+   "box": [
+    835,
+    298,
+    20,
+    10
+   ],
+   "mean_rgb": [
+    88,
+    105,
+    138
+   ],
+   "within": 16
+  },
+  {
+   "picture": "narrow",
+   "box": [
+    390,
+    236,
+    40,
+    20
+   ],
+   "mean_rgb": [
+    88,
+    105,
+    138
+   ],
+   "within": 16
+  },
+  {
+   "no_log": "DEVICE REMOVED"
+  },
+  {
+   "no_log": "\\[fault\\]"
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "jm-mirrors",
+  "name": "jm-mirrors",
+  "version": "1.0.0",
+  "summary": "Test mod of split views and a mirror.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

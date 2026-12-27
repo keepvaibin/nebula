@@ -1,0 +1,56 @@
+// svc.viewport in a stage with a mirror (Beach Bowl's frozen lake; fm-mirror puts Mario on it): one camera drawn as the
+// game's own whole picture, as one view's, as two views' and as a narrow view's. The lake shows the same picture in each.
+use svc.viewport
+use svc.draw.view
+
+var first: viewport.Region? = none
+var second: viewport.Region? = none
+var frames = 0
+var at = vec3(0.0, 0.0, 0.0)
+var eye = vec3(0.0, 0.0, 0.0)
+
+fn beside() -> view.Eye {
+    return view.Eye { eye: eye, at: at, up: vec3(0.0, 1.0, 0.0), fov_y: 45.0 }
+}
+
+fn add(x: float, y: float, w: float, h: float) -> viewport.Region? {
+    let made = viewport.add(viewport.Rect { x: x, y: y, w: w, h: h })
+    if let v = made { viewport.set_eye(v, beside()) }
+    return made
+}
+
+fn drop() {
+    if let v = first { viewport.remove(v) }
+    if let v = second { viewport.remove(v) }
+    first = none
+    second = none
+}
+
+hook after MarioActor::movement() {
+    frames += 1
+    if frames == 990 {
+        if let p = MR::getPlayerPos() {
+            at = p + vec3(0.0, 0.0, -200.0)
+            eye = at + vec3(900.0, 500.0, 900.0)
+        }
+        view.main_eye(beside())
+    }
+    if frames == 1030 { log fact "shot" "main" }
+    if frames == 1060 {
+        view.main_eye(none)
+        first = add(0.0, 0.0, 1.0, 1.0)
+    }
+    if frames == 1100 { log fact "shot" "own" }
+    if frames == 1130 {
+        drop()
+        first = add(0.0, 0.25, 0.5, 0.5)
+        second = add(0.5, 0.25, 0.5, 0.5)
+    }
+    if frames == 1170 { log fact "shot" "pair" }
+    if frames == 1200 {
+        drop()
+        first = add(0.25, 0.0, 0.5, 1.0)
+    }
+    if frames == 1240 { log fact "shot" "narrow" }
+    if frames == 1270 { log fact "shot" "end" }
+}
