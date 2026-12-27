@@ -5578,6 +5578,7 @@ bool a_code_drawn_props_painted_corners_stay_painted() {
 // A mod's Mii head (rt_mii.h): its parts' meshes as the tracer's streams, what each part's constants say it is, its
 // surface's colour and matter, and where in the drawn face's picture a ray reads.
 bool a_mods_mii_head_is_a_solid_of_the_scene() {
+    namespace pbr = galaxy::pbr;
     bool ok = true;
     // Two vertices as the game writes them: the places in one stream, then normal, white and coordinate.
     const float from[2][8] = {{1.0f, 2.0f, 3.0f, 0.0f, 1.0f, 0.0f, 0.25f, 0.75f}, {-4.0f, 5.0f, 6.0f, 0.0f, 0.0f, -1.0f, 1.5f, 2.0f}};
