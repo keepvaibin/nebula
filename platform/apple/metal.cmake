@@ -365,9 +365,10 @@ add_custom_target(nebula_apple_importer_file DEPENDS "${nebula_apple_importer}")
 # Every program that compiles mod_plugins.cpp (galaxy_render_vk, whose sources galaxy_render_mtl takes) or host_main.cpp
 # calls luma_validate_message and nebula_cook_overlay directly on Apple: main (MoltenVK on macOS, UIKit on iOS),
 # nebula_metal and nebula_native.
+# Network: each asks the system for a way to the internet (runtime/src/connectivity.cpp), for svc.system.
 foreach(program IN ITEMS main nebula_metal nebula_native)
     add_dependencies(${program} nebula_apple_importer_file)
-    target_link_libraries(${program} PRIVATE "${nebula_apple_importer}" "-liconv" "-lresolv" "-framework Security")
+    target_link_libraries(${program} PRIVATE "${nebula_apple_importer}" "-liconv" "-lresolv" "-framework Security" "-framework Network")
 endforeach()
 foreach(nebula_apple_renderer_test galaxy_rt_mtl_context_tests)
     if(TARGET ${nebula_apple_renderer_test})
@@ -388,14 +389,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     target_link_libraries(nebula_native PRIVATE "-framework Carbon")
     target_sources(nebula_native PRIVATE "${nebula_root}/runtime/src/update/update.cpp"
         "${nebula_root}/runtime/src/update/update_crypto.cpp" "${nebula_root}/runtime/src/update/update_probe_posix.cpp"
-        "${nebula_root}/runtime/src/vendor_download.cpp"
+        "${nebula_root}/runtime/src/connectivity.cpp" "${nebula_root}/runtime/src/vendor_download.cpp"
         ${nebula_apple_update_objc})
     set_source_files_properties(${nebula_apple_update_objc} TARGET_DIRECTORY nebula_native PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_compile_definitions(nebula_native PRIVATE NEBULA_UPDATE_CHECK=1)
     if(TARGET nebula_archive)
         # The diagnostics report modes (diag_report.h): zlib from the archive libraries, the update check's transport.
-        target_sources(nebula_native PRIVATE "${nebula_root}/runtime/src/connectivity.cpp" "${nebula_root}/runtime/src/diag_report.cpp"
-            "${nebula_root}/runtime/src/diag_seal.cpp")
+        target_sources(nebula_native PRIVATE "${nebula_root}/runtime/src/diag_report.cpp" "${nebula_root}/runtime/src/diag_seal.cpp")
         target_compile_definitions(nebula_native PRIVATE NEBULA_DIAG_REPORTS=1)
         # The report's seal (diag_seal.cpp): BoringSSL's HPKE.
         include("${nebula_root}/third_party/boringssl.cmake")

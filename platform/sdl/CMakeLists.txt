@@ -496,9 +496,11 @@ target_link_libraries(main PRIVATE galaxy_render_vk SDL3::SDL3)
 if(TARGET adrenotools)
     add_dependencies(main hook_impl main_hook)
 endif()
+# Whether the system has a way to the internet: svc.system asks on every platform.
+target_sources(main PRIVATE ${rt}/connectivity.cpp)
 # The diagnostics report modes (diag_report.h): zlib from the archive libraries.
 if(NOT IOS)
-    target_sources(main PRIVATE ${rt}/connectivity.cpp ${rt}/diag_report.cpp ${rt}/diag_seal.cpp)
+    target_sources(main PRIVATE ${rt}/diag_report.cpp ${rt}/diag_seal.cpp)
     target_compile_definitions(main PRIVATE NEBULA_DIAG_REPORTS=1)
     # The report's seal (diag_seal.cpp): BoringSSL's HPKE.
     target_link_libraries(main PRIVATE nebula_bssl_crypto)
