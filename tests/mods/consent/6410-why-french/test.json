@@ -34,7 +34,7 @@
             "required": false,
             "new": false,
             "why": "Envoie tes meilleurs temps au tableau.",
-            "text": "Se connecte à Internet : api.example.org, *.example.net. Les joueurs et les serveurs auxquels vous vous connectez peuvent voir votre adresse Internet.",
+            "text": "Se connecte à Internet (api.example.org, *.example.net). Les serveurs et les autres joueurs peuvent voir votre adresse IP.",
             "roots": ""
           }
         ]

@@ -244,6 +244,9 @@ def main():
     put("}")
     put("#define CALLS %du" % len(calls))
     put("static const char* const label[CALLS] = {%s};" % ", ".join('"%s"' % n for n in labels))
+    order = list(dict.fromkeys(x.rsplit(".", 1)[0] for x in labels))
+    put("static const unsigned char owner[CALLS] = {%s}; /* its service: %s */" % (", ".join("%d" % (order.index(x.rsplit(".", 1)[0]) + 1) for x in labels),
+                                                                                  ", ".join("%d %s" % (i + 1, x) for i, x in enumerate(order))))
     big = [i for i, x in enumerate(calls) if (x[0], x[4]) in LEFT_OUT]
     put("static const unsigned big[] = {%s};" % ", ".join("%du" % i for i in big))
     put("static const unsigned drawing[] = {%s};" % ", ".join("%du" % i for i, x in enumerate(calls) if names[x[2]].startswith("draw")))
@@ -374,7 +377,9 @@ static void say(unsigned which) {
     *at = 0;
     lt_core->log(lt_mod, line);
 }
+static unsigned only; /* 0: every service; else the one of this number (owner) */
 static int skipped(unsigned which) {
+    if (only != 0 && owner[which] != only) return 1;
     for (unsigned i = 0; i < sizeof(big) / sizeof(big[0]); i++) if (big[i] == which) return 1;
     return 0;
 }
@@ -385,16 +390,19 @@ static void draw_some(void) {
     inside = 1;
     for (unsigned i = 0; i < 4; i++) {
         const unsigned which = drawing[rnd(sizeof(drawing) / sizeof(drawing[0]))];
+        if (skipped(which)) continue;
         say(which);
         one_call(which);
     }
     inside = 0;
 }
-/* The test's step MR::getRandom(0, 8000 + n) begins the calls, with n for their seed: the same n, the same calls. */
+/* The test's step MR::getRandom(0, 8000 + n) begins the calls, with n for their seed: the same n, the same calls. n from
+   1000: the services' number (owner) is n / 1000 and nothing else is called, to find the one that does something. */
 static int32_t begin(LumaCall* call, void* user) {
     (void)user;
     const int32_t n = LUMA_ARG(call, 2, int32_t) - 8000;
-    if (n < 0 || n > 999) return 0;
+    if (n < 0 || n > 255999) return 0;
+    only = (unsigned)n / 1000u;
     state = 0x9E3779B97F4A7C15ull * (uint64_t)(n + 1);
     begun = 1;
     LUMA_RESULT(call, int32_t) = 1;
@@ -419,6 +427,7 @@ static void frame(void* user, const LumaTimeNow* now) {
     if (frames % 120u == 1u && s_luma_draw != 0) s_luma_draw->at(lt_mod, (LumaDrawPoint)(frames / 120u % 6u), drawn, 0);
     inside = 1;
     for (unsigned i = 0; i < CALLS_A_FRAME; i++) {
+        for (unsigned n = 0; only != 0 && n < CALLS && skipped(turn % CALLS); n++) turn++;
         const unsigned which = turn++ % CALLS;
         if (skipped(which)) continue;
         say(which);
