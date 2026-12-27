@@ -14,6 +14,8 @@
     "2251-install-no-file",
     "2253-of-mod",
     "2259-stats",
+    "2262-bus",
+    "2263-stack",
     "2254-watch-stopped",
     "2290-state-taken-out",
     "2291a-forget-write",

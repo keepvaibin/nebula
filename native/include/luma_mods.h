@@ -4,7 +4,9 @@
    (`mods.install`). None needs a permission. Calling another mod's functions is the loader's (import kind 6).
    1.2: each running mod's cost and reload counts (stats), the session's stack fingerprint (session_hash), and an event
    at each hot reload (watch_reload).
-   1.3: a mod sets its own options (set_option), and `option` reads the color and mii kinds of luma.json format 1.2. */
+   1.3: a mod sets its own options (set_option), and `option` reads the color and mii kinds of luma.json format 1.2.
+   1.4: messages between running mods (emit, watch_topic) and a mod's own list of an option's choices
+   (set_option_choices). */
 #ifndef LUMA_MODS_H
 #define LUMA_MODS_H
 
@@ -16,13 +18,13 @@ extern "C" {
 
 #define LUMA_MODS_NAME "mods"
 #define LUMA_MODS_MAJOR 1u
-#define LUMA_MODS_MINOR 3u
+#define LUMA_MODS_MINOR 4u
 #define LUMA_MODS_IDS_NAME "mods.ids"
 #define LUMA_MODS_IDS_MAJOR 1u
 #define LUMA_MODS_IDS_MINOR 0u
 #define LUMA_MODS_INSTALL_NAME "mods.install"
 #define LUMA_MODS_INSTALL_MAJOR 1u
-#define LUMA_MODS_INSTALL_MINOR 0u
+#define LUMA_MODS_INSTALL_MINOR 1u
 
 typedef enum LumaModsKind {
     LUMA_MODS_LUMA = 0,        /* a .luma */
@@ -66,6 +68,12 @@ typedef struct LumaModsStats {
     uint32_t last_reload_ms; /* the last reload's time; 0: none yet */
     int32_t last_reload_ok;  /* 1 the last reload worked, 0 it failed, -1 none yet */
 } LumaModsStats;             /* 1.2: 108 bytes */
+
+/* 1.4. One entry of a choice option, as set_option_choices takes it. */
+typedef struct LumaModsChoice {
+    const char* id;   /* what `option` reads and set_option takes: 1 to 64 bytes of UTF-8, no control character */
+    const char* name; /* what the Mods page shows: 1 to 96 bytes of UTF-8, no control character */
+} LumaModsChoice;
 
 typedef struct LumaModsService {
     LumaServiceTable base;
@@ -166,7 +174,44 @@ typedef struct LumaModsService {
        value, or a key option, which is the player's binding: LUMA_E_DENIED (Mods.OptionNotSettable); a value the option
        does not take: LUMA_E_ARGUMENT (Mods.OptionValueRefused). An empty text sets a text option to its default. */
     int32_t (*set_option)(const LumaMod* mod, const char* key, const char* value);
+    /* 1.4. Game thread. Sends `size` bytes (0 to LUMA_MODS_EMIT_MOST; data may be null when 0) on `topic` to every
+       running mod watching it, this one too. Each gets one TOPIC event a message, in the order sent, at the next
+       frame's start, never inside this call. A mod that starts watching later does not get it. No permission: nothing
+       leaves the game. LUMA_OK, also when nobody watches. LUMA_E_BUSY, and nothing sent to anyone, when a watcher has
+       LUMA_MODS_TOPIC_WAITING_MOST messages or LUMA_MODS_TOPIC_WAITING_BYTES bytes waiting (an answer, not
+       reported: try again at a later frame). Mistakes, reported, nothing sent: a topic that is not 1 to 64 bytes of
+       UTF-8 without control characters, a null data with a size above 0, a size past LUMA_MODS_EMIT_MOST:
+       LUMA_E_ARGUMENT. */
+    int32_t (*emit)(const LumaMod* mod, const char* topic, const void* data, uint64_t size);
+    /* 1.4. Game thread. `fn` gets a TOPIC event for each message sent on `topic` from now on: data the bytes (valid
+       during the call), data_size their count, value the sender as caller() numbers a mod (of_mod gives its id). A
+       later call for the same topic replaces fn and user; a null fn stops it and drops what waits. LUMA_OK;
+       LUMA_E_LIMIT past LUMA_MODS_TOPICS_MOST topics watched at once (reported); a bad topic: LUMA_E_ARGUMENT,
+       reported. */
+    /* events: TOPIC(data, value) */
+    int32_t (*watch_topic)(const LumaMod* mod, const char* topic, LumaEventFn fn, void* user);
+    /* 1.4. Game thread. Gives one of this mod's own `choice` options a new list, in place of its luma.json choices,
+       from the next time the Mods page is drawn. `count` is 1 to LUMA_MODS_CHOICES_MOST, the ids all different and
+       none "off"; an option whose luma.json choices have "off" keeps Off beside the list. The value the option has
+       does not change and no event follows: a value the new list does not hold is kept, `option` still reads it, and
+       the page says the mod no longer offers it. The list is kept for later starts, until the next call or until the
+       player forgets the removed mod's data. set_option takes the new ids at once. LUMA_OK. Mistakes, each reported
+       and nothing changed: a null key or choices, a bad count, id or name, an id twice: LUMA_E_ARGUMENT
+       (Service.Argument); a key that is not one of this mod's options: LUMA_E_NOT_FOUND (Mods.OptionUnknown); an
+       option of another kind, or another mod's: LUMA_E_DENIED (Mods.OptionNotSettable, Mods.OptionNotOwn).
+       LUMA_E_IO: the list could not be written; it holds until the game ends. */
+    int32_t (*set_option_choices)(const LumaMod* mod, const char* key, const LumaModsChoice* choices, uint32_t count);
 } LumaModsService;
+
+/* 1.4's limits. */
+#define LUMA_MODS_EMIT_MOST 65536u
+#define LUMA_MODS_TOPICS_MOST 64u
+#define LUMA_MODS_TOPIC_WAITING_MOST 256u
+#define LUMA_MODS_TOPIC_WAITING_BYTES 1048576u
+#define LUMA_MODS_CHOICES_MOST 256u
+
+/* The most bytes of propose_stack's list. */
+#define LUMA_MODS_STACK_BYTES_MOST 18432u
 
 /* The largest kit file kit_read gives: 4 MiB. */
 #define LUMA_MODS_KIT_FILE_MOST (4u * 1024u * 1024u)
@@ -179,10 +224,12 @@ typedef enum LumaModsEvent {
                                      LUMA_OK */
     LUMA_MODS_EVENT_FORGOTTEN = 3, /* 1.1, to watch_mods' fn: data: the forgotten mod's id, as STOPPED's; value: 0;
                                      status: LUMA_OK */
-    LUMA_MODS_EVENT_RELOAD = 4    /* 1.2, to watch_reload's fn: data: the reload's result, JSON in UTF-8 with a NUL
+    LUMA_MODS_EVENT_RELOAD = 4,   /* 1.2, to watch_reload's fn: data: the reload's result, JSON in UTF-8 with a NUL
                                      (valid during the call; its fields are the .reload result file's); data_size: its
                                      length without the NUL; value: the reload's milliseconds; status: LUMA_OK, or
                                      LUMA_E_FORMAT when it failed (the mod runs as it was) */
+    LUMA_MODS_EVENT_TOPIC = 5     /* 1.4, to watch_topic's fn: data: the message's bytes (valid during the call);
+                                     data_size: their count; value: the sender's caller() number; status: LUMA_OK */
 } LumaModsEvent;
 
 /* The spaces of 1.0 (services/mods.md): numbers 0x01000000 to 0x01FFFFFF in each. */
@@ -218,6 +265,18 @@ typedef struct LumaModsInstallService {
     /* 1.0. Game thread. Ends a request: the screen closes as Not now when still open; no event after this returns.
        LUMA_OK; a handle that is not this mod's open request: LUMA_E_HANDLE, reported. */
     int32_t (*cancel)(const LumaMod* mod, LumaHandle handle);
+    /* 1.1. Game thread. Asks the player to change which mods are on and their order, to match `list`: UTF-8 text, one
+       mod a line from the top of the Mods list, "+<id>" on, "-<id>" off, at most 256 lines. A mod the list does not
+       name is turned off and stays below the named ones. Nothing is installed, and no answer about a mod's code or
+       permissions changes: a mod turned on asks as it always does at its first start. The screen shows every change and
+       every mod the player does not have; the list as it was is kept as the player's own, and the player may have it
+       back at the start after the next. LUMA_PENDING and *out: a DONE event follows (to fn), never inside this call,
+       unless the player applies and Nebula starts again first. LUMA_E_EXISTS: the list is as proposed already, no
+       screen. LUMA_E_BUSY, LUMA_E_DENIED (don't ask again, as for request), LUMA_E_ABSENT (no menu, or a platform
+       where Nebula cannot start itself again, such as iOS): answers, not reported. A null or longer text, a line of
+       another form, an id twice, no line, a null fn or out: LUMA_E_ARGUMENT, reported. `cancel` closes it. */
+    /* events: DONE */
+    int32_t (*propose_stack)(const LumaMod* mod, const char* list, LumaEventFn fn, void* user, LumaHandle* out);
 } LumaModsInstallService;
 
 #ifdef __cplusplus

@@ -1,0 +1,35 @@
+{
+  "format": "1.0",
+  "id": "bus-a",
+  "name": "bus-a",
+  "summary": "bus-a (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  },
+  "options": [
+    {
+      "key": "track",
+      "name": "Track",
+      "kind": "choice",
+      "values": [
+        "a",
+        "b"
+      ],
+      "value_names": {
+        "a": "First",
+        "b": "Second"
+      },
+      "default": "a"
+    },
+    {
+      "key": "flag",
+      "name": "Flag",
+      "kind": "toggle",
+      "default": false
+    }
+  ]
+}

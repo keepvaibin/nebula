@@ -1,0 +1,222 @@
+{
+ "harness": 1,
+ "name": "2262-bus",
+ "about": "mods 1.4: messages between two mods (order, sender, self, mistakes, full queue, a handler sending and unwatching, the topic limit), set_option_choices with a kept value that is gone, and a watcher taken out with the other still sending",
+ "proves": [
+  "services.mods",
+  "services.mods.topics",
+  "services.mods.choices"
+ ],
+ "mods": [
+  "../mods/bus-a",
+  "../mods/bus-b"
+ ],
+ "steps": [
+  {
+   "at": 60,
+   "take_out": "bus-a"
+  },
+  {
+   "at": 140,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.bus-a.watch",
+   "is": 0
+  },
+  {
+   "fact": "mod.bus-a.emit",
+   "is": 0
+  },
+  {
+   "fact": "mod.bus-a.inside",
+   "is": 0
+  },
+  {
+   "fact": "mod.bus-a.self_got",
+   "is": 3
+  },
+  {
+   "fact": "mod.bus-a.order",
+   "is": 123
+  },
+  {
+   "fact": "mod.bus-a.to_b",
+   "is": 0
+  },
+  {
+   "fact": "mod.bus-a.bad_topic_null",
+   "is": -1
+  },
+  {
+   "fact": "mod.bus-a.bad_topic_empty",
+   "is": -1
+  },
+  {
+   "fact": "mod.bus-a.bad_topic_line",
+   "is": -1
+  },
+  {
+   "fact": "mod.bus-a.bad_data",
+   "is": -1
+  },
+  {
+   "fact": "mod.bus-a.bad_size",
+   "is": -1
+  },
+  {
+   "fact": "mod.bus-a.bad_watch",
+   "is": -1
+  },
+  {
+   "fact": "mod.bus-a.no_watcher",
+   "is": 0
+  },
+  {
+   "fact": "mod.bus-a.watch_full",
+   "is": 0
+  },
+  {
+   "fact": "mod.bus-a.sent",
+   "is": 256
+  },
+  {
+   "fact": "mod.bus-a.busy",
+   "is": -14
+  },
+  {
+   "fact": "mod.bus-a.full_got",
+   "is": 256
+  },
+  {
+   "fact": "mod.bus-a.free_again",
+   "is": 0
+  },
+  {
+   "fact": "mod.bus-a.before",
+   "is": 1
+  },
+  {
+   "fact": "mod.bus-a.set",
+   "is": 0
+  },
+  {
+   "fact": "mod.bus-a.kept_gone",
+   "is": 1
+  },
+  {
+   "fact": "mod.bus-a.set_c",
+   "is": 0
+  },
+  {
+   "fact": "mod.bus-a.reads_c",
+   "is": 1
+  },
+  {
+   "fact": "mod.bus-a.set_old",
+   "is": -1
+  },
+  {
+   "fact": "mod.bus-a.bad_off",
+   "is": -1
+  },
+  {
+   "fact": "mod.bus-a.bad_twice",
+   "is": -1
+  },
+  {
+   "fact": "mod.bus-a.bad_name",
+   "is": -1
+  },
+  {
+   "fact": "mod.bus-a.bad_id",
+   "is": -1
+  },
+  {
+   "fact": "mod.bus-a.bad_count",
+   "is": -1
+  },
+  {
+   "fact": "mod.bus-a.bad_huge",
+   "is": -1
+  },
+  {
+   "fact": "mod.bus-a.bad_null",
+   "is": -1
+  },
+  {
+   "fact": "mod.bus-a.bad_kind",
+   "is": -5
+  },
+  {
+   "fact": "mod.bus-a.bad_key",
+   "is": -7
+  },
+  {
+   "fact": "mod.bus-a.bad_other",
+   "is": -5
+  },
+  {
+   "fact": "mod.bus-a.still_c",
+   "is": 1
+  },
+  {
+   "fact": "mod.bus-a.set_again",
+   "is": 0
+  },
+  {
+   "fact": "mod.bus-a.gone_c",
+   "is": 1
+  },
+  {
+   "fact": "mod.bus-a.got_other",
+   "is": 1
+  },
+  {
+   "fact": "mod.bus-a.got",
+   "is": 4
+  },
+  {
+   "fact": "mod.bus-a.chain",
+   "is": 4
+  },
+  {
+   "fact": "mod.bus-a.chain_next",
+   "is": 3
+  },
+  {
+   "fact": "mod.bus-a.empty_size",
+   "is": 0
+  },
+  {
+   "fact": "mod.bus-a.stop_got",
+   "is": 1
+  },
+  {
+   "fact": "mod.bus-a.limit",
+   "is": -4
+  },
+  {
+   "fact": "mod.bus-b.b_got",
+   "is": 1
+  },
+  {
+   "fact": "mod.bus-b.b_from_a",
+   "is": 1
+  },
+  {
+   "fact": "mod.bus-b.b_sent",
+   "is": 0
+  },
+  {
+   "fact": "mod.bus-b.after_gone",
+   "is": 0
+  },
+  {
+   "fact": "mod.bus-a.held",
+   "is": 61
+  }
+ ]
+}

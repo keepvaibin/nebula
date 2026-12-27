@@ -10,10 +10,10 @@ contentType: reference
 | | `mods` | `mods.ids` | `mods.install` |
 |---|---|---|---|
 | What it does | The session's list of mods, your mod's options, kit data, and news of other mods stopping | Numbers for your names in the game's numbered spaces | Asks the player to install a `.luma` |
-| Version | 1.3 | 1.0 | 1.0 |
+| Version | 1.4 | 1.0 | 1.1 |
 | Header | `luma_mods.h` | `luma_mods.h` | `luma_mods.h` |
 | Permission | None | None | None |
-| C import | `LUMA_SERVICE(slot, "mods", "1.3")` | `LUMA_SERVICE(slot, "mods.ids", "1.0")` | `LUMA_SERVICE(slot, "mods.install", "1.0")` |
+| C import | `LUMA_SERVICE(slot, "mods", "1.4")` | `LUMA_SERVICE(slot, "mods.ids", "1.0")` | `LUMA_SERVICE(slot, "mods.install", "1.1")` |
 | LumaScript | `use svc.mods` | `use svc.mods.ids`, then `ids.get(...)` | `use svc.mods.install`, then `install.request(...)` |
 
 `mods.install` needs no permission because nothing installs without the player's answer on the import screen.
@@ -171,6 +171,92 @@ on option shirt {
 ```
 
 The `recolor` and `shirt` options are those of the [format 1.2 example](../luma-json.md#format-12-options).
+
+### emit
+
+Sends bytes on a topic to every running mod that watches it. Needs `mods` 1.4 (Nebula 2.0.1).
+
+```c
+int32_t (*emit)(const LumaMod* mod, const char* topic, const void* data, uint64_t size);
+```
+
+```lumascript
+mods.emit(topic: text, data: bytes) -> bool
+```
+
+Game thread. Each watcher, your own mod too, gets one `TOPIC` event a message, in the order sent, at the start of the next frame. A mod that starts watching later does not get it. It needs no permission: nothing leaves the game. Give the topic your mod's ID as a prefix, such as `my-mod/round`, so it does not meet another mod's.
+
+| Returns | When |
+|---|---|
+| `LUMA_OK` | Sent, also when nobody watches. |
+| `LUMA_E_BUSY` | A watcher has 256 messages or 1 MiB waiting. Nothing was sent to anyone. Try again at a later frame. |
+| `LUMA_E_ARGUMENT` (reported) | A topic that is not 1 to 64 bytes of UTF-8 without control characters, null `data` with a `size` above 0, or a `size` above 65536. |
+
+```lumascript
+use svc.mods
+
+on stage ready {
+    mods.emit("jump-counter/jumped", b"\x01")
+}
+```
+
+### watch_topic
+
+Gets a `TOPIC` event for each message sent on a topic. Needs `mods` 1.4.
+
+```c
+int32_t (*watch_topic)(const LumaMod* mod, const char* topic, LumaEventFn fn, void* user);
+```
+
+```lumascript
+mods.watch_topic(topic: text, fn(e: mods.Event)?)
+```
+
+Events: `TOPIC(data, value)`. `data` is the message's bytes, valid during the call. `value` is the sender as `caller()` numbers a mod; `of_mod` gives its ID.
+
+Game thread. A later call for the same topic replaces `fn`. A null `fn`, or `none`, stops the events and drops the messages that wait. A mod can watch 64 topics at once.
+
+| Returns | When |
+|---|---|
+| `LUMA_OK` | Watching, or stopped. |
+| `LUMA_E_LIMIT` (reported) | 64 topics are watched already. |
+| `LUMA_E_ARGUMENT` (reported) | A bad topic. |
+
+```lumascript
+use svc.mods
+
+on start {
+    mods.watch_topic("jump-counter/jumped", fn(e: mods.Event) {
+        log "a jump"
+    })
+}
+```
+
+### set_option_choices
+
+Gives one of your `choice` options a new list of choices, for the **Mods** page to show. Needs `mods` 1.4.
+
+```c
+int32_t (*set_option_choices)(const LumaMod* mod, const char* key, const LumaModsChoice* choices, uint32_t count);
+```
+
+```lumascript
+mods.set_option_choices(key: text, choices: list<mods.Choice>) -> bool
+```
+
+`LumaModsChoice` is `{ const char* id; const char* name; }`: `id` (1 to 64 bytes) is what `option` reads and `set_option` takes; `name` (1 to 96 bytes) is what the page shows. Both are UTF-8 without control characters.
+
+Game thread. The list replaces the choices of `luma.json` and is kept for later starts, until your next call or until the player forgets the removed mod's data. An option whose `luma.json` choices include `off` keeps **Off** beside your list.
+
+The option's value does not change and no event follows. A value the new list does not hold is kept: `option` still reads it, and the page shows it with **The mod no longer offers this choice.** until the player picks another.
+
+| Returns | When |
+|---|---|
+| `LUMA_OK` | The list is set. |
+| `LUMA_E_ARGUMENT` (reported) | A null `key` or `choices`, a count outside 1 to 256, a bad ID or name, an ID used twice, or the ID `off`. |
+| `LUMA_E_NOT_FOUND` (reported) | Not one of your mod's options. |
+| `LUMA_E_DENIED` (reported) | Another mod's option, or an option that is not a `choice`. |
+| `LUMA_E_IO` | The list could not be written. It holds until the game ends. |
 
 ### watch_mods
 
@@ -355,6 +441,11 @@ Game thread. A later call replaces the function. Pass `none` (a null `fn` in C) 
 | C constant | LumaScript | Value | Meaning |
 |---|---|---|---|
 | `LUMA_MODS_KIT_FILE_MOST` | `mods.KIT_FILE_MOST` | 4194304 | The largest kit file `kit_read` gives, in bytes (4 MiB). |
+| `LUMA_MODS_EMIT_MOST` | `mods.EMIT_MOST` | 65536 | The most bytes of one message. |
+| `LUMA_MODS_TOPICS_MOST` | `mods.TOPICS_MOST` | 64 | The most topics one mod watches at once. |
+| `LUMA_MODS_TOPIC_WAITING_MOST` | `mods.TOPIC_WAITING_MOST` | 256 | The most messages waiting for one watcher of a topic. |
+| `LUMA_MODS_TOPIC_WAITING_BYTES` | `mods.TOPIC_WAITING_BYTES` | 1048576 | The most bytes waiting for one watcher of a topic. |
+| `LUMA_MODS_CHOICES_MOST` | `mods.CHOICES_MOST` | 256 | The most choices `set_option_choices` takes. |
 
 ## mods events
 
@@ -368,6 +459,7 @@ The kinds are the header's `LumaModsEvent`:
 | `LUMA_MODS_EVENT_STOPPED` | 2 | `mods.Event.Stopped(data)` | To `watch_mods`' function. `data` is the stopped mod's ID as UTF-8 text, valid during the call. `value` is 0. |
 | `LUMA_MODS_EVENT_FORGOTTEN` | 3 | `mods.Event.Forgotten(data)` | To `watch_mods`' function. `data` is the forgotten mod's ID. `value` is 0. |
 | `LUMA_MODS_EVENT_RELOAD` | 4 | `mods.Event.Reload(data)` | To `watch_reload`'s function. `data` is the reload's result as JSON text. `value` is its time in milliseconds. Needs `mods` 1.2 or later. |
+| `LUMA_MODS_EVENT_TOPIC` | 5 | `mods.Event.Topic(data, value)` | To `watch_topic`'s function. `data` is the message's bytes. `value` is the sender's `caller()` number. Needs `mods` 1.4. |
 
 Each event's status is `LUMA_OK`, except a failed reload's, which is `LUMA_E_FORMAT`.
 
@@ -516,6 +608,47 @@ Game thread. The import screen opens and shows the mod. It has three choices: **
 | `LUMA_E_DENIED` | `none` | The player chose **Don't ask again** for your mod before. No screen opens. The player can change this on your mod's page, under "May ask to install mods". |
 | `LUMA_E_ABSENT` | `none` | This game has no install screen. |
 | `LUMA_E_ARGUMENT` (reported) | `none` | A path outside your data folder or not ending in `.luma`, or a null `fn` or `out`. |
+
+### propose_stack
+
+Asks the player to change which mods are on, and their order, to match a list. Needs `mods.install` 1.1 (Nebula 2.0.1). A mod that plays with others uses it so everyone has the same `session_hash`.
+
+```c
+int32_t (*propose_stack)(const LumaMod* mod, const char* list, LumaEventFn fn, void* user, LumaHandle* out);
+```
+
+```lumascript
+install.propose_stack(list: text, fn(e: install.DoneEvent)) -> install.Request?
+```
+
+| Parameter | Type | Description |
+|---|---|---|
+| `list` | `text` | One mod a line from the top of the **Mods** list: `+` and the ID for on, `-` and the ID for off. At most 256 lines and `LUMA_MODS_STACK_BYTES_MOST` (18432) bytes. A mod the list does not name is turned off and stays below the named ones. |
+
+Game thread. A screen names your mod and shows every mod that would be turned on, turned off or moved, and every mod of the list the player does not have. It has a switch, **Bring my list back after** (on), and three choices: **Apply and restart**, **Not now**, and **Don't ask again**.
+
+**Apply and restart** keeps the player's current list as the profile **Your list**, writes the new one and starts Nebula again. With the switch on, the start after that one brings **Your list** back. Nothing is installed, and no answer about a mod's code or permissions changes: a mod turned on asks as it does at any first start.
+
+| Returns | When |
+|---|---|
+| `LUMA_PENDING` | The screen opens. A `DONE` event follows, never inside this call. After **Apply and restart** the game starts again, and the event may not arrive. |
+| `LUMA_E_EXISTS` | The list is as proposed already. No screen opens. |
+| `LUMA_E_BUSY` | A request of your mod is open, another screen waits on the player, or the player said no to your list less than 60 seconds ago. |
+| `LUMA_E_DENIED` | The player chose **Don't ask again** for your mod before. |
+| `LUMA_E_ABSENT` | This game has no such screen, or Nebula cannot start itself again here (iPhone and iPad). |
+| `LUMA_E_ARGUMENT` (reported) | A null list, a list of another form or with an ID twice, or a null `fn` or `out`. |
+
+```lumascript
+use svc.mods.install
+
+on stage ready {
+    install.propose_stack("+coin-race\n+big-mario\n-hard-mode", fn(e: install.DoneEvent) {
+        log "answered"
+    })
+}
+```
+
+The `DONE` statuses of a proposal are `LUMA_OK` (written, the restart follows), `LUMA_E_DENIED` (the player said no) and `LUMA_E_IO` (the list could not be written and is unchanged).
 
 ### cancel
 

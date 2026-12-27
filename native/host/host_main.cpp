@@ -67,6 +67,8 @@
 #include "galaxy/luma_mods_service.h"
 #include "galaxy/mod_support.h"
 #include "galaxy/mod_consent.h"
+#include "galaxy/launch_payload.h"
+#include "galaxy/mod_stack.h"
 #include "galaxy/mods.h"
 #include "galaxy/mod_crash.h"
 #include <luma_input.h>
@@ -7923,6 +7925,9 @@ void read_launch_args(int argc, char** argv) {
             // A file manager's file address (the Linux menu entry's %u) or a path as typed.
             const std::string address = galaxy::file_address_path(galaxy::path_text(path_at(i + 1)));
             args.imports.push_back(address.empty() ? path_at(i + 1) : galaxy::text_path(address));
+        } else if (key == "--invite") {
+            // Travels with the imports, so a second start hands it to the running game (galaxy/launch_payload.h).
+            args.imports.push_back(galaxy::text_path(std::string(galaxy::launch_payload::kInvitePrefix) + galaxy::path_text(path_at(i + 1))));
         } else if (key == "--imports-taken") {
             imports_taken = argv[i + 1][0] == '1';
         } else if (key == "--safe-start") {
@@ -8036,6 +8041,7 @@ constexpr const char* kUsage =
     "\n"
     "Mods\n"
     "  --import FILE           imports a .luma or .lumas as dropping it on the window does (repeat for more)\n"
+    "  --invite TEXT           an invitation a mod reads (system.take_launch_payload); goes to a running game\n"
     "  --import-mod PATH       imports mods without starting the game, and prints the result as JSON\n"
     "  --remove-mod MOD-ID     removes an imported mod\n"
     "  --list-mods             prints the imported mods as JSON\n"
@@ -8373,7 +8379,7 @@ int main(int argc, char** argv) {
             module = arg_path(i + 1);
         } else if (key == "--diagnostics" || key == "--timeline" || key == "--data" || key == "--settings" ||
                    key == "--crash-dumps" || key == "--gpu-validation" || key == "--console-log" ||
-                   key == "--gpu-start-retry" || key == "--extension" || key == "--achievement-hook" || key == "--import" ||
+                   key == "--gpu-start-retry" || key == "--extension" || key == "--achievement-hook" || key == "--import" || key == "--invite" ||
                    key == "--imports-taken" ||
                    key == "--safe-start" || key == "--shipped-mods" || key == "--luma-facts" ||
                    key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
@@ -8601,6 +8607,8 @@ int main(int argc, char** argv) {
             galaxy::mods::apply_pending_updates(settings_folder / "mods");
             galaxy::mods::name_folders_by_id(settings_folder / "mods", settings_folder / "mods.ini");
             galaxy::mods::set_mods_folder(settings_folder / "mods", settings_folder / "mods.ini", game_id);
+            // The player's own list back, at the start after the one a mod's proposal had (mods.install 1.1).
+            if (galaxy::mods::restore_own_stack()) log_line("mods:", "your mod list is back, as before the proposed one");
             galaxy::mods::set_mods_store_file(gPak.store_file);
             // One scan for the start, in the language played (a .luma's layers and text follow it): the mods
             // mods.ini has on give their packs and movies from the first frame, and the same list is planned. The
