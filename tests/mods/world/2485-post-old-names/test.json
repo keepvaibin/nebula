@@ -1,0 +1,78 @@
+{
+  "harness": 1,
+  "name": "2485-post-old-names",
+  "about": "fp-old: a 2.0.0 post program with its own post_image, post_image_size and post_image_texel registers and draws as before draw.post 1.1: the 3-D picture's left half magenta, its right half green (f70)",
+  "proves": [
+    "draw.post"
+  ],
+  "mods": [
+    "../mods/fp-old"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 40,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2491
+      ]
+    },
+    {
+      "at": 70,
+      "picture": "f70"
+    },
+    {
+      "at": 80,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fp-old.program",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-old.set",
+      "is": 0
+    },
+    {
+      "picture": "f70",
+      "box": [
+        64,
+        200,
+        500,
+        300
+      ],
+      "mean_rgb": [
+        255,
+        0,
+        255
+      ],
+      "within": 3
+    },
+    {
+      "picture": "f70",
+      "box": [
+        716,
+        200,
+        500,
+        300
+      ],
+      "mean_rgb": [
+        0,
+        255,
+        0
+      ],
+      "within": 3
+    }
+  ]
+}

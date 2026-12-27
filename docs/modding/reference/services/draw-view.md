@@ -148,14 +148,14 @@ In C, each function takes your mod (`const LumaMod* mod`) first. LumaScript pass
 ### `create`
 
 ```lumascript
-view.create(w: u32, h: u32, clear: color) -> view.Region?
+view.create(w: u32, h: u32, clear: color) -> view.Region
 ```
 
 ```c
 int32_t create(const LumaMod* mod, uint32_t w, uint32_t h, LumaColor clear, LumaDrawViewRegion* out);
 ```
 
-Call it on the game thread. A view of w x h pixels (1 to `LUMA_DRAW_VIEW_SIDE_MOST`) with no camera yet, cleared to `clear` (0xRRGGBBAA). Its texture is one of the mod's draw textures (counted in `LUMA_DRAW_TEXTURES_MOST` and w x h x 4 in its bytes). It returns `LUMA_OK` and sets `*out`. A size out of range, a null out: `LUMA_E_ARGUMENT` (reported); `LUMA_DRAW_VIEWS_MOST` of the mod's or ALL_MOST of all, or no texture room: `LUMA_E_LIMIT` (reported). 1.4: a view wider or higher than 1024, or a mod's third or fourth, where the graphics card has not the memory left (16 bytes a pixel): `LUMA_E_MEMORY` (reported); nothing is made. Off the game thread: `LUMA_E_THREAD`; while the game takes the mod out: `LUMA_E_CANCELLED`.
+Call it on the game thread. A view of w x h pixels (1 to `LUMA_DRAW_VIEW_SIDE_MOST`) with no camera yet, cleared to `clear` (0xRRGGBBAA). Its texture is one of the mod's draw textures (counted in `LUMA_DRAW_TEXTURES_MOST` and w x h x 4 in its bytes). It returns `LUMA_OK` and sets `*out`. A size out of range, a null out: `LUMA_E_ARGUMENT` (reported); `LUMA_DRAW_VIEWS_MOST` of the mod's or ALL_MOST of all, or no texture room: `LUMA_E_LIMIT` (reported). 1.4: a view wider or higher than 1024, or a mod's third or fourth, where the graphics card has not the memory left (16 bytes a pixel): `LUMA_E_LIMIT` (reported); nothing is made. Off the game thread: `LUMA_E_THREAD`; while the game takes the mod out: `LUMA_E_CANCELLED`.
 
 ### `camera`
 

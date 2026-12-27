@@ -12,6 +12,7 @@
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/Color.hpp"
 #include "Game/Util/GameLightSignal.hpp"
+#include "Game/Util/MathUtil.hpp"
 #include "Game/Util/PlayerUtil.hpp"
 #include <luma_draw_light.h>
 #include <luma_modlog.h>
@@ -244,15 +245,25 @@ namespace luma {
                                     static_cast< unsigned long long >(rLight.handle));
                     char mod[160];
                     luma::modlog::jsonString(mod, sizeof(mod), sKernel->mod_id(rLight.mod));
-                    char json[320];
+                    // A spotlight's strength as the shaders sum it, on its axis (1) and at its edge (0).
+                    char spot[96] = "";
+                    if (rLight.cone != 0.0f) {
+                        f32 k[3];
+                        LightFunction::spotAttn(rLight.cone, k);
+                        const f32 edge = MR::cosDegree(rLight.cone);
+                        nebula_snprintf(spot, sizeof(spot), ",\"spot_axis\":%.2f,\"spot_edge\":%.2f",
+                                        static_cast< double >(k[0] + k[1] + k[2]),
+                                        static_cast< double >(k[0] + k[1] * edge + k[2] * edge * edge));
+                    }
+                    char json[448];
                     nebula_snprintf(json, sizeof(json),
                                     "{\"mod\":%s,\"x\":%.3f,\"y\":%.3f,\"z\":%.3f,\"candela\":%.3f,\"radius\":%.3f,\"half\":%.3f,"
-                                    "\"casts\":%s,\"cone\":%.1f%s}",
+                                    "\"casts\":%s,\"cone\":%.1f%s%s}",
                                     mod, static_cast< double >(rLight.position[0]), static_cast< double >(rLight.position[1]),
                                     static_cast< double >(rLight.position[2]), static_cast< double >(rLight.candela),
                                     static_cast< double >(rLight.radius), static_cast< double >(halfOf(rLight)),
                                     (rLight.flags & LUMA_DRAW_LIGHT_CASTS) != 0 ? "true" : "false",
-                                    static_cast< double >(rLight.cone), pMore);
+                                    static_cast< double >(rLight.cone), pMore, spot);
                     luma::modlog::fact(key, json);
                 }
 
@@ -647,6 +658,8 @@ namespace luma {
                 if (sSunCount != 0 || sFogCount != 0 || sShowing) {
                     overrides();
                     sShowing = sSunCount != 0 || sFogCount != 0;
+                } else {
+                    LightFunction::setModSun(nullptr);  // a restored state puts an old pointer back
                 }
                 if (sLive == 0) {
                     return;

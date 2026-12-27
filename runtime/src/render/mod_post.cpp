@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <cctype>
 #include <mutex>
 #include <unordered_map>
 
@@ -44,20 +45,12 @@ cbuffer NebulaPostBlock : register(b0) {
 [[vk::binding(2, 0)]] Texture2D<float2> nebula_post_motion_in;
 [[vk::binding(3, 0)]] SamplerState nebula_post_linear;
 [[vk::binding(4, 0)]] SamplerState nebula_post_point;
-[[vk::binding(5, 0)]] Texture2D<float4> nebula_post_image0;
-[[vk::binding(6, 0)]] Texture2D<float4> nebula_post_image1;
-[[vk::binding(7, 0)]] Texture2D<float4> nebula_post_image2;
-[[vk::binding(8, 0)]] Texture2D<float4> nebula_post_image3;
 #else
 Texture2D<float4> nebula_post_frame_in : register(t0);
 Texture2D<float> nebula_post_depth_in : register(t1);
 Texture2D<float2> nebula_post_motion_in : register(t2);
 SamplerState nebula_post_linear : register(s0);
 SamplerState nebula_post_point : register(s1);
-Texture2D<float4> nebula_post_image0 : register(t3);
-Texture2D<float4> nebula_post_image1 : register(t4);
-Texture2D<float4> nebula_post_image2 : register(t5);
-Texture2D<float4> nebula_post_image3 : register(t6);
 #endif
 // The frame so far (display-encoded, 0 to 1), with the stage's posts before this one applied. Its picture may be larger
 // than the frame (the frame is its first nebula_post_size pixels): every read stays in the frame.
@@ -98,7 +91,23 @@ float2 motion(float2 uv) {
     return nebula_post_motion_in.SampleLevel(nebula_post_point, nebula_post_scene_uv(uv, dims), 0.0) *
            nebula_post_motion_scale;
 }
-// The pass's pictures (draw.post set_texture). A slot with none reads 0 and has size 0.
+#line 1
+)";
+
+// The pass's pictures (draw.post set_texture, 1.1), after kPrelude. Left out for a program that declares one of these
+// names itself: a 2.0.0 program compiles as it did.
+constexpr const char* kPictures = R"(// The pass's pictures. A slot with none reads 0 and has size 0.
+#if defined(NEBULA_POST_SPIRV)
+[[vk::binding(5, 0)]] Texture2D<float4> nebula_post_image0;
+[[vk::binding(6, 0)]] Texture2D<float4> nebula_post_image1;
+[[vk::binding(7, 0)]] Texture2D<float4> nebula_post_image2;
+[[vk::binding(8, 0)]] Texture2D<float4> nebula_post_image3;
+#else
+Texture2D<float4> nebula_post_image0 : register(t3);
+Texture2D<float4> nebula_post_image1 : register(t4);
+Texture2D<float4> nebula_post_image2 : register(t5);
+Texture2D<float4> nebula_post_image3 : register(t6);
+#endif
 bool nebula_post_has_image(uint slot) { return slot < 4u && (nebula_post_flags & (4u << slot)) != 0u; }
 float4 post_image(uint slot, float2 uv) {
     if (!nebula_post_has_image(slot)) {
@@ -241,16 +250,61 @@ void set_mod_post_work_folder(const std::filesystem::path& folder) {
     r.work = folder;
 }
 
-std::string mod_post_source(std::string_view text, bool spirv) {
+namespace {
+
+// Whether the text declares one of the pictures' names: one of them right after a word (a type, "struct") that is not
+// "return" or "else". A call of them follows an operator or a bracket.
+bool declares_picture_name(std::string_view text) {
+    const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; };
+    std::string_view last;  // the word before, empty after anything else
+    for (std::size_t at = 0; at < text.size();) {
+        if (text.compare(at, 2, "//") == 0) {
+            at = text.find('\n', at);
+        } else if (text.compare(at, 2, "/*") == 0) {
+            const std::size_t end = text.find("*/", at + 2);
+            at = end == std::string_view::npos ? end : end + 2;
+        } else if (word(text[at])) {
+            std::size_t end = at;
+            while (end < text.size() && word(text[end])) {
+                ++end;
+            }
+            const std::string_view here = text.substr(at, end - at);
+            if (!last.empty() && last != "return" && last != "else" &&
+                (here.starts_with("post_image") || here.starts_with("nebula_post_image") || here == "nebula_post_has_image")) {
+                return true;
+            }
+            last = here;
+            at = end;
+        } else {
+            if (std::isspace(static_cast<unsigned char>(text[at])) == 0) {
+                last = {};
+            }
+            ++at;
+        }
+    }
+    return false;
+}
+
+std::string post_source(std::string_view text, bool spirv, bool pictures) {
     std::string source;
     source.reserve(text.size() + 4096u);
     if (spirv) {
         source += "#define NEBULA_POST_SPIRV 1\n";
     }
     source += kPrelude;
+    if (pictures) {
+        source += kPictures;
+        source += "#line 1\n";
+    }
     source.append(text.data(), text.size());
     source += kEntry;
     return source;
+}
+
+}  // namespace
+
+std::string mod_post_source(std::string_view text, bool spirv) {
+    return post_source(text, spirv, !declares_picture_name(text));
 }
 
 std::int32_t mod_post_register(const void* text, std::uint32_t size, std::uint32_t reads, std::uint32_t* out, char* error,
@@ -312,6 +366,12 @@ std::int32_t mod_post_register(const void* text, std::uint32_t size, std::uint32
     const std::string source = mod_post_source(body, spirv);
     std::string problem;
     program->pixel = compile_within([compiler, source, work](std::string& words) { return compiler(source, work, true, words); }, problem);
+    if (program->pixel.empty()) {
+        // A name the check above does not see (a second name after a comma): without the pictures, as 2.0.0 compiled it.
+        const std::string plain = post_source(body, spirv, false);
+        std::string unused;
+        program->pixel = compile_within([compiler, plain, work](std::string& words) { return compiler(plain, work, true, words); }, unused);
+    }
     if (program->pixel.empty()) {
         return refuse(error, capacity, first_error(problem.empty() ? std::string("the compiler gave nothing") : problem));
     }

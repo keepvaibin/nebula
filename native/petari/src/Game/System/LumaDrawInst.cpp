@@ -1293,6 +1293,25 @@ namespace luma {
                 }
             }
 
+            void unswapForSave() {
+                for (u32 i = 0; i < sHigh && sLive != 0; i++) {
+                    Inst& rInst = sInsts[i];
+                    if (rInst.handle == 0 || rInst.textureCount == 0 || MR::isDead(rInst.actor)) {
+                        continue;
+                    }
+                    const ModelData* const pData = rInst.model->getModelData();
+                    for (u32 m = 0; m < pData->getMaterialCount(); m++) {
+                        Material::TextureSwap* const pSwap = rInst.model->getMaterial(m)->mSwap;
+                        for (u32 t = 0; t < rInst.textureCount && pSwap != nullptr; t++) {
+                            const Tex& rTex = rInst.textures[t];
+                            if (rTex.material == kAllMaterials || rTex.material == static_cast< s32 >(m)) {
+                                pSwap->mTexture[rTex.map] = nullptr;
+                            }
+                        }
+                    }
+                }
+            }
+
             void released(const void* pStart, const void* pEnd) {
                 if (sLive == 0) {
                     return;

@@ -446,7 +446,7 @@ namespace luma {
                             char text[24];
                             nebula_snprintf(text, sizeof(text), "%llu bytes", static_cast< unsigned long long >(need));
                             report(pMod, pWhere, 104u, text, nullptr);
-                            return LUMA_E_MEMORY;
+                            return LUMA_E_LIMIT;  // as with no texture room
                         }
                     }
                     LumaHandle texture = 0;

@@ -21,6 +21,9 @@
                 "Head" with near 0 ("rig_near"); eye_of with a null out ("eye_null"); main_eye with a NaN ("main_nan");
                 set_on and camera on handle 999 ("on_bad", "camera_bad": E_HANDLE); release both ("release_first",
                 "release_second").
+   fv-big (4) 2474, draw.view 1.4 at its limits: k 1 four views of 2048 x 2048, the player from four sides ("big1" to
+                "big4"), drawn as four small pictures over the screen's top-left quarter at hud.after ("at"); k 2 all
+                released. With too little graphics memory a create is LUMA_E_LIMIT.
    fv-stage (3) 2471 to 2474, draw.view 1.3's stage: k 1 a 256x256 view cleared dark grey ("create"), its texture
                 drawn over the screen's top-left 360x360 at hud.after every frame ("at"), the game's Coin staged at turn 0,
                 zoom 1 ("stage"): the coin alone, its face to the camera. k 2 turned 90 about Y and zoom 2 ("turned"): its
@@ -116,6 +119,20 @@ static void paint(void* user, const LumaDrawScreen* screen) {
     if (released == 1) {
         released = 2;
         lt_fact("image_after", s);
+    }
+}
+#endif
+
+#if CASE == 4
+static LumaDrawViewRegion big[LUMA_DRAW_VIEWS_MOST];
+static LumaDrawTexture big_texture[LUMA_DRAW_VIEWS_MOST];
+
+static void paint(void* user, const LumaDrawScreen* screen) {
+    (void)user;
+    for (unsigned i = 0; i < LUMA_DRAW_VIEWS_MOST; i++) {
+        if (big_texture[i] == 0) continue;
+        const LumaDrawRect r = {(i % 2u) * screen->w * 0.25f, (i / 2u) * screen->h * 0.25f, screen->w * 0.25f, screen->h * 0.25f};
+        (void)draw->image(lt_mod, big_texture[i], &r, 0, RGBA(255, 255, 255, 255));
     }
 }
 #endif
@@ -268,6 +285,30 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("release_first", view->release(lt_mod, first));
         lt_fact("release_second", view->release(lt_mod, second));
     }
+#elif CASE == 4
+    if (k == 1) {
+        static const char* const name[] = {"big1", "big2", "big3", "big4"};
+        /* each from another side of the player, so the four pictures differ */
+        static const float side[][2] = {{0.0f, 450.0f}, {450.0f, 0.0f}, {0.0f, -450.0f}, {-450.0f, 0.0f}};
+        for (unsigned i = 0; i < LUMA_DRAW_VIEWS_MOST; i++) {
+            const int32_t made = view->create(lt_mod, LUMA_DRAW_VIEW_SIDE_MOST, LUMA_DRAW_VIEW_SIDE_MOST,
+                                              RGBA(0, 0, 0, 255), &big[i]);
+            lt_fact(name[i], made);
+            if (made != 0) continue;
+            (void)view->texture(lt_mod, big[i], &big_texture[i]);
+            const LumaDrawVec3 eye = {p.x + side[i][0], p.y + 150.0f, p.z + side[i][1]};
+            const LumaDrawVec3 at = {p.x, p.y + 80.0f, p.z};
+            const LumaDrawVec3 up = {0.0f, 1.0f, 0.0f};
+            (void)view->camera(lt_mod, big[i], &eye, &at, &up, 50.0f);
+        }
+        lt_fact("at", draw->at(lt_mod, LUMA_DRAW_HUD_AFTER, paint, 0));
+    }
+    if (k == 2) {
+        for (unsigned i = 0; i < LUMA_DRAW_VIEWS_MOST; i++) {
+            big_texture[i] = 0;
+            if (big[i] != 0) (void)view->release(lt_mod, big[i]);
+        }
+    }
 #endif
     LUMA_RESULT(call, int32_t) = 1;
     return 0;
@@ -275,7 +316,9 @@ static int32_t trigger(LumaCall* call, void* user) {
 
 static const LumaImport imports[] = {
     LUMA_SERVICE(draw, LUMA_DRAW_NAME, "1.0"),
-#if CASE == 3
+#if CASE == 4
+    LUMA_SERVICE(view, LUMA_DRAW_VIEW_NAME, "1.4"),
+#elif CASE == 3
     LUMA_SERVICE(view, LUMA_DRAW_VIEW_NAME, "1.3"),
 #else
     LUMA_SERVICE(view, LUMA_DRAW_VIEW_NAME, "1.2"),

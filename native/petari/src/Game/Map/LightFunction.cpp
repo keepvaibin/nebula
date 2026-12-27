@@ -194,6 +194,22 @@ void LightFunction::loadLightInfoCoin(const LightInfoCoin* pInfo) {
     Frame::useLight(3, pInfo->mRecords[1]);
 }
 
+void LightFunction::spotAttn(f32 cone, f32 pOut[3]) {
+    const f32 edge = MR::cosDegree(cone);
+    if (cone < 5.0f) {
+        // GX's cosine spot. The sharp one's terms reach 4e7 at 1 degree, and a float sum of them is noise.
+        pOut[0] = -edge / (1.0f - edge);
+        pOut[1] = 1.0f / (1.0f - edge);
+        pOut[2] = 0.0f;
+        return;
+    }
+    // GX's sharp spot: 1 on the axis, 0 from the edge out, flat in the middle and soft at the edge.
+    const f32 d = (1.0f - edge) * (1.0f - edge);
+    pOut[0] = edge * (edge - 2.0f) / d;
+    pOut[1] = 2.0f / d;
+    pOut[2] = -1.0f / d;
+}
+
 void LightFunction::recordPointLight(Frame::LightRecord* pRecord, const PointLightInfo& rInfo) {
     NebulaLight obj = {};
     LightValues::pos(&obj, rInfo.mPos.x, rInfo.mPos.y, rInfo.mPos.z);
@@ -201,13 +217,9 @@ void LightFunction::recordPointLight(Frame::LightRecord* pRecord, const PointLig
     if (rInfo.mCone == 0.0f) {
         LightValues::noSpot(&obj);
     } else {
-        // GX's sharp spot: 1 on the axis, 0 from the edge out, flat in the middle and soft at the edge. The cosine the
-        // shaders take is between the direction to the light and the stored direction, which `dir` turns about.
-        const f32 edge = MR::cosDegree(rInfo.mCone);
-        const f32 d = (1.0f - edge) * (1.0f - edge);
-        obj.angle[0] = edge * (edge - 2.0f) / d;
-        obj.angle[1] = 2.0f / d;
-        obj.angle[2] = -1.0f / d;
+        // The cosine the shaders take is between the direction to the light and the stored direction, which `dir` turns
+        // about.
+        spotAttn(rInfo.mCone, obj.angle);
         LightValues::dir(&obj, rInfo.mAxis[0], rInfo.mAxis[1], rInfo.mAxis[2]);
     }
     LightValues::color(&obj, rInfo.mColor);

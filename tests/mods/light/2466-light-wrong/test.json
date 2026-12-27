@@ -27,7 +27,7 @@
       ]
     },
     {
-      "at": 90,
+      "at": 120,
       "end": true
     }
   ],
@@ -106,6 +106,30 @@
     },
     {
       "no_log": "GUARD"
+    },
+    {
+      "fact": "mod.fl-wrong.cone_least",
+      "is": 0
+    },
+    {
+      "fact": "mod.fl-wrong.cone_most",
+      "is": 0
+    },
+    {
+      "fact": "draw.light.1",
+      "has": {
+        "spot_axis": 1.0,
+        "spot_edge": 0.0
+      },
+      "when": "any"
+    },
+    {
+      "fact": "draw.light.2",
+      "has": {
+        "spot_axis": 1.0,
+        "spot_edge": 0.0
+      },
+      "when": "any"
     }
   ]
 }

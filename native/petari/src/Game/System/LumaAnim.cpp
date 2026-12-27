@@ -1173,6 +1173,7 @@ namespace luma {
                         end(rPlay, LUMA_ANIM_REPLACED);  // the actor draws another model now
                         continue;
                     }
+                    rPlay.masked->mModCallBack = maskPose;  // a restored state may have put an old one back
                     stepMasked(rPlay);
                     continue;
                 }

@@ -1,0 +1,80 @@
+{
+  "harness": 1,
+  "name": "2474-view-big",
+  "about": "fv-big: four views of 2048 x 2048 (draw.view 1.4), the player from four sides, as four small pictures over the screen's top-left quarter (four); released, gone (gone)",
+  "proves": [
+    "draw.view"
+  ],
+  "mods": [
+    "../mods/fv-big"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 50,
+      "picture": "bare"
+    },
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2471
+      ]
+    },
+    {
+      "at": 300,
+      "picture": "four"
+    },
+    {
+      "at": 310,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2472
+      ]
+    },
+    {
+      "at": 370,
+      "picture": "gone"
+    },
+    {
+      "at": 380,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fv-big.big1",
+      "is": 0
+    },
+    {
+      "fact": "mod.fv-big.big2",
+      "is": 0
+    },
+    {
+      "fact": "mod.fv-big.big3",
+      "is": 0
+    },
+    {
+      "fact": "mod.fv-big.big4",
+      "is": 0
+    },
+    {
+      "fact": "mod.fv-big.at",
+      "is": 0
+    },
+    {
+      "no_log": "GUARD"
+    }
+  ]
+}
