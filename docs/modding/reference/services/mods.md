@@ -10,7 +10,7 @@ contentType: reference
 | | `mods` | `mods.ids` | `mods.install` |
 |---|---|---|---|
 | What it does | The session's list of mods, your mod's options, kit data, and news of other mods stopping | Numbers for your names in the game's numbered spaces | Asks the player to install a `.luma` |
-| Version | 1.2 | 1.0 | 1.0 |
+| Version | 1.3 | 1.0 | 1.0 |
 | Header | `luma_mods.h` | `luma_mods.h` | `luma_mods.h` |
 | Permission | None | None | None |
 | C import | `LUMA_SERVICE(slot, "mods", "1.2")` | `LUMA_SERVICE(slot, "mods.ids", "1.0")` | `LUMA_SERVICE(slot, "mods.install", "1.0")` |
@@ -101,6 +101,10 @@ Game thread. `key` is the `key` of one of your `options` in `luma.json`. The tex
 | `toggle` | `1` for on, `0` for off. |
 | `text` | The player's text, or the option's `default` until the player types one. |
 | `key` | The control's name, or the option's `default` until the player binds another. |
+| `color` | 1.3: `#RRGGBB`, or `#RRGGBBAA` for an option with `alpha`, in capitals. |
+| `mii` | 1.3: the chosen Mii's ID (16 lowercase hex digits), or an empty text. A Mii removed from Nebula keeps its ID until the player chooses again. |
+
+A `button` option has no value: reading one is refused.
 
 In C, the text and a NUL are written into `buf`, and the call returns the text's length without the NUL. A null `buf` with `size` 0 asks the length.
 
@@ -132,6 +136,41 @@ Game thread. Returns `LUMA_OK`. One event arrives for each option changed, in `l
 Layers chosen by options still change at the next start: the event says the value changed, not that content moved.
 
 In LumaScript, `on option KEY { }` runs when one option changes.
+
+### set_option
+
+Sets one of your own options. Needs `mods` 1.3 (Nebula 2.0.1).
+
+```c
+int32_t (*set_option)(const LumaMod* mod, const char* key, const char* value);
+```
+
+```lumascript
+mods.set_option(key: text, value: text)
+```
+
+Game thread. `value` is written as `option` reads it: a choice's value or `off`, a number, `0` or `1`, a text, `#RRGGBB` (or `#RRGGBBAA`), a Mii's ID or an empty text. The value is the option's at once, is kept as the player's choice and shows on the **Mods** page. `on option KEY` runs once at the next frame's start. A value the option already has sends no event. `set_option` works whatever the option's `enabled_when` and `visible_when` say.
+
+| Returns | When |
+|---|---|
+| `LUMA_OK` | Set, or already that value. |
+| `LUMA_E_ARGUMENT` (reported) | A null key or value (`Service.Argument`), or a value the option does not take (`Mods.OptionValueRefused`). |
+| `LUMA_E_NOT_FOUND` (reported) | Not one of your mod's options (`Mods.OptionUnknown`). |
+| `LUMA_E_DENIED` (reported) | Another mod's option (`Mods.OptionNotOwn`), a `button` or a `key` option (`Mods.OptionNotSettable`). |
+
+```lumascript
+use svc.mods
+
+on option recolor {
+    mods.set_option("shirt", "#C03030")
+}
+
+on option shirt {
+    log "shirt is {mods.option("shirt") ?? ""}"
+}
+```
+
+The `recolor` and `shirt` options are those of the [format 1.2 example](../luma-json.md#format-12-options).
 
 ### watch_mods
 

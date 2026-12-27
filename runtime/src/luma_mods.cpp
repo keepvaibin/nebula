@@ -1010,10 +1010,23 @@ void deliver_options(LumaEventNode* node) {
     }
 }
 
+void queue_option_write_locked(OptionWrite write);
+
 void drop_options(LumaEventNode*) {}  // the node is the ModOptions'; nothing was taken for it
 
 std::vector<OptionWrite> g_option_writes;  // set_option's since the Mods page last took them; g_options_lock
 std::atomic<bool> g_option_writes_waiting{false};
+
+void queue_option_write_locked(OptionWrite write) {
+    const auto waiting = std::find_if(g_option_writes.begin(), g_option_writes.end(),
+                                      [&](const OptionWrite& w) { return w.mod == write.mod && w.key == write.key; });
+    if (waiting != g_option_writes.end()) {
+        waiting->value = std::move(write.value);
+    } else {
+        g_option_writes.push_back(std::move(write));
+    }
+    g_option_writes_waiting.store(true, std::memory_order_release);
+}
 
 // With g_options_lock: the option at `place` is told to the watcher, at the next frame's start.
 void tell_locked(ModOptions& options, std::size_t place) {
@@ -1097,14 +1110,7 @@ std::int32_t mods_set_option(const LumaMod* mod, const char* key_given, const ch
                 }
                 options.values[place].second = now;
                 tell_locked(options, place);
-                const auto waiting = std::find_if(g_option_writes.begin(), g_option_writes.end(),
-                                                  [&](const OptionWrite& w) { return w.mod == id && w.key == key; });
-                if (waiting != g_option_writes.end()) {
-                    waiting->value = *value;
-                } else {
-                    g_option_writes.push_back({id, key, *value});
-                }
-                g_option_writes_waiting.store(true, std::memory_order_release);
+                queue_option_write_locked({id, key, *value});
                 return LUMA_OK;
             }
         }
@@ -2048,10 +2054,11 @@ void option_pressed(std::string_view mod_id, std::string_view key) {
     }
 }
 
-void keep_mod_options(std::span<const galaxy::mods::ModInfo> mods) {
-    if (!galaxy::mods::save_mod_settings(mods) && g_log != nullptr) {
-        g_log("[mods] what a mod set of its options could not be written to mods.ini; it holds until the game closes");
-    }
+bool keep_mod_options(std::span<const galaxy::mods::ModInfo> mods) { return galaxy::mods::save_mod_settings(mods); }
+
+void queue_option_write(OptionWrite write) {
+    const std::lock_guard<std::mutex> lock(g_options_lock);
+    queue_option_write_locked(std::move(write));
 }
 
 bool option_writes_waiting() noexcept {

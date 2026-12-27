@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 189u
+#define NEBULA_GAME_API_VERSION 190u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -889,6 +889,12 @@ typedef struct NebulaSettingsRow {
     uint32_t flags; /* NEBULA_SETTINGS_ROW_* */
     uint16_t slider_steps;
     uint16_t slider_at;
+    const char* mii; /* a Mii's ID whose face stands beside the row's button (NebulaMiiIcons); "" none */
+    /* A card's picture (a choice with value_images): RGBA8, tightly packed, straight alpha; NULL none. With it, `mii` is the
+       face drawn over the picture's head. */
+    const uint8_t* thumb;
+    uint16_t thumb_width;
+    uint16_t thumb_height;
 } NebulaSettingsRow;
 
 /* The finger on a touch screen as Nebula's menus take it (menu_finger): the picture from -1 to 1 each way, left and top

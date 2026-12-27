@@ -17,6 +17,15 @@ lumalink add option balls moon-jump --kind number --default 3 --name Balls
 lumalink add file title.arc moon-jump --at LayoutData/Title.arc
 ```
 
+Format 1.2 options (`lumalink add` moves the manifest to `"format": "1.2"` for them):
+
+```shell
+lumalink add option who moon-jump --kind mii --default "" --name Mii --section Character
+lumalink add option recolor moon-jump --kind button --name "Match color" --enabled-when '{"option":"who","not_empty":true}' --disabled-reason "Choose a Mii first."
+lumalink add option glow moon-jump --kind color --alpha --default "#FFD20080" --name "Glow color"
+lumalink add option size moon-jump --kind number --default 100 --min 50 --max 200 --step 5 --display slider --unit % --name Size --help-line "How large the character is."
+```
+
 ## Usage
 
 ```text
@@ -42,7 +51,7 @@ lumalink add [OPTIONS] <ITEM> <VALUE> <FOLDER>
 | `--why <TEXT>` | For `conflict`, `permission`, and `save`: single-line explanation displayed to players. |
 | `--host <HOST>` | For `permission net.internet`: allowed destination host (repeatable). |
 | `--root <ROOT>` | For `permission fs.exchange`: allowed directory root for reading or writing (repeatable). |
-| `--kind <KIND>` | For `option`: option type (`choice`, `number`, `toggle`, `text`, or `key`). |
+| `--kind <KIND>` | For `option`: option type (`choice`, `number`, `toggle`, `text`, `key`, or, in format 1.2, `color`, `mii`, `button`). A `button` takes no `--default`. |
 | `--default <VALUE>` | For `option`: default value used until the player changes it. For `key` options, pass a JSON object matching the `luma.json` schema to assign per-device bindings (for example, keyboard `key:q` and gamepad `dpad_up`). |
 | `--name <TEXT>` | For `option`: label displayed on the Mods screen. For `text`: localized mod name for that language. |
 | `--summary <TEXT>` | For `text`: localized mod summary for that language. |
@@ -51,6 +60,16 @@ lumalink add [OPTIONS] <ITEM> <VALUE> <FOLDER>
 | `--step <NUMBER>` | For `option` (`number`): increment between allowed values. |
 | `--value <VALUE>` | For `option` (`choice`): choice entry, written as `value` or `value=display name` (repeatable, order preserved). |
 | `--max-length <COUNT>` | For `option` (`text`): maximum character count. |
+| `--section <TEXT>` | For `option` (format 1.2): the heading it stands under. |
+| `--help-line <TEXT>` | For `option` (format 1.2): a line that says what it does. |
+| `--enabled-when <JSON>` | For `option` (format 1.2): usable only while this [rule](../luma-json.md#format-12-options) holds. |
+| `--visible-when <JSON>` | For `option` (format 1.2): shown only while this rule holds. |
+| `--disabled-reason <TEXT>` | For `option` (format 1.2): why it cannot be used while `--enabled-when` does not hold. |
+| `--alpha` | For `option` (`color`): the value has opacity too (`#RRGGBBAA`). |
+| `--display slider` | For `option` (`number`): draw a slider. |
+| `--unit <TEXT>` | For `option` (`number`): shown after the value. |
+| `--value-image <VALUE=FILE>` | For `option` (`choice`): the picture on the value's card (repeatable). |
+| `--preview-mii <KEY>` | For `option` (`choice`): the `mii` option whose face the cards draw. |
 | `--when-option <KEY=VALUE>` | For `layer`: activate the layer when option `KEY` equals `VALUE` (repeatable; repeating the same key matches any of its values). |
 | `--when-region <REGION>` | For `layer`: activate the layer in the specified game regions (repeatable). |
 | `--when-language <LANGUAGE>` | For `layer`: activate the layer for the specified language folders (repeatable). |

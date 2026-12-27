@@ -3130,6 +3130,8 @@ struct SettingsRowContent {
     uint32_t flags = 0;
     uint16_t slider_steps = 0;
     uint16_t slider_at = 0;
+    std::string mii;
+    std::shared_ptr<const galaxy::render::NativeSettingsPicture> thumb;
     bool operator==(const SettingsRowContent&) const = default;
 };
 
@@ -3270,6 +3272,8 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
         SettingsRowContent& out = next.rows.emplace_back();
         out.label = row.label;
         out.value = row.value;
+        out.mii = row.mii;
+        out.thumb = row.thumb;
         out.flags = (row.heading ? NEBULA_SETTINGS_ROW_HEADING : 0u) |
                     (row.changes ? NEBULA_SETTINGS_ROW_CHANGES : 0u) | (row.name ? NEBULA_SETTINGS_ROW_NAME : 0u) |
                     (row.active ? NEBULA_SETTINGS_ROW_ACTIVE : 0u) |
@@ -3315,7 +3319,10 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
         for (const std::string& name : held.content.pages) held.page_names.push_back(name.c_str());
         held.rows.clear();
         for (const SettingsRowContent& row : held.content.rows) {
-            held.rows.push_back(NebulaSettingsRow{row.label.c_str(), row.value.c_str(), row.flags, row.slider_steps, row.slider_at});
+            held.rows.push_back(NebulaSettingsRow{row.label.c_str(), row.value.c_str(), row.flags, row.slider_steps, row.slider_at, row.mii.c_str(),
+                                                   row.thumb != nullptr ? row.thumb->rgba.data() : nullptr,
+                                                   static_cast<uint16_t>(row.thumb != nullptr ? row.thumb->width : 0u),
+                                                   static_cast<uint16_t>(row.thumb != nullptr ? row.thumb->height : 0u)});
         }
     }
     const SettingsContent& content = held.content;

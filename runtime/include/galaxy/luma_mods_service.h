@@ -34,9 +34,11 @@ struct OptionWrite {
 };
 [[nodiscard]] bool option_writes_waiting() noexcept;
 void take_option_writes(std::vector<OptionWrite>& out);
+// One added to those, in place of an older one of the same option (set_option; a test).
+void queue_option_write(OptionWrite write);
 // mods.ini written as `mods` has it: an action of its own, outside the settings draft (a button option's press, what a
-// mod set).
-void keep_mod_options(std::span<const galaxy::mods::ModInfo> mods);
+// mod set). False: mods.ini could not be written.
+[[nodiscard]] bool keep_mod_options(std::span<const galaxy::mods::ModInfo> mods);
 
 // The three providers, in catalog order, for luma_services::provide_all (game thread, once, before the first mod).
 // `log` says what goes wrong with the record outside any mod's call.

@@ -2792,6 +2792,7 @@ struct ModColor {
     bool untold = false;
 };
 std::optional<ModColor> s_mod_color;
+std::optional<std::pair<std::string, std::string>> s_mod_mii;  // the Mii picker open: the mod, the option
 // The pages a modpack's CONTENTS went on from, the last on top: DONE on a member's page opened there goes back to the
 // page it was opened from. Emptied when a page is opened from the lists.
 std::vector<std::string> s_mod_options_back;
@@ -3081,10 +3082,9 @@ void apply_option_writes(std::vector<galaxy::mods::ModInfo>& list) {
 
 // mods.ini is written under s_mods_mutex, as the page's own writes are: a list taken before an Apply or a button press
 // can never be written over it. The game's thread takes that lock only while the menu is open.
-// `wait`: how long to wait for either lock; a caller that may not stand still (iOS's background watch, on the main
-// thread) gives a bound and leaves the writing to the writer's thread when it runs out.
-bool lock_within(std::unique_lock<std::mutex>& lock, std::chrono::milliseconds wait) {
-    const auto until = std::chrono::steady_clock::now() + wait;
+// `until`: one time by which both locks are had; a caller that may not stand still (iOS's background watch, on the main
+// thread) gives a near one and leaves the writing to the writer's thread when it passes.
+bool lock_within(std::unique_lock<std::mutex>& lock, std::chrono::steady_clock::time_point until) {
     while (!lock.try_lock()) {
         if (std::chrono::steady_clock::now() >= until) return false;
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -3092,14 +3092,17 @@ bool lock_within(std::unique_lock<std::mutex>& lock, std::chrono::milliseconds w
     return true;
 }
 
-void persist_mod_option_writes(bool save, std::chrono::milliseconds wait = std::chrono::seconds(5)) {
+// False: something still waits for mods.ini (a lock not had in time, or the file held: by a scanner, a sync tool). It
+// is kept and written at a later call.
+bool persist_mod_option_writes(bool save, std::chrono::steady_clock::time_point until) {
     static std::mutex& one = *new std::mutex;  // one writer at a time; never destroyed
     std::unique_lock<std::mutex> writer(one, std::defer_lock);
-    if (!lock_within(writer, wait)) return;
+    if (!lock_within(writer, until)) return false;
+    static bool failing = false;  // under `writer`: a run of failed writes is logged once
     std::vector<galaxy::mods::ModInfo> scanned;
     {
         std::unique_lock<std::mutex> lock(s_mods_mutex, std::defer_lock);
-        if (!lock_within(lock, wait)) return;
+        if (!lock_within(lock, until)) return false;
         // Taken with the lists locked: an Apply's options_applied sees a set either still waiting (and leaves it) or
         // already in the lists it compares.
         std::vector<galaxy::luma_mods::OptionWrite> writes;
@@ -3108,26 +3111,32 @@ void persist_mod_option_writes(bool save, std::chrono::milliseconds wait = std::
             std::erase_if(s_mods_unsaved, [&](const galaxy::luma_mods::OptionWrite& w) { return w.mod == write.mod && w.key == write.key; });
             s_mods_unsaved.push_back(std::move(write));
         }
-        if (s_mods_unsaved.empty()) return;
+        if (s_mods_unsaved.empty()) return true;
         s_mods_unsaved_any.store(true, std::memory_order_release);
         apply_option_writes(s_mods);
         apply_option_writes(s_mods_saved);
         if (s_mods_staged) apply_option_writes(s_mods_staged->list);
         if (s_mods_at_start) apply_option_writes(*s_mods_at_start);
         // While the player's Apply writes the files, its write is the last: these follow it.
-        if (!save || s_mods_staged) return;
+        if (!save || s_mods_staged) return false;
         if (!s_mods_scanned && !s_mods_at_start) {
             lock.unlock();
             scanned = galaxy::mods::scan_mods_beside();  // the folder, outside the lists' lock
-            lock.lock();
-            if (s_mods_staged) return;
+            if (!lock_within(lock, until) || s_mods_staged) return false;
             apply_option_writes(scanned);
         }
-        galaxy::luma_mods::keep_mod_options(s_mods_scanned ? s_mods_saved : s_mods_at_start ? *s_mods_at_start : scanned);
+        if (!galaxy::luma_mods::keep_mod_options(s_mods_scanned ? s_mods_saved : s_mods_at_start ? *s_mods_at_start : scanned)) {
+            if (!failing) {
+                std::cerr << "[mods] what a mod set of its options could not be written to mods.ini; it is tried again\n";
+            }
+            failing = true;
+            return false;
+        }
+        if (std::exchange(failing, false)) std::cerr << "[mods] what a mod set of its options is written to mods.ini now\n";
+        s_mods_unsaved.clear();  // added to only here, under the writer's lock
+        s_mods_unsaved_any.store(false, std::memory_order_release);
     }
-    const std::lock_guard<std::mutex> lock(s_mods_mutex);
-    s_mods_unsaved.clear();  // added to only here, under the writer's lock
-    s_mods_unsaved_any.store(false, std::memory_order_release);
+    return true;
 }
 
 void start_mod_option_writer() {
@@ -3140,7 +3149,7 @@ void start_mod_option_writer() {
             if (!galaxy::luma_mods::option_writes_waiting() && !s_mods_unsaved_any.load(std::memory_order_acquire)) continue;
             const auto time = std::chrono::steady_clock::now();
             const bool due = time - saved >= std::chrono::milliseconds(500);
-            persist_mod_option_writes(due);
+            (void)persist_mod_option_writes(due, time + std::chrono::seconds(5));
             if (due) saved = time;
         }
     }).detach();
@@ -4693,13 +4702,34 @@ void commit_mod_options_locked(const std::string& id, bool save) {
         }
         if (differs) galaxy::luma_mods::options_applied(saved);
     }
-    if (save) galaxy::luma_mods::keep_mod_options(s_mods_saved);
+    if (save && !galaxy::luma_mods::keep_mod_options(s_mods_saved)) std::cerr << "[mods] mods.ini could not be written\n";
 }
 
 void press_mod_button(const std::string& id, const std::string& key) {
     const std::lock_guard<std::mutex> lock(s_mods_mutex);
     commit_mod_options_locked(id, true);
     galaxy::luma_mods::option_pressed(id, key);
+}
+
+// The Mii row's button: the picker's page, and a row of it pressed. With s_mods_mutex not held.
+void open_mod_mii(const std::string& id, const std::string& key) {
+    const std::lock_guard<std::mutex> lock(s_mods_mutex);
+    s_mod_mii.emplace(id, key);
+    s_native_settings_row.store(0u, std::memory_order_relaxed);
+    s_native_settings_button_row.store(~0u, std::memory_order_relaxed);
+}
+
+// A picker's row taken (a Mii, a card): the option set, and back to the settings page on its row.
+void close_mod_options(const RenderConfig& render);
+void choose_mod_value(const RenderConfig& render, const std::string& id, const std::string& key, const std::string& value) {
+    {
+        const std::lock_guard<std::mutex> lock(s_mods_mutex);
+        if (galaxy::mods::ModInfo* const mod = mod_by_id_locked(id)) {
+            (void)galaxy::mods::set_mod_option(*mod, key, value);
+            commit_mod_options_locked(id, true);
+        }
+    }
+    close_mod_options(render);
 }
 
 // The colour row's button: the picker, on the value the option has. With s_mods_mutex not held.
@@ -4738,6 +4768,19 @@ void close_mod_color_locked(bool keep) {
 
 // A mii option's row: the name of the Mii it holds; "NONE" for none, "NOT FOUND" for one no longer in the library
 // (the words are translated; `named` for a name, shown as it is).
+void open_mod_mii(const std::string& id, const std::string& key);
+void add_mii_rows(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo& mod, const std::string& key);
+
+template <class Id>
+std::string mii_hex(const Id& id) {
+    std::string hex;
+    for (std::size_t i = 0; i < 8u; ++i) {
+        hex += "0123456789abcdef"[id[i] >> 4];
+        hex += "0123456789abcdef"[id[i] & 15];
+    }
+    return hex;
+}
+
 std::string mii_option_word(const std::string& id, bool& named) {
     named = false;
     if (id.empty()) return "NONE";
@@ -4745,12 +4788,7 @@ std::string mii_option_word(const std::string& id, bool& named) {
     for (unsigned place = 0u; place < count; ++place) {
         const std::optional<galaxy::host::MiiFields> mii = galaxy::host::mii_library_mii(place);
         if (!mii) continue;
-        char hex[17];
-        for (std::size_t i = 0; i < 8u; ++i) {
-            hex[i * 2u] = "0123456789abcdef"[mii->create_id[i] >> 4];
-            hex[i * 2u + 1u] = "0123456789abcdef"[mii->create_id[i] & 15];
-        }
-        if (id != std::string_view(hex, 16u)) continue;
+        if (id != mii_hex(mii->create_id)) continue;
         std::string name;
         for (const std::uint16_t unit : mii->name) {
             if (unit == 0u) break;
@@ -4771,6 +4809,38 @@ std::string mii_option_word(const std::string& id, bool& named) {
     return "NOT FOUND";
 }
 
+// The picker's rows: None, then every Mii of the library with its face; the chosen one says IN USE. A chosen Mii the
+// library no longer has keeps a row of its own: the choice stands until the player takes another.
+void add_mii_rows(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo& mod, const std::string& key) {
+    std::string chosen;
+    for (const galaxy::mods::ModOption& option : mod.options) {
+        if (option.key == key) chosen = option.text;
+    }
+    bool found = chosen.empty();
+    const auto add = [&](std::string label, const std::string& mii, bool name) {
+        const bool in_use = mii == chosen;
+        SettingsRow row = button_row(std::move(label), {std::string(in_use ? "-" : "") + (in_use ? "IN USE" : "CHOOSE")},
+                                     [id = mod.id, key, mii](RenderConfig& render, unsigned) { choose_mod_value(render, id, key, mii); }, {});
+        row.key = "mii:" + mii;
+        row.names = name ? 1u : 0u;
+        row.mii = mii;
+        rows.push_back(std::move(row));
+    };
+    add("NONE", {}, false);
+    const unsigned count = galaxy::host::mii_library_count();
+    for (unsigned place = 0u; place < count; ++place) {
+        const std::optional<galaxy::host::MiiFields> mii = galaxy::host::mii_library_mii(place);
+        if (!mii) continue;
+        const std::string hex = mii_hex(mii->create_id);
+        found = found || hex == chosen;
+        bool named = false;
+        add(mii_option_word(hex, named), hex, true);
+    }
+    if (!found) add("NOT FOUND", chosen, false);
+    if (rows.size() == 1u) rows.push_back(SettingsRow{"NO MIIS IMPORTED", {}, nullptr, {}});
+}
+
+
 // A number option as a slider: its steps from min, at most as many as a row holds.
 void set_slider_place(SettingsRow& row, const galaxy::luma::Option& entry, const std::string& value) {
     const double steps = std::floor((entry.max - entry.min) / entry.step + 1e-6);
@@ -4778,6 +4848,95 @@ void set_slider_place(SettingsRow& row, const galaxy::luma::Option& entry, const
     row.slider_steps = static_cast<std::uint16_t>(steps);
     const double at = std::round((std::strtod(value.c_str(), nullptr) - entry.min) / entry.step);
     row.slider_at = static_cast<std::uint16_t>(std::clamp(at, 0.0, steps));
+}
+
+// An option's and a section's name go whole to the page, which fits each to its row's room.
+constexpr unsigned kOptionNameRoom = 96u;
+
+// A choice's pictures, each read once on a thread of its own and kept at most kCardSide texels a side. With
+// s_mods_mutex held.
+constexpr unsigned kCardSide = 256u;
+struct CardPicture {
+    std::future<std::shared_ptr<const NativeSettingsPicture>> reading;
+    std::shared_ptr<const NativeSettingsPicture> picture;
+};
+std::map<std::filesystem::path, CardPicture> s_cards;
+
+std::shared_ptr<const NativeSettingsPicture> card_picture(const std::filesystem::path& file) {
+    const auto [at, added] = s_cards.try_emplace(file);
+    CardPicture& card = at->second;
+    if (added) {
+        card.reading = std::async(std::launch::async, [file]() -> std::shared_ptr<const NativeSettingsPicture> {
+            const std::shared_ptr<const NativeSettingsPicture> whole = read_menu_picture(file);
+            if (whole == nullptr || std::max(whole->width, whole->height) <= kCardSide) return whole;
+            const unsigned factor = (std::max(whole->width, whole->height) + kCardSide - 1u) / kCardSide;
+            auto shrunk = std::make_shared<NativeSettingsPicture>();
+            shrunk->width = std::max(1u, whole->width / factor);
+            shrunk->height = std::max(1u, whole->height / factor);
+            shrunk->rgba = shrink_picture(whole->rgba, whole->width, whole->height, factor, shrunk->width, shrunk->height);
+            return shrunk;
+        });
+    }
+    if (card.reading.valid() && card.reading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        card.picture = card.reading.get();
+    }
+    return card.picture;
+}
+
+// A choice's cards: each value with its picture; the one the option has says IN USE. With preview mii_body the chosen
+// Mii's face goes over each picture, and without a Mii the cards are shut.
+void add_card_rows(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo& mod, const galaxy::luma::Option& entry,
+                   const galaxy::mods::ModOption& option) {
+    std::string face;
+    for (const galaxy::mods::ModOption& other : mod.options) {
+        if (other.key == entry.preview_mii) face = other.text;
+    }
+    const bool shut = !entry.preview_mii.empty() && face.empty();
+    for (std::size_t c = 0; c < option.choice_ids.size() && c < option.choices.size(); ++c) {
+        const std::string& value = option.choice_ids[c];
+        const bool in_use = option.selected == c + 1u;
+        SettingsRow row = button_row(mods_ui_text(option.choices[c], kOptionNameRoom),
+                                     {std::string(shut || in_use ? "-" : "") + (in_use ? "IN USE" : "CHOOSE")},
+                                     [id = mod.id, key = option.key, value](RenderConfig& render, unsigned) {
+                                         choose_mod_value(render, id, key, value);
+                                     },
+                                     shut ? std::string("CHOOSE A MII FIRST") : std::string());
+        row.key = "card:" + value;
+        row.names = 1u;
+        row.off = shut;
+        if (shut) row.press = nullptr;
+        for (const auto& [of, file] : entry.value_images) {
+            if (of == value) row.thumb = card_picture(mod.path / galaxy::text_path(file));
+        }
+        row.mii = face;
+        rows.push_back(std::move(row));
+    }
+}
+
+// The rows of the picker open over a mod's settings page: the Miis, or a choice's cards.
+void add_picker_rows(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo& mod, const std::string& key) {
+    for (const galaxy::mods::ModOption& option : mod.options) {
+        if (option.key != key) continue;
+        if (option.kind == "mii") {
+            add_mii_rows(rows, mod, key);
+            return;
+        }
+        if (mod.luma == nullptr) return;
+        for (const galaxy::luma::Option& entry : mod.luma->options) {
+            if (entry.id == key) add_card_rows(rows, mod, entry, option);
+        }
+        return;
+    }
+}
+
+// The picker's place in the page's crumbs: "MII", else the name of the option whose cards are open.
+std::string picker_title_locked() {
+    if (const galaxy::mods::ModInfo* const mod = mod_by_id_locked(s_mod_mii->first)) {
+        for (const galaxy::mods::ModOption& option : mod->options) {
+            if (option.key == s_mod_mii->second && option.kind != "mii") return mods_ui_text(option.name, kOptionNameRoom);
+        }
+    }
+    return "MII";
 }
 
 // One option's row (add_option_rows). With s_mods_mutex held.
@@ -4789,7 +4948,7 @@ void add_option_row(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo&
         std::string_view name = option.name;
         while (!name.empty() && (name.back() == ':' || name.back() == ' ')) name.remove_suffix(1);
         std::string value = option.text.empty() && entry != nullptr ? entry->fallback : option.text;
-        std::string help = mods_ui_text(option.section, 30u);
+        std::string help = mods_ui_text(option.section, kOptionNameRoom);
         {
             const std::lock_guard<std::mutex> text_lock(s_text_mutex);
             if (s_text_edit && s_text_edit->mod == id && s_text_edit->key == option.key) {
@@ -4807,7 +4966,7 @@ void add_option_row(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo&
             }
         }
         const std::uint32_t max_length = entry != nullptr ? entry->max_length : 0u;
-        SettingsRow text{mods_ui_text(name, 24u), std::move(value),
+        SettingsRow text{mods_ui_text(name, kOptionNameRoom), std::move(value),
                          [id, key = option.key, max_length](RenderConfig&, int delta) {
                              if (delta == 0) return;
                              std::string now;
@@ -4828,9 +4987,9 @@ void add_option_row(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo&
         return;
     }
     if (option.kind == "button") {
-        SettingsRow button = button_row(mods_ui_text(option.name, 24u), {"RUN"},
+        SettingsRow button = button_row(mods_ui_text(option.name, kOptionNameRoom), {"RUN"},
                                         [id, key = option.key](RenderConfig&, unsigned) { press_mod_button(id, key); },
-                                        mods_ui_text(option.section, 30u));
+                                        mods_ui_text(option.section, kOptionNameRoom));
         button.key = "option:" + option.key;
         button.names = 1u | 4u;
         rows.push_back(std::move(button));
@@ -4838,11 +4997,11 @@ void add_option_row(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo&
     }
     if (option.kind == "color") {
         const bool alpha = entry != nullptr && entry->alpha;
-        SettingsRow color = button_row(mods_ui_text(option.name, 24u), {option.text},
+        SettingsRow color = button_row(mods_ui_text(option.name, kOptionNameRoom), {option.text},
                                        [id, key = option.key, name = option.name, alpha](RenderConfig&, unsigned) {
                                            open_mod_color(id, key, name, alpha);
                                        },
-                                       mods_ui_text(option.section, 30u));
+                                       mods_ui_text(option.section, kOptionNameRoom));
         color.key = "option:" + option.key;
         color.names = 1u | 4u;
         color.swatch = true;
@@ -4851,10 +5010,13 @@ void add_option_row(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo&
     }
     if (option.kind == "mii") {
         bool named = false;
-        SettingsRow picked{mods_ui_text(option.name, 24u), mii_option_word(option.text, named), nullptr,
-                           mods_ui_text(option.section, 30u)};
+        std::string word = mii_option_word(option.text, named);
+        SettingsRow picked = button_row(mods_ui_text(option.name, kOptionNameRoom), {std::move(word)},
+                                        [id, key = option.key](RenderConfig&, unsigned) { open_mod_mii(id, key); },
+                                        mods_ui_text(option.section, kOptionNameRoom));
         picked.key = "option:" + option.key;
-        picked.names = 1u | (named ? 2u : 0u) | 4u;
+        picked.names = 1u | 4u;
+        picked.mii = option.text;
         rows.push_back(std::move(picked));
         return;
     }
@@ -4863,7 +5025,7 @@ void add_option_row(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo&
         while (!name.empty() && (name.back() == ':' || name.back() == ' ')) name.remove_suffix(1);
         std::string value = option.text;
         std::string help = galaxy::modlog::row_words("Mods.OptionNumber", id, {});
-        if (!option.section.empty()) help = mods_ui_text(option.section, 30u) + "  " + help;
+        if (!option.section.empty()) help = mods_ui_text(option.section, kOptionNameRoom) + "  " + help;
         {
             const std::lock_guard<std::mutex> text_lock(s_text_mutex);
             if (s_text_edit && s_text_edit->number && s_text_edit->mod == id && s_text_edit->key == option.key) {
@@ -4872,7 +5034,7 @@ void add_option_row(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo&
             }
         }
         if (entry != nullptr && value == option.text) value += entry->unit;
-        SettingsRow number{mods_ui_text(name, 24u), mods_ui_text(value, 26u),
+        SettingsRow number{mods_ui_text(name, kOptionNameRoom), mods_ui_text(value, 26u),
                            [id, key = option.key](RenderConfig&, int delta) {
                                if (delta == 0) return;
                                const std::lock_guard<std::mutex> change_lock(s_mods_mutex);
@@ -4912,10 +5074,20 @@ void add_option_row(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo&
                                        : mods_ui_text(option.choices[option.selected - 1u], 22u);
     const bool other_region = option.selected != 0u && option.selected <= option.other_region.size() &&
                               option.other_region[option.selected - 1u];
+    // A choice with pictures: its button opens the cards.
+    if (!toggle && entry != nullptr && !entry->value_images.empty()) {
+        SettingsRow cards = button_row(mods_ui_text(option.name, kOptionNameRoom), {value},
+                                       [id, key = option.key](RenderConfig&, unsigned) { open_mod_mii(id, key); },
+                                       mods_ui_text(option.section, kOptionNameRoom));
+        cards.key = "option:" + option.key;
+        cards.names = 1u | 4u;
+        rows.push_back(std::move(cards));
+        return;
+    }
     // A mod's option name as its menu shows it, without the colon some end in.
     std::string_view name = option.name;
     while (!name.empty() && (name.back() == ':' || name.back() == ' ')) name.remove_suffix(1);
-    SettingsRow choice{mods_ui_text(name, 24u), value,
+    SettingsRow choice{mods_ui_text(name, kOptionNameRoom), value,
                        [id, o](RenderConfig&, int delta) {
                            const std::lock_guard<std::mutex> change_lock(s_mods_mutex);
                            galaxy::mods::ModInfo* const found = mod_by_id_locked(id);
@@ -4930,7 +5102,7 @@ void add_option_row(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo&
                            }
                        },
                        other_region ? std::string("MADE FOR ANOTHER REGION'S DISC: IT MAY NOT WORK WITH THIS ONE")
-                                    : mods_ui_text(option.section, 30u)};
+                                    : mods_ui_text(option.section, kOptionNameRoom)};
     choice.names = option.selected != 0u && !toggle ? 3u : 1u;
     rows.push_back(std::move(choice));
 }
@@ -4958,7 +5130,7 @@ void add_option_rows(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo
         if (!headed || option.group != group) {
             group = option.group;
             headed = true;
-            SettingsRow heading{group.empty() ? std::string("OPTIONS") : mods_ui_text(group, 40u), {}, nullptr, {}, true};
+            SettingsRow heading{group.empty() ? std::string("OPTIONS") : mods_ui_text(group, kOptionNameRoom), {}, nullptr, {}, true};
             heading.names = group.empty() ? 0u : 1u;
             rows.push_back(std::move(heading));
         }
@@ -5022,6 +5194,11 @@ void add_key_rows(std::vector<SettingsRow>& rows, const std::string& id) {
 std::vector<SettingsRow> mod_page(std::size_t i) {
     std::vector<SettingsRow> rows;
     const galaxy::mods::ModInfo& mod = s_mods[i];
+    if (s_mod_settings_only && s_mod_mii && s_mod_mii->first == mod.id) {
+        add_picker_rows(rows, mod, s_mod_mii->second);
+        modscreen_facts_locked(mod.id, "miis", rows.data(), rows.size());
+        return rows;
+    }
     if (s_mod_settings_only) {
         add_option_rows(rows, mod);
         add_key_rows(rows, mod.id);
@@ -5938,7 +6115,7 @@ void fill_screen_view(NativeSettingsView& view) {
     if (flow.screen == ui::SettingsScreen::ModPage) {
         const std::lock_guard<std::mutex> lock(s_mods_mutex);
         if (s_mod_settings_only) {
-            view.crumbs.push_back("SETTINGS");
+            view.crumbs.push_back(s_mod_mii ? picker_title_locked() : std::string("SETTINGS"));
             view.crumb_last_name = false;
             view.crumb_name_middle = true;
         }
@@ -6349,6 +6526,19 @@ void close_import_page(const RenderConfig& render) {
 // Back from a mod's options, or the log, to the lists, on that mod or the LOG button.
 void close_mod_options(const RenderConfig& render) {
     end_text_edit(false);
+    {
+        // The Mii picker: back to the settings page, on the option's row.
+        std::string key;
+        {
+            const std::lock_guard<std::mutex> lock(s_mods_mutex);
+            if (s_mod_mii) key = s_mod_mii->second;
+            s_mod_mii.reset();
+        }
+        if (!key.empty()) {
+            select_mods_row(render, "option:" + key);
+            return;
+        }
+    }
     std::string id;
     bool log = false;
     {
@@ -8269,7 +8459,7 @@ SceneExtents scene_extents(const RenderConfig& render, Extent output, unsigned l
 
 // Exit paths: the save asked of the model's thread and waited for, at most 5 s; nothing is written beside it (P-306).
 void save_native_settings_now() {
-    persist_mod_option_writes(true);
+    save_mod_option_writes();
     if (s_settings_save.save_now(std::chrono::seconds(5)) == ui::SettingsSaveModel::SaveNow::Late) {
         std::cerr << "[settings] the settings' save still runs after 5 s: it ends on its own thread\n";
     }
@@ -8483,6 +8673,8 @@ NativeSettingsView build_native_settings_view() {
             shown.shared = page[row].fault;
             shown.off = page[row].off;
             shown.swatch = page[row].swatch;
+            shown.mii = page[row].mii;
+            shown.thumb = page[row].thumb;
             shown.buttons = !page[row].buttons.empty();
             if (row == view.selected) {
                 view.help = page[row].help;
@@ -9107,7 +9299,11 @@ static bool native_settings_asking() {
 }
 
 void save_mod_option_writes() {
-    persist_mod_option_writes(true, std::chrono::seconds(1));
+    // Tried until a second has passed, the two locks and the file's retries together.
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (!persist_mod_option_writes(true, until) && std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
 }
 
 void native_settings_reopen_held() {

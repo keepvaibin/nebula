@@ -1958,7 +1958,8 @@ bool start() noexcept {
                 case SDL_EVENT_WILL_ENTER_BACKGROUND:
                 case SDL_EVENT_DID_ENTER_BACKGROUND:
                     g_background.store(true, std::memory_order_release);
-                    // Here, not from the pump, which reads the event only when the app is back. It waits a second at most.
+                    // Here, not from the pump, which reads the event only when the app is back. Its locks and retries take one second together, the write's own time
+                    // beside it.
                     galaxy::render::save_mod_option_writes();
 #if defined(NEBULA_GPU_METAL)
                     // A second at most: the system gives an app about five to go to the background.
