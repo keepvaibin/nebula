@@ -1,0 +1,354 @@
+{
+ "harness": 1,
+ "name": "3905-mii-ray-traced",
+ "about": "svc.mii with the Ray Traced look, in Beach Bowl: a Mii's head beside the player casts its shadow on the grass, is seen in a mirror, behind a pane of glass and through the water of the sea, also after a save state is put back and after the graphics device is lost; six more heads show glasses, beard, caps and tinted lenses.",
+ "proves": [
+  "mii.head"
+ ],
+ "renderers": [
+  "d3d12",
+  "vulkan"
+ ],
+ "mods": [
+  "../mods/jm-mii-rt"
+ ],
+ "stage": {
+  "name": "HeavenlyBeachGalaxy",
+  "scenario": 1
+ },
+ "save": {
+  "spin": true
+ },
+ "settings": [
+  "GALAXY_LOOK=ray_traced"
+ ],
+ "limit_seconds": 400,
+ "steps": [
+  {
+   "after": {
+    "fact": "mod.jm-mii-rt.place",
+    "is": "shade"
+   },
+   "camera": {
+    "eye": [
+     -5216,
+     -283,
+     1228
+    ],
+    "at": [
+     -5646,
+     -503,
+     248
+    ],
+    "fov_y": 45
+   },
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii-rt.stood",
+    "is": "shade"
+   },
+   "picture": "shade",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii-rt.place",
+    "is": "mirror"
+   },
+   "camera": {
+    "eye": [
+     -5176,
+     -353,
+     1008
+    ],
+    "at": [
+     -5996,
+     -523,
+     368
+    ],
+    "fov_y": 45
+   },
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii-rt.stood",
+    "is": "mirror"
+   },
+   "picture": "mirror",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii-rt.place",
+    "is": "glass"
+   },
+   "camera": {
+    "eye": [
+     -5536,
+     -373,
+     1148
+    ],
+    "at": [
+     -5606,
+     -483,
+     248
+    ],
+    "fov_y": 45
+   },
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii-rt.stood",
+    "is": "glass"
+   },
+   "picture": "glass",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii-rt.place",
+    "is": "under"
+   },
+   "camera": {
+    "eye": [
+     -3836,
+     -363,
+     1948
+    ],
+    "at": [
+     -4136,
+     -1153,
+     1148
+    ],
+    "fov_y": 45
+   },
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii-rt.stood",
+    "is": "under"
+   },
+   "picture": "under",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii-rt.place",
+    "is": "half"
+   },
+   "camera": {
+    "eye": [
+     -3886,
+     -713,
+     1748
+    ],
+    "at": [
+     -4136,
+     -913,
+     1148
+    ],
+    "fov_y": 45
+   },
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii-rt.place",
+    "is": "half"
+   },
+   "lose_device": true,
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii-rt.stood",
+    "is": "half"
+   },
+   "picture": "half",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii-rt.place",
+    "is": "kinds"
+   },
+   "camera": {
+    "eye": [
+     -5606,
+     -373,
+     1008
+    ],
+    "at": [
+     -5646,
+     -433,
+     308
+    ],
+    "fov_y": 45
+   },
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii-rt.stood",
+    "is": "kinds"
+   },
+   "picture": "kinds",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii-rt.done",
+    "is": true
+   },
+   "end": true,
+   "timeout": 3600
+  }
+ ],
+ "expect": [
+  {
+   "log": "\\[rt\\] ray tracing started"
+  },
+  {
+   "fact": "mod.jm-mii-rt.head",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-mii-rt.captured",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-mii-rt.restored",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-mii-rt.crowd",
+   "is": 6
+  },
+  {
+   "picture": "shade",
+   "box": [
+    690,
+    425,
+    80,
+    20
+   ],
+   "mean_rgb": [
+    99,
+    126,
+    45
+   ],
+   "within": 16
+  },
+  {
+   "picture": "mirror",
+   "box": [
+    432,
+    272,
+    36,
+    16
+   ],
+   "mean_rgb": [
+    78,
+    67,
+    66
+   ],
+   "within": 25
+  },
+  {
+   "picture": "glass",
+   "box": [
+    570,
+    360,
+    50,
+    20
+   ],
+   "mean_rgb": [
+    207,
+    209,
+    194
+   ],
+   "within": 14
+  },
+  {
+   "picture": "half",
+   "box": [
+    530,
+    340,
+    110,
+    20
+   ],
+   "mean_rgb": [
+    146,
+    146,
+    123
+   ],
+   "within": 20
+  },
+  {
+   "picture": "under",
+   "box": [
+    620,
+    240,
+    60,
+    40
+   ],
+   "mean_rgb": [
+    73,
+    60,
+    70
+   ],
+   "within": 14
+  },
+  {
+   "picture": "half",
+   "box": [
+    684,
+    254,
+    32,
+    32
+   ],
+   "mean_rgb": [
+    71,
+    71,
+    73
+   ],
+   "within": 25
+  },
+  {
+   "picture": "kinds",
+   "box": [
+    600,
+    235,
+    60,
+    20
+   ],
+   "mean_rgb": [
+    172,
+    113,
+    73
+   ],
+   "within": 14
+  },
+  {
+   "picture": "kinds",
+   "box": [
+    430,
+    415,
+    60,
+    20
+   ],
+   "mean_rgb": [
+    151,
+    139,
+    122
+   ],
+   "within": 14
+  }
+ ],
+ "saves": "saves"
+}

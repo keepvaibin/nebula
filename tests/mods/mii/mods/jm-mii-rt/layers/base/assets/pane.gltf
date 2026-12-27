@@ -1,0 +1,128 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "nebula-tests"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "pane",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "pane",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "pane",
+   "alphaMode": "BLEND",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     0.75,
+     1.0,
+     0.9,
+     0.3
+    ],
+    "metallicFactor": 0.0,
+    "roughnessFactor": 0.0
+   },
+   "extensions": {
+    "KHR_materials_ior": {
+     "ior": 1.5
+    },
+    "KHR_materials_transmission": {
+     "transmissionFactor": 1.0
+    }
+   }
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "type": "VEC3",
+   "count": 24,
+   "min": [
+    -0.5,
+    0.0,
+    -0.02
+   ],
+   "max": [
+    0.5,
+    1.0,
+    0.02
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "type": "VEC3",
+   "count": 24
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "type": "VEC2",
+   "count": 24
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5123,
+   "type": "SCALAR",
+   "count": 36
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 288
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 288,
+   "byteLength": 288
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 576,
+   "byteLength": 192
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 768,
+   "byteLength": 72
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 840,
+   "uri": "data:application/octet-stream;base64,AAAAPwAAAAAK16O8AAAAPwAAgD8K16O8AAAAPwAAgD8K16M8AAAAPwAAAAAK16M8AAAAvwAAgD8K16O8AAAAvwAAAAAK16O8AAAAvwAAAAAK16M8AAAAvwAAgD8K16M8AAAAvwAAgD8K16O8AAAAvwAAgD8K16M8AAAAPwAAgD8K16M8AAAAPwAAgD8K16O8AAAAvwAAAAAK16M8AAAAvwAAAAAK16O8AAAAPwAAAAAK16O8AAAAPwAAAAAK16M8AAAAvwAAAAAK16M8AAAAPwAAAAAK16M8AAAAPwAAgD8K16M8AAAAvwAAgD8K16M8AAAAPwAAAAAK16O8AAAAvwAAAAAK16O8AAAAvwAAgD8K16O8AAAAPwAAgD8K16O8AACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAIA/AACAPwAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAIA/AACAPwAAAAAAAIA/AAABAAIAAAACAAMABAAFAAYABAAGAAcACAAJAAoACAAKAAsADAANAA4ADAAOAA8AEAARABIAEAASABMAFAAVABYAFAAWABcA"
+  }
+ ],
+ "extensionsUsed": [
+  "KHR_materials_ior",
+  "KHR_materials_transmission"
+ ]
+}

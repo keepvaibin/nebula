@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "jm-mii-rt",
+  "name": "jm-mii-rt",
+  "version": "1.0.0",
+  "summary": "Mii heads at six places of Beach Bowl, for their ray traced pictures.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

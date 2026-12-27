@@ -9,7 +9,9 @@ contentType: reference
 
 The `mii` service gives a mod the Miis the player imported into Nebula. A mod can list them, find one by its ID, put its head on any actor, change the head's expression or face parts, get its face as a picture, and learn when the library changes.
 
-A head follows the actor's base or one of its joints (moving and turning as the joint does), is lit by the scene's lights as the game's own Mii characters are (it adds no shadow of its own to the actor's), and blinks by itself. It is shown while its actor is, and ends with its actor, its scene or its mod.
+A head follows the actor's base or one of its joints (moving and turning as the joint does), is lit by the scene's lights as the game's own Mii characters are, and blinks by itself. Without ray tracing it adds no shadow of its own to the actor's. It is shown while its actor is, and ends with its actor, its scene or its mod.
+
+With the Ray Traced look the head is part of the traced scene like any other object: it casts its shadow, water and mirrors show it, and it can be seen through glass and water. There, the lenses of sunglasses are solid, not see-through. Your mod has nothing to do for it.
 
 A Mii's ID is 16 lower-case hex digits and stays the same for as long as the Mii is in the library. `""` is no Mii. A head whose Mii is removed keeps its face until you detach it.
 

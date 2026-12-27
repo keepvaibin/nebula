@@ -1,0 +1,133 @@
+// A mod's Mii head in the ray traced picture: on the grass (its shadow), before a mirror, behind a pane of glass, and in
+// the sea, whole and by half; last six more heads side by side. Each place says when it is taken and when it has stood.
+// A state of the world is taken at the first place and put back at the glass: the head is still there after it.
+use svc.mii
+use svc.content.model as cm
+use svc.state
+
+let testa = "80000001aabbccdd"
+
+// Six more for the last place, side by side: glasses, a full beard, two caps, tinted glasses, hair the other way round.
+let kinds = ["80000011aabbccdd", "80000012aabbccdd", "80000013aabbccdd", "80000014aabbccdd", "80000015aabbccdd", "80000016aabbccdd"]
+
+// The mirror and the pane stand where the place says, both far under the ground where it names none.
+struct Place { name: text, at: vec3, turn: f32, mirror: bool, pane: bool, prop: vec3, prop_turn: f32 }
+
+let places = [
+    Place { name: "shade", at: vec3(260.0, 70.0, 60.0), turn: -70.0, mirror: false, pane: false,
+        prop: vec3(0.0, 0.0, 0.0), prop_turn: 0.0 },
+    Place { name: "mirror", at: vec3(250.0, 60.0, 40.0), turn: 155.0, mirror: true, pane: false,
+        prop: vec3(-300.0, -60.0, 230.0), prop_turn: -39.8 },
+    Place { name: "glass", at: vec3(230.0, 60.0, -60.0), turn: -90.0, mirror: false, pane: true,
+        prop: vec3(330.0, -40.0, 240.0), prop_turn: -90.0 },
+    Place { name: "under", at: vec3(1700.0, -640.0, 900.0), turn: -60.0, mirror: false, pane: false,
+        prop: vec3(0.0, 0.0, 0.0), prop_turn: 0.0 },
+    Place { name: "half", at: vec3(1700.0, -420.0, 900.0), turn: -60.0, mirror: false, pane: false,
+        prop: vec3(0.0, 0.0, 0.0), prop_turn: 0.0 },
+    Place { name: "kinds", at: vec3(190.0, -900.0, 0.0), turn: -80.0, mirror: false, pane: false,
+        prop: vec3(0.0, 0.0, 0.0), prop_turn: 0.0 }
+]
+
+let first = 480 // the player has landed and stands
+let each = 120
+
+var frames = 0
+var head: mii.Head? = none
+var crowd: list<mii.Head> = []
+var saved: state.State? = none
+var mirror: cm.Model? = none
+var pane: cm.Model? = none
+
+// A place `from` the player in the world's own axes, whichever way the player faces.
+fn about(from: vec3) -> vec3 {
+    var front = vec3(0.0, 0.0, 0.0)
+    MR::getPlayerFrontVec(var front)
+    return vec3(from.x * front.z - from.z * front.x, from.y, from.x * front.x + from.z * front.z)
+}
+
+fn stand(m: cm.Model?, shown: bool, p: Place) {
+    if let it = m {
+        var at = about(p.prop)
+        if not shown {
+            at = vec3(0.0, -9000.0, 0.0)
+        }
+        cm.set_place(it, cm.Pose { pos: at, rot: vec3(0.0, p.prop_turn, 0.0), scale: vec3(5.0, 4.0, 2.0) })
+    }
+}
+
+fn told(e: state.Event) {
+    match e {
+        state.Event.Captured(socket, status, value) => { log fact "captured" status == none }
+        state.Event.Restored(status, value) => { log fact "restored" status == none }
+    }
+}
+
+hook after MarioActor::init2(pos, rot, anim) {
+    frames = 0
+    head = none
+    crowd = []
+    mirror = none
+    pane = none
+}
+
+hook after MarioActor::movement() {
+    guard let player = MarioAccess::getPlayerActor() else { return }
+    frames += 1
+    if frames == first {
+        let p = player.mPosition
+        log "jm-mii-rt: the player stands at {p.x} {p.y} {p.z}"
+        head = mii.attach_head(player, testa, "", none)
+        mirror = cm.attach(player, model "mirror", cm.Follow.Actor, none, none)
+        pane = cm.attach(player, model "pane", cm.Follow.Actor, none, none)
+        log fact "head" head != none and mirror != none and pane != none
+        if let h = head {
+            mii.set_scale(h, 3.0)
+            mii.set_auto_blink(h, false)
+        }
+    }
+    if frames == first + 75 {
+        saved = state.capture(0, told)
+    }
+    if frames == first + each * 2 + 10 {
+        if let s = saved {
+            state.restore(s, told)
+        }
+    }
+    if frames == first + each * (places.len() - 1) - 30 {
+        for id in kinds {
+            if let one = mii.attach_head(player, id, "", none) {
+                mii.set_scale(one, 1.6)
+                mii.set_auto_blink(one, false)
+                mii.show(one, false)
+                crowd.push(one)
+            }
+        }
+        log fact "crowd" crowd.len()
+    }
+    if let h = head {
+        let shot = (frames - first) / each
+        if shot < places.len() {
+            let p = places[shot]
+            mii.set_place(h, mii.Place { offset: about(p.at), turn: vec3(0.0, p.turn, 0.0) })
+            stand(mirror, p.mirror, p)
+            stand(pane, p.pane, p)
+            if p.name == "kinds" {
+                for i in 0..crowd.len() {
+                    let across = (i % 3) as f32
+                    let up = (i / 3) as f32
+                    mii.set_place(crowd[i], mii.Place { offset: about(vec3(60.0 + 130.0 * across, 200.0 - 125.0 * up, 60.0 + 60.0 * up)), turn: vec3(0.0, p.turn, 0.0) })
+                    mii.show(crowd[i], true)
+                }
+            }
+            if (frames - first) % each == 0 {
+                log fact "place" places[shot].name
+            }
+            if (frames - first) % each == 100 {
+                log fact "stood" places[shot].name
+            }
+        }
+        if frames == first + each * places.len() {
+            log fact "done" true
+        }
+    }
+}

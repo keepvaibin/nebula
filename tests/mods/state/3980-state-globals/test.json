@@ -1,0 +1,56 @@
+{
+  "harness": 1,
+  "name": "3980-state-globals",
+  "about": "svc.state 1.0: two of the game's own globals, one that starts as zero and one that starts with a value, are changed after a capture and put back by the restore",
+  "proves": [
+    "state.capture_restore"
+  ],
+  "mods": [
+    "../mods/jm-state-globals"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 200,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.jm-state-globals.rounds",
+        "is": 1
+      },
+      "timeout": 3600,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-state-globals.capture",
+      "is": 0
+    },
+    {
+      "fact": "mod.jm-state-globals.captured",
+      "is": 0
+    },
+    {
+      "fact": "mod.jm-state-globals.changed",
+      "is": 1
+    },
+    {
+      "fact": "mod.jm-state-globals.restore",
+      "is": 0
+    },
+    {
+      "fact": "mod.jm-state-globals.restored",
+      "is": 0
+    },
+    {
+      "fact": "mod.jm-state-globals.category_back",
+      "is": 1
+    },
+    {
+      "fact": "mod.jm-state-globals.stars_back",
+      "is": 1
+    }
+  ]
+}

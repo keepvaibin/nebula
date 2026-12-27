@@ -1,0 +1,150 @@
+{
+  "harness": 1,
+  "name": "3906-mii-device-lost",
+  "about": "a Mii head on the player and a Mii icon on the screen stand while the graphics device is lost: the drawn face and the icon are there again on the new one",
+  "proves": [
+    "mii.head"
+  ],
+  "mods": [
+    "../mods/mii-bytes",
+    "../mods/mii-show"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4801
+      ]
+    },
+    {
+      "at": 180,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4802
+      ]
+    },
+    {
+      "at": 300,
+      "picture": "before"
+    },
+    {
+      "at": 310,
+      "lose_device": true
+    },
+    {
+      "at": 420,
+      "picture": "after"
+    },
+    {
+      "at": 430,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "a new device in",
+      "times": 1
+    },
+    {
+      "picture": "before",
+      "box": [
+        120,
+        310,
+        90,
+        50
+      ],
+      "mean_rgb": [
+        199,
+        190,
+        155
+      ],
+      "within": 10
+    },
+    {
+      "picture": "before",
+      "box": [
+        120,
+        290,
+        90,
+        20
+      ],
+      "mean_rgb": [
+        146,
+        125,
+        110
+      ],
+      "within": 10
+    },
+    {
+      "picture": "before",
+      "box": [
+        550,
+        290,
+        80,
+        70
+      ],
+      "mean_rgb": [
+        144,
+        127,
+        114
+      ],
+      "within": 10
+    },
+    {
+      "picture": "after",
+      "box": [
+        120,
+        310,
+        90,
+        50
+      ],
+      "mean_rgb": [
+        199,
+        190,
+        155
+      ],
+      "within": 10
+    },
+    {
+      "picture": "after",
+      "box": [
+        120,
+        290,
+        90,
+        20
+      ],
+      "mean_rgb": [
+        146,
+        125,
+        110
+      ],
+      "within": 10
+    },
+    {
+      "picture": "after",
+      "box": [
+        550,
+        290,
+        80,
+        70
+      ],
+      "mean_rgb": [
+        144,
+        127,
+        114
+      ],
+      "within": 10
+    }
+  ],
+  "saves": "saves"
+}
