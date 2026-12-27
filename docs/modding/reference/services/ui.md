@@ -13,9 +13,32 @@ Screens are drawn by the game's own layout drawer, with its picture and text pan
 
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
-| `ui` | 1.4 | None | `LUMA_SERVICE(slot, "ui", "1.4")` | `use svc.ui` |
+| `ui` | 1.5 | None | `LUMA_SERVICE(slot, "ui", "1.5")` | `use svc.ui` |
 
 The header is `native/include/luma_ui.h`. In LumaScript, a service is called by the last part of its name, such as `ui.` for `ui`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
+
+### Notices, the HUD and pictures
+
+This mod tells the player a lap time, hides the coin counter and puts a picture of its own into a layout.
+
+```lumascript
+use svc.ui
+use svc.draw
+
+fn lap_done(icon: draw.Texture, seconds: f32) {
+    ui.toast("Lap saved", "{seconds} seconds", icon, 4.0)
+    ui.toast("Next lap", "", none, 3.0)
+}
+
+on start {
+    ui.set_vanilla_hud_visible(ui.HudPart.Coins, false)
+    if let screen = ui.open("CoinCounter", ui.Layer.Hud) {
+        if let pane = ui.pane(screen, "PicCoin") {
+            ui.set_pane_texture(pane, none)
+        }
+    }
+}
+```
 
 ## Limits and constants
 
@@ -28,6 +51,9 @@ The header is `native/include/luma_ui.h`. In LumaScript, a service is called by 
 | `LUMA_UI_PANELS_MOST` | `4` | Panels one mod has open at once (one a corner). |
 | `LUMA_UI_PANEL_ROWS_MOST` | `24` | The rows one panel takes (panel_rows). |
 | `LUMA_UI_BADGE_MOST` | `64` | The title badge: at most this many UTF-16 units. |
+| `LUMA_UI_TOAST_TITLE_MOST` | `64` | 1.5. A toast's title and body: at most this many UTF-16 units (longer: cut with an ellipsis); the toasts one mod has waiting or showing at once. |
+| `LUMA_UI_TOAST_BODY_MOST` | `160` | 1.5. A toast's title and body: at most this many UTF-16 units (longer: cut with an ellipsis); the toasts one mod has waiting or showing at once. |
+| `LUMA_UI_TOASTS_MOST` | `8` | 1.5. A toast's title and body: at most this many UTF-16 units (longer: cut with an ellipsis); the toasts one mod has waiting or showing at once. |
 
 ## Types
 
@@ -80,6 +106,22 @@ Where a screen is drawn.
 | `LUMA_UI_HUD = 0` | With the game's HUD: drawn and moving while the game runs, stopped under its pause menu. |
 | `LUMA_UI_PAUSE = 1` | Drawn and moving while the game is paused as well, over its pause menu. |
 
+### `LumaUiHudPart`
+
+1.5. A part of the game's own HUD (set_vanilla_hud_visible).
+
+| Name | Description |
+|---|---|
+| `LUMA_UI_HUD_HEALTH = 0` | The health wheel. |
+| `LUMA_UI_HUD_AIR = 1` | The air and Bee flight meter beside Mario. |
+| `LUMA_UI_HUD_STAR_BITS = 2` | The Star Bit counter. |
+| `LUMA_UI_HUD_COINS = 3` | The coin counter. |
+| `LUMA_UI_HUD_LIVES = 4` | The lives counter. |
+| `LUMA_UI_HUD_STARS = 5` | The Power Star counter. |
+| `LUMA_UI_HUD_PURPLE_COINS = 6` | The Purple Coin counter. |
+| `LUMA_UI_HUD_NOTES = 7` | The note counter of a note-collecting mission. |
+| `LUMA_UI_HUD_ALL = 8` | Every part above. |
+
 ## Structures
 
 ### `LumaUiMenuRow`
@@ -107,7 +149,7 @@ Its size in version 1.4 is 40 bytes.
 | `const char* value` | The right-hand text (TITLE: accent value; VALUE: value; BAR: may be null). |
 | `float fill` | BAR: 0 to 1. |
 | `LumaColor accent` | 0: the panel's own (gold for a TITLE value, cyan for a BAR's fill); else 0xRRGGBBAA. |
-| `const char* keys` | KEYS: "key:f5", "key:w,key:a,key:s,key:d", "mouse:middle", or "action:&lt;option key&gt;" (the mod's own action, drawn as the player bound it); null otherwise. |
+| `const char* keys` | KEYS: "key:f5", "key:w,key:a,key:s,key:d", "mouse:middle", "pad:a", "minus+plus" (1.5), or "action:&lt;option key&gt;" (the mod's own action, drawn as the player bound it); null otherwise. |
 
 ## `ui` functions
 
@@ -394,6 +436,48 @@ int32_t set_title_badge(const LumaMod* mod, const char* suffix, LumaColor colour
 Needs `ui` 1.4 or later.
 
 Call it on the game thread. The title screen's version line reads "v&lt;Nebula's version&gt; &lt;suffix&gt;" in `colour` (0: the line's own color; else 0xRRGGBBAA), until the mod stops or calls again; "" takes its badge away. One badge shows at a time: the latest call of any mod; a mod's stop gives the line back to the badge before it. `LUMA_OK`; a null suffix, not UTF-8, a line break or control character, or past `LUMA_UI_BADGE_MOST` UTF-16 units: `LUMA_E_ARGUMENT` (reported).
+
+### `toast`
+
+```lumascript
+ui.toast(title: text, body: text?, icon: draw.Texture?, seconds: f32)
+```
+
+```c
+int32_t toast(const LumaMod* mod, const char* title, const char* body, LumaDrawTexture icon, float seconds);
+```
+
+Needs `ui` 1.5 or later.
+
+Call it on the game thread. A banner that slides in at the screen's right, under the HUD's top row, over the title, the file select, the Observatory and every stage, for `seconds` (1 to 15) and then leaves by itself; it takes no input and pauses nothing. `body` (null: none) may also be ""; `icon` (0: none) is a texture of svc.draw. Toasts wait their turn: three show at once, and the mods that have some waiting take turns. One that would reach the counters at the bottom right waits for a banner above it to leave. `LUMA_OK`. A null or "" title, a text not UTF-8, seconds out of range or not finite: `LUMA_E_ARGUMENT` (reported); an icon that is no texture of the mod's: `LUMA_E_HANDLE` (reported); `LUMA_UI_TOASTS_MOST` of the mod's already waiting or showing: `LUMA_E_LIMIT`, not reported. Off the game thread: `LUMA_E_THREAD` (reported).
+
+### `set_vanilla_hud_visible`
+
+```lumascript
+ui.set_vanilla_hud_visible(part: ui.HudPart, on: bool)
+```
+
+```c
+int32_t set_vanilla_hud_visible(const LumaMod* mod, LumaUiHudPart part, bool on);
+```
+
+Needs `ui` 1.5 or later.
+
+Call it on the game thread. Shows (`on` true) or hides one part of the game's own HUD (a `LumaUiHudPart`). A part stays hidden while any mod hides it; a mod's stop gives its parts back. The game keeps counting as before: only the drawing stops. `LUMA_OK`. A part outside the enum: `LUMA_E_ARGUMENT` (reported).
+
+### `set_pane_texture`
+
+```lumascript
+ui.set_pane_texture(pane: ui.Pane, texture: draw.Texture?)
+```
+
+```c
+int32_t set_pane_texture(const LumaMod* mod, LumaUiPane pane, LumaDrawTexture texture);
+```
+
+Needs `ui` 1.5 or later.
+
+Call it on the game thread. Shows `texture` (0: the layout's own picture back; else a texture of svc.draw: a picture of the mod's, a draw.view, a Mii's face) in the picture pane `pane`, in place of the layout's picture, stretched to the pane. Closing the screen puts the layout's picture back too. The texture is kept while the pane shows it, even once the mod frees it. `LUMA_OK`; an ended pane: `LUMA_E_HANDLE` (reported); a pane that is not a picture, or a texture that is none of the mod's: `LUMA_E_ARGUMENT` (reported).
 
 ## Further reading
 

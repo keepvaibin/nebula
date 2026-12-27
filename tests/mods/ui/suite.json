@@ -18,6 +18,17 @@
     "3815-ui-share",
     "3816-ui-label",
     "3817-ui-play-pane",
-    "3818-ui-panels"
+    "3818-ui-panels",
+    "3900-ui-toast-16x9",
+    "3901-ui-pane-keys-16x9",
+    "3906-ui-toast-taken-out",
+    "3910-ui-toast-4x3",
+    "3911-ui-pane-keys-4x3",
+    "3920-ui-toast-21x9",
+    "3921-ui-pane-keys-21x9",
+    "3930-ui-toast-phone",
+    "3931-ui-pane-keys-phone",
+    "3940-ui-toast-fold",
+    "3941-ui-pane-keys-fold"
   ]
 }

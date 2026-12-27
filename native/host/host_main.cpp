@@ -3523,6 +3523,25 @@ uint32_t svc_mod_action_keys(void*, const char* mod_id, const char* action, char
                                  : spec.style == ButtonIconStyle::Nintendo    ? ControlScheme::SwitchPro
                                  : spec.style == ButtonIconStyle::PlayStation ? ControlScheme::PlayStation
                                                                               : ControlScheme::Xbox;
+    // No mod named (ui 1.5's "pad:<input>" keys): the player's binding of that game input, a keyboard's when the
+    // controller has none.
+    if (mod_id[0] == '\0') {
+        const auto target = galaxy::input::parse_game_input(action);
+        if (!target) return 0u;
+        const galaxy::input::ControlsConfig controls = galaxy::input::get_controls_config();
+        const auto first_on = [&](ControlScheme on) {
+            for (const galaxy::input::InputSource& source : controls.table(on)[*target]) {
+                if (!source.empty()) return galaxy::input::format_input_source(on, source);
+            }
+            return std::string();
+        };
+        std::string bound = first_on(scheme);
+        if (bound.empty()) bound = first_on(ControlScheme::Keyboard);
+        if (bound.starts_with("Position.")) bound.erase(0u, 9u);
+        if (bound.empty() || bound.size() + 1u > capacity) return 0u;
+        std::memcpy(text, bound.c_str(), bound.size() + 1u);
+        return static_cast<uint32_t>(bound.size());
+    }
     // As the controller in use has it; with nothing there, its keyboard key, never its option's id (MODQA-023).
     const std::string shown = galaxy::input::mod_actions::shown_keys(scheme, mod_id, action);
     if (shown.empty() || shown.size() + 1u > capacity) return 0u;

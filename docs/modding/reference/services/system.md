@@ -118,7 +118,11 @@ Game thread. `fn` gets a `SETTINGS` event each time a field of `settings()` chan
 
 ### random_bytes
 
-1.3. Fills a buffer from the system's cryptographic random number generator. C only: LumaScript uses `random`.
+1.3. Fills a buffer from the system's cryptographic random number generator. In LumaScript it gives the bytes back.
+
+```lumascript
+system.random_bytes(bytes: u32) -> bytes?
+```
 
 ```c
 int32_t (*random_bytes)(const LumaMod* mod, uint8_t* buf, uint32_t bytes);
@@ -612,7 +616,7 @@ on start {
     follow()
     system.watch_settings(fn(e: system.Event) { follow() })
     system.stats_add("starts", 1)
-    log "started {system.stats_get("starts")} times, {system.stats_get("jumps")} jumps in all"
+    log "started {system.stats_get("starts") ?? 0} times, {system.stats_get("jumps") ?? 0} jumps in all"
 }
 ```
 

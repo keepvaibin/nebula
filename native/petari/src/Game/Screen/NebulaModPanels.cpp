@@ -68,7 +68,7 @@ namespace {
     const s32 cCaps = 4;   // keycaps a KEYS row shows
     const u32 cLabelRoom = luma::ui::panels::cLabelMost + 1;
     const u32 cValueRoom = luma::ui::panels::cValueMost + 1;
-    const u32 cCapRoom = 16;
+    const u32 cCapRoom = 32;
 
     // The mouse buttons' keycaps.
     const char* const cMouseNames[][2] = {{"left", "LMB"}, {"right", "RMB"}, {"middle", "MMB"}, {"x1", "M4"}, {"x2", "M5"}, {"wheel", "WHEEL"}};
@@ -142,11 +142,12 @@ namespace {
         rFit.drawn = width * squeeze.scale;
     }
 
-    // A keys item's keycap text: "key:f5" F5, "mouse:middle" MMB, "action:jump" the mod's action as the player presses
-    // it now on the controller in use (F5 on the keyboard, MINUS+PLUS on a pad: the host's mod_action_keys), else its
-    // key in capitals (JUMP). "action:<mod id>/jump" is that mod's: a kit (LumaKit) draws the panel of the mod that
-    // asked it, whose action it names (MODQA-023). Upper case, at most 15 units.
-    void capText(const char* pItem, u32 length, char16_t* pOut, const LumaMod* pMod) {
+    // One part of a keys item, its shown text appended to pOut at `at`: "key:f5" F5, "mouse:middle" MMB, "pad:a" (or a
+    // chord's bare "a") the player's binding of that game input on the controller in use, "action:jump" the mod's action
+    // as the player presses it now (F5 on the keyboard, MINUS+PLUS on a pad: the host's mod_action_keys), else its key
+    // in capitals (JUMP). "action:<mod id>/jump" is that mod's: a kit (LumaKit) draws the panel of the mod that asked
+    // it, whose action it names (MODQA-023). Upper case.
+    u32 capPart(const char* pItem, u32 length, char16_t* pOut, u32 at, const LumaMod* pMod) {
         const char* pName = pItem;
         u32 nameLength = length;
         for (u32 i = 0; i < length; i++) {
@@ -157,21 +158,34 @@ namespace {
             }
         }
         const bool mouse = length > 6 && strncmp(pItem, "mouse:", 6) == 0;
+        const bool action = length > 7 && strncmp(pItem, "action:", 7) == 0;
+        const bool pad = !action && !mouse && (pName == pItem || strncmp(pItem, "pad:", 4) == 0);
         const char* pShown = pName;
         u32 shownLength = nameLength;
         char bound[cCapRoom];
-        if (length > 7 && strncmp(pItem, "action:", 7) == 0 && pMod != nullptr && nameLength < cCapRoom * 4) {
+        if (action && pMod != nullptr && nameLength < cCapRoom * 4) {
             const NebulaPanelKeys::Action named = NebulaPanelKeys::action(pName, nameLength);
             pShown = named.pKey;
             shownLength = named.keyLength;
-            char action[cCapRoom * 4];
-            memcpy(action, named.pKey, named.keyLength);
-            action[named.keyLength] = 0;
+            char key[cCapRoom * 4];
+            memcpy(key, named.pKey, named.keyLength);
+            key[named.keyLength] = 0;
             char other[cCapRoom * 4];
             memcpy(other, named.pMod, named.modLength);
             other[named.modLength] = 0;
             const char* const pModId = named.modLength != 0 ? other : luma::modId(pMod);
-            const u32 got = pModId != nullptr ? NebulaHost::modActionKeys(pModId, action, bound, sizeof(bound)) : 0;
+            const u32 got = pModId != nullptr ? NebulaHost::modActionKeys(pModId, key, bound, sizeof(bound)) : 0;
+            if (got != 0) {
+                pShown = bound;
+                shownLength = got;
+            }
+        }
+        if (pad && nameLength < cCapRoom) {
+            // No mod named: the host shows the game input of that name as the player has it.
+            char input[cCapRoom];
+            memcpy(input, pName, nameLength);
+            input[nameLength] = 0;
+            const u32 got = NebulaHost::modActionKeys("", input, bound, sizeof(bound));
             if (got != 0) {
                 pShown = bound;
                 shownLength = got;
@@ -185,10 +199,26 @@ namespace {
                 }
             }
         }
-        u32 at = 0;
         for (u32 i = 0; i < shownLength && at + 1 < cCapRoom; i++) {
             const char c = pShown[i];
             pOut[at++] = static_cast< char16_t >(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c);
+        }
+        return at;
+    }
+
+    // A keys item's keycap text: its part's, or a chord's joined by '+' in one cap. At most cCapRoom - 1 units.
+    void capText(const char* pItem, u32 length, char16_t* pOut, const LumaMod* pMod) {
+        u32 at = 0;
+        u32 from = 0;
+        while (from < length) {
+            bool bare;
+            u32 size = NebulaPanelKeys::part(pItem + from, &bare);
+            size = size == 0 || size > length - from ? length - from : size;
+            if (from != 0 && at + 1 < cCapRoom) {
+                pOut[at++] = u'+';
+            }
+            at = capPart(pItem + from, size, pOut, at, pMod);
+            from += size + 1;
         }
         pOut[at] = 0;
     }

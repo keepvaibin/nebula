@@ -140,7 +140,7 @@ typedef struct LumaSystemService {
        watch in *out. A null fn or out: LUMA_E_ARGUMENT; a 5th watch of the mod's: LUMA_E_LIMIT; both reported. */
     /* events: SETTINGS(value) */
     int32_t (*watch_settings)(const LumaMod* mod, LumaEventFn fn, void* user, LumaHandle* out);
-    /* 1.3. Any thread. Fills buf with `bytes` random bytes from the system's own generator (safe for keys and ids). In
+    /* 1.3. Any thread. Fills buf with the `bytes` asked for, random ones from the system's own generator (safe for keys and ids). In
        a test run (fixed steps) they are a fixed sequence for the mod instead, the same every run: never make a secret
        there. LUMA_OK. bytes: 1 to 65536, else LUMA_E_ARGUMENT "bytes"; a null or unwritable buf: LUMA_E_ARGUMENT
        "buf"; both reported. LUMA_E_IO: the system gave none (buf untouched). */

@@ -11,6 +11,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "luma_draw.h"
 #include "luma_services.h"
 
 #ifdef __cplusplus
@@ -19,7 +20,7 @@ extern "C" {
 
 #define LUMA_UI_NAME "ui"
 #define LUMA_UI_MAJOR 1u
-#define LUMA_UI_MINOR 4u
+#define LUMA_UI_MINOR 5u
 
 /* Screens one mod has open at once, and panes it has found across them. */
 #define LUMA_UI_MOST_SCREENS 16u
@@ -81,7 +82,7 @@ typedef struct LumaUiPanelRow {
     const char* value;    /* the right-hand text (TITLE: accent value; VALUE: value; BAR: may be null) */
     float fill;           /* BAR: 0 to 1 */
     LumaColor accent;     /* 0: the panel's own (gold for a TITLE value, cyan for a BAR's fill); else 0xRRGGBBAA */
-    const char* keys;     /* KEYS: "key:f5", "key:w,key:a,key:s,key:d", "mouse:middle", or "action:<option key>"
+    const char* keys;     /* KEYS: "key:f5", "key:w,key:a,key:s,key:d", "mouse:middle", "pad:a", "minus+plus" (1.5), or "action:<option key>"
                              (the mod's own action, drawn as the player bound it); null otherwise */
 } LumaUiPanelRow;         /* 1.4: 40 bytes on 64-bit systems */
 
@@ -90,6 +91,25 @@ typedef enum LumaUiLayer {
     LUMA_UI_HUD = 0,   /* with the game's HUD: drawn and moving while the game runs, stopped under its pause menu */
     LUMA_UI_PAUSE = 1  /* drawn and moving while the game is paused as well, over its pause menu */
 } LumaUiLayer;
+
+/* 1.5. A toast's title and body: at most this many UTF-16 units (longer: cut with an ellipsis); the toasts one mod has
+   waiting or showing at once. */
+#define LUMA_UI_TOAST_TITLE_MOST 64u
+#define LUMA_UI_TOAST_BODY_MOST 160u
+#define LUMA_UI_TOASTS_MOST 8u
+
+/* 1.5. A part of the game's own HUD (set_vanilla_hud_visible). */
+typedef enum LumaUiHudPart {
+    LUMA_UI_HUD_HEALTH = 0,       /* the health wheel */
+    LUMA_UI_HUD_AIR = 1,          /* the air and Bee flight meter beside Mario */
+    LUMA_UI_HUD_STAR_BITS = 2,    /* the Star Bit counter */
+    LUMA_UI_HUD_COINS = 3,        /* the coin counter */
+    LUMA_UI_HUD_LIVES = 4,        /* the lives counter */
+    LUMA_UI_HUD_STARS = 5,        /* the Power Star counter */
+    LUMA_UI_HUD_PURPLE_COINS = 6, /* the Purple Coin counter */
+    LUMA_UI_HUD_NOTES = 7,        /* the note counter of a note-collecting mission */
+    LUMA_UI_HUD_ALL = 8           /* every part above */
+} LumaUiHudPart;
 
 typedef struct LumaUiService {
     LumaServiceTable base;
@@ -227,6 +247,26 @@ typedef struct LumaUiService {
        a null suffix, not UTF-8, a line break or control character, or past LUMA_UI_BADGE_MOST UTF-16 units:
        LUMA_E_ARGUMENT, reported. */
     int32_t (*set_title_badge)(const LumaMod* mod, const char* suffix, LumaColor colour);
+    /* 1.5. Game thread. A banner that slides in at the screen's right, under the HUD's top row, over the title, the
+       file select, the Observatory and every stage, for `seconds` (1 to 15) and then leaves by itself; it takes no
+       input and pauses nothing. `body` (null: none) may also be ""; `icon` (0: none) is a texture of svc.draw. Toasts wait their
+       turn: three show at once, and the mods that have some waiting take turns. One that would reach the
+       counters at the bottom right waits for a banner above it to leave. LUMA_OK. A null or "" title, a text
+       not UTF-8, seconds out of range or not finite: LUMA_E_ARGUMENT, reported; an icon that is no texture of the mod's:
+       LUMA_E_HANDLE, reported; LUMA_UI_TOASTS_MOST of the mod's already waiting or showing: LUMA_E_LIMIT, not reported.
+       Off the game thread: LUMA_E_THREAD, reported. */
+    int32_t (*toast)(const LumaMod* mod, const char* title, const char* body, LumaDrawTexture icon, float seconds);
+    /* 1.5. Game thread. Shows (`on` true) or hides one part of the game's own HUD (a LumaUiHudPart). A part stays
+       hidden while any mod hides it; a mod's stop gives its parts back. The game keeps counting as before: only the
+       drawing stops. LUMA_OK. A part outside the enum: LUMA_E_ARGUMENT, reported. */
+    int32_t (*set_vanilla_hud_visible)(const LumaMod* mod, LumaUiHudPart part, bool on);
+    /* 1.5. Game thread. Shows `texture` (0: the layout's own picture back; else a texture of svc.draw: a picture of the
+       mod's, a draw.view, a Mii's face) in
+       the picture pane `pane`, in place of the layout's picture, stretched to the pane. Closing the screen puts
+       the layout's picture back too. The texture is kept while the pane shows it, even once the mod frees it.
+       LUMA_OK; an ended pane: LUMA_E_HANDLE, reported; a pane that is not a picture, or a texture that is none of the
+       mod's: LUMA_E_ARGUMENT, reported. */
+    int32_t (*set_pane_texture)(const LumaMod* mod, LumaUiPane pane, LumaDrawTexture texture);
 } LumaUiService;
 
 #ifdef __cplusplus
