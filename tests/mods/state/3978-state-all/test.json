@@ -76,6 +76,10 @@
   ],
   "expect": [
     {
+      "fact": "mod.jm-state-all.icon",
+      "is": true
+    },
+    {
       "fact": "mod.jm-state-all.made",
       "is": true
     },
@@ -200,6 +204,66 @@
         215
       ],
       "within": 30
+    },
+    {
+      "picture": "asked",
+      "box": [
+        1008,
+        548,
+        32,
+        42
+      ],
+      "mean_rgb": [
+        255,
+        0,
+        255
+      ],
+      "within": 50
+    },
+    {
+      "picture": "after_set",
+      "box": [
+        1008,
+        548,
+        32,
+        42
+      ],
+      "mean_rgb": [
+        255,
+        0,
+        255
+      ],
+      "within": 50
+    },
+    {
+      "picture": "taken_back",
+      "box": [
+        1008,
+        548,
+        32,
+        42
+      ],
+      "mean_rgb": [
+        231,
+        186,
+        50
+      ],
+      "within": 50
+    },
+    {
+      "picture": "after_undo",
+      "box": [
+        1008,
+        548,
+        32,
+        42
+      ],
+      "mean_rgb": [
+        231,
+        186,
+        50
+      ],
+      "within": 50
     }
   ]
 }

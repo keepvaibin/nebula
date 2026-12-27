@@ -11,6 +11,7 @@ use svc.draw
 use svc.draw.inst
 use svc.draw.light
 use svc.viewport
+use svc.ui
 
 var at = 0
 var pause = 0
@@ -24,6 +25,7 @@ var chain: cm.Model? = none
 var wave: anim.Play? = none
 var left: viewport.Region? = none
 var right: viewport.Region? = none
+var icon: ui.Pane? = none
 var home = vec3(0.0, 0.0, 0.0)
 var spot = vec3(0.0, 0.0, 0.0)
 var driving = false
@@ -94,6 +96,10 @@ fn ask_all(mario: LiveActor) {
         player.set_tuning(b, player.Tuning { constants: [player.Constant { name: "mJumpHeight", index: 0, value: 40.0 },
                                                           player.Constant { name: "mJumpHeight", index: 1, value: 40.0 }] })
     }
+    var magenta: bytes = b"\xFF\x00\xFF\xFF"
+    if let p = icon, let picture = draw.texture_from_pixels(1, 1, magenta, 0) {
+        ui.set_pane_texture(p, picture)
+    }
     driving = true
     left = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 0.5, h: 1.0 })
     right = viewport.add(viewport.Rect { x: 0.5, y: 0.0, w: 0.5, h: 1.0 })
@@ -119,6 +125,9 @@ fn take_back() {
     }
     if let h = buddy, let b = h.get() {
         player.set_tuning(b, player.Tuning { constants: [] })
+    }
+    if let p = icon {
+        ui.set_pane_texture(p, none)
     }
     driving = false
     if let v = left {
@@ -171,6 +180,10 @@ hook after MarioActor::movement() {
             half_size: vec3(200.0, 20.0, 200.0),
             radius: 0.0,
         })
+        if let screen = ui.open("CoinCounter", ui.Layer.Hud) {
+            icon = ui.pane(screen, "PicCoin")
+        }
+        log fact "icon" icon != none
         log fact "made" buddy != none and chain != none and tint != none
         pause = 0
         at = 1
