@@ -118,6 +118,11 @@ native_test(native_particle_substance_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/p
 native_test(native_fur_map_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/fur_map_tests.cpp" "${game_src}/Util/FurMap.cpp")
 # The full-screen blur's layers (W4, Hor+): the same zoom across as a share of the width on every screen, centred.
 native_test(native_full_screen_blur_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/full_screen_blur_tests.cpp")
+# The blur as it is drawn: the game's own code into a frame list, whose draws the test follows.
+native_test(native_full_screen_blur_draw_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/full_screen_blur_draw_tests.cpp"
+    "${game_src}/Screen/FullScreenBlur.cpp" "${game_src}/Util/DirectDraw.cpp" "${game_src}/Render/FrameList.cpp"
+    "${game_src}/Render/Material.cpp" "${game_src}/Render/MaterialSources.cpp" "${game_src}/Render/Transform.cpp"
+    "${game_src}/Render/TypedDraw.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
 # The screen effects' hand-over to the enhanced and traced pictures' lens (W4b): the original look keeps every copy, the
 # others none; each number in the lens's terms, header only.
 native_test(native_screen_lens_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/screen_lens_tests.cpp")

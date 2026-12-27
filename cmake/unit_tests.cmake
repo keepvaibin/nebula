@@ -442,6 +442,12 @@ if(WIN32)
     target_compile_definitions(galaxy_material_shader_tests PRIVATE
         GALAXY_MATERIALS_DIR="${galaxy_root}/runtime/src/render/materials")
     target_link_libraries(galaxy_material_shader_tests PRIVATE d3d11 d3dcompiler)
+    # The same materials drawn as shapes: the shape program's vertex stage joined with their colour stages.
+    galaxy_test(galaxy_shape_material_tests SOURCES ${render_src}/shape_material_tests.cpp)
+    target_compile_definitions(galaxy_shape_material_tests PRIVATE
+        GALAXY_MATERIALS_DIR="${galaxy_root}/runtime/src/render/materials")
+    target_include_directories(galaxy_shape_material_tests PRIVATE "${galaxy_root}/native/include")
+    target_link_libraries(galaxy_shape_material_tests PRIVATE d3d11 d3dcompiler)
 endif()
 
 # RtEmitterList::bin, the emitters' screen tiles (audit 05 section 4.3): the sort it replaced as the reference on random

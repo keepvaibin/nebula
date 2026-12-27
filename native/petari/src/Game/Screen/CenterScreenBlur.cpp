@@ -22,6 +22,7 @@ void CenterScreenBlur::init(const TableIter& /*rIter*/) {
     MR::invalidateClipping(this);
     MR::registerDemoSimpleCastAll(this);
     initNerve(GET_NERVE(CenterScreenBlur, CenterScreenBlurNrvFadeIn));
+    MR::prepareFullScreenBlur();
     makeActorDead();
 }
 
