@@ -1,3 +1,4 @@
+#include "Game/System/NebulaTextReplace.hpp"
 #include "Game/System/DisplayShape.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Screen/LayoutCoreUtil.hpp"
@@ -72,6 +73,13 @@ namespace LayoutCoreUtil {
         if (!message.isNone()) {
             reallocateTextBoxMessage(pTextBox, countUnits(message));
             setTextBoxMessage(pTextBox, message);
+            // A layout's own words that a mod's replacement changed: kept in the lines the box was laid out for.
+            if (NebulaTextReplace::isActive()) {
+                const NebulaTextReplace::Original original;
+                if (MR::getLayoutMessageDirect(pMessageId).mRuns != message.mRuns) {
+                    pTextBox->FitReplacedText();
+                }
+            }
         } else if (!keepLayoutText) {
             // A mod's own layout (keepLayoutText) keeps the box as its layout made it
             // (docs/modding/how-tos/adding-screens-and-fonts.md): its room, the pane's `length`, where ui.set_text cuts,

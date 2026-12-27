@@ -57,6 +57,11 @@ namespace Ui {
             return mRuns;
         }
         void UpdateTextRuns();
+        // While a mod's text replacements stand: the text that is set drawn small enough for its widest line, so that a
+        // longer word than the line was written for neither breaks in the middle nor adds a line. Never below
+        // cFitLeast; the next text set is its own size again. For boxes whose lines the message broke.
+        static constexpr f32 cFitLeast = 0.75f;
+        void FitReplacedText();
 
         const Rect GetTextDrawRect(TextWriterBase< char16_t >*) const;
         // The writer as the box prints with it: its font, size, spaces, width limit (none for a number), draw flag and
@@ -121,6 +126,7 @@ namespace Ui {
         u32 mTextRoom;
         TextRunBuffer* mRuns;  // made at the first text
         TextRuns mRunsView;
+        f32 mFit = 1.0f;  // the text's size within the box (FitReplacedText)
         u8 mTextPosition;
         Color8 mPlateColor = Color8(0, 0, 0, 0);
         f32 mPlatePad = 0.0f;

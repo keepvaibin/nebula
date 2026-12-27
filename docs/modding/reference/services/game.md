@@ -101,7 +101,7 @@ A change shows the next time a text is drawn or opened: the next page or talk, a
 
 A longer word than the game's own makes a balloon wider. A talk's page that no longer fits is broken into lines again. A very long word can still be too wide for a small label, so test your words where they show.
 
-A save holds no words: the file select names a file from its icon as it draws it, so it shows your replacement while your mod is on and the game's own name without it. Messages read with the game's message functions, in your mod or another, are given as they are shown. Nebula's own menus and notices are not replaced. When your mod stops, its replacements go with it.
+Talk balloons and signs grow with a longer word. Where the game had already broken the lines (its information boxes, the story book and a screen's own words), a text that no longer fits is drawn smaller, down to three quarters of its size. A save holds no words: the file select names a file from its icon as it draws it, so it shows your replacement while your mod is on and the game's own name without it. Messages read with the game's message functions, in your mod or another, are given as they are shown. Nebula's own menus and notices are not replaced. When your mod stops, its replacements go with it.
 
 ## Limits and constants
 
