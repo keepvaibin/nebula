@@ -2913,6 +2913,12 @@ void RenderCore::rt_review_hidden() {
             const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
             const std::uint64_t vertex = registries_.pipeline(item.pipeline).desc.vertex;
             const std::uint32_t site = program_written(vertex) ? rt_site_shader(vertex) : 0u;
+            // A mod's Mii head (svc.mii; not the game's own characters): its matrices are in the eye's space, so it is not
+            // of the traced scene, and without this the traced picture behind it covered it. Drawn over, at its depth.
+            if (site == NEBULA_SHADER_MII_FACE && item.part >= NEBULA_PART_MOD_MII) {
+                held.push_back(i);
+                continue;
+            }
             // The rim of light round the player where a surface hides him (PlayerModel's behind pass in the enhanced and
             // traced looks): drawn before the opaque end, the traced picture covered it and nothing showed him. It goes
             // as the fill does: at its place it parks the bit where he is behind, his visible draws clear it (it is not

@@ -1,0 +1,51 @@
+{
+ "harness": 1,
+ "name": "3902-mii-leaks",
+ "about": "svc.mii 1.0 leaves nothing behind: heads with several faces attached and detached, a stage change with heads on, and the mod taken out with heads on; then no head and no face picture of theirs is left.",
+ "proves": [
+  "mii.head"
+ ],
+ "mods": [
+  "../mods/jm-leak"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "limit_seconds": 300,
+ "steps": [
+  {
+   "at": 400,
+   "stage": {
+    "name": "PeachCastleGardenGalaxy",
+    "scenario": 1
+   }
+  },
+  {
+   "at": 1400,
+   "take_out": "jm-leak"
+  },
+  {
+   "at": 1600,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mii.idle",
+   "field": "left",
+   "is": 0
+  },
+  {
+   "fact": "takeout.jm-leak",
+   "exists": true
+  },
+  {
+   "no_log": "DEVICE REMOVED"
+  },
+  {
+   "no_log": "VUID"
+  }
+ ],
+ "saves": "saves"
+}

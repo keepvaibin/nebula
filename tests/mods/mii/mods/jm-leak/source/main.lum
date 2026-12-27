@@ -1,0 +1,51 @@
+// Nothing of a head is left behind: heads with several faces come and go, the stage changes with heads on, and the mod
+// is reloaded with heads on. The service's "mii.idle" fact says, each time no head is left, how many face pictures live.
+use svc.mii
+
+var frames = 0
+var heads: list<mii.Head> = []
+
+fn expression(k: i32) -> mii.Expression {
+    let e = [mii.Expression.Smile, mii.Expression.Anger, mii.Expression.Excited, mii.Expression.Hurt, mii.Expression.Sleep]
+    return e[k % 5]
+}
+
+hook after MarioActor::init2(pos, rot, anim) {
+    frames = 0
+    heads = []
+}
+
+hook after MarioActor::movement() {
+    guard let player = MarioAccess::getPlayerActor() else { return }
+    frames += 1
+    let at = frames % 20
+    // Ten rounds; after them eight heads stay on for the stage change and the reload.
+    if frames < 260 {
+        if frames < 60 {
+            return
+        }
+        if at == 0 {
+            for i in 0..8 {
+                if let m = mii.at((i % 2) as u32), let h = mii.attach_head(player, m.id, "", mii.Place { offset: vec3((i as f32 - 3.5) * 90.0, 220.0, 0.0), turn: vec3(0.0, 180.0, 0.0) }) {
+                    heads.push(h)
+                }
+            }
+        } else if at == 5 or at == 10 {
+            for i in 0..heads.len() {
+                mii.set_expression(heads[i], expression(i as i32 + at))
+            }
+        } else if at == 15 {
+            for h in heads {
+                mii.detach_head(h)
+            }
+            heads = []
+        }
+    } else if frames == 260 {
+        for i in 0..8 {
+            if let m = mii.at((i % 2) as u32), let h = mii.attach_head(player, m.id, "", mii.Place { offset: vec3((i as f32 - 3.5) * 90.0, 220.0, 0.0), turn: vec3(0.0, 180.0, 0.0) }) {
+                heads.push(h)
+            }
+        }
+        log fact "kept" heads.len()
+    }
+}

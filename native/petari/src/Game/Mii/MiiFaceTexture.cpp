@@ -156,6 +156,18 @@ namespace {
     }
 }  // namespace
 
+    namespace {
+        // The face pictures alive (game thread), for the check that none is left behind.
+        GameTexture* sMade[2048];
+        u32 sAlive = 0;
+
+        void made(GameTexture* pTexture) {
+            if (sAlive < sizeof(sMade) / sizeof(sMade[0])) {
+                sMade[sAlive++] = pTexture;
+            }
+        }
+    }
+
 namespace Mii {
     GameTexture* makeFaceTexture(const Character& rMii, u32 face, u32 size, const Parts* pParts) {
         if (pParts == nullptr) {
@@ -171,6 +183,7 @@ namespace Mii {
 
         // The face at its full size, which its levels are then made of: this frame's alone.
         GameTexture* const pDrawn = GameTexture::createPixelTarget(side, side);
+        made(pDrawn);
         pDrawn->setSampling(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, NEBULA_FILTER_NEAREST, NEBULA_FILTER_NEAREST);
         beginLayout(pDrawn->image(), side, side, static_cast< f32 >(size), static_cast< f32 >(size));
         // The parts' colours over each other, then their alpha again on an alpha channel set to none.
@@ -181,6 +194,7 @@ namespace Mii {
 
         const u32 width = FaceLevels::width(side), height = FaceLevels::height(side);
         GameTexture* const pLevels = GameTexture::createPixelTarget(width, height);
+        made(pLevels);
         pLevels->setSampling(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
         beginLayout(pLevels->image(), width, height, static_cast< f32 >(width), static_cast< f32 >(height));
         drawLevels(pDrawn, side);
@@ -191,6 +205,21 @@ namespace Mii {
         return pLevels;
     }
 
+    u32 faceTexturesAlive() {
+        return sAlive;
+    }
+
+    void faceTexturesReleased(const void* pStart, const void* pEnd) {
+        u32 kept = 0;
+        for (u32 i = 0; i < sAlive; i++) {
+            const void* const pAt = sMade[i];
+            if (pAt < pStart || pAt >= pEnd) {
+                sMade[kept++] = sMade[i];
+            }
+        }
+        sAlive = kept;
+    }
+
     void freeFaceTexture(GameTexture* pTexture) {
         if (pTexture == nullptr) {
             return;
@@ -198,6 +227,12 @@ namespace Mii {
         const uintptr_t start = reinterpret_cast< uintptr_t >(pTexture->image());
         RenderTexture::forget(start, start + RenderTexture::linearSize(NEBULA_TEXTURE_LINEAR_L8, 4, 4, 1));
         delete pTexture;
+        for (u32 i = 0; i < sAlive; i++) {
+            if (sMade[i] == pTexture) {
+                sMade[i] = sMade[--sAlive];
+                break;
+            }
+        }
     }
 
     void initIconLight() {
@@ -262,6 +297,6 @@ namespace Mii {
 
         Frame::targetEnd(pKey);
         Frame::useViewId(before);
-        delete pOwnFace;
+        freeFaceTexture(pOwnFace);
     }
 }  // namespace Mii

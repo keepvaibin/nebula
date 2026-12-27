@@ -3,6 +3,7 @@
   "tests": [
     "3900-mii-head",
     "3901-content-model-place",
+    "3902-mii-leaks",
     "3903-place-on-skeleton"
   ]
 }

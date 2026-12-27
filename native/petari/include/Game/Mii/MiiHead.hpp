@@ -103,6 +103,10 @@ namespace Mii {
     // Frees a face's texture and forgets its target: the next image at the same address is not taken for it. The
     // renderer keeps the target until the list after the next is walked, so a list that names it may still be in flight.
     void freeFaceTexture(GameTexture* pTexture);
+    // Face pictures and their working targets made and neither freed nor gone with their scene's arena.
+    u32 faceTexturesAlive();
+    // Those in the memory from `pStart` up to `pEnd` go with it (an arena's end).
+    void faceTexturesReleased(const void* pStart, const void* pEnd);
 
     void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground,
                   const Parts* pParts = nullptr, u32 face = ExpressionNormal, bool ownHair = false);

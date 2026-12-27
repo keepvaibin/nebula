@@ -103,6 +103,7 @@ namespace luma {
             u64 sFirstIdle = 0;
             u32 sIdles = 0;
             bool sIdleDue = false;
+            u32 sFacesBefore = 0;  // face pictures alive before the scene's first head
 
             // ---- Calls ----
 
@@ -506,7 +507,9 @@ namespace luma {
                 if (slot >= sHigh) {
                     sHigh = slot + 1;
                 }
-                sLive++;
+                if (sLive++ == 0 && sIdles == 0) {
+                    sFacesBefore = ::Mii::faceTexturesAlive();
+                }
                 if (luma::modlog::facts()) {
                     char name[96];
                     luma::modlog::jsonString(name, sizeof(name), joint);
@@ -879,7 +882,7 @@ namespace luma {
                         continue;
                     }
                     MotionSignal::drawObject(rEntry.slot, rEntry.epoch);
-                    Frame::setPart(opaque ? 0u : 16u);
+                    Frame::setPart(NEBULA_PART_MOD_MII + (opaque ? 0u : 16u));
                     if (opaque) {
                         rEntry.head->drawOpa(rStyle);
                     } else {
@@ -899,8 +902,8 @@ namespace luma {
                 if (sIdles++ == 0) {
                     sFirstIdle = used;
                 }
-                char json[96];
-                nebula_snprintf(json, sizeof(json), "{\"time\":%u,\"in_use\":%llu,\"grown\":%lld}", sIdles, static_cast< unsigned long long >(used),
+                char json[128];
+                nebula_snprintf(json, sizeof(json), "{\"time\":%u,\"faces\":%u,\"left\":%d,\"in_use\":%llu,\"grown\":%lld}", sIdles, ::Mii::faceTexturesAlive(), static_cast< int >(::Mii::faceTexturesAlive()) - static_cast< int >(sFacesBefore), static_cast< unsigned long long >(used),
                                 static_cast< long long >(used) - static_cast< long long >(sFirstIdle));
                 luma::modlog::fact("mii.idle", json);
             }
@@ -1003,6 +1006,7 @@ namespace luma {
         }
 
         void released(const void* pStart, const void* pEnd) {
+            ::Mii::faceTexturesReleased(pStart, pEnd);
             // A new scene's arena holds other things: the first idle time is counted anew.
             if (sArena != nullptr && sArena->getStartAddr() >= pStart && sArena->getStartAddr() < pEnd) {
                 sArena = nullptr;
