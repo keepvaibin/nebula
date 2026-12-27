@@ -30,9 +30,11 @@
 #include <cstdlib>
 #include <deque>
 #include <limits>
+#include <memory>
 #include <random>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace galaxy::render;
@@ -181,22 +183,37 @@ public:
     }
 
     Outcome run() {
+        load();
+        return play();
+    }
+
+    // The two switches the game says "I load" and "I play" with are the process's own, as the game is one a process: games
+    // that run at the same time load together, then play together (test_every_monitor).
+    static void say_loading(bool loading) {
+        g_scene_loading.store(loading ? 1 : 0);
+        g_screen_covered.store(0);
+    }
+
+    // The start: whole pictures as they come, with no slot. The game says that it loads, and that it plays from then on.
+    void load(bool say = true) {
         const std::int64_t begin = begin_ = now_;
-        const std::int64_t play = begin + ms(l_.start_s * 1000.0);
-        const std::int64_t end = play + ms(l_.play_s * 1000.0);
+        play_ = begin + ms(l_.start_s * 1000.0);
+        const std::int64_t end = end_ = play_ + ms(l_.play_s * 1000.0);
         counted_from_ = end - 4 * kFrequency;
         counted_to_ = end;
         moved_ = l_.moved_at_s > 0.0 ? begin + ms(l_.moved_at_s * 1000.0) : std::numeric_limits<std::int64_t>::max();
-        // The start: whole pictures as they come, with no slot. The game says that it loads, and that it plays from then on.
-        g_scene_loading.store(1);
-        g_screen_covered.store(0);
-        while (now_ < play) {
+        if (say) say_loading(true);
+        while (now_ < play_) {
             const std::int64_t due = now_ + ms(1000.0 / l_.start_hz * chance(0.9, 1.1));
             present(0, 0.0, ms(0.5));
             until(due);
         }
-        g_scene_loading.store(0);
-        // Play: 60 steps a second, each list a few milliseconds after its step.
+    }
+
+    // Play: 60 steps a second, each list a few milliseconds after its step.
+    Outcome play(bool say = true) {
+        if (say) say_loading(false);
+        const std::int64_t play = play_, end = end_;
         const std::int64_t menu = l_.screen == Screen::Menu ? play + 3 * kFrequency : end;
         std::int64_t step = 0;
         double clock = static_cast<double>(play);
@@ -534,7 +551,7 @@ private:
     RefreshQuestion question_;
     PresentsInFlight in_flight_;
     std::uint64_t first_id_ = 1u;  // the swap chain's first present
-    std::int64_t begin_ = 0;
+    std::int64_t begin_ = 0, play_ = 0, end_ = 0;  // the launch, the first step in play, the end
     std::int64_t now_ = 0;
     std::int64_t gpu_free_ = 0;
     std::int64_t moved_ = 0;
@@ -695,14 +712,24 @@ void test_every_monitor() {
         }
     }
     std::vector<Outcome> outcomes(launches.size());
-    std::atomic<std::size_t> next{0u};
-    std::vector<std::thread> threads;
-    for (unsigned t = std::clamp(std::thread::hardware_concurrency(), 1u, 8u); t != 0u; --t) {
-        threads.emplace_back([&] {
-            for (std::size_t i = next++; i < launches.size(); i = next++) outcomes[i] = Game(launches[i]).run();
-        });
-    }
-    for (std::thread& thread : threads) thread.join();
+    const auto side_by_side = [&](auto&& what) {
+        std::atomic<std::size_t> next{0u};
+        std::vector<std::thread> threads;
+        for (unsigned t = std::clamp(std::thread::hardware_concurrency(), 1u, 8u); t != 0u; --t) {
+            threads.emplace_back([&] {
+                for (std::size_t i = next++; i < launches.size(); i = next++) what(i);
+            });
+        }
+        for (std::thread& thread : threads) thread.join();
+    };
+    std::vector<std::unique_ptr<Game>> games(launches.size());
+    Game::say_loading(true);
+    side_by_side([&](std::size_t i) {
+        games[i] = std::make_unique<Game>(launches[i]);
+        games[i]->load(false);
+    });
+    Game::say_loading(false);
+    side_by_side([&](std::size_t i) { outcomes[i] = std::exchange(games[i], nullptr)->play(false); });
     double least = 1.0;
     for (std::size_t i = 0u; i < launches.size(); ++i) {
         const Launch& l = launches[i];
