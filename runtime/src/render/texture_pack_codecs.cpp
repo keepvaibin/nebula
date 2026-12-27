@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The codecs of texture packs' and mods' pictures (picture_codecs.h): PNG through stb_image and stb_image_write, DDS block formats through
 // bcdec (third_party/stb, third_party/bcdec; MIT or public domain), mods' WebP pictures through libwebp's decoder
-// (third_party/libwebp, BSD-3-Clause), all to RGBA8 levels.
+// (third_party/libwebp, BSD-3-Clause), all to RGBA8 levels, or a DDS file's own blocks where the GPU samples them.
 
 // One build of this file serves every renderer's program on Windows (galaxy_picture_codecs): a header that depends on the
 // GPU API is refused in it on every system (gpu_api.h).
@@ -11,6 +11,8 @@
 #endif
 
 #include "galaxy/render/picture_codecs.h"
+
+#include "bc7_encode.h"
 
 #include <algorithm>
 #include <bit>
@@ -288,6 +290,66 @@ void generate_levels(DecodedTexturePixels& image) {
     }
 }
 
+// The levels of a DDS file as the blocks they are, those a BC7 file lacks made below its last (bc7_encode.h): the same boxes
+// as generate_levels'. False, and `out` as it was, for a file that has to be decoded.
+bool decode_dds_level(DdsFormat format, const std::uint8_t* src, std::uint32_t width, std::uint32_t height,
+                      std::vector<std::uint8_t>& out);
+// A BC7 block's RGBA8 texels, rows `pitch` bytes apart. Nearly all of a picture's blocks are mode 6 (one line of colours, 16
+// steps), which are made here, a channel in each 16 bits of a word; the others by bcdec.
+void decode_bc7(const std::uint8_t* in, std::uint8_t* out, std::size_t pitch) {
+    std::uint64_t word[2];
+    std::memcpy(word, in, sizeof(word));
+    if ((word[0] & 0x7Fu) != 0x40u) {
+        bcdec_bc7(in, out, static_cast<int>(pitch));
+        return;
+    }
+    static constexpr std::uint8_t kWeights[16] = {0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64};
+    // Each end's channels are seven bits and one low bit for all four; the first texel's step is written without its top bit.
+    const std::uint64_t low[2] = {word[0] >> 63u, word[1] & 1u};
+    std::uint64_t ends[2] = {};
+    for (unsigned c = 0; c < 4u; ++c) {
+        for (unsigned e = 0; e < 2u; ++e) {
+            ends[e] |= (((word[0] >> (7u + c * 14u + e * 7u)) & 0x7Fu) << 1u | low[e]) << (c * 16u);
+        }
+    }
+    std::uint64_t steps = (word[1] & ~std::uint64_t{15u}) | ((word[1] >> 1u) & 7u);
+    for (std::size_t y = 0; y < 4u; ++y) {
+        for (std::size_t x = 0; x < 4u; ++x, steps >>= 4u) {
+            const std::uint64_t weight = kWeights[steps & 15u];
+            std::uint64_t v = ((ends[0] * (64u - weight) + ends[1] * weight + 0x0020002000200020ull) >> 6u) & 0x00FF00FF00FF00FFull;
+            v |= v >> 8u;
+            const auto texel = static_cast<std::uint32_t>((v & 0xFFFFu) | ((v >> 16u) & 0xFFFF0000u));
+            std::memcpy(out + y * pitch + x * 4u, &texel, sizeof(texel));
+        }
+    }
+}
+bool keep_dds_blocks(const DdsLayout& layout, const std::uint8_t* file, BlockForms keep, DecodedTexturePixels& out) {
+    const auto count = static_cast<std::uint32_t>(std::bit_width(std::max(layout.width, layout.height)));
+    const bool bc7 = layout.format == DdsFormat::BC7 && keep.bc7;
+    const bool bc1 = layout.format == DdsFormat::BC1 && keep.bc1 && layout.levels == count;
+    if ((!bc7 && !bc1) || layout.width % 4u != 0u || layout.height % 4u != 0u) return false;
+    out.format = bc7 ? TexelFormat::Bc7 : TexelFormat::Bc1;
+    for (std::uint32_t level = 0; level < layout.levels; ++level) {
+        const std::uint8_t* const blocks = file + layout.level_offset[level];
+        out.levels.emplace_back(blocks, blocks + static_cast<std::size_t>(layout.row_bytes[level]) * layout.rows[level]);
+    }
+    if (layout.levels == count) return true;
+    std::vector<std::uint8_t> above;
+    (void)decode_dds_level(layout.format, out.levels.back().data(), out.level_width(layout.levels - 1u),
+                           out.level_height(layout.levels - 1u), above);
+    std::vector<std::uint8_t> texels;
+    for (std::uint32_t level = layout.levels; level < count; ++level) {
+        const std::uint32_t width = out.level_width(level), height = out.level_height(level);
+        texels.resize(static_cast<std::size_t>(width) * height * 4u);
+        box_level(above.data(), out.level_width(level - 1u), out.level_height(level - 1u), texels.data(), width, height);
+        std::vector<std::uint8_t> blocks(static_cast<std::size_t>(out.row_bytes(level)) * out.rows(level));
+        bc7::encode_level(texels.data(), width, height, blocks.data());
+        out.levels.push_back(std::move(blocks));
+        std::swap(above, texels);
+    }
+    return true;
+}
+
 // One DDS level as RGBA8.
 bool decode_dds_level(DdsFormat format, const std::uint8_t* src, std::uint32_t width, std::uint32_t height,
                       std::vector<std::uint8_t>& out) {
@@ -307,6 +369,13 @@ bool decode_dds_level(DdsFormat format, const std::uint8_t* src, std::uint32_t w
         (format == DdsFormat::BC1 || format == DdsFormat::BC4) ? 8u : 16u;
     const std::uint32_t blocks_x = (width + 3u) / 4u;
     const std::uint32_t blocks_y = (height + 3u) / 4u;
+    if (format == DdsFormat::BC7 && width % 4u == 0u && height % 4u == 0u) {
+        const std::size_t pitch = static_cast<std::size_t>(width) * 4u;
+        for (std::uint32_t by = 0; by < blocks_y; ++by) {
+            for (std::uint32_t bx = 0; bx < blocks_x; ++bx, src += block_bytes) decode_bc7(src, out.data() + by * pitch * 4u + bx * 16u, pitch);
+        }
+        return true;
+    }
     std::uint8_t block[4 * 4 * 4];
     std::uint8_t narrow[4 * 4 * 2];
     for (std::uint32_t by = 0; by < blocks_y; ++by) {
@@ -316,7 +385,7 @@ bool decode_dds_level(DdsFormat format, const std::uint8_t* src, std::uint32_t w
             case DdsFormat::BC1: bcdec_bc1(in, block, 16); break;
             case DdsFormat::BC2: bcdec_bc2(in, block, 16); break;
             case DdsFormat::BC3: bcdec_bc3(in, block, 16); break;
-            case DdsFormat::BC7: bcdec_bc7(in, block, 16); break;
+            case DdsFormat::BC7: decode_bc7(in, block, 16u); break;
             case DdsFormat::BC4:
                 // One channel: grey, opaque.
                 bcdec_bc4(in, narrow, 4);
@@ -354,8 +423,8 @@ namespace {
 
 // `picture_side`: 0 for a texture pack's file (a PNG or a DDS); else a mod's picture, a PNG, a JPEG or a still WebP at
 // most that many texels a side, its size read from its header before anything is decoded.
-bool load_image(const std::filesystem::path& file, bool dds, std::uint32_t picture_side, DecodedTexturePixels& out,
-                std::string* error) {
+bool load_image(const std::filesystem::path& file, bool dds, std::uint32_t picture_side, BlockForms keep,
+                DecodedTexturePixels& out, std::string* error) {
     out = DecodedTexturePixels{};
     std::vector<std::uint8_t> bytes;
     if (!read_file(file, bytes)) {
@@ -395,6 +464,7 @@ bool load_image(const std::filesystem::path& file, bool dds, std::uint32_t pictu
         }
         out.width = layout.width;
         out.height = layout.height;
+        if (keep_dds_blocks(layout, bytes.data(), keep, out)) return true;
         for (std::uint32_t level = 0; level < layout.levels; ++level) {
             std::vector<std::uint8_t> pixels;
             if (!decode_dds_level(layout.format, bytes.data() + layout.level_offset[level],
@@ -445,9 +515,10 @@ bool load_image(const std::filesystem::path& file, bool dds, std::uint32_t pictu
 
 // A file too large for the memory left (a 16384 x 16384 picture and its levels are over a gigabyte) is skipped like a bad
 // one: the loader threads must not die of it.
-bool load_texture_pack_image(const std::filesystem::path& file, bool dds, DecodedTexturePixels& out, std::string* error) {
+bool load_texture_pack_image(const std::filesystem::path& file, bool dds, DecodedTexturePixels& out, std::string* error,
+                             BlockForms keep) {
     try {
-        return load_image(file, dds, 0u, out, error);
+        return load_image(file, dds, 0u, keep, out, error);
     } catch (const std::bad_alloc&) {
     } catch (const std::length_error&) {
     }
@@ -458,7 +529,7 @@ bool load_texture_pack_image(const std::filesystem::path& file, bool dds, Decode
 
 bool load_mod_picture(const std::filesystem::path& file, std::uint32_t side_most, DecodedTexturePixels& out, std::string* error) {
     try {
-        return load_image(file, false, side_most == 0u ? 1u : side_most, out, error);
+        return load_image(file, false, side_most == 0u ? 1u : side_most, {}, out, error);
     } catch (const std::bad_alloc&) {
     } catch (const std::length_error&) {
     }

@@ -306,11 +306,14 @@ struct RenderConfig {
     // textures/ folders. preload loads the whole pack at start instead of each texture at its first
     // use; dump writes every newly decoded texture once, as a PNG under its pack name, to
     // texture_dump_directory(). The replacements on the GPU stay within texture_pack_budget_mb
-    // (unused ones are evicted first).
+    // (unused ones are evicted first). kTexturePackBudgetAutomatic, which 2.0.0 wrote into every
+    // config.ini with no page offering another, is no choice: they take what the GPU has room
+    // for, at least as much as it says (TexturePackRoom). Any other number is the player's.
     bool     texture_packs       = true;
     bool     texture_pack_preload = false;
     bool     texture_dump        = false;
-    unsigned texture_pack_budget_mb = 2048;
+    static constexpr unsigned kTexturePackBudgetAutomatic = 2048u;
+    unsigned texture_pack_budget_mb = kTexturePackBudgetAutomatic;
 
     // Back-buffer size (the present blit scales the scene target to it): in windowed mode the client size, limited to the
     // monitor's work area.

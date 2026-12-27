@@ -1310,9 +1310,12 @@ private:
     // Texture-pack settings last applied (render config and the mods' folders, polled at frame begin).
     TexturePackSettings texture_pack_settings_{};
     bool texture_pack_settings_applied_ = false;
-    // The most a texture pack's replacements may hold on this device (0: no limit known): a share of the memory budget its
-    // back end reports, taken at start and after a device change (cap_texture_packs). texture_pack_budget_mb applies below it.
+    // The most a texture pack's replacements may hold on this device (0: no limit known): half the memory budget its back end
+    // reports, taken at start and after a device change (cap_texture_packs). A texture_pack_budget_mb the player chose applies
+    // below it; with none chosen, texture_pack_room_ is what they may hold.
     std::uint64_t texture_pack_cap_bytes_ = 0u;
+    TexturePackRoom texture_pack_room_;
+    std::uint64_t texture_pack_room_at_ = 0u;  // the game frame of its next look
     void cap_texture_packs();
     std::uint64_t texture_pack_mods_generation_ = ~0ull;
     // Dev Mode's textures reload (mod_plugins.h): the number last taken from texture_reload_asked, and the last served.
