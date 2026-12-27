@@ -9,6 +9,7 @@ Judges run folders written here (run.log and facts.jsonl, as a run leaves them) 
 - no [loss] line at all (the host did not report): the check fails;
 - only the first-loss line ([loss] first ...) and no counts: the check fails;
 - a later [loss] line wins over an earlier one;
+- the game's line about notes it left out ("audio: no room for") fails the run, though every count is 0;
 - a test that ends in a crash is not held to it;
 - a reset card the test did not ask for fails, though the game played on and lost nothing; one lose_device step allows
   one reset and no more.
@@ -66,6 +67,15 @@ def main():
     one(judge(work, "later_wins", [lost, ZERO]), "pass", "the last [loss] line is the one judged")
     one(judge(work, "first_then_zero", [ZERO, "[loss] first textures-blank: texture 12"]), "pass",
         "the first-loss line is not the count line")
+    notes = ("[   13.078] game: audio: no room for a call or a loop of a Me phrase (at 0x2c of its program): "
+             "notes are missing from it")
+    found = judge(work, "notes", [notes, ZERO])
+    one(found, "fail", "notes left out of a sound fail")
+    check(bool(found) and found[0]["actual"] == [notes], "the failure names the line: %s" % found)
+    found = judge(work, "notes_no_report", [notes])
+    check(bool(found) and found[0]["actual"] == [notes], "lost notes are named with no report as well: %s" % found)
+    one(judge(work, "other_audio", ["[   13.078] game: audio: the game mixes for stereo", ZERO]), "pass",
+        "another line about the sound passes")
     check(judge(work, "crash", ["host: started"], ends="crash") == [], "a crash test is not held to the check")
 
     reset = "[render] the graphics card was reset: device removed while polling a GPU fence"

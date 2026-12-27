@@ -332,7 +332,7 @@ Every test implicitly enforces the following invariants:
 * Every mod in `mods` loaded (unless `"loads": false`).
 * No mod faulted (unless listed in `faults`).
 * Every setup property read back accurately.
-* The exit `[loss]` summary reports zero lost draws, blank fallback textures, or audio underruns.
+* The exit `[loss]` summary reports zero lost draws, blank fallback textures, or audio underruns, and `run.log` has no `audio: no room for` line (notes left out of a sound).
 * Every refused mod file produced a human-readable message rather than a raw code.
 
 When `"ends": "crash"`, the harness instead requires a pre-`end` crash with a dump and non-zero exit code; when `"ends": "crash-at-stop"`, it requires reaching `end` and crashing during shutdown with a non-zero exit code. The `[loss]` invariant applies only to `"ends": "end"`.
