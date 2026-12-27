@@ -253,6 +253,12 @@ constexpr std::string_view kGenerationLine = "# generation ";
 constexpr std::string_view kKeptLine = "[kept]";
 constexpr std::string_view kByLine = "#by ";
 
+// Who gave an unlock, as one line of the file can hold it: 1 to 200 bytes, no line break, no NUL.
+bool fits_by(std::string_view by) {
+    return !by.empty() && by.size() <= 200u && by.find_first_of("\r\n") == std::string_view::npos &&
+           by.find('\0') == std::string_view::npos;
+}
+
 // What the file holds.
 struct Parsed {
     std::map<std::string, std::string> unlocked;
@@ -289,7 +295,7 @@ Parsed parse_store(std::string_view text) {
         }
         if (line.starts_with(kByLine)) {
             const std::string_view rest = line.substr(kByLine.size());
-            if (const std::size_t at = rest.find('='); at != std::string_view::npos && at != 0u) {
+            if (const std::size_t at = rest.find('='); at != std::string_view::npos && at != 0u && fits_by(rest.substr(at + 1u))) {
                 parsed.by.emplace(rest.substr(0, at), rest.substr(at + 1u));
             }
             continue;
@@ -466,6 +472,8 @@ void read_store_locked(State& s) {
     for (const auto& [id, when] : parsed.unlocked) (void)put_earliest(s.unlocked, id, when);
     for (const auto& [id, when] : parsed.kept) (void)put_earliest(s.kept, id, when);
     s.by.insert(parsed.by.begin(), parsed.by.end());
+    // A giver without its unlock (that line was damaged) says nothing of a later one.
+    std::erase_if(s.by, [&](const auto& giver) { return s.unlocked.count(giver.first) == 0u; });
     if (result != io::ReadResult::Found) return;
     if (parsed.generation > s.generation) s.generation = parsed.generation;
     if (parsed.bad_lines != 0u || cut) {
@@ -646,11 +654,7 @@ int unlocked_date(std::string_view id) {
 }
 
 void set_unlocked_by(std::string_view id, std::string_view by) {
-    // One line of the file: no line break in either half, no '=' in the id.
-    if (by.empty() || by.size() > 200u || by.find_first_of("\r\n") != std::string_view::npos ||
-        by.find('\0') != std::string_view::npos) {
-        return;
-    }
+    if (!fits_by(by)) return;
     State& s = state();
     const std::lock_guard<std::mutex> lock(s.mutex);
     load_locked(s);
