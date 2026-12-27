@@ -1,5 +1,5 @@
 // Nebula-Setup.exe [--update [--yes] | --apply-update [--launch] | --uninstall | --rollback] [--input PATH] [--root PATH]
-//   [--portable] [--desktop-shortcut] [--no-denoiser] [--unattended] [--remove-user-data]
+//   [--portable] [--desktop-shortcut] [--no-denoiser] [--unattended] [--remove-user-data] [--import-workers N]
 // Nebula-Setup.exe --finish-uninstall PID --root PATH (the temporary copy that removes Setup after an uninstall)
 //
 // --update checks GitHub for a newer release, downloads its Setup, checks its signature and version and runs it with
@@ -769,7 +769,7 @@ static int Main() {
         const wstring& arg = args[i];
         if (!StartsWith(arg, L"--")) continue;
         wstring key = ToLower(arg.substr(2));
-        bool takesValue = key == L"input" || key == L"root" || key == L"finish-uninstall" || key == L"stopped";
+        bool takesValue = key == L"input" || key == L"root" || key == L"finish-uninstall" || key == L"import-workers" || key == L"stopped";
         bool hasValue = takesValue && i + 1 < args.size() && !StartsWith(args[i + 1], L"--");
         options[key] = hasValue ? args[++i] : L"";
     }
@@ -780,6 +780,8 @@ static int Main() {
         if (ParseInt(options[L"finish-uninstall"], process)) integration::FinishUninstall(DWORD(process), options[L"root"]);
         return 0;
     }
+    // How many files the importer cooks at once: it reads the variable, which every program Setup starts inherits.
+    if (Has(options, L"import-workers")) SetEnvironmentVariableW(L"NEBULA_IMPORT_WORKERS", options[L"import-workers"].c_str());
     ui::Init();
     if (Has(options, L"unattended")) return Unattended(options);
     try {

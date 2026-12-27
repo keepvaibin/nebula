@@ -94,7 +94,7 @@ pub mod table_columns;
 pub mod texture;
 pub mod thp;
 pub mod undither;
-mod workers;
+pub mod workers;
 
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};

@@ -560,7 +560,7 @@ pub fn check_compile_with(ir: &super::model_ir::ModelIr, compiler: Option<std::p
         if let Some(dxc) = &compiler {
             let source = dir.0.join("surface.ps.hlsl");
             std::fs::write(&source, &text.pixel)?;
-            let output = std::process::Command::new(dxc)
+            let output = super::workers::command(dxc)
                 .args(["-nologo", "-T", "ps_6_0", "-E", "program_ps", "-O3", "-I"])
                 .arg(&dir.0)
                 .arg("-Fo")
@@ -578,7 +578,7 @@ pub fn check_compile_with(ir: &super::model_ir::ModelIr, compiler: Option<std::p
             for bound in [false, true] {
                 let source = dir.0.join(if bound { "surface.vk-bound.hlsl" } else { "surface.vk.hlsl" });
                 std::fs::write(&source, vulkan_text(&text.pixel, bound))?;
-                let output = std::process::Command::new(glslang)
+                let output = super::workers::command(glslang)
                     .args(["-D", "-V", "--target-env", "vulkan1.1", "-S", "frag", "-e", "main", "--hlsl-offsets"])
                     .args(["--hlsl-dx-position-w", "-fhlsl_functionality1", "--auto-map-locations", "--spirv-val"])
                     .arg(format!("-I{}", dir.0.display()))
@@ -605,7 +605,7 @@ pub fn check_compile_with(ir: &super::model_ir::ModelIr, compiler: Option<std::p
         let dir = Scratch::new()?;
         let source = dir.0.join("surface.ray.hlsl");
         std::fs::write(&source, format!("{RAY_HIT_STAND_IN}{}{RAY_HIT_ENTRY}", super::programs::ray_hit_form(sf)))?;
-        let output = std::process::Command::new(dxc)
+        let output = super::workers::command(dxc)
             .args(["-nologo", "-T", "cs_6_0", "-E", "ray_hit_check", "-O3", "-Fo"])
             .arg(dir.0.join("surface.ray.bin"))
             .arg(&source)

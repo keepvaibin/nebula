@@ -521,6 +521,7 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "nod",
  "png",
+ "rayon",
  "serde_json",
  "sha1",
  "tempfile",

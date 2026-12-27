@@ -34,6 +34,10 @@ Download Nebula from the [latest Nebula release](https://github.com/keepvaibin/n
 > [!NOTE]
 > Nebula is not distributed on the Apple App Store. To play on iPhone or iPad, build Nebula on a Mac and sideload it. For instructions, see [Nebula on iPhone and iPad](ios.md).
 
+### Preparing the game
+
+Nebula prepares the game from your disc below normal priority and leaves one processor free, so you can keep using the computer meanwhile. A phone with less than 6 GB of memory uses fewer. To choose the number of workers yourself, from 1 to 64, set the environment variable `NEBULA_IMPORT_WORKERS` before you run Nebula Setup or `nebula-launch`, or pass `--import-workers N` to `Nebula-Setup.exe` or `install.sh`, or `--workers N` to `nebula-import`.
+
 ## Installing Nebula on Windows
 
 1. Download `Nebula-Setup.exe` from the [latest Nebula release](https://github.com/keepvaibin/nebula/releases/latest).
@@ -119,6 +123,7 @@ Run `./install.sh --help` to view all available options.
 | Option | Effect |
 |---|---|
 | `--disc IMAGE` | Uses the specified disc image or extracted disc folder instead of prompting. Optional when updating an installation that already has prepared game data. |
+| `--import-workers N` | Prepares the game with `N` workers, 1 to 64. See [preparing the game](#preparing-the-game). |
 | `--no-denoiser` | Installs without the [ray tracing denoiser](#the-ray-tracing-denoiser) and without asking about it. |
 | `--portable FOLDER` | Installs Nebula into `FOLDER` and stores saves and settings inside it. |
 | `--yes` | Runs non-interactively. Installs for the current user unless `--portable` is also specified. |
