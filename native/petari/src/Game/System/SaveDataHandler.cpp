@@ -1000,12 +1000,45 @@ bool SaveDataHandler::isDone() {
 
     // RC5: a write that ended done is a committed save: the Power Stars it holds are counted for the star-count
     // achievements (NebulaAchievements reads getCommittedPowerStarNum), once per write.
-    if (mAskedWrite && !mCommitCounted && pLast->getResult() == SaveRequest::Result_Done) {
+    // A session's writes (save.session) commit nothing of the player's.
+    if (mAskedWrite && !mCommitCounted && pLast->getResult() == SaveRequest::Result_Done && !luma::save::sessionOn()) {
         mCommitCounted = true;
         sCommittedSaveNum++;
         sCommittedPowerStarNum = mSlotPowerStars[mLastSlot];
     }
     return true;
+}
+
+bool SaveDataHandler::isIdle() {
+    if (!isDone() || mQueued != Queued_None) {
+        return false;
+    }
+    for (u32 slot = 0; slot < cWriteSlots; slot++) {
+        if (!slotRequest(static_cast< int >(slot))->isDone()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool SaveDataHandler::makeSaveOfExport(int user, const u8* const ppParts[], const u32 pSizes[], u8** ppSave, u32* pLength) {
+    *ppSave = nullptr;
+    *pLength = 0;
+    File files[cFileNum] = {};
+    for (u32 kind = 0; kind < cKindNum; kind++) {
+        putFile(files, {static_cast< SaveFileId::Kind >(kind), user}, ppParts[kind], pSizes[kind]);
+    }
+    const u32 total = saveSize(files);
+    u8* const pSave = new u8[total];
+    if (pSave != nullptr) {
+        makeSaveInto(files, pSave, total);
+        *ppSave = pSave;
+        *pLength = total;
+    }
+    for (u32 i = 0; i < cFileNum; i++) {
+        delete[] files[i].mData;
+    }
+    return pSave != nullptr;
 }
 
 u32 SaveDataHandler::sCommittedSaveNum = 0;

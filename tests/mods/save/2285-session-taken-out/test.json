@@ -1,0 +1,64 @@
+{
+  "harness": 1,
+  "name": "2285-session-taken-out",
+  "about": "the mod is taken out while its session save is on: the game goes back to the player's save by itself",
+  "proves": [
+    "services.save.session"
+  ],
+  "mods": [
+    "../mods/session-a"
+  ],
+  "saves": "saves",
+  "stage": {
+    "name": "FileSelect",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "limit_seconds": 400,
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6001
+      ]
+    },
+    {
+      "at": 660,
+      "new_file": 1
+    },
+    {
+      "at": 1060,
+      "take_out": "session-a"
+    },
+    {
+      "at": 1660,
+      "load_file": 1
+    },
+    {
+      "at": 2060,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.session-a.begin",
+      "is": 0
+    },
+    {
+      "log": "a session save is on"
+    },
+    {
+      "log": "the session save is over"
+    },
+    {
+      "save_file": "RMGE/Nebula.sav",
+      "is": "same"
+    },
+    {
+      "no_log": "DEVICE REMOVED"
+    }
+  ]
+}

@@ -85,6 +85,7 @@ struct State {
     // Lines whose id this build does not know (an achievement renamed or removed, a later build's): kept as they are
     // under [kept] so nothing is lost, never counted, and taken back if a build knows them again.
     std::map<std::string, std::string> kept;
+    std::map<std::string, std::string> by;  // id -> who gave it (set_unlocked_by)
 };
 
 State& state() {
@@ -250,11 +251,13 @@ bool put_earliest(std::map<std::string, std::string>& map, std::string_view id, 
 
 constexpr std::string_view kGenerationLine = "# generation ";
 constexpr std::string_view kKeptLine = "[kept]";
+constexpr std::string_view kByLine = "#by ";
 
 // What the file holds.
 struct Parsed {
     std::map<std::string, std::string> unlocked;
     std::map<std::string, std::string> kept;
+    std::map<std::string, std::string> by;
     std::uint64_t generation = 0u;
     unsigned bad_lines = 0u;  // lines that are none of: blank, a comment, [kept], id=when
 };
@@ -282,6 +285,13 @@ Parsed parse_store(std::string_view text) {
         }
         if (line.starts_with(kGenerationLine)) {
             if (!parse_digits(line.substr(kGenerationLine.size()), parsed.generation)) ++parsed.bad_lines;
+            continue;
+        }
+        if (line.starts_with(kByLine)) {
+            const std::string_view rest = line.substr(kByLine.size());
+            if (const std::size_t at = rest.find('='); at != std::string_view::npos && at != 0u) {
+                parsed.by.emplace(rest.substr(0, at), rest.substr(at + 1u));
+            }
             continue;
         }
         if (line.front() == '#') continue;
@@ -339,6 +349,13 @@ std::string file_text_locked(const State& s, std::uint64_t generation) {
     out += std::to_string(generation);
     out += '\n';
     out += text_locked(s);
+    for (const auto& [key, value] : s.by) {
+        out += kByLine;
+        out += key;
+        out += '=';
+        out += value;
+        out += '\n';
+    }
     if (!s.kept.empty()) {
         out += kKeptLine;
         out += '\n';
@@ -444,9 +461,11 @@ void read_store_locked(State& s) {
         };
         for (const auto& [id, when] : backup.unlocked) take(parsed.unlocked, id, when);
         for (const auto& [id, when] : backup.kept) take(parsed.kept, id, when);
+        parsed.by.insert(backup.by.begin(), backup.by.end());
     }
     for (const auto& [id, when] : parsed.unlocked) (void)put_earliest(s.unlocked, id, when);
     for (const auto& [id, when] : parsed.kept) (void)put_earliest(s.kept, id, when);
+    s.by.insert(parsed.by.begin(), parsed.by.end());
     if (result != io::ReadResult::Found) return;
     if (parsed.generation > s.generation) s.generation = parsed.generation;
     if (parsed.bad_lines != 0u || cut) {
@@ -626,6 +645,27 @@ int unlocked_date(std::string_view id) {
     return (local.tm_year + 1900) * 10000 + (local.tm_mon + 1) * 100 + local.tm_mday;
 }
 
+void set_unlocked_by(std::string_view id, std::string_view by) {
+    // One line of the file: no line break in either half, no '=' in the id.
+    if (by.empty() || by.size() > 200u || by.find_first_of("\r\n") != std::string_view::npos ||
+        by.find('\0') != std::string_view::npos) {
+        return;
+    }
+    State& s = state();
+    const std::lock_guard<std::mutex> lock(s.mutex);
+    load_locked(s);
+    if (s.unlocked.count(std::string(id)) == 0u || !s.by.emplace(std::string(id), std::string(by)).second) return;
+    start_writer_locked(s);
+}
+
+std::string unlocked_by(std::string_view id) {
+    State& s = state();
+    const std::lock_guard<std::mutex> lock(s.mutex);
+    load_locked(s);
+    const auto it = s.by.find(std::string(id));
+    return it == s.by.end() ? std::string() : it->second;
+}
+
 void flush() {
     (void)write_waiting();
 }
@@ -715,5 +755,6 @@ void set_path_for_tests(const std::filesystem::path& path) {
     s.generation = 0u;
     s.unlocked.clear();
     s.kept.clear();
+    s.by.clear();
 }
 }  // namespace galaxy::achievements

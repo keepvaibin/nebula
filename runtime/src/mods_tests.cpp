@@ -18,6 +18,7 @@
 #include "galaxy/test_temp.h"
 #include "galaxy/mod_xml.h"
 #include "galaxy/mod_crash.h"
+#include "galaxy/mod_stack.h"
 #include "galaxy/mods.h"
 #include "galaxy/path_text.h"
 #include "galaxy/game_module.h"
@@ -3094,6 +3095,132 @@ bool held_files_keep_the_choices() {
 
 }  // namespace
 
+// mods 1.4's set_option_choices: the given list stands for the manifest's at a scan and in a list already read, a kept
+// choice it lacks stays and is marked, Off stays where the manifest has it, and forgetting drops the list.
+bool given_choices_stand_in() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_given");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    write(root / "mods" / "given" / "luma.json",
+          R"({"format":"1.0","id":"given","name":"Given","version":"1.0.0","game":{"id":"RMG"},)"
+          R"("options":[{"key":"track","name":"Track","kind":"choice","values":["a","b"],"value_names":{"a":"First","b":"Second"},"default":"b"},)"
+          R"({"key":"extra","name":"Extra","kind":"choice","values":["off","x"],"value_names":{"off":"Off","x":"X"},"default":"off"}]})");
+    const fs::path ini = root / "mods.ini";
+    write(ini, "[given]\nenabled=1\norder=1\nchoice.track=a\n");
+    galaxy::mods::set_mods_folder(root / "mods", ini, "RMGE01");
+    std::vector<galaxy::mods::ModInfo> list = settings_now().list;
+    if (!expect(list.size() == 1u && list[0].options.size() == 2u, "the mod and its two options")) return false;
+    ok &= expect(list[0].options[0].choice_ids == std::vector<std::string>{"a", "b"} && list[0].options[0].selected == 1u &&
+                     list[0].options[0].gone == 0u, "the manifest's choices before any are given");
+
+    const std::uint64_t before = galaxy::mods::given_choices_count();
+    ok &= expect(galaxy::mods::set_given_choices("given", "track", {{"c", "Third"}, {"d", "Fourth"}}), "a list given and written");
+    ok &= expect(galaxy::mods::set_given_choices("given", "extra", {{"y", "Why"}}), "a second list given");
+    ok &= expect(galaxy::mods::given_choices_count() == before + 2u, "each change is counted");
+    ok &= expect(galaxy::mods::set_given_choices("given", "extra", {{"y", "Why"}}) &&
+                     galaxy::mods::given_choices_count() == before + 2u, "the same list again is no change");
+
+    galaxy::mods::apply_given_choices(list[0]);
+    const galaxy::mods::ModOption& track = list[0].options[0];
+    ok &= expect(track.choice_ids == std::vector<std::string>{"c", "d", "a"} && track.choices.back() == "First" &&
+                     track.selected == 3u && track.gone == 3u, "a list already read keeps the vanished choice, marked");
+    ok &= expect(list[0].options[1].choice_ids == std::vector<std::string>{"y"} && list[0].options[1].selected == 0u &&
+                     !list[0].options[1].must_choose, "Off stays for an option whose manifest has it");
+
+    list = settings_now().list;
+    ok &= expect(list[0].options[0].choice_ids == std::vector<std::string>{"c", "d", "a"} && list[0].options[0].selected == 3u &&
+                     list[0].options[0].gone == 3u, "a scan reads the given list and keeps the vanished choice");
+    ok &= expect(galaxy::mods::mod_option_value(list[0], "track") == std::optional<std::string>("a"), "its value is still read");
+    ok &= expect(galaxy::mods::set_mod_option(list[0], "track", "d") && list[0].options[0].selected == 2u, "a new id is taken");
+    ok &= expect(galaxy::mods::set_mod_option(list[0], "track", "zz") && list[0].options[0].selected == 1u,
+                 "an id the list lacks reads the first where the option has no Off");
+
+    galaxy::mods::forget_given_choices("given");
+    ok &= expect(galaxy::mods::given_choices("given", "track").empty() && galaxy::mods::given_choices("given", "extra").empty(),
+                 "forgotten");
+    list = settings_now().list;
+    ok &= expect(list[0].options[0].choice_ids == std::vector<std::string>{"a", "b"}, "the manifest's again");
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+// mods.install 1.1's proposed list: its text, what it changes, the player's own list kept and brought back at the start
+// after the next, and not overwritten by a second proposal over an earlier one.
+bool proposed_stack() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_stack");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    for (const char* id : {"one", "two", "three"}) {
+        write(root / "mods" / id / "luma.json",
+              std::string(R"({"format":"1.0","id":")") + id + R"(","name":")" + id + R"(","version":"1.0.0","game":{"id":"RMG"}})");
+    }
+    const fs::path ini = root / "mods.ini";
+    write(ini, "[one]\nenabled=1\norder=1\n[two]\nenabled=1\norder=2\n[three]\nenabled=0\norder=3\n");
+    galaxy::mods::set_mods_folder(root / "mods", ini, "RMGE01");
+    const auto state = [] {
+        std::string out;
+        for (const galaxy::mods::ModInfo& mod : galaxy::mods::scan_mods()) out += (mod.enabled ? "+" : "-") + mod.id + " ";
+        return out;
+    };
+    using galaxy::mods::parse_stack;
+    for (const char* bad : {"", "one", "+one\n+one", "+one\n-one", "*one", "+", "+a\tb"}) {
+        ok &= expect(!parse_stack(bad), "stack: a text of another form is refused");
+    }
+    std::string long_list;
+    for (int i = 0; i < 257; ++i) long_list += "+m" + std::to_string(i) + "\n";
+    ok &= expect(!parse_stack(long_list), "stack: 257 lines are refused");
+    const auto entries = parse_stack("+three\r\n\n+one\n+gone\n");
+    ok &= expect(entries && entries->size() == 3u, "stack: lines, blanks passed over");
+    if (!entries) return false;
+
+    std::vector<galaxy::mods::ModInfo> now = galaxy::mods::scan_mods();
+    ok &= expect(state() == "+one +two -three ", "stack: the list before");
+    const galaxy::mods::StackPlan plan = galaxy::mods::plan_stack(now, *entries);
+    using Kind = galaxy::mods::StackChange::Kind;
+    const auto has = [&plan](Kind kind, std::string_view id) {
+        return std::any_of(plan.changes.begin(), plan.changes.end(), [&](const auto& c) { return c.kind == kind && c.id == id; });
+    };
+    ok &= expect(plan.changes.size() == 3u && has(Kind::kOn, "three") && has(Kind::kOff, "two") && has(Kind::kMissing, "gone"),
+                 "stack: one on, one off, one the player lacks");
+    ok &= expect(plan.changes_anything(), "stack: something changes");
+    const auto same = parse_stack("+one\n+two\n-three");
+    ok &= expect(!galaxy::mods::plan_stack(now, *same).changes_anything(), "stack: the list as it is changes nothing");
+    const auto moved = parse_stack("+two\n+one");
+    const galaxy::mods::StackPlan swap = galaxy::mods::plan_stack(now, *moved);
+    ok &= expect(swap.changes.size() == 1u && swap.changes[0].kind == Kind::kMove && swap.changes[0].id == "two",
+                 "stack: a swap is one move");
+    // Official Dev Mode's mods are kept on: a proposal neither turns one off nor calls it missing.
+    std::vector<galaxy::mods::ModInfo> dev = now;
+    dev[0].mandatory = true;
+    for (const char* text : {"+two", "-one\n+two"}) {
+        const galaxy::mods::StackPlan kept = galaxy::mods::plan_stack(dev, *parse_stack(text));
+        ok &= expect(kept.changes.empty() && kept.list.size() == 3u &&
+                         std::any_of(kept.list.begin(), kept.list.end(), [](const auto& m) { return m.id == "one" && m.enabled; }),
+                     "stack: a mod kept on stays on");
+    }
+
+    // Applied with the restore asked: the start after it plays the proposal, the one after that the player's list.
+    ok &= expect(galaxy::mods::apply_stack(plan, now, true), "stack: written");
+    ok &= expect(state() == "+three +one -two ", "stack: the proposal is the list");
+    ok &= expect(!galaxy::mods::restore_own_stack() && state() == "+three +one -two ", "stack: the first start plays it");
+    ok &= expect(galaxy::mods::restore_own_stack() && state() == "+one +two -three ", "stack: the next brings the own list back");
+    ok &= expect(!galaxy::mods::restore_own_stack(), "stack: once");
+
+    // Without a restore, then a second proposal over it: the own list kept is still the player's.
+    now = galaxy::mods::scan_mods();
+    ok &= expect(galaxy::mods::apply_stack(galaxy::mods::plan_stack(now, *parse_stack("+two")), now, false), "stack: again");
+    now = galaxy::mods::scan_mods();
+    ok &= expect(galaxy::mods::apply_stack(galaxy::mods::plan_stack(now, *parse_stack("+three")), now, true), "stack: a second");
+    ok &= expect(state().find("+three") != std::string::npos, "stack: the second is the list");
+    ok &= expect(!galaxy::mods::restore_own_stack(), "stack: its first start");
+    ok &= expect(galaxy::mods::restore_own_stack() && state() == "+one +two -three ",
+                 "stack: the player's list, not the first proposal");
+    fs::remove_all(root, ec);
+    return ok;
+}
+
 int main(int argc, char** argv) {
     if (stand_in(argv[0])) return 0;
     if (argc != 2) {
@@ -3108,7 +3235,8 @@ int main(int argc, char** argv) {
                             luma_rules(), luma_import(), folders_moved_by_hand(), import_is_what_was_checked(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
                             stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test(),
-                            profile_with_a_shipped_library(), held_files_keep_the_choices()};
+                            profile_with_a_shipped_library(), held_files_keep_the_choices(),
+                            given_choices_stand_in(), proposed_stack()};
     bool ok = blocklist && no_thread;
     for (const bool passed : results) ok = ok && passed;
     std::cout << (ok ? "mods tests passed" : "mods tests FAILED") << '\n';

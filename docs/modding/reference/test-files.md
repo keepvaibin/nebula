@@ -210,7 +210,7 @@ Menu steps drive Nebula's Settings UI and modal prompts semantically by text ID 
 | `wait` | `{"wait": {"screen": "consent"}}` | Waits for a screen/page, row (`{"row": "S.REMOVED_MODS"}`), active button (`{"button": "S.UNBLOCK"}`), or menu dismissal (`{"closed": true}`). |
 | `expect` | `{"expect": {"fact": "modscreen.gold-throw", "has": "OFF"}}` | Waits until a fact satisfies a check from [Fact checks](#fact-checks) (except `far`). |
 
-Valid `wait.screen` targets are the eight Settings pages plus `leave`, `joy_con`, `arrange`, `keep_display`, `restart`, `download`, `mod_question`, `benchmark`, `calibration`, `capture`, `text`, `mod_offer`, `mod_install`, `import_result`, `mod_crash`, `mod_common`, `consent`, `mod_log`, `mod_page`, `importing`, `save_ask`, and `save_writing`.
+Valid `wait.screen` targets are the eight Settings pages plus `leave`, `joy_con`, `arrange`, `keep_display`, `restart`, `download`, `mod_question`, `benchmark`, `calibration`, `capture`, `text`, `mod_offer`, `mod_install`, `import_result`, `mod_crash`, `mod_common`, `consent`, `mod_log`, `mod_page`, `importing`, `save_ask`, `save_writing`, and `mod_stack`.
 
 Text IDs come from the first column of `localization/NebulaText.tsv`. Built-in settings labels use `S.` followed by uppercase English words with `_` for spaces and `#` for numbers (for example, `S.REMOVED_MODS`; trailing counts like `(2)` are stripped, so `LOG (2)` is `S.LOG`). Footer buttons are `SettingsBack` and `SettingsApply`. Unknown text IDs abort the test before launch.
 

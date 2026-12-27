@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "bus-b",
+  "name": "bus-b",
+  "summary": "bus-b (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

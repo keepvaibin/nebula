@@ -7,6 +7,7 @@
 #include "Game/System/GameDataFunction.hpp"
 #include "Game/System/GameDataHolder.hpp"
 #include "Game/System/GameSequenceFunction.hpp"
+#include "Game/System/LumaAchievements.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/NebulaText.hpp"
 #include "Game/System/SaveDataHandler.hpp"
@@ -205,16 +206,12 @@ namespace {
         }
     }
 
-    // The running mods' achievements: the host's, the same for the whole run, after the game's own.
+    // The running mods' achievements: the host's, after the game's own.
     const NebulaAchievementIcon& cIconMod = cIconPowerStar;
-    s32 sModNum = -1;
-
+    // Asked each time: mods add some as they run (achievements.add).
     s32 modNum() {
-        if (sModNum < 0) {
-            const s32 num = NebulaHost::modAchievementCount();
-            sModNum = num > 0 ? num : 0;
-        }
-        return sModNum;
+        const s32 num = NebulaHost::modAchievementCount();
+        return num > 0 ? num : 0;
     }
 
     bool modAt(s32 index, const char** ppKey, const char** ppName, const char** ppDescription, bool* pHidden) {
@@ -251,7 +248,7 @@ namespace {
 
     // Asks the host to unlock what is met; a new one waits for its pop-up.
     void tryUnlock(bool met, const char* pId) {
-        const Entry* pEntry = met ? findEntry(pId) : nullptr;
+        const Entry* pEntry = met && !luma::achievements::held() ? findEntry(pId) : nullptr;
         if (pEntry == nullptr || NebulaHost::achievement(pId, nullptr, 0) == 0) {
             return;
         }
@@ -631,6 +628,40 @@ namespace NebulaAchievements {
         }
     }
 
+    bool isVanillaId(const char* pId) {
+        return findEntry(pId) != nullptr;
+    }
+
+    void getDescription(MR::Text16& rText, s32 index) {
+        if (isMod(index)) {
+            getModDescription(rText, index);
+            return;
+        }
+        const char* const pId = getId(index);
+        MR::FormattedName textId;
+        textId.format("AchievementHint.%s", pId != nullptr ? pId : "");
+        if (!NebulaText::has(textId.c_str())) {
+            MR::setTextFromUtf8(rText, "");
+            return;
+        }
+        const s32 units = NebulaText::length(textId.c_str()) + 1;
+        (void)NebulaText::get(rText.room(units), units, textId.c_str());
+    }
+
+    bool unlockNow(const char* pId) {
+        const Entry* const pEntry = findEntry(pId);
+        if (pEntry == nullptr || NebulaHost::achievement(pId, nullptr, 0) == 0) {
+            return false;
+        }
+        enqueue(*pEntry);
+        nebula_log("achievement: %s\n", pId);
+        return true;
+    }
+
+    void recheck() {
+        sEvaluatedStars = -1;
+    }
+
     void onRosalinaWelcome() {
         sRosalinaWelcome = true;
         sEvaluatedStars = -1;  // the next update evaluates, with no new star to prompt it
@@ -750,7 +781,8 @@ namespace NebulaAchievements {
     }
 
     void countStat(s32 stat, s32 num) {
-        if (stat >= 0 && stat < NebulaStat_Num && num > 0) {
+        // Held play counts toward nothing (achievements.hold_vanilla, save.session).
+        if (stat >= 0 && stat < NebulaStat_Num && num > 0 && !luma::achievements::held()) {
             sStatWaiting[stat] += static_cast< u32 >(num);
         }
     }

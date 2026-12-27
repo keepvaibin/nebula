@@ -26,6 +26,8 @@ Each page lists a service's limits, types, events and functions as its C header 
 | `save` | [save](save.md) | Data stored with the player's save file. |
 | `save.global` | [save](save.md) | Data for all save files. |
 | `save.game` | [save](save.md) | The game's own save data. |
+| `save.session` | [save](save.md#savesession) | A save kept in memory only. |
+| `achievements` | [achievements](achievements.md) | Mods' achievements, the game's, and holding the game's back. |
 | `input` | [input](input.md) | Your mod's actions, what the game reads, text entry, rumble and pointer source. |
 | `input.inject` | [input](input.md) | Replace what the game reads from a controller. |
 | `input.dev` | [input](input.md) | Raw HID devices. |

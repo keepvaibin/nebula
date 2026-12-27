@@ -64,6 +64,9 @@ struct ModOption {
     std::string group;
     std::string help;
     std::string reason;
+    // A choice the mod no longer offers (set_given_choices) that the player's setting still holds: its 1-based place,
+    // the last of `choices`; 0 none.
+    unsigned gone = 0;
 };
 
 // What two enabled mods both change: game files, textures, and settings (tunables, table cells, lines, constants;
@@ -348,6 +351,23 @@ void reset_pack(ModSettings& settings, std::string_view pack_id);
 [[nodiscard]] std::optional<std::string> mod_option_value(const ModInfo& mod, std::string_view key);
 // Sets that line to `value`, in that form. False when the mod has no such option.
 bool set_mod_option(ModInfo& mod, std::string_view key, std::string_view value);
+// The choices a running mod gave one of its choice options (mods.set_option_choices), in place of its luma.json's.
+// Kept in mod-choices.ini beside the choices file, so the next start's page and the kept setting know them.
+struct GivenChoice {
+    std::string id;
+    std::string name;
+};
+// None given: empty (the manifest's own stand). Any thread.
+[[nodiscard]] std::vector<GivenChoice> given_choices(std::string_view mod_id, std::string_view key);
+// An empty list takes them away. False: the file could not be written (the run still has them). Any thread.
+bool set_given_choices(std::string_view mod_id, std::string_view key, std::vector<GivenChoice> choices);
+// Every list `mod_id` gave, dropped (the player forgot the removed mod's data).
+void forget_given_choices(std::string_view mod_id);
+// Counted up at every change by set_given_choices: the Mods page rebuilds its lists then.
+[[nodiscard]] std::uint64_t given_choices_count() noexcept;
+// `mod`'s choice options rebuilt by given_choices, each keeping the id it has chosen; one the list no longer has stays,
+// last and marked (ModOption::gone).
+void apply_given_choices(ModInfo& mod);
 // Every option of `mod`'s luma.json back to its default (a modpack member's: the pack's).
 void reset_mod_options(ModInfo& mod);
 // The profile `settings.list` is (matching_mod_profile), an own list not written yet among them.
