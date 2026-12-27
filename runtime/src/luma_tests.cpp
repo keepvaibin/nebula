@@ -5,6 +5,7 @@
 #include "galaxy/luma.h"
 #include "galaxy/test_temp.h"
 #include "nebula_text_tags.h"
+#include "../../native/include/nebula_color_wheel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -123,6 +124,44 @@ void check_option_values() {
         ++rows;
     }
     check(rows > 40u, "the table of option values read");
+}
+
+// The colour wheel of a "color" option: what it shows is written back as read, and each part's arrows move that part.
+void check_color_wheel() {
+    bool same = true;
+    char out[10] = {}, state[64] = {};
+    for (unsigned at = 0; at <= 0xFFFFFFu; at += 4099u) {  // a stride that visits every byte's values
+        char text[10];
+        std::snprintf(text, sizeof(text), "#%06X", at);
+        nebula_color::Pick pick, kept;
+        same = same && nebula_color::read_text(pick, text);
+        nebula_color::write_state(pick, state);
+        same = same && nebula_color::read_state(kept, state);
+        nebula_color::write_text(kept, out);
+        same = same && std::string(out) == text;
+    }
+    check(same, "a colour nobody changed is written back as it was read, through the state the picture is drawn from");
+    nebula_color::Pick pick;
+    pick.alpha = true;
+    check(nebula_color::read_text(pick, "#ffd04080"), "a colour with opacity is read, small letters too");
+    nebula_color::write_text(pick, out);
+    check(std::string(out) == "#FFD04080", "a colour with opacity is written in capitals");
+    for (const char* bad : {"", "#FFF", "FFD040", "#FFD04", "#GG0000", "#FFD040801"}) {
+        check(!nebula_color::read_text(pick, bad), "text that is no colour is refused");
+    }
+    pick.area = nebula_color::kAlpha;
+    nebula_color::step(pick, -1, 0);
+    nebula_color::write_text(pick, out);
+    check(std::string(out).substr(0, 7) == "#FFD040" && std::string(out) != "#FFD04080", "the opacity bar's arrows change the opacity only");
+    pick.area = nebula_color::kPalette;
+    nebula_color::step(pick, 0, -1);
+    check(nebula_color::palette_of(pick) == 0, "from a colour that is no palette colour the first press takes the first");
+    nebula_color::step(pick, 1, 0);
+    check(nebula_color::palette_of(pick) == 1, "right takes the next palette colour");
+    nebula_color::Pick solid;
+    solid.area = nebula_color::kValue;
+    nebula_color::next_area(solid, 1);
+    check(solid.area == nebula_color::kPalette, "a colour without opacity has no opacity part");
 }
 
 // Format 1.2: what an option gains, and the rules.
@@ -766,6 +805,7 @@ int main() {
 
     check_option_values();
     check_format_1_2();
+    check_color_wheel();
 
     if (failed == 0) std::puts("luma: all passed");
     return failed == 0 ? 0 : 1;

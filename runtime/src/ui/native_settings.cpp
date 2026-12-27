@@ -3081,12 +3081,25 @@ void apply_option_writes(std::vector<galaxy::mods::ModInfo>& list) {
 
 // mods.ini is written under s_mods_mutex, as the page's own writes are: a list taken before an Apply or a button press
 // can never be written over it. The game's thread takes that lock only while the menu is open.
-void persist_mod_option_writes(bool save) {
+// `wait`: how long to wait for either lock; a caller that may not stand still (iOS's background watch, on the main
+// thread) gives a bound and leaves the writing to the writer's thread when it runs out.
+bool lock_within(std::unique_lock<std::mutex>& lock, std::chrono::milliseconds wait) {
+    const auto until = std::chrono::steady_clock::now() + wait;
+    while (!lock.try_lock()) {
+        if (std::chrono::steady_clock::now() >= until) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return true;
+}
+
+void persist_mod_option_writes(bool save, std::chrono::milliseconds wait = std::chrono::seconds(5)) {
     static std::mutex& one = *new std::mutex;  // one writer at a time; never destroyed
-    const std::lock_guard<std::mutex> writer(one);
+    std::unique_lock<std::mutex> writer(one, std::defer_lock);
+    if (!lock_within(writer, wait)) return;
     std::vector<galaxy::mods::ModInfo> scanned;
     {
-        std::unique_lock<std::mutex> lock(s_mods_mutex);
+        std::unique_lock<std::mutex> lock(s_mods_mutex, std::defer_lock);
+        if (!lock_within(lock, wait)) return;
         // Taken with the lists locked: an Apply's options_applied sees a set either still waiting (and leaves it) or
         // already in the lists it compares.
         std::vector<galaxy::luma_mods::OptionWrite> writes;
@@ -9094,7 +9107,7 @@ static bool native_settings_asking() {
 }
 
 void save_mod_option_writes() {
-    persist_mod_option_writes(true);
+    persist_mod_option_writes(true, std::chrono::seconds(1));
 }
 
 void native_settings_reopen_held() {
