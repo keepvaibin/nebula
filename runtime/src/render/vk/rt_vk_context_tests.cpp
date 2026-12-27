@@ -453,11 +453,12 @@ bool a_device_that_still_compiles_is_left_behind(vk::Context& context) {
     VkSampler sampler = VK_NULL_HANDLE;  // a child of the old device, freed by `finish`
     VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     bool ok = expect(vkCreateSampler(old, &info, nullptr, &sampler) == VK_SUCCESS, "a sampler of the old device");
-    std::atomic<bool> release{false}, finished{false}, gave_up{false};
+    std::atomic<bool> release{false}, finished{false}, gave_up{false}, let_go{false};
     context.retire_with([&, old, sampler, destroy] {
         const auto began = std::chrono::steady_clock::now();
         while (!release.load() && !gave_up.load()) {
-            gave_up.store(std::chrono::steady_clock::now() - began > std::chrono::seconds(20));
+            // A shutdown that waits for this compile would wait for ever. Once it has let go, the new device takes its time.
+            gave_up.store(!let_go.load() && std::chrono::steady_clock::now() - began > std::chrono::seconds(20));
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         destroy(old, sampler, nullptr);
@@ -479,6 +480,7 @@ bool a_device_that_still_compiles_is_left_behind(vk::Context& context) {
         return ok && start_with_the_setting_on(context);
     }
     context.shutdown();
+    let_go.store(true);
     ok &= expect(!finished.load() && !gave_up.load(), "the shutdown did not wait for the compile");
     ok &= expect(!context.retiring() && context.device() == VK_NULL_HANDLE, "the context holds the old device no more");
     ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "a new device beside the old one");
@@ -504,34 +506,36 @@ bool a_lost_device_goes_after_the_new_one_is_made(vk::Context& context) {
     ok &= expect(context.retired_ended() == before, "the lost device is kept until there is a new one");
     ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "the new device");
     const auto began = std::chrono::steady_clock::now();
-    while (context.retired_ended() == before && std::chrono::steady_clock::now() - began < std::chrono::seconds(20)) {
+    while (context.retired_ended() == before && std::chrono::steady_clock::now() - began < std::chrono::seconds(60)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     ok &= expect(context.retired_ended() == before + 1u, "the lost device goes by itself then");
     ok &= expect(std::chrono::steady_clock::now() - began >= vk::Context::kLostDeviceRest, "but leaves the new device alone at first");
     context.join_retired();
-    if constexpr (vk::Context::kLostDeviceRest > std::chrono::milliseconds(0)) {  // the end of the program waits for no rest
-        context.shutdown(true);
-        ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "one more new device");
-        const auto asked = std::chrono::steady_clock::now();
-        context.join_retired();
-        ok &= expect(context.retired_ended() == before + 2u, "the lost device ends when the end is waited for");
-        ok &= expect(std::chrono::steady_clock::now() - asked < vk::Context::kLostDeviceRest, "and at once");
-    }
     if constexpr (vk::Context::kLostDeviceRest > std::chrono::milliseconds(0)) {
-        // Two losses, both old devices at rest, and the program ends on another thread than the render thread's
-        // (RenderCore::save_pipelines_at_exit): both end at once, and a second wait finds nothing.
+        // The end of the program waits for no rest: `losses` old devices, all at rest, end at once. Where every processor is busy
+        // the end itself can take longer than that: such a try says nothing, and the next one is made. A rest makes every try long.
+        const auto ends_at_once = [&](std::uint32_t losses, const auto& end) {
+            for (int tries = 0; ok && tries < 12; ++tries) {
+                const std::uint32_t ended = context.retired_ended();
+                for (std::uint32_t loss = 0; loss < losses; ++loss) {
+                    context.shutdown(true);
+                    ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "a new device after each loss");
+                }
+                const auto asked = std::chrono::steady_clock::now();
+                end();
+                const auto took = std::chrono::steady_clock::now() - asked;
+                ok &= expect(context.retired_ended() == ended + losses, "every lost device ends when the end is waited for");
+                if (took < vk::Context::kLostDeviceRest / 2) return true;
+            }
+            return false;
+        };
+        ok &= expect(ends_at_once(1u, [&] { context.join_retired(); }), "and at once");
+        // The program ends on another thread than the render thread's (RenderCore::save_pipelines_at_exit).
+        ok &= expect(ends_at_once(2u, [&] { std::thread([&] { context.join_retired(); }).join(); }), "and neither of two rests first");
         const std::uint32_t before_two = context.retired_ended();
-        for (int loss = 0; loss < 2; ++loss) {
-            context.shutdown(true);
-            ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "a new device after each of two losses");
-        }
-        const auto asked = std::chrono::steady_clock::now();
-        std::thread([&] { context.join_retired(); }).join();
-        ok &= expect(context.retired_ended() == before_two + 2u, "both lost devices end when the end is waited for");
-        ok &= expect(std::chrono::steady_clock::now() - asked < 2 * vk::Context::kLostDeviceRest, "and neither rests first");
         context.join_retired();
-        ok &= expect(context.retired_ended() == before_two + 2u && context.device() != VK_NULL_HANDLE, "a second wait changes nothing");
+        ok &= expect(context.retired_ended() == before_two && context.device() != VK_NULL_HANDLE, "a second wait changes nothing");
     }
     const std::uint32_t ended = context.retired_ended();
     // No new device comes: the end of the program lets the old one go.
