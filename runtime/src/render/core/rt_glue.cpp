@@ -4921,7 +4921,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 instance.key = item.mesh;
                 instance.id = id;
                 instance.faces = rt::faces_of_cull(program.state >> 15u & 3u, false);
-                instance.mask = rt::kMaskOpaque | (part.cut() ? rt::kMaskCutout : rt::kMaskSolid);
+                // What is painted on the skin is seen and stands in no light's way: it lies a little off the skin (the
+                // depth's sake), and its shadow stood beside each eye and brow.
+                instance.mask = rt::kMaskOpaque | (part.painted() ? 0u : part.cut() ? rt::kMaskCutout : rt::kMaskSolid);
                 instance.kind = part.cut() ? rt::kKindCutout : 0u;
                 rt_->frame_cutouts += part.cut() ? 1u : 0u;
                 instances.push_back(instance);

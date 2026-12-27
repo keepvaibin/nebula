@@ -5604,13 +5604,15 @@ bool a_mods_mii_head_is_a_solid_of_the_scene() {
                  "mii: constants that are no part's are none");
     const float short_rows[5][4]{};
     ok &= expect(rt_mii_part(short_rows, 5u).known && !rt_mii_part(short_rows, 4u).known, "mii: a part has five rows");
-    unsigned cut = 0u, finished = 0u;
+    unsigned cut = 0u, finished = 0u, painted = 0u;
     for (unsigned form = 0u; form < RtMiiPart::Forms; ++form) {
         const RtMiiPart part = part_of(static_cast<float>(form), 0.0f);
         cut |= part.cut() ? 1u << form : 0u;
         finished |= part.finished() ? 1u << form : 0u;
+        painted |= part.painted() ? 1u << form : 0u;
     }
     ok &= expect(cut == 0b111000u && finished == 0b110100u, "mii: the drawn face, nose line and glasses are cut by their pictures; face, line and glasses have a finished one");
+    ok &= expect(painted == 0b011000u, "mii: the drawn face and the nose line are paint, in no light's way; glasses are not");
 
     // Colours: a plain part its own, the cap half itself and half times its picture, a finished picture as it is.
     const auto near_to = [](float a, float b) { return std::fabs(a - b) < 0.01f; };

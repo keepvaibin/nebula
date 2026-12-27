@@ -42,6 +42,8 @@ struct RtMiiPart {
     std::array<float, 3> colour{};
     // Drawn by its picture's alpha: a cutout to every ray (kRtMiiCut).
     [[nodiscard]] bool cut() const noexcept { return form >= Mask; }
+    // Painted on the skin under it: the drawn face and the nose's line.
+    [[nodiscard]] bool painted() const noexcept { return form == Mask || form == NoseLine; }
     // Its colour is a picture the head made of the part (MiiHead.cpp Head::build, the draw's second map): over two whole
     // coordinates each way, so its map's repeating and mirroring are in it.
     [[nodiscard]] bool finished() const noexcept { return form == Face || form == NoseLine || form == Glasses; }
