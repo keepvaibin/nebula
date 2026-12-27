@@ -165,7 +165,7 @@ typedef struct LumaSystemService {
     /* 1.3. Game thread. Takes the game's next picture, at the F2 key's size, with no window frame or system overlay,
        and gives it to fn: LUMA_PENDING with the request in *out; a PICTURE event follows, closed after its event.
        `flags`: LUMA_SYSTEM_SCREENSHOT_SAVE also writes it to the player's screenshots folder, as F2 does, with the
-       game's notice. LUMA_E_ABSENT, not reported, where the game takes no screenshots (Android, iOS); LUMA_E_BUSY, not
+       game's notice. LUMA_E_ABSENT, not reported, where the program draws nothing; LUMA_E_BUSY, not
        reported: this mod's last one is still open, it saved one less than a second ago, or the game has four
        unfinished. Unknown flags, or a null fn or out: LUMA_E_ARGUMENT, reported. */
     int32_t (*screenshot)(const LumaMod* mod, uint32_t flags, LumaEventFn fn, void* user, LumaHandle* out);

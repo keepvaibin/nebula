@@ -76,7 +76,7 @@ inline bool benchmark_running() {
 inline void install() {
     galaxy::luma_system::HostHooks hooks;
     hooks.settings = settings;
-    hooks.screenshot = galaxy::render::screenshot::kOffered ? screenshot : nullptr;
+    hooks.screenshot = screenshot;  // also on phones and tablets, which have no F2 key (screenshot::kOffered)
     hooks.benchmark_running = benchmark_running;
     hooks.online = [] { return galaxy::system_online(); };
     hooks.stat_valid = [](std::string_view name) { return galaxy::stats::valid_name(name); };

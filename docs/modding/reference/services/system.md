@@ -223,7 +223,7 @@ With `flags` `LUMA_SYSTEM_SCREENSHOT_SAVE` (1), the picture is also written to t
 
 | Status | When |
 |---|---|
-| `LUMA_E_ABSENT` | The game takes no screenshots here (Android and iOS). |
+| `LUMA_E_ABSENT` | The program draws nothing. |
 | `LUMA_E_BUSY` | Your mod's last one is still open, it saved one less than a second ago, or the game has four unfinished. An answer, not reported. |
 | `LUMA_E_ARGUMENT` (reported) | An unknown flag, or a null `fn` or `out`. |
 
