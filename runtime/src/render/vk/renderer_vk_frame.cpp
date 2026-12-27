@@ -1152,6 +1152,11 @@ void RendererVk::xr_eye(std::uint64_t key, std::uint32_t eye, std::uint32_t seri
     graphics.vk_physical_device = context.physical_device();
     graphics.vk_device = context.device();
     graphics.vk_queue_family = context.queue_family();
+    graphics.finish = [](void* self) {
+        auto* const renderer = static_cast<RendererVk*>(self);
+        renderer->wait_for_fence_value(renderer->last_submitted_);
+    };
+    graphics.renderer = this;
     const VkImage image = (VkImage)galaxy::xr::eye_image(graphics, eye, serial, source.width, source.height);
     if (image == VK_NULL_HANDLE) {
         return;

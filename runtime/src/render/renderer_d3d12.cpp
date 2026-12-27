@@ -5988,6 +5988,8 @@ void RendererD3D12::xr_eye(std::uint64_t key, std::uint32_t eye, std::uint32_t s
     graphics.api = galaxy::xr::Api::D3D12;
     graphics.device = device_.Get();
     graphics.queue = queue_.Get();
+    graphics.finish = [](void* self) { static_cast<RendererD3D12*>(self)->wait_for_gpu(); };
+    graphics.renderer = this;
     auto* const image = static_cast<ID3D12Resource*>(
         galaxy::xr::eye_image(graphics, eye, serial, static_cast<std::uint32_t>(desc.Width), desc.Height));
     if (image == nullptr) {

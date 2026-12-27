@@ -778,7 +778,7 @@ private:
     [[nodiscard]] UINT present_sync_interval(unsigned configured, float max_fps);
     // The display's rate for pacing; `read_mode`: the mode's rate read again (the display changed).
     void refresh_display_rate(bool read_mode, bool ask);
-    void wait_for_gpu();            // shutdown, resize and finish_pictures only
+    void wait_for_gpu();            // shutdown, resize, finish_pictures and the end of a VR session only
     // Applies a pending window resize (the extent mailbox in renderer_d3d12.cpp).
     // Called only from begin_frame(), between command-list recordings.
     void apply_pending_resize();

@@ -10,7 +10,8 @@
 // a call made out of order is a line with "violation".
 //
 // GALAXY_TEST_XR_FAKE makes it want what a device may not give: "vk-ext" a Vulkan extension every card has, "vk-missing"
-// one no card has, "other-card" another graphics card than the program draws on.
+// one no card has, "other-card" another graphics card than the program draws on. "slow-card" lets the program's own card
+// finish each picture 40 ms after its release (Direct3D 12 and Vulkan), as a card behind with its work does.
 
 // On Linux it takes Vulkan only (the program's one renderer there).
 
@@ -41,12 +42,16 @@
 
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -88,9 +93,11 @@ namespace {
 #if defined(_WIN32)
         ID3D12Resource* d3d12[kImages] = {};
         ID3D11Texture2D* d3d11[kImages] = {};
+        std::uint64_t used = 0;  // the queue's mark after the last picture released
 #endif
         VkImage vk[kImages] = {};
         VkDeviceMemory memory[kImages] = {};
+        std::vector<VkFence> marks;  // the queue's mark after each picture released
     };
 
     struct Action {
@@ -115,11 +122,76 @@ namespace {
 #if defined(_WIN32)
         ID3D12Device* device12 = nullptr;
         ID3D12CommandQueue* queue12 = nullptr;
+        ID3D12Fence* marks12 = nullptr;
+        std::uint64_t marked = 0;
         ID3D11Device* device11 = nullptr;
 #endif
         Vk vk;
         std::vector<Swapchain*> chains;
     } rt;
+
+    // "slow-card": the queue waits at a gate after each picture released, and a thread opens it 40 ms later.
+    struct SlowCard {
+        using Clock = std::chrono::steady_clock;
+#if defined(_WIN32)
+        ID3D12Fence* gate12 = nullptr;
+#endif
+        VkSemaphore gate = VK_NULL_HANDLE;
+        PFN_vkSignalSemaphore signal = nullptr;
+        VkDevice device = VK_NULL_HANDLE;
+        std::uint64_t asked = 0;
+        std::mutex lock;
+        std::condition_variable changed;
+        std::deque<std::pair<Clock::time_point, std::uint64_t>> due;
+        bool ending = false;
+        std::thread opener;
+
+        void open(std::uint64_t value) {
+#if defined(_WIN32)
+            if (gate12 != nullptr) {
+                (void)gate12->Signal(value);
+            }
+#endif
+            if (gate != VK_NULL_HANDLE) {
+                VkSemaphoreSignalInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
+                info.semaphore = gate;
+                info.value = value;
+                (void)signal(device, &info);
+            }
+        }
+        void run() {
+            std::unique_lock<std::mutex> guard(lock);
+            while (!ending || !due.empty()) {
+                if (due.empty()) {
+                    changed.wait(guard);
+                } else if (const auto [at, value] = due.front(); Clock::now() < at) {
+                    changed.wait_until(guard, at);
+                } else {
+                    due.pop_front();
+                    open(value);
+                }
+            }
+        }
+        std::uint64_t next() {
+            const std::lock_guard<std::mutex> guard(lock);
+            due.emplace_back(Clock::now() + std::chrono::milliseconds(40), ++asked);
+            changed.notify_one();
+            return asked;
+        }
+        // Every gate is open when this returns.
+        void end() {
+            if (opener.joinable()) {
+                {
+                    const std::lock_guard<std::mutex> guard(lock);
+                    ending = true;
+                    changed.notify_one();
+                }
+                opener.join();
+            }
+            ending = false;
+            asked = 0;
+        }
+    } slow;
 
     template <typename T>
     T handle_of(void* pointer) {
@@ -649,6 +721,12 @@ namespace {
             const auto* binding = reinterpret_cast<const XrGraphicsBindingD3D12KHR*>(head);
             rt.device12 = binding->device;
             rt.queue12 = binding->queue;
+            rt.marked = 0;
+            (void)rt.device12->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&rt.marks12));
+            if (environment("GALAXY_TEST_XR_FAKE") == "slow-card" &&
+                SUCCEEDED(rt.device12->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&slow.gate12)))) {
+                slow.opener = std::thread([] { slow.run(); });
+            }
             say("session on Direct3D 12");
         } else if (head->type == XR_TYPE_GRAPHICS_BINDING_D3D11_KHR) {
             rt.device11 = reinterpret_cast<const XrGraphicsBindingD3D11KHR*>(head)->device;
@@ -667,6 +745,18 @@ namespace {
             VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
             pool.queueFamilyIndex = binding->queueFamilyIndex;
             vkCreateCommandPool(rt.vk.device, &pool, nullptr, &rt.vk.pool);
+            if (environment("GALAXY_TEST_XR_FAKE") == "slow-card") {
+                VK_DEVICE_FN(vkCreateSemaphore);
+                VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+                type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+                VkSemaphoreCreateInfo gate{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+                gate.pNext = &type;
+                slow.device = rt.vk.device;
+                slow.signal = reinterpret_cast<PFN_vkSignalSemaphore>(rt.vk.gdpa(rt.vk.device, "vkSignalSemaphore"));
+                if (slow.signal != nullptr && vkCreateSemaphore(rt.vk.device, &gate, nullptr, &slow.gate) == VK_SUCCESS) {
+                    slow.opener = std::thread([] { slow.run(); });
+                }
+            }
             say("session on Vulkan");
         } else {
             return XR_ERROR_GRAPHICS_DEVICE_INVALID;
@@ -681,6 +771,18 @@ namespace {
         if (!rt.session) {
             return violation("no session to destroy");
         }
+        slow.end();
+#if defined(_WIN32)
+        if (slow.gate12 != nullptr) slow.gate12->Release();
+        slow.gate12 = nullptr;
+#endif
+        if (slow.gate != VK_NULL_HANDLE) {
+            VK_DEVICE_FN(vkDestroySemaphore);
+            VK_DEVICE_FN(vkDeviceWaitIdle);
+            (void)vkDeviceWaitIdle(rt.vk.device);
+            vkDestroySemaphore(rt.vk.device, slow.gate, nullptr);
+            slow.gate = VK_NULL_HANDLE;
+        }
         if (rt.vk.pool != VK_NULL_HANDLE) {
             VK_DEVICE_FN(vkDestroyCommandPool);
             vkDestroyCommandPool(rt.vk.device, rt.vk.pool, nullptr);
@@ -689,6 +791,8 @@ namespace {
         rt.session = rt.begun = rt.in_frame = rt.waited = false;
         rt.ended = {};
 #if defined(_WIN32)
+        if (rt.marks12 != nullptr) rt.marks12->Release();
+        rt.marks12 = nullptr;
         rt.device12 = nullptr;
         rt.queue12 = nullptr;
         rt.device11 = nullptr;
@@ -878,8 +982,76 @@ namespace {
         return XR_SUCCESS;
     }
 
+    // An application's commands that draw into an image are on the queue when it releases it.
+    void mark_used(Swapchain& chain) {
+#if defined(_WIN32)
+        if (rt.queue12 != nullptr && rt.marks12 != nullptr) {
+            if (slow.gate12 != nullptr) (void)rt.queue12->Wait(slow.gate12, slow.next());
+            chain.used = ++rt.marked;
+            (void)rt.queue12->Signal(rt.marks12, chain.used);
+        }
+#endif
+        if (rt.vk.device != VK_NULL_HANDLE) {
+            VK_DEVICE_FN(vkCreateFence);
+            VK_DEVICE_FN(vkDestroyFence);
+            VK_DEVICE_FN(vkGetFenceStatus);
+            VK_DEVICE_FN(vkQueueSubmit);
+            while (!chain.marks.empty() && vkGetFenceStatus(rt.vk.device, chain.marks.front()) == VK_SUCCESS) {
+                vkDestroyFence(rt.vk.device, chain.marks.front(), nullptr);
+                chain.marks.erase(chain.marks.begin());
+            }
+            const VkFenceCreateInfo info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            VkFence fence = VK_NULL_HANDLE;
+            std::uint64_t value = 0;
+            const VkPipelineStageFlags all = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+            VkTimelineSemaphoreSubmitInfo values{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+            values.waitSemaphoreValueCount = 1u;
+            values.pWaitSemaphoreValues = &value;
+            VkSubmitInfo gate{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            gate.pNext = &values;
+            gate.waitSemaphoreCount = 1u;
+            gate.pWaitSemaphores = &slow.gate;
+            gate.pWaitDstStageMask = &all;
+            const std::uint32_t gates = slow.gate != VK_NULL_HANDLE ? 1u : 0u;
+            if (gates != 0u) value = slow.next();
+            if (vkCreateFence(rt.vk.device, &info, nullptr, &fence) == VK_SUCCESS &&
+                vkQueueSubmit(rt.vk.queue, gates, gates != 0u ? &gate : nullptr, fence) == VK_SUCCESS) {
+                chain.marks.push_back(fence);
+            }
+        }
+    }
+
+    // xrDestroySwapchain: "All submitted graphics API commands that refer to swapchain must have completed execution."
+    // Said, then waited for: a test must not hang the computer's graphics card.
+    void hold_unused(Swapchain& chain) {
+        bool busy = false;
+#if defined(_WIN32)
+        if (rt.marks12 != nullptr && rt.marks12->GetCompletedValue() < chain.used) {
+            busy = true;
+            (void)rt.marks12->SetEventOnCompletion(chain.used, nullptr);
+        }
+#endif
+        if (rt.vk.device != VK_NULL_HANDLE) {
+            VK_DEVICE_FN(vkDestroyFence);
+            VK_DEVICE_FN(vkGetFenceStatus);
+            VK_DEVICE_FN(vkWaitForFences);
+            for (const VkFence fence : chain.marks) {
+                if (vkGetFenceStatus(rt.vk.device, fence) == VK_NOT_READY) {
+                    busy = true;
+                    (void)vkWaitForFences(rt.vk.device, 1u, &fence, VK_TRUE, 5000000000u);
+                }
+                vkDestroyFence(rt.vk.device, fence, nullptr);
+            }
+            chain.marks.clear();
+        }
+        if (busy) {
+            (void)violation("a swapchain destroyed while the graphics card draws into it");
+        }
+    }
+
     FAKE(DestroySwapchain)(XrSwapchain handle) {
         auto* chain = static_cast<Swapchain*>(pointer_of(handle));
+        hold_unused(*chain);
         for (std::uint32_t i = 0; i < kImages; ++i) {
 #if defined(_WIN32)
             if (chain->d3d12[i] != nullptr) chain->d3d12[i]->Release();
@@ -888,8 +1060,6 @@ namespace {
             if (chain->vk[i] != VK_NULL_HANDLE) {
                 VK_DEVICE_FN(vkDestroyImage);
                 VK_DEVICE_FN(vkFreeMemory);
-                VK_DEVICE_FN(vkDeviceWaitIdle);
-                vkDeviceWaitIdle(rt.vk.device);
                 vkDestroyImage(rt.vk.device, chain->vk[i], nullptr);
                 vkFreeMemory(rt.vk.device, chain->memory[i], nullptr);
             }
@@ -954,6 +1124,7 @@ namespace {
         }
         chain->acquired = chain->waited = false;
         chain->released = chain->current;
+        mark_used(*chain);
         return XR_SUCCESS;
     }
 

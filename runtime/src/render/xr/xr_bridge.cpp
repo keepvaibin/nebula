@@ -47,6 +47,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -261,6 +262,8 @@ namespace galaxy::xr {
             NebulaXrSample kept[kKept]{};  // by serial % kKept: what each drawn picture was drawn from
             std::uint32_t drawn[2] = {0, 0};  // the serial of the picture in each eye's image this frame
             bool copied[2] = {false, false};
+            void (*finish)(void*) = nullptr;  // Graphics::finish of the session's renderer
+            void* renderer = nullptr;
         };
 
         State state;
@@ -308,11 +311,24 @@ namespace galaxy::xr {
             state.get = nullptr;
         }
 
+        // Before images of the runtime go: the frames that drew into them are through. Render thread.
+        void finish_frames() {
+            if (state.finish == nullptr) {
+                return;
+            }
+            try {
+                state.finish(state.renderer);
+            } catch (const std::exception& error) {
+                note(error.what());  // the device is lost: nothing runs on it any more
+            }
+        }
+
         // The session and all that hangs on it. Render thread.
         void destroy_session() {
             if (state.session == XR_NULL_HANDLE) {
                 return;
             }
+            finish_frames();
             for (Chain& chain : state.chains) {
                 if (chain.handle != XR_NULL_HANDLE) {
                     state.fn.DestroySwapchain(chain.handle);
@@ -330,6 +346,8 @@ namespace galaxy::xr {
             state.session_state = XR_SESSION_STATE_UNKNOWN;
             state.running = false;
             state.frame_begun = false;
+            state.finish = nullptr;
+            state.renderer = nullptr;
         }
 
         void destroy_instance() {
@@ -755,6 +773,8 @@ namespace galaxy::xr {
             if (!binding_and_session(graphics)) {
                 return false;
             }
+            state.finish = graphics.finish;
+            state.renderer = graphics.renderer;
             XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
             attach.countActionSets = 1u;
             attach.actionSets = &state.set;
@@ -819,6 +839,7 @@ namespace galaxy::xr {
 
         bool make_chain(const Graphics& graphics, Chain& chain, std::uint32_t width, std::uint32_t height) {
             if (chain.handle != XR_NULL_HANDLE) {
+                finish_frames();
                 state.fn.DestroySwapchain(chain.handle);
                 chain = Chain{};
             }

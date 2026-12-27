@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "w7-sessions",
+  "name": "w7-sessions",
+  "version": "1.0.0",
+  "summary": "Test mod: many headset sessions.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

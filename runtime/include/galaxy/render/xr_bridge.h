@@ -31,6 +31,10 @@ namespace galaxy::xr {
         void* vk_device = nullptr;
         std::uint32_t vk_queue_family = 0;
         std::uint32_t vk_queue_index = 0;
+        // Waits until the graphics card has done all that `renderer` gave it: the runtime's images may go only then
+        // (xrDestroySwapchain). Null where the API keeps an image while the card uses it (Direct3D 11).
+        void (*finish)(void* renderer) = nullptr;
+        void* renderer = nullptr;
     };
 
     // A mod that imports svc.xr is on as the program starts, said before the renderer makes its device: only then may

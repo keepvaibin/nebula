@@ -1,0 +1,20 @@
+// Ten sessions one after the other, nine of them stopped while the graphics card draws their pictures; the last still runs
+// when the game ends.
+use svc.xr
+
+var frames = 0
+var sessions = 0
+
+hook after MarioActor::movement() {
+    frames += 1
+    if frames < 900 { return }
+    let at = (frames - 900) % 60
+    if at == 0 and sessions < 10 {
+        if xr.start() { sessions += 1 }
+    }
+    if at == 50 and sessions < 10 { xr.stop() }
+    if frames == 1560 {
+        log fact "sessions" sessions
+        log fact "running" xr.running()
+    }
+}

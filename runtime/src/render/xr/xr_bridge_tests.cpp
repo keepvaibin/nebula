@@ -52,6 +52,8 @@ namespace {
         SetEnvironmentVariableW(name, value);
     }
 
+    int finished = 0;  // the waits the bridge asked for (Graphics::finish)
+
     // ---- The two devices ----
 
     struct Device11 {
@@ -66,6 +68,7 @@ namespace {
             galaxy::xr::Graphics g;
             g.api = galaxy::xr::Api::D3D11;
             g.device = device.Get();
+            g.finish = [](void*) { ++finished; };
             return g;
         }
         void clear(void* image, const float* colour) {
@@ -111,11 +114,22 @@ namespace {
                 SUCCEEDED(list->Close()) && SUCCEEDED(device->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))) &&
                 SUCCEEDED(device->CreateDescriptorHeap(&h, IID_PPV_ARGS(&heap)));
         }
-        galaxy::xr::Graphics graphics() const {
+        void wait() {
+            queue->Signal(fence.Get(), ++value);
+            while (fence->GetCompletedValue() < value) {
+                Sleep(1);
+            }
+        }
+        galaxy::xr::Graphics graphics() {
             galaxy::xr::Graphics g;
             g.api = galaxy::xr::Api::D3D12;
             g.device = device.Get();
             g.queue = queue.Get();
+            g.finish = [](void* self) {
+                ++finished;
+                static_cast<Device12*>(self)->wait();
+            };
+            g.renderer = this;
             return g;
         }
         void clear(void* image, const float* colour) {
@@ -130,10 +144,7 @@ namespace {
             list->Close();
             ID3D12CommandList* lists[] = {list.Get()};
             queue->ExecuteCommandLists(1u, lists);
-            queue->Signal(fence.Get(), ++value);
-            while (fence->GetCompletedValue() < value) {
-                Sleep(1);
-            }
+            wait();
         }
     };
 
@@ -142,12 +153,12 @@ namespace {
 
     // One game frame: both eyes of the newest sample copied, the frame handed over; false: the session is gone.
     template <typename Device>
-    bool frame(Device& device, NebulaXrSample& sample) {
+    bool frame(Device& device, NebulaXrSample& sample, std::uint32_t size = 64u) {
         if (!galaxy::xr::sample(sample)) {
             return false;
         }
         for (std::uint32_t eye = 0; eye < 2u; ++eye) {
-            void* image = galaxy::xr::eye_image(device.graphics(), eye, sample.ready != 0u ? sample.serial : 0u, 64u, 64u);
+            void* image = galaxy::xr::eye_image(device.graphics(), eye, sample.ready != 0u ? sample.serial : 0u, size, size);
             if (image != nullptr) {
                 device.clear(image, eye == 0u ? kRed : kGreen);
             }
@@ -242,15 +253,23 @@ namespace {
         }
         CHECK(gone);
         CHECK(galaxy::xr::start() == -1);
+        // The graphics card is through with the runtime's images before they go: at a session's end, and at another size.
+        int waits = finished;
         galaxy::xr::stop();
         galaxy::xr::frame_done();
         CHECK(said("session destroyed") == sessions + 1);
+        CHECK(finished == waits + 1);
         CHECK(said("instance destroyed") == before + 1);
         CHECK(galaxy::xr::start() == 0);
         for (int i = 0; i < 10; ++i) {
             CHECK(frame(device, sample));
         }
         CHECK(sample.ready == 1u);
+        waits = finished;
+        CHECK(frame(device, sample, 32u));
+        CHECK(finished == waits + 2);
+        CHECK(frame(device, sample, 32u));
+        CHECK(finished == waits + 2);
         // A stop with no frame in between still ends at the next one.
         galaxy::xr::stop();
         CHECK(galaxy::xr::eye_image(device.graphics(), 0u, 1u, 64u, 64u) == nullptr);
@@ -262,8 +281,10 @@ namespace {
         // The renderer's device going takes the session with it.
         CHECK(galaxy::xr::start() == 0);
         CHECK(frame(device, sample));
+        waits = finished;
         galaxy::xr::release_graphics();
         CHECK(said("session destroyed") == sessions + 3);
+        CHECK(finished == waits + 1);
         CHECK(!galaxy::xr::sample(sample));
         galaxy::xr::stop();
         galaxy::xr::frame_done();
