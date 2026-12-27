@@ -1,0 +1,48 @@
+{
+  "harness": 1,
+  "name": "phrases-launch-star",
+  "about": "Mario takes a launch star: its phrase sounds with the star's own effects. 2.0.0 played no note of 39 of the disc's 40 phrases: a game file of 2.0.0 gives a phrase's tracks room for 0 calls, and the game believed it.",
+  "disc": "RMGE01",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "player": {
+    "at": "class:SuperSpinDriver#0"
+  },
+  "settings": [
+    "GALAXY_AUDIO_MUSIC_GAIN=0.0",
+    "GALAXY_AUDIO_AMBIENCE_GAIN=0.0",
+    "GALAXY_AUDIO_VOICE_GAIN=0.0"
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 120,
+      "shake": 10
+    },
+    {
+      "at": 180,
+      "shake": 10
+    },
+    {
+      "at": 420,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "sound": [
+        240,
+        299
+      ],
+      "rms": [
+        -19,
+        -6
+      ]
+    }
+  ]
+}

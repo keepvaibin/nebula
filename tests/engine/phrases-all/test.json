@@ -1,0 +1,774 @@
+{
+  "harness": 1,
+  "name": "phrases-all",
+  "about": "Every Me phrase of the disc started once by name on the file select, music, ambience and voices at 0: each is as loud as it was when this test was made (the disc's ME_TALKBLN_EXCLA has no notes). 2.0.0 played no note of 39 of the disc's 40 phrases: a game file of 2.0.0 gives a phrase's tracks room for 0 calls, and the game believed it.",
+  "disc": "RMGE01",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "FileSelect",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "settings": [
+    "GALAXY_AUDIO_MUSIC_GAIN=0.0",
+    "GALAXY_AUDIO_AMBIENCE_GAIN=0.0",
+    "GALAXY_AUDIO_VOICE_GAIN=0.0"
+  ],
+  "limit_seconds": 600,
+  "steps": [
+    {
+      "at": 300,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 480,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 890,
+      "call": "MR::hasME",
+      "signature": "bool()",
+      "args": [],
+      "fact": "chords.f890"
+    },
+    {
+      "at": 900,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_TEST_01"
+      ]
+    },
+    {
+      "at": 1080,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_TEST_02"
+      ]
+    },
+    {
+      "at": 1260,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_MAGIC"
+      ]
+    },
+    {
+      "at": 1440,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_DPD_HIT"
+      ]
+    },
+    {
+      "at": 1620,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_COIN_APPEAR_S"
+      ]
+    },
+    {
+      "at": 1800,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_MAGIC_L"
+      ]
+    },
+    {
+      "at": 1980,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_TALKBLN_EXCLA"
+      ]
+    },
+    {
+      "at": 2160,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_FLOWER_FAIRY_GET0"
+      ]
+    },
+    {
+      "at": 2340,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_FLOWER_FAIRY_GET1"
+      ]
+    },
+    {
+      "at": 2520,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_HIT_GALAXY1"
+      ]
+    },
+    {
+      "at": 2700,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_HIT_GALAXY2"
+      ]
+    },
+    {
+      "at": 2880,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_HIT_GALAXY3"
+      ]
+    },
+    {
+      "at": 3060,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_HIT_GALAXY4"
+      ]
+    },
+    {
+      "at": 3240,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_HIT_GALAXY5"
+      ]
+    },
+    {
+      "at": 3420,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_SELECT1"
+      ]
+    },
+    {
+      "at": 3600,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_SELECT2"
+      ]
+    },
+    {
+      "at": 3780,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_SELECT3"
+      ]
+    },
+    {
+      "at": 3960,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_SELECT4"
+      ]
+    },
+    {
+      "at": 4140,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_CALCEL1"
+      ]
+    },
+    {
+      "at": 4320,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_CALCEL2"
+      ]
+    },
+    {
+      "at": 4500,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_CALCEL3"
+      ]
+    },
+    {
+      "at": 4680,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_CALCEL4"
+      ]
+    },
+    {
+      "at": 4860,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_CALCEL5"
+      ]
+    },
+    {
+      "at": 5040,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_HIT_GALAXY_N1"
+      ]
+    },
+    {
+      "at": 5220,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_HIT_GALAXY_N2"
+      ]
+    },
+    {
+      "at": 5400,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_HIT_GALAXY_N3"
+      ]
+    },
+    {
+      "at": 5580,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_HIT_GALAXY_N4"
+      ]
+    },
+    {
+      "at": 5760,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_ASTRO_DOME_HIT_GALAXY_N5"
+      ]
+    },
+    {
+      "at": 5940,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_FLIP_PANEL_ON"
+      ]
+    },
+    {
+      "at": 6120,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_FLIP_PANEL_OFF"
+      ]
+    },
+    {
+      "at": 6300,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_FLIP_PANEL_ON_FIRST"
+      ]
+    },
+    {
+      "at": 6480,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_RALLY_COMBO_FIRST"
+      ]
+    },
+    {
+      "at": 6660,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_RALLY_COMBO_SECOND"
+      ]
+    },
+    {
+      "at": 6840,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_RALLY_COMBO_LAST"
+      ]
+    },
+    {
+      "at": 7020,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_2P_ASSIST_JUMP"
+      ]
+    },
+    {
+      "at": 7200,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_2P_ASSIST_JUMP_L"
+      ]
+    },
+    {
+      "at": 7380,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_2P_ASSIST_ATTACK"
+      ]
+    },
+    {
+      "at": 7560,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_FLIP_PANEL_INV_OFF"
+      ]
+    },
+    {
+      "at": 7740,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_FLIP_PANEL_INV_ON"
+      ]
+    },
+    {
+      "at": 7920,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_FLIP_PANEL_INV_OFF_FIRST"
+      ]
+    },
+    {
+      "at": 8100,
+      "call": "MR::hasME",
+      "signature": "bool()",
+      "args": [],
+      "fact": "chords.f8100"
+    },
+    {
+      "at": 8110,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "chords.f890",
+      "is": true
+    },
+    {
+      "sound": [
+        900,
+        1079
+      ],
+      "rms": [
+        -31,
+        -19
+      ]
+    },
+    {
+      "sound": [
+        1080,
+        1259
+      ],
+      "rms": [
+        -26,
+        -14
+      ]
+    },
+    {
+      "sound": [
+        1260,
+        1439
+      ],
+      "rms": [
+        -28,
+        -16
+      ]
+    },
+    {
+      "sound": [
+        1440,
+        1619
+      ],
+      "rms": [
+        -33,
+        -21
+      ]
+    },
+    {
+      "sound": [
+        1620,
+        1799
+      ],
+      "rms": [
+        -35,
+        -23
+      ]
+    },
+    {
+      "sound": [
+        1800,
+        1979
+      ],
+      "rms": [
+        -23,
+        -11
+      ]
+    },
+    {
+      "sound": [
+        2160,
+        2339
+      ],
+      "rms": [
+        -38,
+        -26
+      ]
+    },
+    {
+      "sound": [
+        2340,
+        2519
+      ],
+      "rms": [
+        -39,
+        -27
+      ]
+    },
+    {
+      "sound": [
+        2520,
+        2699
+      ],
+      "rms": [
+        -41,
+        -29
+      ]
+    },
+    {
+      "sound": [
+        2700,
+        2879
+      ],
+      "rms": [
+        -42,
+        -30
+      ]
+    },
+    {
+      "sound": [
+        2880,
+        3059
+      ],
+      "rms": [
+        -41,
+        -29
+      ]
+    },
+    {
+      "sound": [
+        3060,
+        3239
+      ],
+      "rms": [
+        -41,
+        -29
+      ]
+    },
+    {
+      "sound": [
+        3240,
+        3419
+      ],
+      "rms": [
+        -40,
+        -28
+      ]
+    },
+    {
+      "sound": [
+        3420,
+        3599
+      ],
+      "rms": [
+        -24,
+        -12
+      ]
+    },
+    {
+      "sound": [
+        3600,
+        3779
+      ],
+      "rms": [
+        -28,
+        -16
+      ]
+    },
+    {
+      "sound": [
+        3780,
+        3959
+      ],
+      "rms": [
+        -27,
+        -15
+      ]
+    },
+    {
+      "sound": [
+        3960,
+        4139
+      ],
+      "rms": [
+        -26,
+        -14
+      ]
+    },
+    {
+      "sound": [
+        4140,
+        4319
+      ],
+      "rms": [
+        -27,
+        -15
+      ]
+    },
+    {
+      "sound": [
+        4320,
+        4499
+      ],
+      "rms": [
+        -27,
+        -15
+      ]
+    },
+    {
+      "sound": [
+        4500,
+        4679
+      ],
+      "rms": [
+        -25,
+        -13
+      ]
+    },
+    {
+      "sound": [
+        4680,
+        4859
+      ],
+      "rms": [
+        -28,
+        -16
+      ]
+    },
+    {
+      "sound": [
+        4860,
+        5039
+      ],
+      "rms": [
+        -30,
+        -18
+      ]
+    },
+    {
+      "sound": [
+        5040,
+        5219
+      ],
+      "rms": [
+        -39,
+        -27
+      ]
+    },
+    {
+      "sound": [
+        5220,
+        5399
+      ],
+      "rms": [
+        -39,
+        -27
+      ]
+    },
+    {
+      "sound": [
+        5400,
+        5579
+      ],
+      "rms": [
+        -40,
+        -28
+      ]
+    },
+    {
+      "sound": [
+        5580,
+        5759
+      ],
+      "rms": [
+        -40,
+        -28
+      ]
+    },
+    {
+      "sound": [
+        5760,
+        5939
+      ],
+      "rms": [
+        -38,
+        -26
+      ]
+    },
+    {
+      "sound": [
+        5940,
+        6119
+      ],
+      "rms": [
+        -30,
+        -18
+      ]
+    },
+    {
+      "sound": [
+        6120,
+        6299
+      ],
+      "rms": [
+        -35,
+        -23
+      ]
+    },
+    {
+      "sound": [
+        6300,
+        6479
+      ],
+      "rms": [
+        -30,
+        -18
+      ]
+    },
+    {
+      "sound": [
+        6480,
+        6659
+      ],
+      "rms": [
+        -31,
+        -19
+      ]
+    },
+    {
+      "sound": [
+        6660,
+        6839
+      ],
+      "rms": [
+        -32,
+        -20
+      ]
+    },
+    {
+      "sound": [
+        6840,
+        7019
+      ],
+      "rms": [
+        -29,
+        -17
+      ]
+    },
+    {
+      "sound": [
+        7020,
+        7199
+      ],
+      "rms": [
+        -32,
+        -20
+      ]
+    },
+    {
+      "sound": [
+        7200,
+        7379
+      ],
+      "rms": [
+        -30,
+        -18
+      ]
+    },
+    {
+      "sound": [
+        7380,
+        7559
+      ],
+      "rms": [
+        -30,
+        -18
+      ]
+    },
+    {
+      "sound": [
+        7560,
+        7739
+      ],
+      "rms": [
+        -32,
+        -20
+      ]
+    },
+    {
+      "sound": [
+        7740,
+        7919
+      ],
+      "rms": [
+        -41,
+        -29
+      ]
+    },
+    {
+      "sound": [
+        7920,
+        8099
+      ],
+      "rms": [
+        -33,
+        -21
+      ]
+    },
+    {
+      "fact": "chords.f8100",
+      "is": true
+    }
+  ]
+}
