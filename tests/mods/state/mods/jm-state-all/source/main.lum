@@ -1,0 +1,285 @@
+// svc.state 1.0 with the other 2.0.1 services in use at once: a runtime collider, a draw texture on the player, the
+// mod's sun and fog, a masked animation, a held joint, an extra player with its own tuning and a virtual controller,
+// and two views. Captured before any of it and asked: after the restore it all still holds. Captured with it and taken
+// back: after the restore none of it comes back.
+use svc.state
+use svc.player
+use svc.game
+use svc.anim
+use svc.content.model as cm
+use svc.draw
+use svc.draw.inst
+use svc.draw.light
+use svc.viewport
+
+var at = 0
+var pause = 0
+var ready = 0
+var saved: state.State? = none
+var answered = false
+var buddy: ref<LiveActor>? = none
+var floor: game.Collider? = none
+var tint: inst.Inst? = none
+var chain: cm.Model? = none
+var wave: anim.Play? = none
+var left: viewport.Region? = none
+var right: viewport.Region? = none
+var home = vec3(0.0, 0.0, 0.0)
+var spot = vec3(0.0, 0.0, 0.0)
+var driving = false
+var jumping = false
+var jumps = 0
+var low = 100000.0
+var high = -100000.0
+var plain_rise = 0.0
+var walk_from = vec3(0.0, 0.0, 0.0)
+
+fn told(e: state.Event) {
+    match e {
+        state.Event.Captured(socket, status, value) => { answered = status == none }
+        state.Event.Restored(status, value) => { answered = status == none }
+    }
+}
+
+fn pad(buttons: u32, forward: f32) {
+    if let h = buddy, let b = h.get() {
+        player.set_input(b, player.InputState { buttons: buttons, stick: vec2(0.0, forward), flags: 0, direction: vec3(0.0, 0.0, 0.0) })
+    }
+}
+
+fn place(where: vec3) {
+    if let h = buddy, let b = h.get() {
+        b.mPosition.x = where.x
+        b.mPosition.y = where.y
+        b.mPosition.z = where.z
+        b.mVelocity.x = 0.0
+        b.mVelocity.y = 0.0
+        b.mVelocity.z = 0.0
+    }
+}
+
+fn height() -> f32 {
+    if let h = buddy, let b = h.get() {
+        return b.mPosition.y
+    }
+    return 0.0
+}
+
+fn ask_all(mario: LiveActor) {
+    let desc = game.ColliderDesc {
+        shape: 0,
+        position: spot,
+        rotation: vec3(0.0, 0.0, 0.0),
+        half_size: vec3(200.0, 20.0, 200.0),
+        radius: 0.0,
+    }
+    if let c = floor {
+        // There at the capture: it stays where the mod last put it.
+        game.move_collider(c, spot, vec3(0.0, 0.0, 0.0))
+    } else {
+        floor = game.add_collider(desc)
+    }
+    var red: bytes = b"\xFF\x20\x20\xFF"
+    if let t = tint, let picture = draw.texture_from_pixels(1, 1, red, 0) {
+        inst.set_texture(t, none, 0, picture)
+    }
+    light.set_sun(light.Sun { direction: vec3(1.0, -0.3, 0.0), colour: vec3(1.0, 0.45, 0.2), ambient: vec3(0.1, 0.1, 0.4) })
+    light.set_fog(light.Fog { begin: 1500.0, full: 9000.0, colour: vec3(0.2, 0.9, 0.4) })
+    wave = anim.play(mario, "Run", anim.How { rate: 1.0, blend: 8, loop: 2, start: 0.0, mask_joint: "Spine1" }, none)
+    if let c = chain {
+        cm.set_joint_pose(c, "j10", cm.Pose { pos: vec3(mario.mPosition.x + 250.0, mario.mPosition.y + 300.0, mario.mPosition.z),
+                                              rot: vec3(0.0, 0.0, 0.0), scale: vec3(1.0, 1.0, 1.0) })
+    }
+    if let h = buddy, let b = h.get() {
+        player.set_tuning(b, player.Tuning { constants: [player.Constant { name: "mJumpHeight", index: 0, value: 40.0 },
+                                                          player.Constant { name: "mJumpHeight", index: 1, value: 40.0 }] })
+    }
+    driving = true
+    left = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 0.5, h: 1.0 })
+    right = viewport.add(viewport.Rect { x: 0.5, y: 0.0, w: 0.5, h: 1.0 })
+}
+
+fn take_back() {
+    if let c = floor {
+        game.remove_collider(c)
+    }
+    floor = none
+    if let t = tint, let mario = MarioAccess::getPlayerActor() {
+        inst.release(t)
+        tint = inst.of(mario)
+    }
+    light.set_sun(none)
+    light.set_fog(none)
+    if let w = wave {
+        anim.stop(w)
+    }
+    wave = none
+    if let c = chain {
+        cm.set_joint_pose(c, "j10", none)
+    }
+    if let h = buddy, let b = h.get() {
+        player.set_tuning(b, player.Tuning { constants: [] })
+    }
+    driving = false
+    if let v = left {
+        viewport.remove(v)
+    }
+    if let v = right {
+        viewport.remove(v)
+    }
+    left = none
+    right = none
+}
+
+fn measure() {
+    let y = height()
+    if y < low {
+        low = y
+    }
+    if y > high {
+        high = y
+    }
+}
+
+hook after MarioActor::movement() {
+    guard let mario = MarioAccess::getPlayerActor() else { return }
+    if not same(self, mario) {
+        return
+    }
+    if at == 0 {
+        if state.check_capture() == 0 {
+            ready += 1
+        } else {
+            ready = 0
+        }
+        if ready < 90 {
+            return
+        }
+        home = vec3(mario.mPosition.x - 350.0, mario.mPosition.y + 50.0, mario.mPosition.z)
+        spot = vec3(mario.mPosition.x + 450.0, mario.mPosition.y + 250.0, mario.mPosition.z)
+        let init = player.Init { input: player.Input.None, pad: 0, pos: home, rot: vec3(0.0, 0.0, 0.0) }
+        if let made = player.make(init) {
+            buddy = ref(made)
+        }
+        chain = cm.attach(mario, model "chain", cm.Follow.Actor, none, none)
+        tint = inst.of(mario)
+        // Far below until it is asked for.
+        floor = game.add_collider(game.ColliderDesc {
+            shape: 0,
+            position: vec3(spot.x, spot.y - 6000.0, spot.z),
+            rotation: vec3(0.0, 0.0, 0.0),
+            half_size: vec3(200.0, 20.0, 200.0),
+            radius: 0.0,
+        })
+        log fact "made" buddy != none and chain != none and tint != none
+        pause = 0
+        at = 1
+        return
+    }
+    pause += 1
+    // A jump of the extra player by its controller, measured.
+    if jumping {
+        measure()
+        if pause < 40 {
+            pad(player.BUTTON_JUMP, 0.0)
+        } else {
+            pad(0, 0.0)
+        }
+    }
+    if pause < 90 {
+        return
+    }
+    pause = 0
+    at += 1
+    if at == 2 {
+        saved = state.capture(0, told)
+    } else if at == 3 {
+        log fact "captured" answered
+        // A comet schedule a mod sets past the game's domes, after the capture: it stays set.
+        GalaxyCometScheduler::setTimePaper(9, GalaxyCometScheduler::timePaper(0)!)
+        low = height()
+        high = low
+        jumping = true
+    } else if at == 4 {
+        jumping = false
+        plain_rise = high - low
+        ask_all(mario)
+    } else if at == 5 {
+        log fact "shot" "asked"
+    } else if at == 6 {
+        guard let s = saved else { return }
+        answered = false
+        state.restore(s, told)
+    } else if at == 7 {
+        // The play was started after the capture, so the restore ended it.
+        wave = none
+        log fact "restored" answered
+        log fact "comet_stays_set" GalaxyCometScheduler::hasTimePaper(9)
+        log fact "shot" "after_set"
+    } else if at == 8 {
+        low = height()
+        high = low
+        jumping = true
+    } else if at == 9 {
+        jumping = false
+        log fact "tuning_stays_set" high - low > plain_rise * 1.3 and plain_rise > 30.0
+        place(vec3(spot.x, spot.y + 250.0, spot.z))
+    } else if at == 10 {
+        log fact "collider_stays_set" height() > spot.y - 40.0 and height() < spot.y + 120.0
+        place(home)
+    } else if at == 11 {
+        if let h = buddy, let b = h.get() {
+            walk_from = vec3(b.mPosition.x, b.mPosition.y, b.mPosition.z)
+        }
+        pad(0, 1.0)
+    } else if at == 12 {
+        pad(0, 0.0)
+        if let h = buddy, let b = h.get() {
+            let dx = b.mPosition.x - walk_from.x
+            let dz = b.mPosition.z - walk_from.z
+            log fact "controller_stays_set" dx * dx + dz * dz > 100.0 * 100.0
+        }
+        place(home)
+    } else if at == 13 {
+        answered = false
+        saved = state.capture(0, told)
+    } else if at == 14 {
+        log fact "captured_2" answered
+        take_back()
+    } else if at == 15 {
+        log fact "shot" "taken_back"
+    } else if at == 16 {
+        guard let s = saved else { return }
+        answered = false
+        state.restore(s, told)
+    } else if at == 17 {
+        log fact "restored_2" answered
+        // The override made after the capture ended with the restore.
+        tint = inst.of(mario)
+        log fact "shot" "after_undo"
+    } else if at == 18 {
+        low = height()
+        high = low
+        jumping = true
+    } else if at == 19 {
+        jumping = false
+        log fact "tuning_stays_undone" high - low < plain_rise * 1.2
+        place(vec3(spot.x, spot.y + 250.0, spot.z))
+    } else if at == 20 {
+        log fact "collider_stays_undone" height() < spot.y - 100.0
+        place(home)
+    } else if at == 21 {
+        // Asked once more, for the take-out to undo.
+        ask_all(mario)
+    } else if at == 22 {
+        answered = false
+        saved = state.capture(0, told)
+    } else if at == 23 {
+        guard let s = saved else { return }
+        answered = false
+        state.restore(s, told)
+    } else if at == 24 {
+        log fact "restored_3" answered
+        log fact "done" true
+    }
+}

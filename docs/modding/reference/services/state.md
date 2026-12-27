@@ -19,8 +19,9 @@ A state is the game's own memory. It holds the player, the camera, every actor, 
 
 One rule covers what mods do: the world goes back, and what your mod asks for now stays asked.
 
-- Extra players, attached models, mod screens, effects, animations, Mii heads and `draw.inst` overrides made after the capture end at the restore.
+- Extra players, attached models, mod screens, effects, animations, Mii heads, `game.add_collider` colliders and `draw.inst` overrides made after the capture end at the restore.
 - Those that were there at the capture and still are stay. They look as your mod last asked: `player.set_drawn`, an attached model's `show`, `set_place`, `set_param`, `set_material_visible` and `set_texture`, `content.fx.tint`, `draw.inst`'s colour and hidden parts, a pane's text, visibility, scale and place, `ui.show`, a screen's menu and looping animations.
+- What has no handle of its own stays as asked too: `player.set_tuning`, `player.set_input`'s controller, `player.set_respawn` and `set_pvp`, a collider's place from `game.move_collider`, a joint pose from `content.model.set_joint_pose`, `ui.set_pane_texture`, `draw.light.set_sun` and `set_fog`, and `game.set_event_flag` and `set_comet_schedule`.
 - Those ended since the capture stay ended. Make them again when the `RESTORED` event comes.
 - `set_number`, `set_table` and `game.set_player_constant` keep the value set last. A number your mod gave back stays the game's own.
 - A `LumaCore.weak` reference made since the capture, to an object no mod had a reference to at the capture, reads null after the restore: the object's memory may have held another object in between. Make the reference again. References made before the capture work as before.

@@ -1,0 +1,205 @@
+{
+  "harness": 1,
+  "name": "3978-state-all",
+  "about": "svc.state 1.0 with the other services in use: a collider, a draw texture, sun, fog, a masked animation, a held joint, an extra player with tuning and a virtual controller, two views. Restored over a state without them they stay as asked; restored over a state with them, taken back, they stay taken back; then the mod is taken out.",
+  "proves": [
+    "state.capture_restore"
+  ],
+  "mods": [
+    "../mods/jm-state-all"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 900,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.jm-state-all.shot",
+        "is": "asked"
+      },
+      "picture": "asked",
+      "timeout": 8000
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-all.shot",
+        "is": "after_set"
+      },
+      "picture": "after_set",
+      "timeout": 8000
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-all.shot",
+        "is": "taken_back"
+      },
+      "picture": "taken_back",
+      "timeout": 8000
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-all.shot",
+        "is": "after_undo"
+      },
+      "picture": "after_undo",
+      "timeout": 8000
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-all.done",
+        "is": true
+      },
+      "take_out": "jm-state-all",
+      "timeout": 8000
+    },
+    {
+      "after": {
+        "fact": "takeout.jm-state-all",
+        "exists": true
+      },
+      "picture": "gone",
+      "timeout": 8000
+    },
+    {
+      "after": {
+        "fact": "takeout.jm-state-all",
+        "exists": true
+      },
+      "end": true,
+      "timeout": 8000
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-state-all.made",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-all.captured",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-all.restored",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-all.tuning_stays_set",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-all.collider_stays_set",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-all.controller_stays_set",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-all.captured_2",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-all.restored_2",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-all.tuning_stays_undone",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-all.collider_stays_undone",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-all.restored_3",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-all.comet_stays_set",
+      "is": true
+    },
+    {
+      "no_log": "GUARD"
+    },
+    {
+      "picture": "asked",
+      "box": [
+        40,
+        160,
+        100,
+        50
+      ],
+      "mean_rgb": [
+        51,
+        230,
+        102
+      ],
+      "within": 30
+    },
+    {
+      "picture": "after_set",
+      "box": [
+        40,
+        160,
+        100,
+        50
+      ],
+      "mean_rgb": [
+        51,
+        230,
+        102
+      ],
+      "within": 30
+    },
+    {
+      "picture": "taken_back",
+      "box": [
+        40,
+        160,
+        100,
+        50
+      ],
+      "mean_rgb": [
+        13,
+        76,
+        215
+      ],
+      "within": 30
+    },
+    {
+      "picture": "after_undo",
+      "box": [
+        40,
+        160,
+        100,
+        50
+      ],
+      "mean_rgb": [
+        13,
+        76,
+        215
+      ],
+      "within": 30
+    },
+    {
+      "picture": "gone",
+      "box": [
+        40,
+        160,
+        100,
+        50
+      ],
+      "mean_rgb": [
+        13,
+        76,
+        215
+      ],
+      "within": 30
+    }
+  ]
+}

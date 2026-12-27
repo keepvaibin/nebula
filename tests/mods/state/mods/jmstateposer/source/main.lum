@@ -1,0 +1,27 @@
+// Holds joint j10 of the library's shared chain beside the player, once.
+use svc.content.model as cm
+use jmstatelib.share
+
+var seen = 0
+var posed = false
+
+hook after MarioActor::movement() {
+    guard let mario = MarioAccess::getPlayerActor() else { return }
+    if not same(self, mario) or posed {
+        return
+    }
+    if let c = share.shared() {
+        seen += 1
+        // A moment first, for the picture of the straight chain.
+        if seen < 90 {
+            if seen == 60 {
+                log fact "shot" "straight"
+            }
+            return
+        }
+        posed = true
+        log fact "posed" cm.set_joint_pose(c, "j10", cm.Pose { pos: vec3(mario.mPosition.x + 250.0, mario.mPosition.y + 300.0,
+                                                           mario.mPosition.z),
+                                                               rot: vec3(0.0, 0.0, 0.0), scale: vec3(1.0, 1.0, 1.0) })
+    }
+}

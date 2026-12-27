@@ -1,0 +1,13 @@
+// The chain this library attaches and shares; a mod that needs the library poses it.
+use svc.content.model as cm
+
+var chain: cm.Model? = none
+
+pub fn keep(model: cm.Model) {
+    chain = model
+    cm.share(model)
+}
+
+pub fn shared() -> cm.Model? {
+    return chain
+}
