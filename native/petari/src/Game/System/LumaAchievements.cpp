@@ -56,11 +56,11 @@ namespace luma {
             // The mod's text through the kernel into pOut (cap bytes with the 0). False: null, unreadable, longer, or
             // a control character in it.
             bool takeText(const LumaMod* pMod, const char* pGiven, char* pOut, u32 cap) {
-                u64 length = 0;
+                uint64_t length = 0;
                 if (pGiven == nullptr || sKernel->copy_text(pMod, pGiven, pOut, cap, &length) != LUMA_OK) {
                     return false;
                 }
-                for (u64 i = 0; i < length; i++) {
+                for (uint64_t i = 0; i < length; i++) {
                     if (static_cast< u8 >(pOut[i]) < 0x20) {
                         return false;
                     }

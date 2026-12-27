@@ -256,17 +256,17 @@ Each entry in `permissions` is an object with `name` and `why` (maximum 12 entri
 
 | Name | Player consent prompt |
 |---|---|
-| `audio.microphone` | **Microphone:** "Hears your microphone." |
-| `capture.camera` | **Camera:** "Sees your camera." |
+| `audio.microphone` | **Microphone:** "Accesses your microphone." |
+| `capture.camera` | **Camera:** "Accesses your camera." |
 | `fs.exchange` | **Exchange folder:** "Reads and writes files in the Exchange folder, which you and other mods can open." |
 | `input.devices` | **Other devices:** "Uses Bluetooth, USB and MIDI devices connected to this device." |
-| `input.inject` | **Controls:** "Presses buttons and moves the controls as if it were you." |
-| `inspect.progress` | **Observatory progress:** "Shows the Observatory with a number of Grand Stars it chooses, for this session. Your save does not change." |
+| `input.inject` | **Controls:** "Sends simulated controller and keyboard inputs." |
+| `inspect.progress` | **Observatory progress:** "Temporarily overrides Observatory Grand Star progress for this session without modifying your save." |
 | `native` | **Native libraries:** Warns that the mod runs custom native libraries with full access to this device. |
-| `net.internet` | **Internet:** "Connects to the internet:" followed by the entries in `hosts`. |
+| `net.internet` | **Internet:** "Connects to the internet:" followed by the entries in `hosts`, and "Players and servers you connect to can see your internet address." |
 | `net.local` | **Local network:** "Connects to devices on your network and to programs on this device." |
-| `save.game` | **Game saves:** "Reads your save files and may offer one to replace; you confirm each replacement." |
-| `system.clipboard` | **Clipboard:** "Reads what you copy, text and pictures, and can replace it." |
+| `save.game` | **Game saves:** "Reads your save files and can propose replacements (with your confirmation)." |
+| `system.clipboard` | **Clipboard:** "Reads and modifies your clipboard (text and images)." |
 | `system.links` | **Web pages:** "Opens web pages in your browser." |
 
 Validation rules for permissions:
