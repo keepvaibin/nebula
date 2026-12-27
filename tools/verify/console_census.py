@@ -15,6 +15,7 @@ SKIP = (
     "crates/nebula-import/src/cook/mii_parts.rs",
     "crates/nebula-import/src/cook/sound.rs",
     "crates/nebula-import/src/cook/corrupt_input_tests.rs",
+    "crates/nebula-import/src/cook/made_disc_tests.rs",
     "runtime/include/galaxy/mii_formats.h",
     "runtime/src/mii_formats.cpp",
     "docs/",
