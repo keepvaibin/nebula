@@ -24,8 +24,12 @@ namespace {
         Variant* mNext;
     };
 
+    // A message's results, found by where its runs are. A source's memory may hold another text later (a text built at
+    // run time, an archive's room used again), so the source is taken again at each look and its results stand only
+    // while its content's hash does: an old source is never read.
     struct Entry {
         TextRuns mSource;
+        u64 mHash;
         u32 mGeneration;
         const Variant* mShown;  // null: as the source
         Variant* mVariants;
@@ -147,6 +151,39 @@ namespace {
         return pVariant;
     }
 
+    u64 mix(u64 hash, u64 value) {
+        return (hash ^ value) * 0x100000001B3ull;
+    }
+
+    // Everything of a text a result is made from: its runs, code points, tags, parameters, strings and arguments.
+    u64 hashOf(const TextRuns& rText, u64 hash) {
+        hash = mix(hash, rText.mRunNum);
+        for (u32 r = 0; r < rText.mRunNum; r++) {
+            const MessageRun& rRun = rText.mRuns[r];
+            hash = mix(mix(hash, rRun.mKind), rRun.mCount);
+            if (rRun.mKind == MessageRunKind_Text) {
+                for (u32 i = 0; i < rRun.mCount; i++) {
+                    hash = mix(hash, rText.getText(rRun)[i]);
+                }
+                continue;
+            }
+            const MessageTagRecord& rTag = rText.getTag(rRun);
+            hash = mix(mix(mix(mix(hash, rTag.mGroup), rTag.mTag), rTag.mStringForm), rTag.mParamNum);
+            for (u32 i = 0; i < rTag.mParamNum; i++) {
+                hash = mix(hash, rText.getParams(rTag)[i]);
+            }
+            if (rTag.mStringForm == MessageTagString_Runs) {
+                hash = hashOf(rText.getArgument(rTag), hash);
+                continue;
+            }
+            hash = mix(hash, rTag.mStringNum);
+            for (u32 i = 0; i < rTag.mStringNum; i++) {
+                hash = mix(hash, rText.getString(rTag)[i]);
+            }
+        }
+        return hash;
+    }
+
     u32 bucketOf(const TextRuns& rText) {
         const u64 key = static_cast< u64 >(reinterpret_cast< uintptr_t >(rText.mRuns));
         return static_cast< u32 >((key * 0x9E3779B97F4A7C15ull) >> 52) % cBuckets;
@@ -237,17 +274,20 @@ namespace NebulaTextReplace {
         }
         const u32 bucket = bucketOf(rText);
         Entry* pEntry = sBuckets[bucket];
-        while (pEntry != nullptr && (pEntry->mSource.mRuns != rText.mRuns || pEntry->mSource.mCodes != rText.mCodes ||
-                                     pEntry->mSource.mRunNum != rText.mRunNum)) {
+        while (pEntry != nullptr && pEntry->mSource.mRuns != rText.mRuns) {
             pEntry = pEntry->mNext;
         }
+        const u64 hash = hashOf(rText, 0xCBF29CE484222325ull);
         if (pEntry == nullptr) {
             pEntry = new (NebulaArena::root(), 0) Entry();
-            pEntry->mSource = rText;
             pEntry->mGeneration = sGeneration - 1;
             pEntry->mNext = sBuckets[bucket];
             sBuckets[bucket] = pEntry;
+        } else if (pEntry->mHash != hash) {
+            pEntry->mGeneration = sGeneration - 1;
         }
+        pEntry->mSource = rText;
+        pEntry->mHash = hash;
         if (pEntry->mGeneration != sGeneration) {
             pEntry->mShown = match(pEntry);
             pEntry->mGeneration = sGeneration;

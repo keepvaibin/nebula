@@ -285,6 +285,9 @@ native_test(native_message_runs_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/message
 native_test(native_text_replace_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/text_replace_tests.cpp")
 # Its cases' strings make frames past the game's limit: a test program may, with the probes a large frame needs.
 target_compile_options(native_text_replace_tests PRIVATE -Wno-frame-larger-than $<$<PLATFORM_ID:Windows>:-mstack-arg-probe>)
+# The replacements' kept results, on the game's arenas: a source's memory used again, and what a long play holds.
+native_test(native_text_store_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/text_store_tests.cpp" "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c"
+    "${game_src}/System/NebulaTextReplace.cpp" "${game_src}/Util/TextRunBuffer.cpp" "${game_src}/Util/TextString.cpp" "${game_src}/System/NebulaArena.cpp")
 set(outline_font_sources "${game_src}/Ui/OutlineFont.cpp" "${game_src}/Ui/GlyphInk.cpp" "${game_src}/Util/Table.cpp"
     "${game_src}/Util/HashUtil.cpp" "${game_src}/Util/MemoryUtil.cpp" "${game_src}/System/NebulaFormat.c")
 # A character past U+FFFF from the font the cook writes (NFNT version 3, P-187): the font's lookup, its reader and the
