@@ -5,14 +5,18 @@
             (MR::overlayWithPreviousScreen)
      blue   the step after it
      green  every other step
-   and "asked" is how many steps asked so far. Red and blue are never on the screen.
-   MR::getRandom(0, 7651) takes Major Burrows to his next state, whose cutscene starts in the steps after. */
+   and "asked" is how many steps asked so far. Red and blue are never on the screen at a cutscene's start (7215).
+   MR::getRandom(0, 7651) takes Major Burrows to his next state, whose cutscene starts in the steps after.
+   Where they are on the screen (7216): MR::getRandom(0, 7652) takes the main camera, so the game's cuts are below it, and
+   7653 cuts the game's camera (MR::resetCameraMan) while the player steers Mario, red in that step. */
 #include "../loader/lt.h"
 
 #include <luma_draw.h>
+#include <luma_draw_view.h>
 
 static const LumaDrawService* draw;
-static const LumaFunction* next_state;
+static const LumaDrawViewService* view;
+static const LumaFunction *next_state, *reset_camera;
 static void* burrows;
 static int on, asked, asks_now, asked_before;
 
@@ -62,12 +66,23 @@ static int32_t on_code(LumaCall* call, void* user) {
         void* args[] = {burrows};
         next_state->invoke(args, 0);
     }
+    if (code == 7652) {
+        const LumaDrawViewEye eye = {{0.0f, 9000.0f, 9000.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 45.0f};
+        lt_fact("eye", view->main_eye(lt_mod, &eye));
+    }
+    if (code == 7653) {
+        void* none[] = {0};
+        reset_camera->invoke(none, 0);
+        ask();
+    }
     return 0;
 }
 
 static const LumaImport imports[] = {
     LUMA_SERVICE(draw, LUMA_DRAW_NAME, "1.0"),
+    LUMA_SERVICE(view, LUMA_DRAW_VIEW_NAME, "1.0"),
     LUMA_FUNCTION(next_state, "Dodoryu::nextState", "void()"),
+    LUMA_FUNCTION(reset_camera, "MR::resetCameraMan", "void()"),
     LUMA_HOOK_ON("Dodoryu::init", "void(const TableIter &)", LUMA_AFTER, on_burrows),
     LUMA_HOOK_ON("MR::getRandom", "s32(s32, s32)", LUMA_AFTER, on_code),
     LUMA_HOOK_ON("MR::overlayWithPreviousScreen", "void(u32)", LUMA_AFTER, on_overlay),
