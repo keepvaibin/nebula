@@ -51,6 +51,15 @@ enum CoordMatrixMode {
 };
 
 // A texture matrix: what it is made from, set through its setters, and the matrix its calc made from that.
+enum CoordCamera {
+    CoordCamera_None = 0,
+    CoordCamera_Projection = 1,  // the screen as the camera sees it (what refracts the picture behind it)
+    CoordCamera_Mirror = 2,      // the mirror's picture of it (MirrorCamera)
+};
+
+// The effect matrix a CoordCamera names, of the camera set now (MaterialCtrl.cpp).
+void cameraEffectMtx(u8 camera, Mtx44 out);
+
 class CoordMatrix {
 public:
     CoordMatrix();
@@ -100,12 +109,24 @@ public:
     // (the same values leave this one as it is).
     bool copyFrom(const CoordMatrix& rOther);
 
+    // What of the picture's camera its effect matrix is (CoordCamera_*, cameraEffectMtx). A step's setter gives it the game
+    // camera's; a view with a camera or a shape of its own takes that one's at the draw (MaterialDraw::ownSources).
+    u8 getCamera() const {
+        return mCamera;
+    }
+    void setCamera(u8 camera) {
+        mCamera = camera;
+    }
+    // The matrix with another effect matrix, this one left as it is.
+    void makeWith(const Mtx44 effect, Mtx out) const;
+
 private:
     void make();
 
     CoordMatrixInfo mInfo;
     Mtx mMtx;
     bool mPending;
+    u8 mCamera = CoordCamera_None;
 };
 
 // A coordinate of a material: what it is made from (NEBULA_COORD_INPUT_*), its rows (2, or 3 for a projection) and the

@@ -1,4 +1,5 @@
 #include "Game/Render/Material.hpp"
+#include "Game/Camera/CameraContext.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/LookChoices.hpp"
@@ -573,8 +574,30 @@ namespace {
     }
 }  // namespace
 
+namespace {
+    // The matrix of `coord` that a view's own camera makes anew, or null: the step gave it the game camera's.
+    const CoordMatrix* viewMatrix(const Material* pMaterial, u32 coord) {
+        const MaterialCoord* pCoord = pMaterial->mSources.findCoord(coord);
+        if (pCoord == nullptr || pCoord->mMatrix == NEBULA_COORD_IDENTITY) {
+            return nullptr;
+        }
+        const CoordMatrix* pMatrix = pMaterial->getCoordMatrix(pCoord->mMatrix);
+        return pMatrix != nullptr && pMatrix->getCamera() != CoordCamera_None ? pMatrix : nullptr;
+    }
+
+    u32 viewMatrices(const Material* pMaterial) {
+        u32 count = 0;
+        for (u32 c = 0; CameraContext::sViewDraws && c < pMaterial->mSources.getSlotCount(); c++) {
+            count += viewMatrix(pMaterial, c) != nullptr ? 1 : 0;
+        }
+        return count;
+    }
+}  // namespace
+
 const NebulaFrameSource* MaterialDraw::ownSources(u32* pCount) const {
-    u32 count = 0;
+    const Material* pMaterial = getMaterial();
+    const u32 ofView = viewMatrices(pMaterial);
+    u32 count = ofView;
     for (const CoordEdit* pEdit = mCoordEdits; pEdit != nullptr; pEdit = pEdit->mNext) {
         count++;
     }
@@ -625,6 +648,20 @@ const NebulaFrameSource* MaterialDraw::ownSources(u32* pCount) const {
         }
         if (!shadowed) {
             add(NEBULA_SOURCE_COORD, pEdit->mCoord, 3, pEdit->mRows[0]);
+        }
+    }
+    for (u32 c = 0; ofView != 0 && c < pMaterial->mSources.getSlotCount(); c++) {
+        const CoordMatrix* pMatrix = viewMatrix(pMaterial, c);
+        bool edited = false;
+        for (const CoordEdit* pEdit = mCoordEdits; pEdit != nullptr && !edited; pEdit = pEdit->mNext) {
+            edited = pEdit->mCoord == c;
+        }
+        if (pMatrix != nullptr && !edited) {
+            Mtx44 effect;
+            Mtx made;
+            cameraEffectMtx(pMatrix->getCamera(), effect);
+            pMatrix->makeWith(effect, made);
+            add(NEBULA_SOURCE_COORD, c, 3, made[0]);
         }
     }
     *pCount = n;
@@ -684,7 +721,7 @@ u32 MaterialDraw::constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm) 
     const u32 ambient = pState->mReadsAmbient ? Frame::currentAmbient() : NEBULA_NONE32;
     // The camera whose view each picture takes for the record: a billboard's eye rows, an anchored fog's range.
     const u32 camera = pState->mEyeRows || (mEdits & Edit_FogAnchor) != 0 ? ModelSys::currentCamera() : NEBULA_NONE32;
-    const bool own = mEdits != 0 || mHasOverride;
+    const bool own = mEdits != 0 || mHasOverride || viewMatrices(pMaterial) != 0;
     // Draws of one form in a frame with nothing of their own share one record.
     if (!own && pState->mNewList == Frame::listId() && pState->mNewInstance == instance && pState->mNewAmbient == ambient &&
         pState->mNewCamera == camera) {

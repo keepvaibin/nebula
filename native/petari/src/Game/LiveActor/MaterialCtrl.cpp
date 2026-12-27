@@ -4,6 +4,7 @@
 #include "Game/Util.hpp"
 #include "Game/Render/Material.hpp"
 #include "Game/Util/MotionSignal.hpp"
+#include <string.h>
 
 char MirrorReflectionMtxSetter::sMirrorTextureName[] = "MirrorTex";
 
@@ -88,10 +89,17 @@ ViewProjmapEffectMtxSetter::ViewProjmapEffectMtxSetter(Model* pModel) : Material
     mMatricies = new CoordMatrix*[mNumMatricies];
     u32 next = 0;
     each([&](u32 material, u32 slot) { mMatricies[next++] = pModel->ownMaterial(material)->getCoordMatrix(slot); });
-
+    for (s32 i = 0; i < mNumMatricies; i++) {
+        mMatricies[i]->setCamera(CoordCamera_Projection);
+    }
 }
 
-void ViewProjmapEffectMtxSetter::update() {
+void cameraEffectMtx(u8 camera, Mtx44 out) {
+    if (camera == CoordCamera_Mirror) {
+        NebulaMtx44Identity(out);
+        memcpy(out, MR::getMirrorModelTexMtx().mMtx, sizeof(Mtx));  // its three rows; the fourth 0, 0, 0, 1
+        return;
+    }
     Mtx44f projection = MR::getCameraProjectionMtx();
     projection[2][0] = 0.0f;
     projection[2][1] = 0.0f;
@@ -101,8 +109,14 @@ void ViewProjmapEffectMtxSetter::update() {
     projection[3][1] = 0.0f;
     projection[3][2] = 0.0f;
     projection[3][3] = 1.0f;
+    memcpy(out, projection.mMtx, sizeof(Mtx44));
+}
+
+void ViewProjmapEffectMtxSetter::update() {
+    Mtx44 projection;
+    cameraEffectMtx(CoordCamera_Projection, projection);
     for (s32 i = 0; i < mNumMatricies; i++) {
-        mMatricies[i]->setEffectMtx44(projection.mMtx);
+        mMatricies[i]->setEffectMtx44(projection);
     }
 }
 
@@ -189,13 +203,16 @@ void MirrorReflectionMtxSetter::addUpdatingTexMtxFromTexCoord(Material* pMateria
 }
 
 void MirrorReflectionMtxSetter::addUpdatingTexMtx(CoordMatrix* pTexMtx) {
+    pTexMtx->setCamera(CoordCamera_Mirror);
     mUpdatingTexMtx.at(mNumUpdatingTexMtx) = pTexMtx;
     mNumUpdatingTexMtx++;
 }
 
 void MirrorReflectionMtxSetter::update() {
+    Mtx44 mirror;
+    cameraEffectMtx(CoordCamera_Mirror, mirror);
     for (s32 i = 0; i < mNumUpdatingTexMtx; i++) {
-        mUpdatingTexMtx[i]->setEffectMtx(const_cast< MtxPtr >(MR::getMirrorModelTexMtx().mMtx));
+        mUpdatingTexMtx[i]->setEffectMtx44(mirror);
     }
 }
 

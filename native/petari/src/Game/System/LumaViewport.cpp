@@ -668,7 +668,9 @@ namespace luma {
                 ModelSys::mViewOverride = own ? camera : nullptr;
                 ModelSys::mViewOverrideRole = NEBULA_CAMERA_SCENE;
                 sCurrent = rView.handle;
+                CameraContext::sViewDraws = true;
                 pDraw(pScene);
+                CameraContext::sViewDraws = false;
                 sCurrent = 0;
                 ModelSys::mViewOverride = nullptr;
                 ModelSys::mViewOverrideRole = NEBULA_CAMERA_OTHER;

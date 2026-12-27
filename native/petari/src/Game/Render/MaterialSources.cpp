@@ -82,6 +82,7 @@ void CoordMatrix::setEffectMtx44(const Mtx44 mtx) {
 // The matrix is made from mInfo alone: the same values are the same matrix, made or due at the next calc. A controller's
 // own matrix is often never made (TexMtxCtrl), so its mMtx is not compared.
 bool CoordMatrix::copyFrom(const CoordMatrix& rOther) {
+    mCamera = rOther.mCamera;
     if (sameInfo(mInfo, rOther.mInfo)) {
         return false;
     }
@@ -89,6 +90,13 @@ bool CoordMatrix::copyFrom(const CoordMatrix& rOther) {
     NebulaMtxCopy(rOther.mMtx, mMtx);
     mPending = true;
     return true;
+}
+
+void CoordMatrix::makeWith(const Mtx44 effect, Mtx out) const {
+    CoordMatrix other = *this;
+    other.setEffectMtx44(effect);
+    other.calc();
+    NebulaMtxCopy(other.mMtx, out);
 }
 
 // Maps of the world read the vertex stage's world rows: their own matrix starts from the world, not the eye.
