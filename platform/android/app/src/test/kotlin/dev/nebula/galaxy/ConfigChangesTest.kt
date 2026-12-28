@@ -16,17 +16,23 @@ class ConfigChangesTest {
     private val every = setOf(
         "mcc", "mnc", "locale", "touchscreen", "keyboard", "keyboardHidden", "navigation", "screenLayout", "fontScale",
         "uiMode", "orientation", "screenSize", "smallestScreenSize", "layoutDirection", "density", "colorMode",
-        "grammaticalGender", "fontWeightAdjustment",
+        "grammaticalGender", "fontWeightAdjustment", "assetsPaths",
     )
 
     @Test
-    fun theGameHandlesEveryConfigurationChange() {
+    fun theGameHandlesEveryConfigurationChange() = handlesEvery("GameActivity")
+
+    // The restart takes the game's place in its task (RestartActivity): what changes while it waits is not its concern.
+    @Test
+    fun theRestartHandlesEveryConfigurationChange() = handlesEvery("RestartActivity")
+
+    private fun handlesEvery(name: String) {
         val manifest = File("src/main/AndroidManifest.xml").readText()
-        val activity = Regex("""<activity\b[^>]*android:name="\.GameActivity"[^>]*>""").find(manifest)
-        assertTrue("GameActivity is in the manifest", activity != null)
+        val activity = Regex("""<activity\b[^>]*android:name="\.$name"[^>]*>""").find(manifest)
+        assertTrue("$name is in the manifest", activity != null)
         val declared = Regex("""android:configChanges="([^"]*)"""").find(activity!!.value)?.groupValues?.get(1)
             ?.split('|')?.toSet() ?: emptySet()
         val missing = every - declared
-        assertTrue("GameActivity does not handle $missing", missing.isEmpty())
+        assertTrue("$name does not handle $missing", missing.isEmpty())
     }
 }
