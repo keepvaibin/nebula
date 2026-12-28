@@ -59,7 +59,11 @@ If a crash occurs inside a graphics driver or third-party overlay rather than Ne
 |---|---|---|
 | NEB-G01 | The graphics driver reset the GPU (device removed, hung, or lost). | Update your graphics driver, disable frame generation, or lower the internal resolution. |
 | NEB-G02 | The renderer encountered an unrecoverable error. The report quotes the error details. | Update your graphics driver. If the issue persists, submit a bug report with both report files. |
+| NEB-G03 | An overlay, a recording program, or the graphics driver crashed inside the game's process (Windows only). The report names the file that failed. | Turn off overlays and recording programs, then update your graphics driver. If the crash repeats, submit a bug report with both report files. |
 | NEB-R01 | Nebula ran out of memory. | Close background applications, change texture packs from **Preload** to **On**, or lower the internal resolution. |
+
+> [!NOTE]
+> With the Vulkan renderer on Windows, Nebula turns off the Vulkan layers of Mirillis Action!, Overwolf, Bandicam, Medal, Fraps, and Plays.tv for its own process, because they are known to crash games. These programs may not be able to record or draw over the game with this renderer. To keep their layers on, set the environment variable `NEBULA_KEEP_VK_LAYERS` to `1` before you start Nebula.
 
 ## Nebula errors
 
