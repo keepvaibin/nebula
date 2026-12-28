@@ -65,6 +65,7 @@ struct Facts {
     std::string_view plugin_mod;  // Fault: the mod whose code was running (Windows): its plugin, or the game's code it called
     bool in_plugin = false;       // the fault is in the plugin's own code
     bool game_data_unreadable = false;  // Fault: an in-page error reading the mapped game content (a drive gone or failing)
+    std::string_view foreign_module;  // Fault: the module of another program's or the graphics driver's it was in, "name.dll+0x12"
 };
 
 struct Report {
@@ -73,6 +74,31 @@ struct Report {
     char detail[640]{};
     char advice[320]{};
 };
+
+// Whose code a module of the process is.
+enum class ModuleOwner : std::uint8_t {
+    Nebula,   // Nebula's program, a file it brings or keeps in its data folder
+    Windows,  // one of Windows' own files: whoever called it may be at fault
+    Other,    // an overlay's, a recording program's, the graphics driver's
+};
+// The folders module_owner tells them apart by, without a separator at the end; an empty one holds nothing.
+struct ModuleFolders {
+    const wchar_t* nebula = L"";
+    const wchar_t* data = L"";
+    const wchar_t* windows = L"";
+};
+// The owner of the module whose file is `path`. No heap and no lock. A graphics driver is in Windows' store of drivers, and
+// is not Windows' own.
+[[nodiscard]] ModuleOwner module_owner(const wchar_t* path, const ModuleFolders& folders) noexcept;
+// Whose fault it is, from the stack's modules: the failing instruction's owner, or, when that is Windows, the first caller's
+// that is not. `next(owner)` gives them in that order and false at the end; Windows when there is no other.
+template <class Next>
+[[nodiscard]] ModuleOwner fault_owner(Next&& next) {
+    ModuleOwner owner = ModuleOwner::Windows;
+    while (owner == ModuleOwner::Windows && next(owner)) {
+    }
+    return owner;
+}
 
 // The code, title, detail and advice for these facts.
 Report classify(const Facts& facts) noexcept;

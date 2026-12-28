@@ -85,6 +85,24 @@ void set(Report& r, const char* code, const char* title, const char* advice) noe
     copy(r.advice, sizeof(r.advice), advice);
 }
 
+// A character of a Windows path as paths are compared: small, with one kind of separator.
+wchar_t path_character(wchar_t c) noexcept {
+    return c == L'/' ? L'\\' : c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c - L'A' + L'a') : c;
+}
+
+// Whether `path` goes on with `part` from its start.
+bool path_starts(const wchar_t* path, const wchar_t* part) noexcept {
+    for (; *part != L'\0'; ++path, ++part) {
+        if (path_character(*path) != path_character(*part)) return false;
+    }
+    return true;
+}
+
+bool path_inside(const wchar_t* path, const wchar_t* folder) noexcept {
+    if (*folder == L'\0' || !path_starts(path, folder)) return false;
+    return path_character(path[std::wcslen(folder)]) == L'\\';
+}
+
 constexpr const char* kReportIt =
     "Start the game again. If it happens again, report it to the Nebula team with the report file.";
 
@@ -154,6 +172,16 @@ std::string gpu_allocation_failure(std::string_view what, bool device_removed) {
                           : std::string(what) + " could not be made: out of memory";
 }
 
+ModuleOwner module_owner(const wchar_t* path, const ModuleFolders& folders) noexcept {
+    if (path_starts(path, L"\\\\?\\")) path += 4;
+    if (path_inside(path, folders.nebula) || path_inside(path, folders.data)) return ModuleOwner::Nebula;
+    if (!path_inside(path, folders.windows)) return ModuleOwner::Other;
+    for (const wchar_t* at = path; *at != L'\0'; ++at) {
+        if (path_starts(at, L"\\DriverStore\\")) return ModuleOwner::Other;
+    }
+    return ModuleOwner::Windows;
+}
+
 Report classify(const Facts& facts) noexcept {
     Report r;
     const std::string_view text = facts.text;
@@ -218,6 +246,17 @@ Report classify(const Facts& facts) noexcept {
         put(r.detail, sizeof(r.detail),
             facts.in_plugin ? "The game crashed in the code of the mod %.*s." : "The game crashed in a call the code of the mod %.*s made.",
             static_cast<int>(facts.plugin_mod.size()), facts.plugin_mod.data());
+        return r;
+    }
+
+    // Another program's code in this process, or the graphics driver's. Two lines: the first is one of the table's, the
+    // module's name stands under it in every language.
+    if (facts.kind == Facts::Kind::Fault && !facts.foreign_module.empty()) {
+        set(r, "NEB-G03", "An overlay, a recording program or the graphics driver crashed",
+            "Turn off overlays and recording programs, update the graphics driver, then start the game again. If it happens "
+            "again, report it to the Nebula team with the report file.");
+        put(r.detail, sizeof(r.detail), "%s\n%.*s", "The crash happened in this file, which belongs to neither Nebula nor the game:",
+            static_cast<int>(std::min<std::size_t>(facts.foreign_module.size(), 400u)), facts.foreign_module.data());
         return r;
     }
 

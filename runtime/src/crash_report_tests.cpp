@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstring>
 #include <cwchar>
+#include <initializer_list>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -203,8 +204,75 @@ void stall_and_start_codes() {
     }
 }
 
+// A fault in a module that is neither Nebula's nor the game's names that module and not Nebula: whose each module is, which of
+// a stack's modules the fault is laid to, and what the player reads.
+void other_programs_modules() {
+    const ModuleFolders folders{L"D:\\Games\\Nebula", L"C:\\Users\\someone\\AppData\\Local\\Nebula", L"C:\\Windows"};
+    const auto owner = [&](const wchar_t* path) { return module_owner(path, folders); };
+    for (const wchar_t* path : {L"D:\\Games\\Nebula\\NebulaVk.exe", L"d:/games/nebula/smg_game_plain.dll", L"D:\\Games\\Nebula\\streamline\\sl.interposer.dll",
+                                L"\\\\?\\D:\\Games\\Nebula\\nebula_import.dll", L"C:\\Users\\someone\\AppData\\Local\\Nebula\\vendor\\nvngx_dlss.dll"}) {
+        expect(owner(path) == ModuleOwner::Nebula, "a file of Nebula's folder or its data folder is Nebula's");
+    }
+    for (const wchar_t* path : {L"C:\\Windows\\System32\\ntdll.dll", L"C:\\WINDOWS\\SYSTEM32\\ucrtbase.dll", L"C:\\Windows\\System32\\vulkan-1.dll"}) {
+        expect(owner(path) == ModuleOwner::Windows, "a file of Windows' folder is Windows'");
+    }
+    for (const wchar_t* path : {L"C:\\Program Files (x86)\\Mirillis\\Action!\\MirillisActionVulkanLayer.dll",
+                                L"C:\\Windows\\System32\\DriverStore\\FileRepository\\u0400000.inf_amd64_1\\B400000\\amdvlk64.dll",
+                                L"C:\\Program Files (x86)\\Steam\\GameOverlayRenderer64.dll", L"D:\\Games\\NebulaTools\\hook.dll", L"C:\\WindowsApps\\hook.dll"}) {
+        expect(owner(path) == ModuleOwner::Other, "an overlay's, a recorder's or the graphics driver's file is somebody else's");
+    }
+    expect(module_owner(L"D:\\Games\\Nebula\\NebulaVk.exe", {}) == ModuleOwner::Other, "folders that are not known hold nothing");
+
+    // The stack's modules, the failing one first.
+    const wchar_t* const nebula = L"D:\\Games\\Nebula\\NebulaVk.exe";
+    const wchar_t* const windows = L"C:\\Windows\\System32\\ntdll.dll";
+    const wchar_t* const layer = L"C:\\Program Files (x86)\\Mirillis\\Action!\\MirillisActionVulkanLayer.dll";
+    std::size_t asked = 0u;
+    const auto laid_to = [&](std::initializer_list<const wchar_t*> stack) {
+        asked = 0u;
+        return fault_owner([&](ModuleOwner& of) {
+            if (asked == stack.size()) return false;
+            of = owner(*(stack.begin() + asked++));
+            return true;
+        });
+    };
+    expect(laid_to({layer, nebula, windows}) == ModuleOwner::Other && asked == 1u, "a fault in a layer is the layer's");
+    expect(laid_to({nebula, layer}) == ModuleOwner::Nebula && asked == 1u, "a fault in Nebula is Nebula's, whoever called it");
+    expect(laid_to({windows, windows, layer, nebula}) == ModuleOwner::Other && asked == 3u, "a fault in Windows' own file is its caller's: the layer's");
+    expect(laid_to({windows, nebula, layer}) == ModuleOwner::Nebula && asked == 2u, "or Nebula's");
+    expect(laid_to({windows, windows}) == ModuleOwner::Windows && laid_to({}) == ModuleOwner::Windows, "a stack of Windows' files alone is nobody else's");
+
+    Facts facts;
+    facts.kind = Facts::Kind::Fault;
+    facts.text = "unhandled exception 0xC0000005 at 0x00007FFB1234F3AA (MirillisActionVulkanLayer.dll+0x1F3AA) (thread 7)";
+    facts.mods_change_game = true;
+    expect(code_of(facts) == "NEB-N01", "without the module's name: as before");
+    facts.foreign_module = "MirillisActionVulkanLayer.dll+0x1f3aa";
+    const Report report = classify(facts);
+    expect(std::string(report.code) == "NEB-G03", "a crash in another program's module has a code of its own");
+    expect(std::strstr(report.detail, "MirillisActionVulkanLayer.dll+0x1f3aa") != nullptr, "it names the module and the place in it");
+    expect(std::strstr(report.detail, "Nebula's own code") == nullptr && std::strstr(report.title, "Nebula") == nullptr, "and does not blame Nebula");
+    facts.plugin_mod = "coin-bank";
+    expect(code_of(facts) == "NEB-M03", "a mod's code comes first");
+
+    char text[4096];
+    (void)format_report(report, "exception", text, sizeof(text));
+    const std::string file(text);
+    const std::string shown = file.substr(0u, file.find("\n\nTechnical details"));
+    for (const char* language : {"UsFrench", "EuFrench", "UsSpanish", "EuSpanish", "EuGerman", "EuItalian", "EuDutch", "UsPortuguese", "JpJapanese",
+                                 "KrKorean", "CnSimpChinese", "TwTradChinese"}) {
+        const std::string there = translated_report(shown, language);
+        expect(there.starts_with("NEB-G03: ") && there.find("MirillisActionVulkanLayer.dll+0x1f3aa") != std::string::npos,
+               "the code and the module stand in every language");
+        expect(there.find(report.title) == std::string::npos && there.find(report.advice) == std::string::npos &&
+                   there.find("belongs to neither") == std::string::npos,
+               "the title, the sentence and the advice are translated");
+    }
+}
+
 int main() {
     fixed_buffers();
+    other_programs_modules();
     shared_text();
     stall_and_start_codes();
     dump_policy();

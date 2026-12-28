@@ -383,6 +383,7 @@ char gCrashText[1024];
 char gCrashActivityFile[512];
 char gCrashModRead[640];
 [[maybe_unused]] char gCrashPlugin[128];  // the Windows crash report's
+[[maybe_unused]] char gCrashForeignModule[galaxy::crash::kCrashPathChars];
 
 // On the failing thread: what it knows, into fixed buffers. The pads' rumble is stopped by the report's writer
 // (report_crash_facts), not here: its HID writes take locks the failing thread may hold (ST3).
@@ -484,6 +485,22 @@ const wchar_t* crash_folder_fixed() {
         }
     }
     return gCrashFolder;
+}
+
+// The folders a crash tells Nebula's modules and Windows' by (note_foreign_module), in fixed buffers as gCrashFolder is.
+wchar_t gNebulaFolder[galaxy::crash::kCrashPathChars];
+wchar_t gDataFolder[galaxy::crash::kCrashPathChars];
+wchar_t gWindowsFolder[MAX_PATH];
+
+void keep_module_folders() {
+    const auto keep = [](wchar_t (&out)[galaxy::crash::kCrashPathChars], const fs::path& folder) {
+        std::size_t at = 0;
+        if (!galaxy::crash::append_whole(out, std::size(out), &at, folder.wstring().c_str())) out[0] = L'\0';
+    };
+    const DWORD length = GetModuleFileNameW(nullptr, gNebulaFolder, static_cast<DWORD>(std::size(gNebulaFolder)));
+    keep(gNebulaFolder, length < std::size(gNebulaFolder) ? fs::path(std::wstring(gNebulaFolder, length)).parent_path() : fs::path());
+    keep(gDataFolder, ::galaxy::nebula_data_directory());
+    if (GetSystemWindowsDirectoryW(gWindowsFolder, MAX_PATH) >= MAX_PATH) gWindowsFolder[0] = L'\0';
 }
 
 // The file name in `path` (after its last separator).
@@ -1988,6 +2005,32 @@ void report_crash(EXCEPTION_POINTERS* info) {
     galaxy::whole_lines::flush();
 }
 
+#if defined(_M_ARM64)
+DWORD64& place_of(CONTEXT& context) { return context.Pc; }
+#else
+DWORD64& place_of(CONTEXT& context) { return context.Rip; }
+#endif
+
+// `context` one frame up, in its caller. The stack may be broken: read under the caller's __try.
+void unwind_frame(CONTEXT& context) {
+    DWORD64& pc = place_of(context);
+    DWORD64 image = 0;
+    const PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(pc, &image, nullptr);
+    if (function == nullptr) {
+        // A leaf function: its return address is where the stack (or the link register) holds it.
+#if defined(_M_ARM64)
+        pc = context.Lr;
+#else
+        pc = *reinterpret_cast<const DWORD64*>(context.Rsp);
+        context.Rsp += 8;
+#endif
+    } else {
+        void* handler_data = nullptr;
+        DWORD64 establisher = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, pc, function, &context, &handler_data, &establisher, nullptr);
+    }
+}
+
 // The mod whose plugin's code was running at a fault: the fault's own place, else the nearest plugin frame the stack
 // unwinds to from it (the game's code a plugin's call reached). Null: none, or the stack can't be read.
 __declspec(noinline) const char* plugin_in_fault(const EXCEPTION_POINTERS* info, bool* in_plugin) noexcept {
@@ -2002,27 +2045,9 @@ __declspec(noinline) const char* plugin_in_fault(const EXCEPTION_POINTERS* info,
     const char* found = nullptr;
     __try {
         CONTEXT context = *info->ContextRecord;
-#if defined(_M_ARM64)
-        DWORD64& pc = context.Pc;
-#else
-        DWORD64& pc = context.Rip;
-#endif
+        const DWORD64& pc = place_of(context);
         for (int frame = 0; frame < 64 && pc != 0 && found == nullptr; ++frame) {
-            DWORD64 image = 0;
-            const PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(pc, &image, nullptr);
-            if (function == nullptr) {
-                // A leaf function: its return address is where the stack (or the link register) holds it.
-#if defined(_M_ARM64)
-                pc = context.Lr;
-#else
-                pc = *reinterpret_cast<const DWORD64*>(context.Rsp);
-                context.Rsp += 8;
-#endif
-            } else {
-                void* handler_data = nullptr;
-                DWORD64 establisher = 0;
-                RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, pc, function, &context, &handler_data, &establisher, nullptr);
-            }
+            unwind_frame(context);
             found = galaxy::mods::plugin_at(reinterpret_cast<const void*>(pc));
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -2052,6 +2077,51 @@ void note_crash_plugin(const EXCEPTION_POINTERS* info) noexcept {
         std::snprintf(line, sizeof(line), in_plugin ? "in the code of the mod %s" : "in a call the code of the mod %s made", gCrashPlugin);
         crash_note("crash:", line);
     }
+}
+
+// Another program's module or the graphics driver's, when the fault is laid to one (galaxy::crash::fault_owner): the failing
+// instruction's, or the first caller's outside Windows' own files. A place in no module ends the search, and so does the
+// stack's end; the report then says what it said before.
+__declspec(noinline) void note_foreign_module(const EXCEPTION_POINTERS* info) noexcept {
+    static wchar_t file[galaxy::crash::kCrashPathChars];  // one fault is written at a time (gCrashing)
+    const galaxy::crash::ModuleFolders folders{gNebulaFolder, gDataFolder, gWindowsFolder};
+    const bool whole_stack = info->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW;
+    DWORD64 pc = reinterpret_cast<DWORD64>(info->ExceptionRecord->ExceptionAddress);
+    void* base = nullptr;
+    galaxy::crash::ModuleOwner owner = galaxy::crash::ModuleOwner::Windows;
+    __try {
+        CONTEXT context = *info->ContextRecord;
+        int frame = 0;
+        owner = galaxy::crash::fault_owner([&](galaxy::crash::ModuleOwner& of) {
+            if (frame != 0) {
+                if (!whole_stack || frame >= 64) return false;
+                unwind_frame(context);
+                pc = place_of(context);
+            }
+            ++frame;
+            if (pc == 0 || RtlPcToFileHeader(reinterpret_cast<void*>(pc), &base) == nullptr) return false;
+            const DWORD length = GetModuleFileNameW(static_cast<HMODULE>(base), file, static_cast<DWORD>(std::size(file)));
+            if (length == 0 || length >= std::size(file)) return false;
+            of = base == GetModuleHandleW(nullptr) || base == static_cast<void*>(gModule.module) ||
+                         galaxy::mods::plugin_at(reinterpret_cast<const void*>(pc)) != nullptr
+                     ? galaxy::crash::ModuleOwner::Nebula
+                     : galaxy::crash::module_owner(file, folders);
+            return true;
+        });
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    if (owner != galaxy::crash::ModuleOwner::Other) {
+        return;
+    }
+    static char name[galaxy::crash::kCrashPathChars - 32u];
+    (void)galaxy::crash::utf8_of_wide(file_name_of(file), name, sizeof(name));
+    std::snprintf(gCrashForeignModule, sizeof(gCrashForeignModule), "%s+0x%llx", name,
+                  static_cast<unsigned long long>(pc - reinterpret_cast<DWORD64>(base)));
+    gCrashFacts.foreign_module = gCrashForeignModule;
+    static char line[sizeof(gCrashForeignModule) + 64u];
+    std::snprintf(line, sizeof(line), "in another program's code or the graphics driver's: %s", gCrashForeignModule);
+    crash_note("crash:", line);
 }
 
 // The report, out of line: the filter below runs for every exception in the process and keeps its frame small.
@@ -2290,6 +2360,9 @@ LONG WINAPI unhandled_filter(EXCEPTION_POINTERS* info) {
                                        galaxy::assets::in_store_view(info->ExceptionRecord->ExceptionInformation[1]);
     if (!cpp) {
         note_crash_plugin(info);
+        if (gCrashFacts.plugin_mod.empty()) {
+            note_foreign_module(info);
+        }
     }
     gCrashForeign = !cpp && owner != GetModuleHandleW(nullptr) && owner != static_cast<HMODULE>(gModule.module);
     report_crash(info);
@@ -2476,6 +2549,7 @@ void hang_offer() {
 void install_crash_reporter() {
     // The crash folder in a fixed buffer now, and who the dumps are for: the crash path makes no path on the heap.
     (void)crash_folder_fixed();
+    keep_module_folders();
     gDumpPolicy.test_run = !::galaxy::launch_args().extensions.empty();
     std::error_code missing;
     gDumpPolicy.opted_in = fs::exists(crash_folder() / "full-dumps.txt", missing);
