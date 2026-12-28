@@ -8,6 +8,8 @@ name: Check
 # docs/plan/gate-runs. The compiler caches (.github/actions/compiler-cache) are restored by every run and saved by main only
 # (compiler-cache-save: what the build used, and only when that changed), as are the pinned LLVM and the pinned downloads
 # (.github/actions/llvm, downloads), which are held against their digests each time. The release reads them.
+# The jobs that build the programs set NEBULA_REQUIRE_NASM: without NASM the movies' decoder would be its slow C functions, and the build
+# stops (cmake/dav1d.cmake). The sanitizer jobs go without it on purpose: a sanitizer sees into the C functions, not into assembly.
 # AMD's FSR 3 is in the Windows, Linux and Android programs: those jobs set NEBULA_REQUIRE_FSR3, so a build that leaves it out stops
 # (cmake/fidelityfx_vk_shaders.cmake). Its shader compiler runs on Windows only: the ffx-shaders job makes the headers and the Linux
 # job takes them (.github/actions/ffx-vk-shaders).
@@ -37,6 +39,9 @@ env:
   LLVM_SHA256_MACOS: 8059d9d9eeb059c30d812b4a37291888f8dcba04d2b5ace61fd12d2904eaa0e9
   LLVM_SHA256_SOURCE: 6e0b376a1f6d9873e7dfb09ae6e04b9c7024400f01733fa4c29be69d5c138bc2
   ANDROID_NDK: '28.2.13676358'
+  # NASM for Windows, the release PC's version (.github/actions/nasm); the digest is the one Scoop's and vcpkg's lists have for that file.
+  NASM_VERSION: '2.16.03'
+  NASM_SHA256: 3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6
 
 jobs:
   # FidelityFX's Vulkan shader headers, for the Linux job (the SDK's shader compiler runs on Windows only). Every run, a candidate too.
@@ -64,6 +69,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 240
     env:
+      NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_REQUIRE_FSR3: 'ON'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -72,6 +78,7 @@ jobs:
         with:
           name: windows
           size: 1024M
+      - uses: ./.github/actions/nasm
       # dxc and fxc as the releases have them, not the runner's own SDK's.
       - uses: ./.github/actions/shader-compilers
       - name: Repository audit (no game content, build outputs, oversized files or credentials)
@@ -123,6 +130,8 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
     runs-on: windows-2022
     timeout-minutes: 240
+    env:
+      NEBULA_REQUIRE_NASM: 'ON'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - id: cache
@@ -130,6 +139,7 @@ jobs:
         with:
           name: windows-game
           size: 640M
+      - uses: ./.github/actions/nasm
       - name: LLVM
         uses: ./.github/actions/llvm
       - name: Both game modules, the headless host and the self-description
@@ -198,6 +208,8 @@ jobs:
     name: Linux unit tests
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      NEBULA_REQUIRE_NASM: 'ON'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - id: cache
@@ -218,7 +230,7 @@ jobs:
       - name: Ninja
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build nasm
       - name: LLVM
         uses: ./.github/actions/llvm
       # The same list as Windows (cmake/unit_tests.cmake), with the Linux build's clang and lld.
@@ -306,6 +318,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
+      NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_REQUIRE_FSR3: 'ON'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -317,7 +330,7 @@ jobs:
       - name: Build tools and SDL's system libraries
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build pkg-config \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build nasm pkg-config \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
             libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev
@@ -439,6 +452,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 300
     env:
+      NEBULA_REQUIRE_NASM: 'ON'
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
     steps:
@@ -452,7 +466,7 @@ jobs:
         run: |
           echo "TOOLS=$HOME/nebula-tools" >> "$GITHUB_ENV"
           echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
-          brew install ninja
+          brew install ninja nasm
           # The row generator's libclang (native/CMakeLists.txt: a cross build looks under LLVM_ROOT).
           echo "LLVM_ROOT=$HOME/nebula-tools/toolchain/llvm" >> "$GITHUB_ENV"
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
@@ -543,6 +557,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
+      NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_REQUIRE_FSR3: 'ON'
     strategy:
       fail-fast: false
@@ -568,7 +583,7 @@ jobs:
       - name: Build tools and SDL's system libraries
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build pkg-config \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build nasm pkg-config \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
             libasound2-dev libpulse-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev

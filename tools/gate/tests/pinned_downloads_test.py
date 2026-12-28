@@ -115,6 +115,9 @@ for var in ("LLVM_VERSION", "LLVM_SHA256_WINDOWS", "LLVM_SHA256_LINUX", "LLVM_SH
 for var in ("DXC_RELEASE", "DXC_ARCHIVE", "DXC_SHA256"):
     values = {n: env_value(t, var) for n, t in workflows.items() if "DXC_" in t}
     check(len(values) > 1 and len(set(values.values())) == 1 and None not in values.values(), "the workflows agree on %s: %s" % (var, values))
+for var in ("NASM_VERSION", "NASM_SHA256"):
+    values = {n: env_value(t, var) for n, t in workflows.items() if "actions/nasm" in t}
+    check(len(values) > 1 and len(set(values.values())) == 1 and None not in values.values(), "the workflows agree on %s: %s" % (var, values))
 check(re.fullmatch(r"\d+\.\d+\.\d+", env_value(workflows[".github/workflows/release.yml"], "RUST_TOOLCHAIN") or "") is not None,
       "RUST_TOOLCHAIN is an exact version")
 sys.path.insert(0, str(TREE / "tools"))

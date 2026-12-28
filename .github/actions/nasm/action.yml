@@ -1,0 +1,23 @@
+name: NASM (pinned)
+description: >-
+  The assembler of the movie decoder's (dav1d) and BoringSSL's x86-64 code, as the release PC has it (NASM_VERSION, NASM_SHA256 in the
+  workflow's env), put on the PATH. Windows only: the Linux jobs take Ubuntu's package, the Mac jobs Homebrew's. Without it both are
+  built from their C functions, about three times slower; NEBULA_REQUIRE_NASM makes that an error.
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/downloads
+      with:
+        name: nasm
+        pins: ${{ env.NASM_SHA256 }}
+    # The second address is Microsoft's copy of the same file (vcpkg's), for a day on which NASM's own site does not answer.
+    - shell: bash
+      run: |
+        sh tools/pinned_download.sh "https://www.nasm.us/pub/nasm/releasebuilds/$NASM_VERSION/win64/nasm-$NASM_VERSION-win64.zip" \
+          "$NASM_SHA256" "$RUNNER_TEMP/nasm.zip" ||
+        sh tools/pinned_download.sh "https://vcpkg.github.io/assets/nasm/nasm-$NASM_VERSION-win64.zip" \
+          "$NASM_SHA256" "$RUNNER_TEMP/nasm.zip"
+        cd "$RUNNER_TEMP"
+        pwsh -NoProfile -Command 'Expand-Archive -LiteralPath nasm.zip -DestinationPath nasm'
+        "nasm/nasm-$NASM_VERSION/nasm.exe" -v
+        cygpath -w "$RUNNER_TEMP/nasm/nasm-$NASM_VERSION" >> "$GITHUB_PATH"

@@ -5,7 +5,7 @@
 #
 # Assembly: Windows x86-64 uses the NASM files when NASM is found, else OPENSSL_NO_ASM (C only); every other platform
 # assembles the .S files with its C compiler (each file is guarded for its own OS and CPU). The configure log says
-# which ("BoringSSL ...: assembly ...").
+# which ("BoringSSL ...: assembly ..."). With NEBULA_REQUIRE_NASM=ON in the environment (GitHub's jobs) no NASM is an error.
 include_guard(GLOBAL)
 
 set(nebula_bssl_dir "${CMAKE_CURRENT_LIST_DIR}/boringssl")
@@ -28,6 +28,9 @@ if(WIN32)
             set(nebula_bssl_asm ${BCM_SOURCES_NASM} ${CRYPTO_SOURCES_NASM})
             set(nebula_bssl_asm_kind "NASM (${NEBULA_NASM})")
         else()
+            if("$ENV{NEBULA_REQUIRE_NASM}" STREQUAL "ON")
+                message(FATAL_ERROR "BoringSSL's x86-64 assembly needs NASM, and none was found (NEBULA_REQUIRE_NASM is ON: this build makes a package)")
+            endif()
             set(nebula_bssl_asm_kind "none: OPENSSL_NO_ASM (no NASM found)")
         endif()
     endif()

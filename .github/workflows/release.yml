@@ -29,6 +29,8 @@ name: Release
 # game module with its profile, LumaLink and the importer), so that the tag's run after it finds them.
 # The Windows Setup, the Linux package and the Mac app hold the ray tracer; its shaders are compiled where the DirectX
 # Shader Compiler runs (the rt-spirv job), and the Linux build stops without them (NEBULA_REQUIRE_RT).
+# Every job that compiles a program sets NEBULA_REQUIRE_NASM: without NASM the movies' decoder would be its slow C functions, and the build
+# stops (cmake/dav1d.cmake, third_party/boringssl.cmake).
 # AMD's FSR 3 is in the Windows, Linux and Android packages: those jobs set NEBULA_REQUIRE_FSR3, so a build that leaves it out stops
 # (cmake/fidelityfx_vk_shaders.cmake). Its shader compiler runs on Windows only: the ffx-shaders job makes the headers and the Linux
 # job takes them (.github/actions/ffx-vk-shaders). Each package is checked to hold it (tools/check_fsr3_package.py).
@@ -80,6 +82,9 @@ env:
   DXC_ARCHIVE: dxc_2026_09_29.zip
   DXC_SHA256: ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1
   ANDROID_NDK: '28.2.13676358'
+  # NASM for Windows, the release PC's version (.github/actions/nasm); the digest is the one Scoop's and vcpkg's lists have for that file.
+  NASM_VERSION: '2.16.03'
+  NASM_SHA256: 3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6
   # The Linux AppImage's packer and the runtime it puts in front (P-353), pinned with their SHA-256 (GitHub's digest of each
   # asset): the runtime is the static one, which needs no FUSE 2 on the player's system.
   APPIMAGETOOL_VERSION: '1.9.1'
@@ -214,6 +219,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 300
     env:
+      NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_MODS: ${{ needs.release.outputs.mods }}
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
       NEBULA_REQUIRE_FSR3: 'ON'
@@ -238,6 +244,7 @@ jobs:
           name: ${{ matrix.cache }}
           stages: windows
           size: 1024M
+      - uses: ./.github/actions/nasm
       # dxc and fxc by their SHA-256: GitHub's own Windows SDK made other DXIL than the PC the releases are tested on.
       - uses: ./.github/actions/shader-compilers
       - name: Diagnostics address
@@ -287,6 +294,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 300
     env:
+      NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_MODS: ${{ needs.release.outputs.mods }}
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
     # Both CPU levels at once, as the programs' are.
@@ -303,6 +311,7 @@ jobs:
         with:
           name: windows-game-pgo-${{ matrix.level }}
           size: 640M
+      - uses: ./.github/actions/nasm
       - name: LLVM
         uses: ./.github/actions/llvm
       - name: Build the game module
@@ -603,6 +612,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
+      NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_MODS: ${{ needs.release.outputs.mods }}
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
       NEBULA_REQUIRE_FSR3: 'ON'
@@ -625,7 +635,7 @@ jobs:
       - name: Build tools and SDL's system libraries
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build pkg-config \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build nasm pkg-config \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
             libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev
@@ -808,6 +818,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 300
     env:
+      NEBULA_REQUIRE_NASM: 'ON'
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
       NEBULA_MODS: ${{ needs.release.outputs.mods }}
@@ -831,7 +842,7 @@ jobs:
         run: |
           echo "TOOLS=$HOME/nebula-tools" >> "$GITHUB_ENV"
           echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
-          brew install ninja
+          brew install ninja nasm
           # The row generator's libclang (native/CMakeLists.txt: a cross build looks under LLVM_ROOT).
           echo "LLVM_ROOT=$HOME/nebula-tools/toolchain/llvm" >> "$GITHUB_ENV"
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
@@ -1012,6 +1023,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
+      NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_MODS: ${{ needs.release.outputs.mods }}
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
       NEBULA_REQUIRE_FSR3: 'ON'
@@ -1058,7 +1070,7 @@ jobs:
       - name: Build tools and SDL's system libraries
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build pkg-config \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build nasm pkg-config \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
             libasound2-dev libpulse-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev

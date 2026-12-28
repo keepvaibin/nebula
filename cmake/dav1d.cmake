@@ -56,7 +56,13 @@ else()
 endif()
 
 # The kernels: which ones this target assembles.
-option(NEBULA_DAV1D_REQUIRE_KERNELS "Stop where dav1d's kernels cannot be built (no NASM 2.14 or later on x86-64)" OFF)
+# The environment's NEBULA_REQUIRE_NASM is the default: GitHub's jobs that build what players get set it (third_party/boringssl.cmake reads
+# it too), so that no package is made with the slow functions and only a warning in a log.
+set(nebula_dav1d_require_default OFF)
+if("$ENV{NEBULA_REQUIRE_NASM}" STREQUAL "ON")
+    set(nebula_dav1d_require_default ON)
+endif()
+option(NEBULA_DAV1D_REQUIRE_KERNELS "Stop where dav1d's kernels cannot be built (no NASM 2.14 or later on x86-64)" ${nebula_dav1d_require_default})
 set(nebula_dav1d_asm 0)
 set(nebula_dav1d_asm_lines "")
 set(nebula_dav1d_nasm_ok 0)
