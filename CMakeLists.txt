@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Nebula VERSION 2.0.1 LANGUAGES C CXX)
+project(Nebula VERSION 2.0.2 LANGUAGES C CXX)
 # What the host computes for the game (a stick's position above all) is the same bits on every CPU: no multiply and
 # add is fused into one rounding. Clang fuses them by default on CPUs with a fused multiply-add (arm64, and x86-64 at
 # AVX2): a tablet's stick then differed from a computer's by one ulp, and its replay from the computer's (N-1064). The
