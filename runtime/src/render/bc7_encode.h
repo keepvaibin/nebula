@@ -528,8 +528,10 @@ inline void colour_the_unseen(Texels& texels) noexcept {
     }
 }
 
-// A level's RGBA8 texels as rows of blocks; a block past the level's edge repeats its last column and row.
-inline void encode_level(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height, std::uint8_t* out) noexcept {
+// A level's RGBA8 texels as rows of blocks; a block past the level's edge repeats its last column and row. Without
+// `colour_unseen` the transparent texels keep their colour (a pack may hold something else there than a colour).
+inline void encode_level(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height, std::uint8_t* out,
+                         bool colour_unseen = true) noexcept {
     Texels texels, before{};
     const std::uint8_t* written = nullptr;
     for (std::uint32_t by = 0; by < height; by += 4u) {
@@ -550,7 +552,7 @@ inline void encode_level(const std::uint8_t* rgba, std::uint32_t width, std::uin
                 continue;
             }
             before = texels;
-            colour_the_unseen(texels);
+            if (colour_unseen) colour_the_unseen(texels);
             encode_block(texels, out);
             written = out;
         }

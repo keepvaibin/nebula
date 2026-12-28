@@ -458,7 +458,8 @@ add_custom_command(OUTPUT "${galaxy_utility_shader_dir}/utility_shaders_dxbc.h"
 
 # Mods' pictures (PNG, JPEG, DDS, WebP) are strangers' files. One build of what opens them serves every renderer, with the
 # host's guards: its header (picture_codecs.h) names no GPU type, and a header that does is refused (NEBULA_GPU_NONE, gpu_api.h).
-add_library(galaxy_picture_codecs STATIC runtime/src/render/texture_pack_codecs.cpp)
+add_library(galaxy_picture_codecs STATIC runtime/src/render/texture_pack_codecs.cpp
+    runtime/src/render/texture_pack_cache.cpp)
 target_compile_definitions(galaxy_picture_codecs PRIVATE NEBULA_GPU_NONE=1)
 target_link_libraries(galaxy_picture_codecs PUBLIC galaxy_runtime_abi PRIVATE nebula_webpdec)
 galaxy_host_options(galaxy_picture_codecs)
@@ -939,7 +940,7 @@ foreach(extra IN LISTS NEBULA_EXTRA_CMAKE)
 endforeach()
 
 # Tests of the renderer library.
-foreach(name render_config gpu_sampler texture_pack movie_playback frame_pass post_process render_core_host compose_rows)
+foreach(name render_config gpu_sampler texture_pack texture_pack_cache movie_playback frame_pass post_process render_core_host compose_rows)
     galaxy_test(galaxy_${name}_tests SOURCES ${render_src}/${name}_tests.cpp LIBS galaxy_render)
 endforeach()
 # A pack's and a mod's pictures through each renderer's own library, as its program loads them. The shared decoder's object

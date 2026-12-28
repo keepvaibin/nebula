@@ -59,7 +59,26 @@ private:
 struct BlockForms {
     bool bc1 = false;
     bool bc7 = false;
+    bool rgb565 = false;  // 16-bit texels, for a GPU without BC7
 };
+
+// A pack's RGBA8 picture in the smaller form the GPU has, where a player sees no difference: BC7, else (an opaque one on a
+// GPU without BC7) RGB565. It stays RGBA8 when a side is no multiple of 4, when the BC7 blocks miss the floor below, and
+// for 565 when it holds smooth slopes, which 565 shows as bands (nothing here is dithered).
+// Another number whenever the choice or the blocks written change (the disk cache's entries are made again).
+inline constexpr std::uint32_t kTexturePackEncoderVersion = 1u;
+// The floor of BC7: peak signal to noise over all levels, of all four channels and of alpha alone, and how much the share
+// of texels that pass an alpha test at the middle may change.
+inline constexpr double kPackPsnrFloor = 40.0;
+inline constexpr double kPackCoverageMost = 0.0005;
+struct PackQuality {
+    double psnr = 99.0;         // all four channels
+    double alpha_psnr = 99.0;
+    double coverage = 0.0;      // change of the share of texels at alpha 128 or more
+    double gradient = 0.0;      // share of the base level's tiles that are smooth slopes (565 only)
+};
+// True when `image` was changed. `quality`: what was measured (the survey of a pack).
+bool compress_texture_pack_pixels(DecodedTexturePixels& image, BlockForms forms, PackQuality* quality = nullptr);
 
 // A PNG (stb_image) or a DDS (its levels decoded) as RGBA8 levels, the ones it lacks made from the one above. A BC7 or BC1
 // DDS whose format `keep` has stays as its blocks are, byte for byte; the levels a BC7 one lacks are made from its last and

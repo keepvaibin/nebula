@@ -89,7 +89,9 @@ Files under `assets/` are namespaced as `MOD-ID:PATH`, guaranteeing they never c
 
 `textures/` overrides game textures by name, matching Nebula's texture pack system. Name files using either `MODEL/TEXTURE.png` (or `.dds`, which preserves custom mipmaps) or Dolphin `tex1_...` hashes (resolved once against your game data at install time). `MODEL` is the model filename without `.bdl`/`.bmd` and `TEXTURE` is the texture name (case-insensitive; run `lumalink list models` to inspect available names). Standalone `.bti` textures use only their filename. Names not present in the player's disc are skipped; running `lumalink check` against an imported game flags them with `L302`.
 
-Nebula loads `textures/` entries through its standard texture pack pipeline, logging any invalid image with the mod ID and path. Non-texture files inside `textures/` trigger error `L306`. Keep textures for custom mod models embedded in the model or under `assets/`, not in `textures/`.
+Nebula loads `textures/` entries through its standard texture pack pipeline, logging any invalid image with the mod ID and path.
+
+A PNG takes less video memory when Nebula can compress it without a visible difference: to BC7, or to 16-bit color on a GPU without BC7. This happens when the image is first used, and the result is kept in the `cache/texture_packs` folder of Nebula's data folder, so later starts are faster. A PNG stays uncompressed when it belongs to the HUD, a menu, an icon or a font, when its width or height is not a multiple of 4, or when compression would change it too much. A changed file is compressed again. The folder holds at most 4 GB. Non-texture files inside `textures/` trigger error `L306`. Keep textures for custom mod models embedded in the model or under `assets/`, not in `textures/`.
 
 A texture-only mod requires only `luma.json` and `layers/base/textures/`:
 

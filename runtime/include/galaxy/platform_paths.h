@@ -100,6 +100,13 @@ namespace galaxy {
     return data / "diagnostics";
 }
 
+// Where texture packs' cooked pictures are kept (galaxy/render/texture_pack_cache.h): <data>/cache/texture_packs; empty
+// without a data folder.
+[[nodiscard]] inline std::filesystem::path nebula_texture_pack_cache_directory() {
+    const std::filesystem::path data = nebula_data_directory();
+    return data.empty() ? std::filesystem::path{} : data / "cache" / "texture_packs";
+}
+
 // This process's id (a diagnostics file's name: runs sharing a data folder keep their own).
 [[nodiscard]] inline unsigned long current_process_id() noexcept {
 #if defined(_WIN32)

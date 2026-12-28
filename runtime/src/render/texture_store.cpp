@@ -9,6 +9,7 @@
 #include "galaxy/launch_args.h"
 
 #include "galaxy/loss_report.h"
+#include "galaxy/platform_paths.h"
 #include "galaxy/render/gpu_memory_error.h"
 #include "galaxy/render/texture_blocks.h"
 #include "galaxy/render/render_config.h"
@@ -1586,7 +1587,8 @@ void TextureStore::configure_texture_packs(const TexturePackSettings& settings) 
     if (!stager_set_) {
         // Before any load exists: the loader threads read it.
         packs_.set_stager([this](std::uint64_t size) { return backend_.create_upload_chunk(size); });
-        packs_.set_block_forms({backend_.supports_bc1(), backend_.supports_bc7()});
+        packs_.set_block_forms({backend_.supports_bc1(), backend_.supports_bc7(), backend_.supports_rgb565()});
+        packs_.set_cache_folder(nebula_texture_pack_cache_directory());
         if constexpr (TextureBackend::kMakesAnywhere) {
             packs_.set_maker([this](const TexturePackPixels& staged) {
                 const TextureBackend::Levels fill{&*staged.staging, 0u, staged.offsets.data(), staged.pitches.data()};

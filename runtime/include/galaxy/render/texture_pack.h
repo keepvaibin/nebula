@@ -14,12 +14,15 @@
 // TexturePacks owns the index of every pack folder (the player's pack and the mods' textures/ folders, a later folder
 // winning a name; built on a loader thread), the loaders (PNG through stb_image, DDS BC1-BC7 through bcdec or 32-bit
 // RGBA/BGRA, to RGBA8 levels, missing levels generated), the resident replacements (shared by the texture cache's
-// entries, held to a VRAM budget: Worth) and the dump writer. The texture cache uploads finished loads
+// entries, held to a VRAM budget: Worth) and the dump writer. A PNG goes to the GPU as BC7 (or RGB565) where nobody sees
+// the difference (picture_codecs.h compress_texture_pack_pixels), cooked once and kept on the disk
+// (texture_pack_cache.h). The texture cache uploads finished loads
 // through its own staging and backend (any GPU API). Render thread only, except where noted.
 
 #include "galaxy/render/gpu_types.h"
 #include "galaxy/render/gpu_texture_backend.h"
 #include "galaxy/render/picture_codecs.h"
+#include "galaxy/render/texture_pack_cache.h"
 
 #include <array>
 #include <atomic>
@@ -162,6 +165,8 @@ public:
     static constexpr std::chrono::milliseconds kLate{250};
     // The block formats the renderer's GPU samples: such DDS files are uploaded as they are. Set with the stager.
     void set_block_forms(BlockForms forms) { block_forms_ = forms; }
+    // Where the cooked forms of PNG pictures are kept; empty (the default): they are not kept. Before any load.
+    void set_cache_folder(std::filesystem::path folder) { cache_.set_folder(std::move(folder)); }
     void shutdown() noexcept;
 
     [[nodiscard]] bool enabled() const noexcept { return settings_.enabled && index_ != nullptr; }
@@ -273,6 +278,7 @@ public:
         std::filesystem::path file;
         bool dds = false;
         bool arbitrary = false;                   // _arb
+        bool plain = false;                       // of the HUD, a menu, an icon or a font: stays RGBA8
         std::vector<std::filesystem::path> mips;  // custom lower levels (_mip<n>) by level; empty where absent
     };
     struct Index {
@@ -371,6 +377,7 @@ private:
     std::optional<std::chrono::steady_clock::time_point> drawn_waits_;  // since when a drawn texture's load is on its way
     Maker maker_;
     BlockForms block_forms_;
+    TexturePackCache cache_;
     std::shared_ptr<const Index> index_;
     std::vector<Slot> slots_;
     std::deque<std::uint32_t> ready_queue_;

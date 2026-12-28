@@ -251,6 +251,7 @@ void TexturePacks::configure(const TexturePackSettings& settings) {
     submit([this, packs, categories_off, generation, reload] {
         std::shared_ptr<Index> index = read_packs(packs, categories_off, generation);
         index->reload = reload;
+        cache_.prune();
         std::lock_guard<std::mutex> lock(mutex_);
         // Two changes close together are read side by side: the one before, done last, never takes the last one's place.
         if (!built_ || built_->generation < generation) built_ = std::move(index);
@@ -302,6 +303,7 @@ std::shared_ptr<TexturePacks::Index> TexturePacks::build_index(std::span<const s
         std::uint8_t level;
         bool arbitrary;
         bool dds;
+        bool plain;
         std::pair<std::size_t, std::size_t> folder;  // priority: a later folder (and within one, a later pack by name) wins a name
     };
     std::vector<Found> found;
@@ -379,11 +381,13 @@ std::shared_ptr<TexturePacks::Index> TexturePacks::build_index(std::span<const s
                     keys = {key, key};
                 }
                 if (beside) ++index->files;
-                if (off != 0u && (off & galaxy::textures::category_bit(
-                                            galaxy::textures::category_of_pack_texture(keys[0], folder))) != 0u) {
-                    continue;
-                }
-                found.push_back({it->path(), keys, name->level, name->arbitrary, dds, priority});
+                using galaxy::textures::Category;
+                const Category category = galaxy::textures::category_of_pack_texture(keys[0], folder);
+                if ((off & galaxy::textures::category_bit(category)) != 0u) continue;
+                // What is drawn texel for texel: its hard edges and small writing stay whole.
+                const bool plain = category == Category::Hud || category == Category::Menus || category == Category::Icons ||
+                                   category == Category::Fonts;
+                found.push_back({it->path(), keys, name->level, name->arbitrary, dds, plain, priority});
             }
         }
     }
@@ -407,6 +411,7 @@ std::shared_ptr<TexturePacks::Index> TexturePacks::build_index(std::span<const s
                 record.file = f.path;
                 record.dds = f.dds;
                 record.arbitrary = f.arbitrary;
+                record.plain = f.plain;
                 index->records.push_back(std::move(record));
                 added = true;
             }
@@ -550,13 +555,26 @@ std::unique_ptr<TexturePacks::Load> TexturePacks::load(const Record& record, std
     result->slot = slot;
     result->generation = generation;
     std::string error;
+    // A PNG goes into a smaller form where the GPU has one and nothing is seen of it, once: after that the cache has it.
+    const bool compress = !record.dds && !record.plain && (block_forms_.bc7 || block_forms_.rgb565);
+    TexturePackCache::Key key;
+    TexturePackCache::Found cached = TexturePackCache::Found::None;
+    if (compress && cache_.on()) {
+        std::vector<std::filesystem::path> sources{record.file};
+        sources.insert(sources.end(), record.mips.begin(), record.mips.end());
+        key = cache_.key(sources, block_forms_);
+        cached = cache_.read(key, result->pixels);
+    }
     // A file with lower levels of its own as pictures is put together as texels.
     const bool mips = std::any_of(record.mips.begin(), record.mips.end(), [](const auto& mip) { return !mip.empty(); });
-    if (!load_texture_pack_image(record.file, record.dds, result->pixels, &error, mips ? BlockForms{} : block_forms_)) {
+    if (cached == TexturePackCache::Found::Cooked) {
+        // As it was cooked.
+    } else if (!load_texture_pack_image(record.file, record.dds, result->pixels, &error, mips ? BlockForms{} : block_forms_)) {
         std::cerr << "[texture-pack] skipped " << display(record.file.filename()) << ": " << error << '\n';
         result->failed = true;
     } else {
         // Custom lower levels (PNG _mip<n>) in place of generated ones, where their size is right.
+        bool odd = false;
         for (std::size_t level = 1; level < record.mips.size() && level < result->pixels.levels.size(); ++level) {
             if (record.mips[level].empty()) continue;
             TexturePackPixels mip;
@@ -564,7 +582,13 @@ std::unique_ptr<TexturePacks::Load> TexturePacks::load(const Record& record, std
                 mip.width == std::max(1u, result->pixels.width >> level) &&
                 mip.height == std::max(1u, result->pixels.height >> level)) {
                 result->pixels.levels[level] = std::move(mip.levels[0]);
+            } else {
+                odd = true;  // the picture stays as it was before there was a smaller form
             }
+        }
+        if (compress && !odd && cached != TexturePackCache::Found::Kept) {
+            const bool smaller = compress_texture_pack_pixels(result->pixels, block_forms_);
+            cache_.write(key, smaller ? &result->pixels : nullptr);
         }
     }
     if (!result->failed && stager_) {

@@ -16,6 +16,8 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <new>
@@ -350,6 +352,132 @@ bool keep_dds_blocks(const DdsLayout& layout, const std::uint8_t* file, BlockFor
     return true;
 }
 
+// Adds what BC7 blocks miss of the level they were made from.
+struct Miss {
+    std::uint64_t all = 0, alpha = 0, texels = 0;
+    std::int64_t covered = 0;  // texels that came to pass an alpha test at the middle, less those that ceased to
+};
+// `blank`: the colour of a texel that is not seen is nothing, and is not held against the blocks.
+void add_miss(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height, const std::uint8_t* blocks, bool blank, Miss& miss) {
+    std::uint8_t block[64];
+    for (std::uint32_t by = 0; by < height; by += 4u) {
+        for (std::uint32_t bx = 0; bx < width; bx += 4u, blocks += 16) {
+            decode_bc7(blocks, block, 16u);
+            for (std::uint32_t y = 0; y < 4u && by + y < height; ++y) {
+                const std::uint8_t* p = rgba + (static_cast<std::size_t>(by + y) * width + bx) * 4u;
+                const std::uint8_t* q = block + y * 16u;
+                for (std::uint32_t x = 0; x < 4u && bx + x < width; ++x, p += 4, q += 4) {
+                    int colour = 0;
+                    if (!blank || p[3] > bc7::kUnseen) {
+                        for (int c = 0; c < 3; ++c) colour += (p[c] - q[c]) * (p[c] - q[c]);
+                    }
+                    const int alpha = (p[3] - q[3]) * (p[3] - q[3]);
+                    miss.all += static_cast<std::uint64_t>(colour + alpha);
+                    miss.alpha += static_cast<std::uint64_t>(alpha);
+                    miss.covered += static_cast<int>(q[3] >= 128u) - static_cast<int>(p[3] >= 128u);
+                    ++miss.texels;
+                }
+            }
+        }
+    }
+}
+
+double psnr(std::uint64_t squares, std::uint64_t values) {
+    return squares == 0u || values == 0u ? 99.0 : 10.0 * std::log10(255.0 * 255.0 * static_cast<double>(values) / static_cast<double>(squares));
+}
+
+// Whether all the fully transparent texels are of one colour (a fill, not something kept beside the alpha).
+bool transparent_is_blank(const std::vector<std::uint8_t>& rgba) {
+    const std::uint8_t* fill = nullptr;
+    for (std::size_t i = 0; i < rgba.size(); i += 4u) {
+        if (rgba[i + 3u] != 0u) continue;
+        if (fill == nullptr) {
+            fill = rgba.data() + i;
+        } else if (std::memcmp(fill, rgba.data() + i, 3u) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The share of 16x16 tiles of the base level that are a smooth slope: no step between neighbours above three levels, and
+// colours that do change. 565's steps of four and eight levels show as bands there.
+double smooth_slopes(const DecodedTexturePixels& image) {
+    const std::uint8_t* const rgba = image.levels[0].data();
+    const std::size_t pitch = static_cast<std::size_t>(image.width) * 4u;
+    std::uint64_t tiles = 0, slopes = 0;
+    for (std::uint32_t ty = 0; ty < image.height; ty += 16u) {
+        for (std::uint32_t tx = 0; tx < image.width; tx += 16u, ++tiles) {
+            const std::uint32_t w = std::min(16u, image.width - tx), h = std::min(16u, image.height - ty);
+            int low[3] = {255, 255, 255}, high[3] = {0, 0, 0}, step = 0;
+            for (std::uint32_t y = 0; y < h && step <= 3; ++y) {
+                const std::uint8_t* p = rgba + static_cast<std::size_t>(ty + y) * pitch + tx * 4u;
+                for (std::uint32_t x = 0; x < w; ++x, p += 4) {
+                    for (int c = 0; c < 3; ++c) {
+                        low[c] = std::min<int>(low[c], p[c]);
+                        high[c] = std::max<int>(high[c], p[c]);
+                        if (x != 0u) step = std::max(step, std::abs(p[c] - p[c - 4]));
+                        if (y != 0u) step = std::max(step, std::abs(p[c] - p[static_cast<std::ptrdiff_t>(c) - static_cast<std::ptrdiff_t>(pitch)]));
+                    }
+                }
+            }
+            if (step <= 3 && std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]}) >= 2) ++slopes;
+        }
+    }
+    return tiles == 0u ? 0.0 : static_cast<double>(slopes) / static_cast<double>(tiles);
+}
+
+bool compress_pixels(DecodedTexturePixels& image, BlockForms forms, PackQuality& quality) {
+    if (image.format != TexelFormat::Rgba8 || image.levels.empty() || image.width % 4u != 0u || image.height % 4u != 0u) return false;
+    std::vector<std::vector<std::uint8_t>> levels(image.levels.size());
+    if (forms.bc7) {
+        Miss miss;
+        // Then those texels take their neighbours' colour, as the game's own textures' do (bc7_encode.h).
+        const bool blank = transparent_is_blank(image.levels[0]);
+        for (std::size_t l = 0; l < image.levels.size(); ++l) {
+            const std::uint32_t w = image.level_width(l), h = image.level_height(l);
+            levels[l].resize(static_cast<std::size_t>((w + 3u) / 4u) * ((h + 3u) / 4u) * 16u);
+            bc7::encode_level(image.levels[l].data(), w, h, levels[l].data(), blank);
+            add_miss(image.levels[l].data(), w, h, levels[l].data(), blank, miss);
+            // A base level under the floor ends it before the rest is encoded.
+            if (l == 0u && psnr(miss.all, miss.texels * 4u) < kPackPsnrFloor) break;
+        }
+        quality.psnr = psnr(miss.all, miss.texels * 4u);
+        quality.alpha_psnr = psnr(miss.alpha, miss.texels);
+        quality.coverage = miss.texels == 0u ? 0.0 : static_cast<double>(std::abs(miss.covered)) / static_cast<double>(miss.texels);
+        if (quality.psnr < kPackPsnrFloor || quality.alpha_psnr < kPackPsnrFloor || quality.coverage > kPackCoverageMost) return false;
+        image.format = TexelFormat::Bc7;
+    } else if (forms.rgb565) {
+        for (const auto& level : image.levels) {
+            for (std::size_t i = 3; i < level.size(); i += 4u) {
+                if (level[i] != 255u) return false;
+            }
+        }
+        quality.gradient = smooth_slopes(image);
+        if (quality.gradient > 0.02) return false;
+        std::uint64_t squares = 0, texels = 0;
+        for (std::size_t l = 0; l < image.levels.size(); ++l) {
+            const std::vector<std::uint8_t>& from = image.levels[l];
+            levels[l].resize(from.size() / 2u);
+            for (std::size_t i = 0; i < from.size() / 4u; ++i, ++texels) {
+                const std::uint8_t* const p = from.data() + i * 4u;
+                const std::uint32_t r = (p[0] * 31u + 127u) / 255u, g = (p[1] * 63u + 127u) / 255u, b = (p[2] * 31u + 127u) / 255u;
+                const int dr = p[0] - static_cast<int>((r * 255u + 15u) / 31u), dg = p[1] - static_cast<int>((g * 255u + 31u) / 63u),
+                          db = p[2] - static_cast<int>((b * 255u + 15u) / 31u);
+                squares += static_cast<std::uint64_t>(dr * dr + dg * dg + db * db);
+                const auto texel = static_cast<std::uint16_t>(r << 11u | g << 5u | b);
+                std::memcpy(levels[l].data() + i * 2u, &texel, sizeof(texel));
+            }
+        }
+        quality.psnr = psnr(squares, texels * 3u);
+        image.format = TexelFormat::Rgb565;
+    } else {
+        return false;
+    }
+    image.levels = std::move(levels);
+    return true;
+}
+
 // One DDS level as RGBA8.
 bool decode_dds_level(DdsFormat format, const std::uint8_t* src, std::uint32_t width, std::uint32_t height,
                       std::vector<std::uint8_t>& out) {
@@ -525,6 +653,15 @@ bool load_texture_pack_image(const std::filesystem::path& file, bool dds, Decode
     out = DecodedTexturePixels{};
     if (error != nullptr) *error = "not enough memory for the picture";
     return false;
+}
+
+bool compress_texture_pack_pixels(DecodedTexturePixels& image, BlockForms forms, PackQuality* quality) {
+    PackQuality unused;
+    try {
+        return compress_pixels(image, forms, quality != nullptr ? *quality : unused);
+    } catch (const std::bad_alloc&) {
+        return false;  // no memory to encode it: it stays as it is
+    }
 }
 
 bool load_mod_picture(const std::filesystem::path& file, std::uint32_t side_most, DecodedTexturePixels& out, std::string* error) {

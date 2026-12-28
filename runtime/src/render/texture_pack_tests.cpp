@@ -2189,6 +2189,86 @@ void test_mean_colour(Gpu& gpu) {
     expect(store.mean_colour(id) == 0u, "mean colour: none once freed");
 }
 
+// What becomes of a PNG's levels before they go to the GPU (compress_texture_pack_pixels).
+void test_smaller_forms(const std::filesystem::path& root) {
+    const auto picture = [&](const char* name, std::uint32_t side, const auto& texel) {
+        std::vector<std::uint8_t> rgba(std::size_t{side} * side * 4u);
+        for (std::uint32_t y = 0; y < side; ++y) {
+            for (std::uint32_t x = 0; x < side; ++x) {
+                const std::array<std::uint8_t, 4> t = texel(x, y);
+                std::memcpy(rgba.data() + (std::size_t{y} * side + x) * 4u, t.data(), 4u);
+            }
+        }
+        const std::filesystem::path file = root / name;
+        expect(write_png(file, side, side, rgba.data()), "smaller forms: PNG written");
+        TexturePackPixels out;
+        expect(load_texture_pack_image(file, false, out, nullptr), "smaller forms: PNG read");
+        return out;
+    };
+    const auto byte = [](std::uint32_t v) { return static_cast<std::uint8_t>(v); };
+    std::mt19937 random(7u);
+    constexpr BlockForms kBc7{true, true, false}, k565{false, false, true};
+
+    // One hue through each block: BC7 keeps it.
+    const auto soft = [&](std::uint32_t x, std::uint32_t) { return std::array<std::uint8_t, 4>{byte(40u + x), byte(40u + x), byte(90u + x), 255u}; };
+    TexturePackPixels image = picture("soft.png", 64u, soft);
+    const std::size_t levels = image.levels.size();
+    PackQuality quality;
+    expect(compress_texture_pack_pixels(image, kBc7, &quality) && image.format == TexelFormat::Bc7 && quality.psnr >= kPackPsnrFloor,
+           "a soft picture becomes BC7");
+    expect(image.levels.size() == levels && levels == 7u && image.levels[0].size() == 16u * 16u * 16u && image.levels[5].size() == 16u &&
+               image.levels[6].size() == 16u,
+           "with every level, those under 4x4 as one block");
+
+    // Every texel its own colour and alpha: no block form holds it.
+    TexturePackPixels noise = picture("noise.png", 64u, [&](std::uint32_t, std::uint32_t) {
+        const std::uint32_t v = random();
+        return std::array<std::uint8_t, 4>{byte(v), byte(v >> 8u), byte(v >> 16u), byte(v >> 24u)};
+    });
+    const std::vector<std::uint8_t> before = noise.levels[0];
+    expect(!compress_texture_pack_pixels(noise, kBc7, &quality) && noise.format == TexelFormat::Rgba8 && noise.levels[0] == before &&
+               quality.psnr < kPackPsnrFloor,
+           "a picture under the floor stays as it is");
+
+    // A cutout with a hard edge keeps its coverage.
+    TexturePackPixels cut = picture("cut.png", 64u, [&](std::uint32_t x, std::uint32_t y) {
+        const bool in = (x - 32) * (x - 32) + (y - 32) * (y - 32) < 700u;
+        return std::array<std::uint8_t, 4>{byte(in ? 200u : 0u), byte(in ? 120u : 0u), byte(in ? 40u : 0u), byte(in ? 255u : 0u)};
+    });
+    expect(compress_texture_pack_pixels(cut, kBc7, &quality) && quality.coverage <= kPackCoverageMost && quality.alpha_psnr >= kPackPsnrFloor,
+           "a cutout becomes BC7 with its coverage");
+
+    TexturePackPixels odd = picture("odd.png", 62u, soft);
+    expect(!compress_texture_pack_pixels(odd, kBc7) && odd.format == TexelFormat::Rgba8, "a side no multiple of 4: RGBA8");
+    TexturePackPixels none = picture("none.png", 64u, soft);
+    expect(!compress_texture_pack_pixels(none, BlockForms{}) && none.format == TexelFormat::Rgba8, "no smaller form on this GPU");
+
+    // 565: a grainy opaque picture only; a smooth slope would band, and alpha has no place in it.
+    TexturePackPixels slope = picture("slope.png", 64u, [&](std::uint32_t x, std::uint32_t y) {
+        return std::array<std::uint8_t, 4>{byte(80u + y / 2u), byte(120u + y / 2u), byte(200u + x / 4u), 255u};
+    });
+    expect(!compress_texture_pack_pixels(slope, k565, &quality) && slope.format == TexelFormat::Rgba8 && quality.gradient > 0.9,
+           "565: a smooth slope stays RGBA8");
+    TexturePackPixels grain = picture("grain.png", 64u, [&](std::uint32_t, std::uint32_t) {
+        return std::array<std::uint8_t, 4>{byte(random() % 200u), byte(random() % 200u), byte(random() % 200u), 255u};
+    });
+    const std::vector<std::uint8_t> texels = grain.levels[0];
+    expect(compress_texture_pack_pixels(grain, k565) && grain.format == TexelFormat::Rgb565 && grain.levels[0].size() == 64u * 64u * 2u,
+           "565: a grainy opaque picture");
+    bool near_enough = grain.format == TexelFormat::Rgb565;
+    for (std::size_t i = 0; near_enough && i < 64u * 64u; ++i) {
+        std::uint16_t t = 0;
+        std::memcpy(&t, grain.levels[0].data() + i * 2u, 2u);
+        const int back[3] = {((t >> 11u) * 255 + 15) / 31, (((t >> 5u) & 63) * 255 + 31) / 63, ((t & 31) * 255 + 15) / 31};
+        for (int c = 0; c < 3; ++c) near_enough = near_enough && std::abs(back[c] - texels[i * 4u + static_cast<std::size_t>(c)]) <= (c == 1 ? 2 : 4);
+    }
+    expect(near_enough, "565: each texel the nearest colour");
+    TexturePackPixels glass = picture("glass.png", 64u, [&](std::uint32_t, std::uint32_t) {
+        return std::array<std::uint8_t, 4>{byte(random() % 200u), 0u, 0u, 254u};
+    });
+    expect(!compress_texture_pack_pixels(glass, k565) && glass.format == TexelFormat::Rgba8, "565: not with alpha");
+}
+
 int main() {
     set_names();
     test_level_bytes();
@@ -2197,6 +2277,9 @@ int main() {
     const std::filesystem::path root = galaxy::test_temp_path("nebula-texture-pack-test");
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root);
+    // The texture store keeps cooked pictures in the data folder: a test's, never the player's.
+    SetEnvironmentVariableW(L"LOCALAPPDATA", (root / "data").c_str());
+    test_smaller_forms(root);
     test_dds(root);
     test_dds_blocks(root);
     test_room();
