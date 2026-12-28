@@ -90,13 +90,13 @@ I recommend installing Nebula with Xcode's tools, since you can turn on Extended
 
 ### With your paid Apple Developer account
 
-1. In Xcode, open **Settings** > **Accounts** and add your Apple ID.
+1. In Xcode, open **Settings** > **Accounts** and add your Apple ID. If you don't have a certificate yet, select **Manage Certificates**, click **+**, and choose **Apple Development**.
 1. Connect your iPhone or iPad to your Mac. On the device, go to **Settings** > **Privacy & Security** > **Developer Mode**, turn it on, and restart the device.
 1. Go to [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources) on Apple's website and make an App ID for `dev.nebula.galaxy`. Turn on **Extended Virtual Addressing** in its list of capabilities.
 
    If Apple says that ID isn't available, use one of your own, like `com.yourname.nebula`. Then change `dev.nebula.galaxy` to your ID in `platform/ios/Info.ios.plist.in`.
 
-1. On the same website, make an **iOS App Development** provisioning profile for that App ID. Select your certificate and your device, then download the profile.
+1. On the same website, make an **iOS App Development** provisioning profile for that App ID. Select your certificate and your device, then download the profile. If your device isn't in the list, add it under **Devices** with its UDID first. To see the UDID, select your device in Finder and click the text below its name.
 1. Find the name of your certificate with this command. It looks like `Apple Development: you@example.com (TEAMID)`.
 
    ```sh

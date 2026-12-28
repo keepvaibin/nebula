@@ -97,6 +97,20 @@ On these systems, Nebula can only play cutscenes in its own `.nmov` format, whic
    | Windows | `nebula-import.exe` in the `versions\<version>` folder of your Nebula installation |
    | macOS | The Mac app doesn't include `nebula-import`. You can build it from Nebula's source with `cargo build --release --locked -p nebula-import`, make the files on a Windows or Linux computer, or [make a `.luma` mod](#making-a-luma-mod-with-lumalink) instead. |
 
+   To convert all nine at once, use one of these commands with the full path in place of `nebula-import`.
+
+   On macOS and Linux:
+
+   ```sh
+   for f in av1/*.webm; do nebula-import movie "$f" "$(basename "$f" .webm).nmov"; done
+   ```
+
+   On Windows, in PowerShell:
+
+   ```powershell
+   Get-ChildItem av1\*.webm | ForEach-Object { & "nebula-import.exe" movie $_.FullName "$($_.BaseName).nmov" }
+   ```
+
 1. Add the `.nmov` files to Nebula:
 
    * **macOS and Linux:** Go to **Settings** > **Graphics**, select **Open** next to **Movies folder**, and copy the files into that folder. Then close Nebula and open it again.
