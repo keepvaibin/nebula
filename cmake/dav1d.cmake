@@ -115,6 +115,11 @@ if(nebula_dav1d_nasm_ok)
         set(CMAKE_ASM_NASM_OBJECT_FORMAT elf64)
     endif()
     enable_language(ASM_NASM)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_OBJCOPY)
+        # NASM writes each source's whole path into its ELF object, and the program's symbol table would keep the folder it was built in
+        # (the C compiler has -ffile-prefix-map for that, NASM nothing). The object gives up its local names; the kernels keep theirs.
+        list(APPEND CMAKE_ASM_NASM_COMPILE_OBJECT "\"${CMAKE_OBJCOPY}\" --strip-unneeded <OBJECT>")
+    endif()
     set(nebula_dav1d_asm 1)
 elseif(nebula_dav1d_aarch64 AND NOT MSVC)
     # The .S files through the C compiler, for the C compiler's target (the Mac's toolchain names it for C only).
