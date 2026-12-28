@@ -4,14 +4,23 @@
 #
 # galaxy_test(name SOURCES ... [LIBS ...] [ARGS ...]): an executable from SOURCES linked with LIBS, registered with
 # ctest (run with ARGS). The tests compile warning-free with every warning the compiler gives an error. Each has a data
-# folder of its own (test_own_folder.cpp): none can write over the settings and saves of whoever runs it.
+# folder of its own (galaxy_test_own_folder): none can write over the settings and saves of whoever runs it.
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/runtime_libs.cmake")
 
 enable_testing()
+# test_own_folder.cpp compiled once, its object linked into every test: in a static library a test that names nothing of it
+# would go without its initialiser.
+add_library(galaxy_test_own_folder OBJECT "${galaxy_root}/runtime/src/test_own_folder.cpp")
+target_include_directories(galaxy_test_own_folder PRIVATE "${galaxy_root}/runtime/include")
+target_compile_features(galaxy_test_own_folder PRIVATE cxx_std_20)
+target_link_libraries(galaxy_test_own_folder PRIVATE galaxy_runtime_abi)
+if(MSVC)
+    target_compile_options(galaxy_test_own_folder PRIVATE /W4 ${NEBULA_WARNINGS_AS_ERRORS} /permissive- /EHsc)
+endif()
 function(galaxy_test name)
     cmake_parse_arguments(arg "" "" "SOURCES;LIBS;ARGS" ${ARGN})
-    add_executable(${name} "${galaxy_root}/runtime/src/test_own_folder.cpp" ${arg_SOURCES})
+    add_executable(${name} $<TARGET_OBJECTS:galaxy_test_own_folder> ${arg_SOURCES})
     target_include_directories(${name} PRIVATE "${galaxy_root}/runtime/include")
     target_compile_features(${name} PRIVATE cxx_std_20)
     target_link_libraries(${name} PRIVATE galaxy_runtime_abi ${arg_LIBS})
