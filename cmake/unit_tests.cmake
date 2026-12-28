@@ -456,6 +456,9 @@ galaxy_test(galaxy_movie_upscale_tests SOURCES ${render_src}/movie_upscale_tests
 
 # What the written materials draw, from their own files on Windows' software device (material_shader_harness.h).
 if(WIN32)
+    # The Direct3D 11 replay binds only what a draw changes (d3d11/bound_state.h).
+    galaxy_test(galaxy_d3d11_bound_state_tests SOURCES ${render_src}/core/d3d11_bound_state_tests.cpp)
+    target_include_directories(galaxy_d3d11_bound_state_tests PRIVATE "${galaxy_root}/runtime/src")
     galaxy_test(galaxy_material_shader_tests SOURCES ${render_src}/material_shader_tests.cpp ${render_src}/movie_upscale.cpp)
     target_compile_definitions(galaxy_material_shader_tests PRIVATE
         GALAXY_MATERIALS_DIR="${galaxy_root}/runtime/src/render/materials")

@@ -10,6 +10,7 @@
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/d3d11/renderer_d3d11.h"
 #include "render/core/sampler_renewal.h"
+#include "render/d3d11/bound_state.h"
 #include "../dxgi_pacing.h"
 
 #include "galaxy/content_viewport.h"
@@ -1267,8 +1268,7 @@ void RendererD3D11::flush_draws() {
     root_first_.assign(pass_ops_.size(), 0u);
     std::size_t written = write_roots(0u, true);
     bind_root(root_carried_first_);
-    D3D11_PRIMITIVE_TOPOLOGY topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
-    const d3d11::Pipeline* bound = nullptr;  // its depth and stencil state takes a StencilReference's value
+    d3d11::BoundState<ID3D11DeviceContext> bound(ctx);
     for (std::size_t index = 0; index < pass_ops_.size(); ++index) {
         const gpu::DrawOp& op = pass_ops_[index];
         switch (op.kind) {
@@ -1277,18 +1277,8 @@ void RendererD3D11::flush_draws() {
             if (pipeline == nullptr) {
                 break;
             }
-            ctx->IASetInputLayout(pipeline->input.Get());
-            ctx->VSSetShader(pipeline->vertex.Get(), nullptr, 0u);
-            ctx->PSSetShader(pipeline->pixel.Get(), nullptr, 0u);
-            ctx->OMSetBlendState(pipeline->blend.Get(), nullptr, pipeline->sample_mask);
-            ctx->RSSetState(pipeline->rasterizer.Get());
-            ctx->OMSetDepthStencilState(pipeline->depth_stencil.Get(), pipeline->stencil_reference);
-            bound = pipeline;
+            bound.pipeline(*pipeline);
             plain_pipeline_ = pipeline;
-            if (pipeline->topology != topology) {
-                topology = pipeline->topology;
-                ctx->IASetPrimitiveTopology(topology);
-            }
             break;
         }
         case gpu::DrawOp::Kind::View:
@@ -1327,11 +1317,10 @@ void RendererD3D11::flush_draws() {
             const auto* textures = reinterpret_cast<const d3d11::BoundTable*>(static_cast<std::uintptr_t>(op.a[0]));
             const auto* samplers = reinterpret_cast<const d3d11::BoundTable*>(static_cast<std::uintptr_t>(op.a[1]));
             if (textures != nullptr) {
-                ctx->PSSetShaderResources(0u, textures->count,
-                                          reinterpret_cast<ID3D11ShaderResourceView* const*>(textures->items.data()));
+                bound.textures(*textures);
             }
             if (samplers != nullptr) {
-                ctx->PSSetSamplers(0u, samplers->count, reinterpret_cast<ID3D11SamplerState* const*>(samplers->items.data()));
+                bound.samplers(*samplers);
             }
             break;
         }
@@ -1346,9 +1335,7 @@ void RendererD3D11::flush_draws() {
             break;
         }
         case gpu::DrawOp::Kind::StencilReference:
-            if (bound != nullptr) {
-                ctx->OMSetDepthStencilState(bound->depth_stencil.Get(), op.w[0]);
-            }
+            bound.stencil_reference(op.w[0]);
             break;
         case gpu::DrawOp::Kind::Viewport: {
             gpu::ViewportRect rect;
