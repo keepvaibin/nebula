@@ -3,12 +3,14 @@
 
 #include "Game/LiveActor/LiveActor.hpp"
 #include "Game/LiveActor/LodCtrl.hpp"
+#include "Game/LiveActor/MirrorCamera.hpp"
 #include "Game/LiveActor/ModelObj.hpp"
 #include "Game/LiveActor/ModelManager.hpp"
 #include "Game/LiveActor/PartsModel.hpp"
 #include "Game/Render/Model.hpp"
 #include "Game/Render/ModelData.hpp"
 #include "Game/Scene/SceneFunction.hpp"
+#include "Game/Render/FrameList.hpp"
 #include "Game/Render/GameTexture.hpp"
 #include "Game/Render/Material.hpp"
 #include "Game/System/LumaDraw.hpp"
@@ -17,10 +19,12 @@
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/LumaTable.hpp"
 #include "Game/System/ResourceHolder.hpp"
+#include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/FileUtil.hpp"
 #include "Game/Util/FixedPosition.hpp"
 #include "Game/Util/HashUtil.hpp"
 #include "Game/Util/JointUtil.hpp"
+#include "Game/Util/LightUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
 #include "Game/Util/ModelUtil.hpp"
 #include "Game/Util/PlayerUtil.hpp"
@@ -2066,6 +2070,81 @@ namespace luma {
                         showParts(pPart, rAttached.shown == 1);
                     }
                 }
+            }
+
+            namespace {
+                // Added to a mesh's number (NebulaFrameItem::part) in the mirror's picture: the scene's draw of the mesh
+                // keeps its own, so neither a picture between two steps nor the tracer takes one for the other.
+                const u32 cMirrorPart = 0x800;
+
+                // Whether the part shows in the mirror's picture: drawn in the scene, and not wholly behind the glass
+                // (one held at places of the world is left to the mirror's near plane).
+                bool inMirror(const Part& rPart) {
+                    const PartsModel* const pActor = rPart.actor;
+                    if (pActor == nullptr || pActor->mIsDead || MR::isDead(pActor) || MR::isHiddenModel(pActor) ||
+                        MR::isNoEntryDrawBuffer(pActor) || MR::getModel(pActor) == nullptr) {
+                        return false;
+                    }
+                    const f32 distance = MR::getDistanceToMirror(pActor->mPosition);
+                    if (distance >= 0.0f || rPart.posed != 0) {
+                        return true;
+                    }
+                    f32 radius = 0.0f;
+                    MR::calcModelBoundingRadius(&radius, pActor);
+                    return distance >= -radius;
+                }
+
+                // Its meshes of one kind, in the model's order, as its draw buffer draws them (DrawBufferShapeDrawer::draw).
+                void drawMirrored(const Part& rPart, bool translucent) {
+                    Model* const pModel = MR::getModel(rPart.actor);
+                    const ModelData* const pData = pModel->getModelData();
+                    if (rPart.host == MR::getPlayerDemoActor()) {
+                        MR::loadLightPlayer();
+                    } else {
+                        MR::loadLight(MR::LightType_Planet);
+                        MR::loadActorLight(rPart.actor);
+                    }
+                    for (u32 i = 0; i < pData->getMaterialCount(); i++) {
+                        Material* const pShared = pData->getMaterialAt(i);
+                        MeshEntry* const pEntry = pModel->getMeshEntry(pShared->getMesh()->getIndex());
+                        if (pShared->isTranslucent() != translucent || pEntry->mMesh->isHidden() || pEntry->isHidden()) {
+                            continue;
+                        }
+                        MaterialDraw draw(pShared);
+                        if (pEntry->mMaterial != pShared) {
+                            draw.sendOwn(pEntry->mMaterial, pShared);
+                        }
+                        const u32 item = Frame::itemCount();
+                        draw.draw(pModel, pEntry->mMesh);
+                        if (Frame::itemCount() == item + 1) {
+                            Frame::itemAt(item).part |= cMirrorPart;
+                        }
+                    }
+                }
+            }  // namespace
+
+            void drawMirror(bool translucent) {
+                if (sParts == nullptr) {
+                    return;
+                }
+                // The poses are the scene's, taken under its own camera: the blocks made here take the mirror's in its
+                // place and are not kept (Model::poseBlock), so the scene's draws find the models as they were.
+                const f32 (*const pOverride)[4] = ModelSys::mViewOverride;
+                const u32 overrideRole = ModelSys::mViewOverrideRole;
+                ModelSys::mViewOverride = MR::getMirrorCameraViewMtx();
+                ModelSys::mViewOverrideRole = NEBULA_CAMERA_MIRROR;
+                for (const Part* pPart = sParts; pPart != nullptr; pPart = pPart->next) {
+                    if (!pPart->busy) {
+                        continue;
+                    }
+                    for (const Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                        if (inMirror(*p)) {
+                            drawMirrored(*p, translucent);
+                        }
+                    }
+                }
+                ModelSys::mViewOverride = pOverride;
+                ModelSys::mViewOverrideRole = overrideRole;
             }
 
             void released(const void* pStart, const void* pEnd) {

@@ -13,6 +13,8 @@ namespace luma {
         void prepare();
         // SceneExecutor's opaque list, with the game's own Mii heads: the mods' heads.
         void draw();
+        // GameScene::drawMirror, between its opaque and translucent lists: the heads as the mirror's camera sees them.
+        void drawMirror();
         // svc.state (LumaState.cpp): the newest handle so far; before a restore end what is newer; after it match the game to the table.
         u64 stateMark();
         void stateRewinding(u64 mark);

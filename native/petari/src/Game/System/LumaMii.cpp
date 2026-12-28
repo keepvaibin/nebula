@@ -2,6 +2,7 @@
 #include "Game/System/LumaMii.hpp"
 
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/LiveActor/MirrorCamera.hpp"
 #include "Game/Mii/Mii.hpp"
 #include "Game/Mii/MiiHead.hpp"
 #include "Game/NPC/NebulaMiiIcons.hpp"
@@ -984,20 +985,66 @@ namespace luma {
                        !(MR::isClipped(pHost) && !pHost->mFlag.mIsDrawnClipped) && !MR::isHiddenModel(pHost);
             }
 
-            void drawPass(const ::Mii::Style& rStyle, bool opaque) {
+            // A head wholly behind the mirror is left out of its picture; the mirror's own near plane cuts the rest.
+            const f32 cBehindMirror = -150.0f;
+
+            // The head's place this frame, or false when it is not in this picture.
+            bool place(const Entry& rEntry, bool mirror) {
+                if (rEntry.handle == 0 || !drawable(rEntry)) {
+                    return false;
+                }
+                Mtx world;
+                headMatrix(rEntry, world);
+                if (mirror && MR::getDistanceToMirror(Vec3f(world[0][3], world[1][3], world[2][3])) < cBehindMirror) {
+                    return false;
+                }
+                rEntry.head->setMatrix(world);
+                return true;
+            }
+
+            void drawPass(const ::Mii::Style& rStyle, bool opaque, bool mirror, const bool* pPlaced) {
                 for (u32 i = 0; i < sHigh; i++) {
-                    const Entry& rEntry = sHeads[i];
-                    if (rEntry.handle == 0 || !drawable(rEntry)) {
+                    if (!pPlaced[i]) {
                         continue;
                     }
+                    const Entry& rEntry = sHeads[i];
                     MotionSignal::drawObject(rEntry.slot, rEntry.epoch);
-                    Frame::setPart(NEBULA_PART_MOD_MII + (opaque ? 0u : 16u));
+                    // The mirror's numbers are its own, so a picture between two steps never pairs them with the scene's.
+                    Frame::setPart(NEBULA_PART_MOD_MII + (opaque ? 0u : 16u) + (mirror ? 32u : 0u));
                     if (opaque) {
                         rEntry.head->drawOpa(rStyle);
                     } else {
                         rEntry.head->drawXlu(rStyle);
                     }
                 }
+            }
+
+            // Both passes under the camera of ModelSys::mViewMtx, lit as MiiFacePartsHolder::draw lights the game's own.
+            void drawHeads(bool mirror) {
+                bool placed[kMostHeads];
+                bool any = false;
+                for (u32 i = 0; i < sHigh; i++) {
+                    placed[i] = place(sHeads[i], mirror);
+                    any = any || placed[i];
+                }
+                if (mirror && !any) {
+                    return;
+                }
+                MR::loadLight(1);
+                ::Mii::Style style = {};
+                style.lightMask = MODEL_FILE_LIGHT0 | MODEL_FILE_LIGHT1;
+                style.diffuse = MODEL_FILE_DIFFUSE_CLAMP;
+                style.atten = MODEL_FILE_ATTEN_NONE;
+                style.ambient = NebulaColor8{128, 128, 128, 128};
+                style.material = NebulaColor8{165, 165, 165, 255};
+                style.chain = ::Mii::ChainNpcOpa;
+                style.alphaTest = 1;
+                style.pass = PassStates::use(NEBULA_FACTOR_ONE, NEBULA_FACTOR_ZERO, 1, NEBULA_COMPARE_LEQUAL, 1, NEBULA_CULL_NONE, 1, 2);
+                drawPass(style, true, mirror, placed);
+                style.chain = ::Mii::ChainNpcXlu;
+                style.alphaTest = 0;
+                style.pass = PassStates::use(NEBULA_FACTOR_SRC_ALPHA, NEBULA_FACTOR_INV_SRC_ALPHA, 1, NEBULA_COMPARE_LEQUAL, 1, NEBULA_CULL_NONE, 1, 2);
+                drawPass(style, false, mirror, placed);
             }
         }  // namespace
 
@@ -1098,30 +1145,14 @@ namespace luma {
             if (sLive == 0) {
                 return;
             }
-            Mtx world;
-            for (u32 i = 0; i < sHigh; i++) {
-                const Entry& rEntry = sHeads[i];
-                if (rEntry.handle != 0 && drawable(rEntry)) {
-                    headMatrix(rEntry, world);
-                    rEntry.head->setMatrix(world);
-                }
+            drawHeads(false);
+        }
+
+        void drawMirror() {
+            if (sLive == 0) {
+                return;
             }
-            // As MiiFacePartsHolder::draw.
-            MR::loadLight(1);
-            ::Mii::Style style = {};
-            style.lightMask = MODEL_FILE_LIGHT0 | MODEL_FILE_LIGHT1;
-            style.diffuse = MODEL_FILE_DIFFUSE_CLAMP;
-            style.atten = MODEL_FILE_ATTEN_NONE;
-            style.ambient = NebulaColor8{128, 128, 128, 128};
-            style.material = NebulaColor8{165, 165, 165, 255};
-            style.chain = ::Mii::ChainNpcOpa;
-            style.alphaTest = 1;
-            style.pass = PassStates::use(NEBULA_FACTOR_ONE, NEBULA_FACTOR_ZERO, 1, NEBULA_COMPARE_LEQUAL, 1, NEBULA_CULL_NONE, 1, 2);
-            drawPass(style, true);
-            style.chain = ::Mii::ChainNpcXlu;
-            style.alphaTest = 0;
-            style.pass = PassStates::use(NEBULA_FACTOR_SRC_ALPHA, NEBULA_FACTOR_INV_SRC_ALPHA, 1, NEBULA_COMPARE_LEQUAL, 1, NEBULA_CULL_NONE, 1, 2);
-            drawPass(style, false);
+            drawHeads(true);
         }
 
         // ---- svc.state (LumaState.cpp) ----

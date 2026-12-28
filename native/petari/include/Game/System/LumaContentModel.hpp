@@ -16,6 +16,9 @@ namespace luma {
             // GameSystem::update, right after the services' frame start: attached models whose actor died end, and
             // the harness's model.pose facts. One load while no mod has a model attached.
             void frame();
+            // GameScene::drawMirror, after its own opaque list and after its translucent one: the attached models as the
+            // mirror's camera sees them. One load while no scene has a model.
+            void drawMirror(bool translucent);
             // svc.state (LumaState.cpp): the newest handle so far; before a restore end what is newer; after it match the game to the table.
             u64 stateMark();
             void stateRewinding(u64 mark);

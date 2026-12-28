@@ -1,0 +1,154 @@
+{
+ "harness": 1,
+ "name": "3908-mii-in-mirrors-traced",
+ "about": "The same with the Ray Traced look: the ice mirrors the head and the model once, from the traced scene, and the game's own mirror picture adds no second one.",
+ "proves": [
+  "mii.head"
+ ],
+ "renderers": [
+  "d3d12",
+  "vulkan"
+ ],
+ "mods": [
+  "../mods/mii-mirror",
+  "../../world/mods/fm-mirror"
+ ],
+ "stage": {
+  "name": "HeavenlyBeachGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 400,
+ "settings": [
+  "GALAXY_LOOK=ray_traced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 100,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    2756
+   ]
+  },
+  {
+   "after": {
+    "fact": "mod.mii-mirror.shot",
+    "is": "over"
+   },
+   "picture": "over",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.mii-mirror.shot",
+    "is": "behind"
+   },
+   "picture": "behind",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.mii-mirror.shot",
+    "is": "none"
+   },
+   "picture": "none",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.mii-mirror.shot",
+    "is": "end"
+   },
+   "end": true,
+   "timeout": 7200
+  }
+ ],
+ "expect": [
+  {
+   "log": "\\[rt\\] ray tracing started"
+  },
+  {
+   "fact": "mod.mii-mirror.made",
+   "is": true
+  },
+  {
+   "no_log": "DEVICE REMOVED"
+  },
+  {
+   "no_log": "\\[fault\\]"
+  },
+  {
+   "picture": "over",
+   "box": [
+    630,
+    450,
+    60,
+    50
+   ],
+   "mean_rgb": [
+    76,
+    92,
+    93
+   ],
+   "within": 8
+  },
+  {
+   "picture": "over",
+   "box": [
+    880,
+    590,
+    50,
+    60
+   ],
+   "mean_rgb": [
+    81,
+    97,
+    91
+   ],
+   "within": 8
+  },
+  {
+   "picture": "none",
+   "box": [
+    630,
+    450,
+    60,
+    50
+   ],
+   "mean_rgb": [
+    81,
+    94,
+    97
+   ],
+   "within": 8
+  },
+  {
+   "picture": "none",
+   "box": [
+    880,
+    590,
+    50,
+    60
+   ],
+   "mean_rgb": [
+    77,
+    96,
+    97
+   ],
+   "within": 8
+  }
+ ],
+ "save": {
+  "spin": true
+ },
+ "saves": "saves"
+}

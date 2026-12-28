@@ -1,3 +1,4 @@
+#include "Game/System/LumaContentModel.hpp"
 #include "Game/System/LumaMii.hpp"
 #include "Game/Scene/GameScene.hpp"
 #include "Game/Scene/ScenePools.hpp"
@@ -612,8 +613,13 @@ void GameScene::drawMirror() const {
         Frame::useView(mirrorView);
         CategoryList::entryDrawBufferMirror();
         Frame::setPassAlpha(false);
+        // The mods' models and Mii heads with the game's own mirrored objects, in the scene's order: what is opaque
+        // first (one load each while no mod has one).
         CategoryList::drawOpa(MR::DrawBufferType_MirrorMapObj);
+        luma::content::model::drawMirror(false);
+        luma::mii::drawMirror();
         CategoryList::drawXlu(MR::DrawBufferType_MirrorMapObj);
+        luma::content::model::drawMirror(true);
         MR::endCaptureScreenTarget();
         if (pContext != nullptr) {
             CameraContext::sViewShiftX = shift;

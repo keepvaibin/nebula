@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "mii-mirror",
+  "name": "mii-mirror",
+  "version": "1.0.0",
+  "summary": "Test mod of a Mii head and an attached model in the game's own mirrors.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

@@ -1,0 +1,51 @@
+// A Mii's head and an attached model over the game's own mirror (Beach Bowl's frozen lake; fm-mirror puts Mario on it):
+// one picture with both, one with both under the ice, behind the mirror, and one without them.
+use svc.mii
+use svc.content.model as cm
+use svc.draw.view
+
+var frames = 0
+var head: mii.Head? = none
+var toad: cm.Model? = none
+
+// `up` over the player's feet, the head on one side of him and the model on the other.
+fn stand(up: float) {
+    if let h = head { mii.set_place(h, mii.Place { offset: vec3(170.0, up + 150.0, -120.0), turn: vec3(0.0, 45.0, 0.0) }) }
+    if let t = toad {
+        cm.set_place(t, cm.Pose { pos: vec3(-170.0, up + 60.0, 120.0), rot: vec3(0.0, 45.0, 0.0), scale: vec3(1.5, 1.5, 1.5) })
+    }
+}
+
+hook after MarioActor::init2(pos, rot, anim) {
+    frames = 0
+    head = none
+    toad = none
+}
+
+hook after MarioActor::movement() {
+    guard let player = MarioAccess::getPlayerActor() else { return }
+    frames += 1
+    if frames == 990 {
+        let at = player.mPosition + vec3(0.0, 20.0, 0.0)
+        view.main_eye(view.Eye { eye: at + vec3(420.0, 330.0, 420.0), at: at, up: vec3(0.0, 1.0, 0.0), fov_y: 45.0 })
+        head = mii.attach_head(player, "80000001aabbccdd", "", none)
+        toad = cm.attach(player, model "Kinopio", cm.Follow.Actor, none, none)
+        if let h = head {
+            mii.set_scale(h, 2.0)
+            mii.set_auto_blink(h, false)
+        }
+        stand(0.0)
+        log fact "made" head != none and toad != none
+    }
+    if frames == 1060 { log fact "shot" "over" }
+    if frames == 1090 { stand(-330.0) }
+    if frames == 1130 { log fact "shot" "behind" }
+    if frames == 1160 {
+        if let h = head { mii.detach_head(h) }
+        if let t = toad { cm.detach(t) }
+        head = none
+        toad = none
+    }
+    if frames == 1200 { log fact "shot" "none" }
+    if frames == 1230 { log fact "shot" "end" }
+}
