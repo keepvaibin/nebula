@@ -161,6 +161,12 @@ def questions():
     return out
 
 
+def notice_answers():
+    """The words of an update notice's answers."""
+    source = source_of("native/petari/src/Game/Screen/NebulaSettingsMenu.cpp")
+    return re.findall(r'"([^"]+)"', re.search(r"cLauncherNotice\[\] = \{([^}]*)\}", source).group(1))
+
+
 def button_rows():
     """The rows with buttons of their own that have a name: (name, the buttons' words)."""
     out = set()
@@ -204,6 +210,11 @@ def check_buttons(k, rows, header, faces, region_of):
                     narrow = (panel - room) / sum(needs)
                     if any((need * narrow - k["cButtonHeight"] - key) / word < k["cLeastScale"] for need, word in zip(needs, wide)):
                         failed += say("the answers of %s" % status, screen, column, [rows[word][at] or rows[word][1] for word in words])
+            # An update notice's answers (cLauncherNotice), whole at the size of the others: its window is made for them.
+            words = notice_answers()
+            room = min(window, k["cNoticeWidth"]) - k["cQuestionMargin"] * 2.0 - k["cButtonGap"] * (len(words) - 1)
+            if sum(k["cButtonHeight"] + width(word, column, at) + 2.0 for word in words) > room:
+                failed += say("the answers of an update notice", screen, column, [rows[word][at] or rows[word][1] for word in words])
             # The page names: each beside an arrow at both ends.
             for name in page_names():
                 if width(host(name), column, at) / size * k["cTabSize"] + k["cTabEnds"] + k["cTabArrow"] * 2.0 > inner:

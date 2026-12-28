@@ -7353,7 +7353,7 @@ std::vector<SettingsRow> system_page(const RenderFeatureCaps& caps) {
 #if defined(_WIN32)
         updates.closes_game = true;
 #endif
-        const std::optional<update::Release> release = update::poll();
+        const std::optional<update::Release> release = update::found();
         if (release) updates.version = release->version;
         const update::InstallProgress install = update::install_progress();
         switch (install.state) {
@@ -7380,7 +7380,7 @@ std::vector<SettingsRow> system_page(const RenderFeatureCaps& caps) {
             updates.step = ui::UpdateStep::NotChecked;  // no release in hand (an install's state outlived it)
         }
         updates.install = [] {
-            const std::optional<update::Release> offered = update::poll();
+            const std::optional<update::Release> offered = update::found();
             if (!offered) return;
 #if defined(_WIN32)
             // Nebula Setup downloads, checks and installs it once the game has closed.

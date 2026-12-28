@@ -24,19 +24,21 @@ struct LauncherModel {
     // view(): the selected answer in bits 0-7, the page in bits 8-15, kLauncherView (the HOME Menu's views never have
     // it) and kNoBenchmark where the host cannot start the benchmark (no restart: iOS, Android's own launcher): the rows
     // are then Play, Settings, Quit. Pages: 0 the rows, 1 the notice's. The notice's page has kNoticeInstall where this
-    // install updates itself (its answers Update, Later), else its one answer Back, and in the 8 bits from kNotesShift
-    // the steps Up and Down have moved its notes, down positive, modulo 256: the game, which lays the notes out, takes the
-    // change since the last view and holds it to the text's ends.
+    // install updates itself (its answers Update, Skip this version, Later; else the last two), and in the 8 bits from
+    // kNotesShift the steps Up and Down have moved its notes, down positive, modulo 256: the game, which lays the notes
+    // out, takes the change since the last view and holds it to the text's ends.
     static constexpr unsigned kNoticePage = 1u << 8;
     static constexpr unsigned kLauncherView = 1u << 16;
     static constexpr unsigned kNoBenchmark = 1u << 17;
     static constexpr unsigned kNoticeInstall = 1u << 18;
     static constexpr unsigned kNotesShift = 19u;
-    // The notice's answers where the install updates itself, in its order; Update is the one selected first.
-    enum Notice : unsigned { NoticeUpdate, NoticeLater, NoticeNum };
+    // The notice's answers, in the game's order too (cLauncherNotice, NebulaSettingsMenu.cpp); no Update where the install
+    // does not update itself.
+    enum Notice : unsigned { NoticeUpdate, NoticeSkip, NoticeLater, NoticeNum };
 
-    // What an answer asks beyond the model, done by the caller with the lock released.
-    enum class Effect { None, OpenSettings };
+    // What an answer asks beyond the model, done by the caller with the lock released. SkipVersion: the offered version is
+    // not offered at a start again (update::skip); the notice is left as by Later.
+    enum class Effect { None, OpenSettings, SkipVersion };
 
     std::mutex mutex;
     std::atomic<bool> visible{false};
@@ -45,7 +47,7 @@ struct LauncherModel {
     bool notice_page = false;
     bool notice_held = false;
     bool installs = false;  // the notice offers Update (set with the offer)
-    unsigned notice_answer = NoticeUpdate;
+    unsigned notice_answer = 0u;  // the selected answer's place among the notice's shown
     unsigned notes_steps = 0u;  // Up's and Down's on the notice's notes (view)
     bool notice_only = false;  // the notice shows alone (open_notice): leaving it goes on with the game
     bool benchmark = true;     // set before the screen opens
@@ -55,19 +57,19 @@ struct LauncherModel {
         row = RowPlay;
         notice_only = false;
         notice_page = notice_held;
-        notice_answer = NoticeUpdate;
+        notice_answer = first_answer();
         choice.store(-1, std::memory_order_relaxed);
         visible.store(true, std::memory_order_release);
     }
 
-    // The offered update's notice alone, over the game (the title's press): Update leaves as on the home screen; Later
-    // (Back where the install does not update itself) closes it as Play does. False with no offer or while it shows.
+    // The offered update's notice alone, over the game (the title's press): Update leaves as on the home screen; Later and
+    // Skip this version close it as Play does. False with no offer or while it shows.
     bool open_notice() {
         const std::lock_guard<std::mutex> lock(mutex);
         if (!notice_held || visible.load(std::memory_order_relaxed)) return false;
         notice_only = true;
         notice_page = true;
-        notice_answer = NoticeUpdate;
+        notice_answer = first_answer();
         choice.store(-1, std::memory_order_relaxed);
         visible.store(true, std::memory_order_release);
         return true;
@@ -80,7 +82,7 @@ struct LauncherModel {
         const std::lock_guard<std::mutex> lock(mutex);
         if (!notice_held) {
             installs = can_install;
-            notice_answer = NoticeUpdate;
+            notice_answer = first_answer();
             notice_held = true;
             notice_page = true;
         }
@@ -90,18 +92,14 @@ struct LauncherModel {
         if (!visible.load(std::memory_order_acquire)) return -1;
         const std::lock_guard<std::mutex> lock(mutex);
         const unsigned shown =
-            notice_page ? kNoticePage | (installs ? kNoticeInstall | notice_answer : 0u) | (notes_steps & 0xFFu) << kNotesShift : row;
+            notice_page ? kNoticePage | (installs ? kNoticeInstall : 0u) | notice_answer | (notes_steps & 0xFFu) << kNotesShift : row;
         return static_cast<int>(shown | kLauncherView | (benchmark ? 0u : kNoBenchmark));
     }
 
     void point(unsigned answer) {
         const std::lock_guard<std::mutex> lock(mutex);
         if (!visible.load(std::memory_order_relaxed) || answer >= answers()) return;
-        if (choosing()) {
-            notice_answer = answer;
-        } else if (!paged()) {
-            row = answer;
-        }
+        selected() = answer;
     }
 
     Effect click(unsigned answer) {
@@ -109,11 +107,7 @@ struct LauncherModel {
         if (!visible.load(std::memory_order_relaxed) || answer >= answers()) {
             return Effect::None;
         }
-        if (choosing()) {
-            notice_answer = answer;
-        } else if (!paged()) {
-            row = answer;
-        }
+        selected() = answer;
         return accept();
     }
 
@@ -124,7 +118,7 @@ struct LauncherModel {
         if (!visible.load(std::memory_order_relaxed)) return Effect::None;
         // Up and Down go along the rows; on the notice's page, whose answers are side by side, they move its notes.
         if (action == LauncherAction::Up || action == LauncherAction::Down) {
-            if (paged()) {
+            if (notice_page) {
                 notes_steps += action == LauncherAction::Down ? 1u : ~0u;
                 return Effect::None;
             }
@@ -132,18 +126,10 @@ struct LauncherModel {
         }
         switch (action) {
         case LauncherAction::Previous:
-            if (choosing()) {
-                notice_answer = (notice_answer + NoticeNum - 1u) % NoticeNum;
-            } else if (!paged()) {
-                row = (row + rows() - 1u) % rows();
-            }
+            selected() = (selected() + answers() - 1u) % answers();
             return Effect::None;
         case LauncherAction::Next:
-            if (choosing()) {
-                notice_answer = (notice_answer + 1u) % NoticeNum;
-            } else if (!paged()) {
-                row = (row + 1u) % rows();
-            }
+            selected() = (selected() + 1u) % answers();
             return Effect::None;
         case LauncherAction::Accept: return accept();
         case LauncherAction::Back: return leave_page();  // the rows have nothing to go back to
@@ -157,14 +143,17 @@ struct LauncherModel {
     Row row_at(unsigned place) const {
         return static_cast<Row>(!benchmark && place >= RowBenchmark ? place + 1u : place);
     }
+    // The notice's answers shown, and the answer at a place among them.
+    unsigned notice_answers() const { return installs ? unsigned{NoticeNum} : unsigned{NoticeNum} - 1u; }
+    Notice notice_at(unsigned place) const { return static_cast<Notice>(installs ? place : place + 1u); }
 
 private:
-    bool paged() const { return notice_page; }
-    // The notice's page with its two answers.
-    bool choosing() const { return notice_page && installs; }
-    unsigned answers() const { return choosing() ? unsigned{NoticeNum} : paged() ? 1u : rows(); }
+    unsigned answers() const { return notice_page ? notice_answers() : rows(); }
+    unsigned& selected() { return notice_page ? notice_answer : row; }
+    // The notice opens on Update, or on Later where it has none: never on Skip this version.
+    unsigned first_answer() const { return installs ? 0u : notice_answers() - 1u; }
 
-    // Back (and the page's one answer): the notice's page goes to the rows, or, shown alone, the game goes on.
+    // Later, Skip this version and Back: the notice's page goes to the rows, or, shown alone, the game goes on.
     Effect leave_page() {
         notice_page = false;
         if (notice_only) close(kChoicePlay);
@@ -172,12 +161,12 @@ private:
     }
 
     Effect accept() {
-        if (choosing() && notice_answer == NoticeUpdate) {
-            close(kChoiceUpdate);
-            return Effect::None;
-        }
-        if (paged()) {
-            return leave_page();
+        if (notice_page) {
+            switch (notice_at(notice_answer)) {
+            case NoticeUpdate: close(kChoiceUpdate); return Effect::None;
+            case NoticeSkip: leave_page(); return Effect::SkipVersion;
+            default: return leave_page();
+            }
         }
         switch (row_at(row)) {
         case RowPlay: close(kChoicePlay); return Effect::None;

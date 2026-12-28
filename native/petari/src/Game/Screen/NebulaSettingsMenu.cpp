@@ -491,11 +491,13 @@ namespace {
     const s32 cHomeRowNum = sizeof(cHomeRows) / sizeof(cHomeRows[0]);
     const s32 cHomeAnswerNum = sizeof(cHomeAnswers) / sizeof(cHomeAnswers[0]);
     // Launcher mode's home screen (NEBULA_HOME_MENU_LAUNCHER_*), drawn as the HOME Menu: views with bit 16; its rows,
-    // and on page 1 an update's notice ("{v}": its version) and its notes over Back. A notice with bit 18 (the install
-    // updates itself) has Update and Later (cLauncherNotice) in place of Back.
+    // and on page 1 an update's notice ("{v}": its version) and its notes over its answers (cLauncherNotice): all three
+    // with bit 18 (the install updates itself), else without Update.
     const s32 cLauncherView = 1 << 16;
     const s32 cLauncherNoticeInstall = 1 << 18;
-    const char* const cLauncherNotice[] = {"LauncherInstall", "LauncherLater"};
+    const char* const cLauncherNotice[] = {"LauncherInstall", "LauncherSkip", "LauncherLater"};
+    const s32 cLauncherNoticeNum = sizeof(cLauncherNotice) / sizeof(cLauncherNotice[0]);
+    bool isLauncherNotice(s32 view) { return view >= 0 && (view & cLauncherView) != 0 && (view >> 8 & 0xFF) != 0; }
     // In the host's order (LauncherModel::Row); without Benchmark where the view has bit 17 (the host cannot start it).
     const char* const cLauncherRows[] = {"LauncherPlay", "SettingsTitle", "LauncherBenchmark", "Quit"};
     const char* const cLauncherRowsNoBenchmark[] = {"LauncherPlay", "SettingsTitle", "Quit"};
@@ -1959,6 +1961,7 @@ private:
     s32 mHomePointed = -1;  // the HOME Menu's answer the pointer asked for last; -1 none
     f32 mPointerX;
     f32 mPointerY;
+    f32 mPointerRise = 0.0f;  // the window's place on its way in as mPointerY was read (place's rise)
     s32 mPointerRow;  // the row the pointer asked for
     s32 mHoverRow;
     s32 mHoverTab;
@@ -3522,8 +3525,10 @@ void NebulaSettingsScreen::fillLauncher(s32 view) {
             pText[length] = 0;
             setTextSize(mQuestionText, cNoticeHeadSize);
         }
+        const f32 panelWidth = notice ? NebulaSettingsLayout::noticeWidth(mWidth) : cHomeWidth;
         if (notice) {
-            const f32 room = cQuestionWidth - cPad * 2.0f;
+            mPointerMode = false;  // it opens on the host's answer until the pointer moves
+            const f32 room = panelWidth - cPad * 2.0f;
             breakLines(mQuestionText, text.c_str(), room, &width, &height);
             // A head (a language pack's) that leaves its notes too little of this screen: smaller, step by step, down to
             // cLeastScale (the menu's floor for any narrowed text).
@@ -3542,18 +3547,17 @@ void NebulaSettingsScreen::fillLauncher(s32 view) {
             setText(mQuestionText, text.c_str());
             measure(mQuestionText, cHomeWidth - 48.0f, &width, &height);
         }
-        const bool installs = notice && (view & cLauncherNoticeInstall) != 0;
-        mChoiceCount = installs ? 2 : notice ? 1 : rowNum;
+        const s32 noUpdate = (view & cLauncherNoticeInstall) != 0 ? 0 : 1;
+        mChoiceCount = notice ? cLauncherNoticeNum - noUpdate : rowNum;
         for (s32 i = 0; i < ChoiceNum; i++) {
             Button& rChoice = mChoices[i];
             rChoice.mChip.mRoot->SetVisible(i < mChoiceCount);
             rChoice.mChip.mFocusLevel = 0.0f;
             if (i < mChoiceCount) {
-                fillButton(rChoice, installs ? cLauncherNotice[i] : notice ? "SettingsBack" : pRows[i]);
+                fillButton(rChoice, notice ? cLauncherNotice[i + noUpdate] : pRows[i]);
                 fillKeyCap(rChoice.mKey, -1, 0);
             }
         }
-        const f32 panelWidth = notice ? cQuestionWidth : cHomeWidth;
         const f32 panelHeight = notice ? mNotice.mHeight
                                        : cPad * 2.0f + cTitleSize + 18.0f + cButtonHeight * rowNum +
                                              cHomeGap * (rowNum - 1);
@@ -4817,8 +4821,21 @@ void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
         mSliderRow = -1;
         return;
     }
+    // An update's notice drops in past a pointer that rests: no move of the pointer, which would choose the answer passing
+    // under it (Skip this version, in the middle), and a press on the way in is not meant for an answer either.
+    const bool notice = mHome && isLauncherNotice(mHomeView);
+    const f32 rise = mMenu->mTranslate.y;
+    const f32 fromY = notice ? mPointerY + mPointerRise - rise : mPointerY;
+    mPointerRise = rise;
+    if (notice && mOpen < 1.0f) {
+        mPointerX = x;
+        mPointerY = y;
+        mPointerDown = false;
+        mTouchCaught = true;
+        return;
+    }
     // A mouse or a remote moving takes the selection; a finger only by what it presses.
-    if (mTouch ? mPressed : (__builtin_fabsf(x - mPointerX) > 0.5f || __builtin_fabsf(y - mPointerY) > 0.5f)) {
+    if (mTouch ? mPressed : (__builtin_fabsf(x - mPointerX) > 0.5f || __builtin_fabsf(y - fromY) > 0.5f)) {
         mPointerMode = true;
         mPointerHidden = false;
     }
@@ -5389,7 +5406,10 @@ void NebulaSettingsScreen::readHomePointer(f32 x, f32 y) {
         const Chip& rChip = mChoices[i].mChip;
         if (isOnButton(x, y, rChip.mX, rChip.mRoot->mTranslate.y, rChip.mWidth, cButtonHeight, cHomeGap)) {
             hovered = i;
-            mHoverButton = &mChoices[i];
+            // On a notice only the chosen answer shines: not a second one under a pointer that rests.
+            if (mTouch || mPointerMode || !isLauncherNotice(mHomeView)) {
+                mHoverButton = &mChoices[i];
+            }
         }
     }
     if (hovered < 0) {
@@ -5413,7 +5433,7 @@ bool NebulaSettingsScreen::readNotesPointer(f32 x, f32 y) {
             mGlide = 0.0f;
             return true;
         }
-        if (mPressed && mNotice.mOver > 0.0f && __builtin_fabsf(x) <= cQuestionWidth * 0.5f && y <= mNotice.mTop && y >= mNotice.mBottom) {
+        if (mPressed && mNotice.mOver > 0.0f && __builtin_fabsf(x) <= mQuestionPanel->mSize.width * 0.5f && y <= mNotice.mTop && y >= mNotice.mBottom) {
             mPressing = true;
             mPressY = y;
             mPressScroll = mScroll;
@@ -6814,9 +6834,17 @@ void NebulaSettingsScreen::placeHome() {
         const f32 textY = (top + answersY + cButtonHeight * 0.5f) * 0.5f;
         mQuestionText->mTranslate = Vec3f(0.0f, textCentre(textY, cTextSize + 1.0f), 0.0f);
     }
-    const f32 width = (cQuestionWidth - 44.0f - cButtonGap * (mChoiceCount - 1)) / mChoiceCount;
+    const f32 panelWidth = mQuestionPanel->mSize.width;
+    f32 needs[ChoiceNum];
+    f32 widths[ChoiceNum];
     for (s32 i = 0; i < mChoiceCount; i++) {
-        placeButton(mChoices[i], -cQuestionWidth * 0.5f + 22.0f + width * 0.5f + i * (width + cButtonGap), answersY, width);
+        needs[i] = cButtonHeight + mChoices[i].mWordWidth + 2.0f;
+    }
+    (void)NebulaSettingsLayout::share(needs, mChoiceCount, panelWidth - cQuestionMargin * 2.0f - cButtonGap * (mChoiceCount - 1), widths);
+    f32 left = -panelWidth * 0.5f + cQuestionMargin;
+    for (s32 i = 0; i < mChoiceCount; i++) {
+        placeButton(mChoices[i], left + widths[i] * 0.5f, answersY, widths[i]);
+        left += widths[i] + cButtonGap;
     }
 }
 
@@ -6839,7 +6867,7 @@ void NebulaSettingsScreen::placeNotes() {
     }
     // A line's cell in the middle of its pitch: the box's edges fall between two lines.
     mNotes->mTranslate = Vec3f(-mNotesWidth * 0.5f, mNotice.mTop + mScroll - (cNotesPitch - cTextSize) * 0.5f, 0.0f);
-    placeBar(mNotesBar, cQuestionWidth * 0.5f - cPad * 0.5f - 2.0f, mNotice.mTop, mNotice.mBottom, mMaxScroll, mScroll);
+    placeBar(mNotesBar, mQuestionPanel->mSize.width * 0.5f - cPad * 0.5f - 2.0f, mNotice.mTop, mNotice.mBottom, mMaxScroll, mScroll);
 }
 
 // A frame: open or close as the host's menus do (dropping in, rising away), the pointer, the sounds of what changed.
@@ -7109,7 +7137,8 @@ void NebulaSettingsScreen::drawMenu() const {
         mQuestion->Draw(getLayoutManager()->mDrawInfo);
         if (mNotesShown) {
             mNotes->SetVisible(true);
-            drawClipped(mNotes, getLayoutManager()->mDrawInfo, -cQuestionWidth * 0.5f, cQuestionWidth * 0.5f, mNotice.mTop, mNotice.mBottom);
+            const f32 side = mQuestionPanel->mSize.width * 0.5f;
+            drawClipped(mNotes, getLayoutManager()->mDrawInfo, -side, side, mNotice.mTop, mNotice.mBottom);
         }
     }
 }

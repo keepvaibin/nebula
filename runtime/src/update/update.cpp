@@ -674,28 +674,28 @@ std::string kept_text(const Kept& kept) {
     return out;
 }
 
-void write_kept(const std::filesystem::path& path, const Kept& kept) {
-    if (path.empty()) return;
+bool write_kept(const std::filesystem::path& path, const Kept& kept) {
+    if (path.empty()) return false;
     std::error_code ignored;
     std::filesystem::create_directories(path.parent_path(), ignored);
     // Never between an Apply's text of this file and its place (settings_journal.h).
     const std::lock_guard<std::mutex> writing(settings::files_mutex());
-    (void)io::write_file_atomically(path, kept_text(kept));
+    return io::write_file_atomically(path, kept_text(kept));
 }
 
 // The kept answer as it is now to update-check.json, outside `mutex`. Writers queue on file_mutex and each takes the
 // state when its turn comes, so the file ends as the latest state whatever order the writers ran in.
-void persist_kept(Service& s) {
+bool persist_kept(Service& s) {
     std::lock_guard file_lock(s.file_mutex);
     Kept snapshot;
     std::filesystem::path path;
     {
         std::lock_guard lock(s.mutex);
-        if (!s.kept) return;
+        if (!s.kept) return false;
         snapshot = *s.kept;
         path = cache_path(s);
     }
-    write_kept(path, snapshot);
+    return write_kept(path, snapshot);
 }
 
 bool offered(const std::optional<Release>& release, std::string_view installed, std::string_view skipped) {
@@ -784,7 +784,9 @@ void begin(std::string_view installed_version) {
     start_check(s);
 }
 
-std::optional<Release> offer(int budget_ms) {
+namespace {
+// offer() and found(): a skipped version only with `skipped_too`.
+std::optional<Release> answer(int budget_ms, bool skipped_too) {
     Service& s = service();
     std::shared_ptr<Check> check;
     std::string installed;
@@ -800,29 +802,34 @@ std::optional<Release> offer(int budget_ms) {
                                 [&] { return check->done || check->unreachable; });
         if (check->done && !check->failed) {
             std::lock_guard service_lock(s.mutex);
-            const std::string skipped = s.kept ? s.kept->skipped : std::string();
+            const std::string skipped = s.kept && !skipped_too ? s.kept->skipped : std::string();
             return offered(check->release, installed, skipped) ? check->release : std::nullopt;
         }
     }
     std::lock_guard service_lock(s.mutex);
     if (!s.kept) return std::nullopt;
-    return offered(s.kept->release, installed, s.kept->skipped) ? s.kept->release : std::nullopt;
+    return offered(s.kept->release, installed, skipped_too ? std::string() : s.kept->skipped) ? s.kept->release : std::nullopt;
 }
+}  // namespace
+
+std::optional<Release> offer(int budget_ms) { return answer(budget_ms, false); }
 
 std::optional<Release> poll() { return offer(0); }
 
-void skip(std::string_view version) {
+std::optional<Release> found() { return answer(0, true); }
+
+bool skip(std::string_view version) {
     Service& s = service();
     load_kept(s);
     std::unique_lock lock(s.mutex);
-    if (!s.kept) return;  // held: nothing is known to add the skip to, and nothing is written
+    if (!s.kept) return false;  // held: nothing is known to add the skip to, and nothing is written
     Kept kept = *s.kept;
     if (!kept.readable) kept.checked = 0;  // no answer yet: the next start checks
-    if (!kept.skipped.empty() && compare_versions(kept.skipped, version) >= 0) return;
+    if (!kept.skipped.empty() && compare_versions(kept.skipped, version) >= 0) return true;
     kept.skipped = std::string(version);
     s.kept = std::move(kept);
     lock.unlock();
-    persist_kept(s);
+    return persist_kept(s);
 }
 
 bool check_enabled() {
@@ -902,7 +909,7 @@ CheckState check_state() {
         check = s.check;
         readable = s.kept && s.kept->readable;
     }
-    if (poll()) return CheckState::Available;
+    if (found()) return CheckState::Available;
     if (check) {
         std::lock_guard check_lock(check->mutex);
         if (!check->done) return CheckState::Checking;

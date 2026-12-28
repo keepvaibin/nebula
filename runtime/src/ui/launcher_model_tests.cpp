@@ -29,14 +29,14 @@ int main() {
         check(menu.row == Model::RowSettings && menu.visible, "back on the rows does nothing");
 
         menu.offer_notice(false);
-        check(menu.view() == static_cast<int>(Model::kNoticePage | Model::kLauncherView),
+        check(menu.view() == static_cast<int>(1u | Model::kNoticePage | Model::kLauncherView),
               "a notice shows its page at once");
         menu.key(LauncherAction::Next, false);
         menu.point(2);
         check(menu.row == Model::RowSettings, "the notice's page keeps the row");
-        menu.key(LauncherAction::Accept, false);
-        check(menu.view() == static_cast<int>(Model::RowSettings | Model::kLauncherView) && menu.notice_held,
-              "its answer returns to the rows, the notice still held");
+        check(menu.key(LauncherAction::Back, false) == Model::Effect::None &&
+                  menu.view() == static_cast<int>(Model::RowSettings | Model::kLauncherView) && menu.notice_held,
+              "Back returns to the rows, the notice still held");
         menu.offer_notice(false);
         check(!menu.notice_page, "a notice shows its page once");
         check(menu.click(5) == Model::Effect::None && menu.visible, "a click past the rows does nothing");
@@ -80,36 +80,73 @@ int main() {
         three.open();
         check(three.click(3u) == Model::Effect::None && three.visible, "no benchmark: no fourth answer");
 
-        // An install that updates itself: the notice's Update and Later.
+        // An install that updates itself: the notice's Update, Skip this version and Later.
         Model update;
         update.offer_notice(true);
         update.open();
         check(update.view() == static_cast<int>(Model::kNoticePage | Model::kNoticeInstall | Model::NoticeUpdate | Model::kLauncherView),
               "the notice opens on Update");
-        update.key(LauncherAction::Next, false);
-        check(update.view() == static_cast<int>(Model::kNoticePage | Model::kNoticeInstall | Model::NoticeLater | Model::kLauncherView),
-              "Next selects Later");
-        update.key(LauncherAction::Next, false);
-        check(update.notice_answer == Model::NoticeUpdate, "the two answers wrap");
+        for (const Model::Notice next : {Model::NoticeSkip, Model::NoticeLater, Model::NoticeUpdate}) {
+            update.key(LauncherAction::Next, false);
+            check(update.view() == static_cast<int>(Model::kNoticePage | Model::kNoticeInstall | next | Model::kLauncherView),
+                  "Next goes Update, Skip this version, Later and round");
+        }
+        for (const Model::Notice next : {Model::NoticeLater, Model::NoticeSkip, Model::NoticeUpdate}) {
+            update.key(LauncherAction::Previous, false);
+            check(update.notice_at(update.notice_answer) == next, "Previous goes the other way round");
+        }
         check(update.key(LauncherAction::Accept, false) == Model::Effect::None && update.poll() == Model::kChoiceUpdate &&
                   !update.visible,
               "Update leaves the home screen with kChoiceUpdate");
         Model later;
         later.offer_notice(true);
         later.open();
-        later.click(Model::NoticeLater);
+        check(later.click(Model::NoticeLater) == Model::Effect::None, "Later skips nothing");
         check(later.poll() == -1 && later.view() == static_cast<int>(Model::kLauncherView), "Later goes to the rows");
+        // Skip this version leaves the notice as Later does, by a key and by the pointer, over the rows and alone.
+        for (const bool installs : {true, false}) {
+            for (const bool pointer : {true, false}) {
+                for (const bool alone : {true, false}) {
+                    Model skips;
+                    skips.offer_notice(installs);
+                    if (alone) {
+                        check(skips.open_notice(), "the notice alone");
+                    } else {
+                        skips.open();
+                    }
+                    const unsigned place = installs ? 1u : 0u;
+                    check(skips.notice_at(place) == Model::NoticeSkip && skips.notice_answer != place, "it is never selected first");
+                    if (pointer) {
+                        skips.point(place);
+                        check(skips.notice_answer == place && skips.visible, "the pointer over it selects it");
+                    } else {
+                        skips.key(installs ? LauncherAction::Next : LauncherAction::Previous, false);
+                        check(skips.key(LauncherAction::Accept, true) == Model::Effect::None && skips.notice_page, "a held key skips nothing");
+                    }
+                    check((pointer ? skips.click(place) : skips.key(LauncherAction::Accept, false)) == Model::Effect::SkipVersion,
+                          "Skip this version asks for the skip");
+                    check(alone ? skips.poll() == Model::kChoicePlay && !skips.visible
+                                : skips.poll() == -1 && skips.view() == static_cast<int>(Model::kLauncherView),
+                          "and leaves the notice as Later does");
+                }
+            }
+        }
         Model backed;
         backed.offer_notice(true);
         backed.open();
         check(backed.key(LauncherAction::Back, false) == Model::Effect::None && backed.poll() == -1 &&
                   backed.view() == static_cast<int>(Model::kLauncherView),
               "Back on the notice is Later");
+        backed.open();
+        backed.key(LauncherAction::Next, false);
+        check(backed.key(LauncherAction::Back, false) == Model::Effect::None && !backed.notice_page, "Back is Later on Skip this version too");
         Model tells;
         tells.offer_notice(false);
         tells.open();
-        check(tells.view() == static_cast<int>(Model::kNoticePage | Model::kLauncherView), "without install: Back only");
-        check(tells.key(LauncherAction::Accept, false) == Model::Effect::None && tells.poll() == -1, "its answer goes back");
+        check(tells.view() == static_cast<int>(1u | Model::kNoticePage | Model::kLauncherView) && tells.notice_at(1u) == Model::NoticeLater,
+              "without install: Skip this version and Later, on Later");
+        check(tells.click(2u) == Model::Effect::None && tells.notice_page, "and no third answer");
+        check(tells.key(LauncherAction::Accept, false) == Model::Effect::None && tells.poll() == -1 && !tells.notice_page, "Later goes back");
 
         // Up and Down go along the rows; on the notice they move its notes and leave the chosen answer as it is.
         Model reads;
@@ -119,13 +156,13 @@ int main() {
         const auto answer = [&reads] { return static_cast<unsigned>(reads.view()) & 0xFFu; };
         check(notes() == 0u && answer() == Model::NoticeUpdate, "the notice opens with its notes at their top");
         reads.key(LauncherAction::Next, false);
-        check(answer() == Model::NoticeLater && notes() == 0u, "Right chooses Later at once and leaves the notes");
+        check(answer() == Model::NoticeSkip && notes() == 0u, "Right goes on by one answer and leaves the notes");
         reads.key(LauncherAction::Down, false);
         reads.key(LauncherAction::Down, true);
         reads.key(LauncherAction::Down, true);
-        check(notes() == 3u && answer() == Model::NoticeLater, "Down moves the notes, held down too, and keeps the answer");
+        check(notes() == 3u && answer() == Model::NoticeSkip, "Down moves the notes, held down too, and keeps the answer");
         reads.key(LauncherAction::Up, false);
-        check(notes() == 2u && answer() == Model::NoticeLater, "Up moves them back");
+        check(notes() == 2u && answer() == Model::NoticeSkip, "Up moves them back");
         for (int i = 0; i < 3; ++i) reads.key(LauncherAction::Up, true);
         check(notes() == 0xFFu && reads.view() > 0, "a step above none is 255, and the view stays a view");
         reads.key(LauncherAction::Previous, false);
@@ -141,8 +178,8 @@ int main() {
         reads_back.offer_notice(false);
         reads_back.open();
         reads_back.key(LauncherAction::Down, false);
-        check(reads_back.view() == static_cast<int>(Model::kNoticePage | Model::kLauncherView | 1u << Model::kNotesShift),
-              "a notice with only Back scrolls as well");
+        check(reads_back.view() == static_cast<int>(1u | Model::kNoticePage | Model::kLauncherView | 1u << Model::kNotesShift),
+              "a notice without Update scrolls as well");
 
         // The notice's notes: whole up to their limits, and past them ended where a line, a sentence or a word ends.
         using galaxy::ui::notice_code_points;

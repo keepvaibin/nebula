@@ -7,8 +7,10 @@
 // installed, a replayed older manifest refused, a corrupt download refused). Usage: galaxy_update_tests [key.xml]
 // (installer/release-public-key.xml: the built-in key must be its modulus).
 #include "update_internal.h"
+#include "galaxy/render/host_window.h"
 #include "galaxy/test_files.h"
 #include "galaxy/test_wait.h"
+#include "galaxy/ui/launcher.h"
 #include "galaxy/ui/launcher_model.h"
 
 #include <algorithm>
@@ -17,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iostream>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -197,6 +200,9 @@ bool platform_install(const std::filesystem::path& package, std::string&) {
     return true;
 }
 }  // namespace galaxy::update::detail
+
+// The home screen's Settings (launcher.cpp), which no test here chooses.
+void galaxy::render::host_window::open_native_settings(unsigned) {}
 
 int main(int argc, char** argv) {
     // Versions and channels (Updater.CompareVersions' order).
@@ -424,8 +430,7 @@ int main(int argc, char** argv) {
     finish();
     check(g_transport.requests == before_future + 1, "an answer dated after now is checked again");
 
-    skip("9.9.9-beta.1");
-    check(!poll(), "a skipped version is not offered");
+    check(skip("9.9.9-beta.1") && !poll(), "a skipped version is not offered");
     detail::reset_for_tests();
     galaxy::update::begin(installed);
     check(!poll(), "nor at the next start");
@@ -446,10 +451,11 @@ int main(int argc, char** argv) {
             galaxy::update::begin(installed);
             finish();
             check(g_transport.requests == before_future + 1 && !check_enabled(), "a held update-check.json is not read as check on");
+            check(!skip("9.9.9-beta.2"), "a skip is not kept while update-check.json is held, and says so");
         }
     }
     if (held_it) {
-        skip("9.9.9-beta.2");
+        check(skip("9.9.9-beta.2"), "a skip is kept once update-check.json is free");
         const std::string after = galaxy::test::bytes_of(data / "update-check.json");
         check(after.find("\"update_check\": false") != std::string::npos && after.find("9.9.9-beta.2") != std::string::npos,
               "what a held update-check.json said is not written over with the defaults");
@@ -457,6 +463,89 @@ int main(int argc, char** argv) {
     detail::reset_for_tests();
     write_cache(data, "{\"checkedUtc\": \"2099-01-01T00:00:00Z\", \"update_check\": false}");
     galaxy::update::begin(installed);
+
+    // The notice's answers as the player gives them: a key or the pointer (launcher.cpp), and what the next starts offer.
+    {
+        using galaxy::ui::launcher_choose;
+        using galaxy::ui::launcher_key;
+        using galaxy::ui::launcher_offer_update;
+        using galaxy::ui::launcher_open_notice;
+        using galaxy::ui::launcher_poll;
+        using galaxy::ui::launcher_visible;
+        using galaxy::ui::LauncherModel;
+        constexpr std::uintptr_t kEscape = 0x1Bu, kReturn = 0x0Du, kRight = 0x27u;
+        const std::filesystem::path file = data / "update-check.json";
+        const auto skipped = [&file] { return read_file(file).find("\"skipped\"") != std::string::npos; };
+        // A start of 2.0.1 with `newest` released; `checked`: the last answer is over an hour old.
+        const auto start_offers = [&](const std::string& newest, bool checked) {
+            detail::reset_for_tests();
+            g_transport.releases = listing(newest, "n", std::string(kRelease));
+            if (checked) {
+                std::string text = read_file(file);
+                text.replace(text.find("\"checkedUtc\": \"") + 15, 20, "2020-01-01T00:00:00Z");
+                write_cache(data, text);
+            }
+            galaxy::update::begin("2.0.1");
+            const auto release = offer(kLongBudgetMs);
+            finish();
+            if (release) launcher_offer_update(release->version, release->notes, true);
+            return release ? release->version : std::string("nothing");
+        };
+        const auto press = [](std::uintptr_t key) { return launcher_key(key, false, false); };
+        const auto closed = [] { return !launcher_visible() && launcher_poll() == LauncherModel::kChoicePlay; };
+
+        write_cache(data, "{\"checkedUtc\": \"2020-01-01T00:00:00Z\"}");
+        check(start_offers("2.0.2", false) == "2.0.2" && launcher_open_notice() && press(kEscape) && closed() && !skipped(),
+              "Escape closes the notice and skips nothing");
+        check(start_offers("2.0.2", false) == "2.0.2" && launcher_open_notice() && press(kRight) && press(kRight) && press(kReturn) &&
+                  closed() && !skipped(),
+              "Later closes the notice and skips nothing");
+        check(start_offers("2.0.2", false) == "2.0.2" && launcher_open_notice(), "the next start offers it again");
+        launcher_choose(LauncherModel::NoticeLater);
+        check(closed() && !skipped(), "Later by the pointer as well");
+        check(launcher_open_notice() && press(kReturn) && launcher_poll() == LauncherModel::kChoiceUpdate && !skipped(), "Update skips nothing");
+
+        // Held as the player skips: the notice closes, the log says why the next start asks again.
+        bool holds = false;
+        {
+            const std::string before = galaxy::test::bytes_of(file);
+            std::ostringstream log;
+            std::streambuf* const console = std::cerr.rdbuf(log.rdbuf());
+            {
+                const galaxy::test::Held held(file);
+                holds = held.ok();
+                if (holds && launcher_open_notice()) launcher_choose(LauncherModel::NoticeSkip);
+            }
+            std::cerr.rdbuf(console);
+            if (holds) {
+                check(closed(), "a skip that cannot be kept closes the notice too");
+                check(galaxy::test::bytes_of(file) == before && log.str().find("the next start offers it again") != std::string::npos,
+                      "nothing is written, and the log says that the next start asks again");
+                check(start_offers("2.0.2", false) == "2.0.2", "which it does");
+            }
+        }
+
+        check(launcher_open_notice() && press(kRight) && press(kReturn) && closed(), "Skip this version closes the notice as Later does");
+        check(read_file(file).find("\"skipped\": \"2.0.2\"") != std::string::npos, "and update-check.json keeps the version");
+        check(!poll() && start_offers("2.0.2", false) == "nothing" && start_offers("2.0.2", true) == "nothing",
+              "no later start offers a skipped 2.0.2, from the kept answer or a new one");
+        check(check_now("2.0.1"), "Check for updates by hand");
+        finish();
+        const auto by_hand = galaxy::update::found();
+        check(check_state() == CheckState::Available && by_hand && by_hand->version == "2.0.2" && !poll(),
+              "shows a skipped 2.0.2 as available, and a start still does not offer it");
+        check(start_offers("2.0.3", true) == "2.0.3", "a start offers 2.0.3");
+        check(launcher_open_notice(), "in its notice");
+        launcher_choose(LauncherModel::NoticeSkip);
+        check(closed() && read_file(file).find("\"skipped\": \"2.0.3\"") != std::string::npos && start_offers("2.0.3", false) == "nothing",
+              "Skip this version by the pointer skips 2.0.3");
+        check(start_offers("2.0.4", true) == "2.0.4" && launcher_open_notice() && press(kRight) && launcher_key(0u, false, true) && closed() &&
+                  read_file(file).find("\"skipped\": \"2.0.4\"") != std::string::npos,
+              "and by a controller's A 2.0.4");
+        detail::reset_for_tests();
+        write_cache(data, "{\"checkedUtc\": \"2099-01-01T00:00:00Z\", \"update_check\": false}");
+        galaxy::update::begin(installed);
+    }
 
     // The settings: the switch, CHECK NOW and the state they show.
     check(!check_enabled(), "the switch reads update-check.json");

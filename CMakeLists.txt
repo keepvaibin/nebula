@@ -697,9 +697,11 @@ if(WIN32)
         target_compile_options(galaxy_water_probe PRIVATE /W4 /permissive- /EHsc)
     endif()
 endif()
-# The update core of the desktop hosts (runtime/src/update), with a stand-in transport and platform.
-galaxy_test(galaxy_update_tests SOURCES ${rt}/update/update.cpp ${rt}/update/update_crypto.cpp ${rt}/update/update_tests.cpp
+# The update core of the desktop hosts (runtime/src/update), with a stand-in transport and platform, and the notice's
+# answers through the launcher (launcher.cpp).
+galaxy_test(galaxy_update_tests SOURCES ${rt}/update/update.cpp ${rt}/update/update_crypto.cpp ${rt}/ui/launcher.cpp ${rt}/update/update_tests.cpp
     LIBS galaxy_atomic_file shell32 ARGS "${CMAKE_CURRENT_SOURCE_DIR}/installer/release-public-key.xml")
+target_compile_definitions(galaxy_update_tests PRIVATE NEBULA_UPDATE_CHECK=1)
 # The net services through a kernel of the test's own: redirects between two servers, a pipe's rights, the address rules.
 galaxy_test(galaxy_luma_fs_tests SOURCES ${rt}/luma_fs_tests.cpp LIBS galaxy_native_host)
 galaxy_test(galaxy_luma_capture_tests SOURCES ${rt}/luma_capture_tests.cpp LIBS galaxy_native_host)

@@ -412,6 +412,8 @@ const NebulaTextRow cNebulaTextRows[] = {
      {u"Later", nullptr, u"Plus tard", u"Plus tard", u"M\u00E1s tarde", u"M\u00E1s tarde", u"Sp\u00E4ter", u"Pi\u00F9 tardi", u"Later", u"Mais tarde", u"\u3042\u3068\u3067", u"\uB098\uC911\uC5D0", u"\u7A0D\u540E", u"\u7A0D\u5F8C"}},
     {"LauncherPlay",
      {u"Play", nullptr, u"Jouer", u"Jouer", u"Jugar", u"Jugar", u"Spielen", u"Gioca", u"Spelen", u"Jogar", u"\u30D7\u30EC\u30A4", u"\uD50C\uB808\uC774", u"\u5F00\u59CB\u6E38\u620F", u"\u958B\u59CB\u904A\u6232"}},
+    {"LauncherSkip",
+     {u"Skip this version", nullptr, u"Ignorer cette version", u"Ignorer cette version", u"Omitir esta versi\u00F3n", u"Omitir esta versi\u00F3n", u"Diese Version \u00FCberspringen", u"Salta questa versione", u"Deze versie overslaan", u"Pular esta vers\u00E3o", u"\u3053\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u30B9\u30AD\u30C3\u30D7", u"\uC774 \uBC84\uC804 \uAC74\uB108\uB6F0\uAE30", u"\u8DF3\u8FC7\u6B64\u7248\u672C", u"\u7565\u904E\u6B64\u7248\u672C"}},
     {"LauncherTitle",
      {u"Nebula", nullptr, u"Nebula", u"Nebula", u"Nebula", u"Nebula", u"Nebula", u"Nebula", u"Nebula", u"Nebula", u"Nebula", u"Nebula", u"Nebula", u"Nebula"}},
     {"LauncherUpdate",

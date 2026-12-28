@@ -6035,8 +6035,7 @@ bool start_benchmark_here() {
 #endif
 
 #if defined(NEBULA_UPDATE_CHECK)
-bool gUpdateOffered = false;  // the game thread's (svc_home_menu)
-bool gUpdateNoticed = false;  // the title's notice was shown this session
+bool gUpdateOffered = false;  // the game thread's (svc_home_menu): the notice was shown this session, there or at the title
 #endif
 
 int svc_home_menu(void*, uint32_t what, uint32_t value) {
@@ -6061,10 +6060,10 @@ int svc_home_menu(void*, uint32_t what, uint32_t value) {
     case NEBULA_HOME_MENU_LAUNCHER_NOTICE: {
 #if defined(NEBULA_UPDATE_CHECK)
         // The check started with the game (Check for updates at start): its answer, once a session, never waited for.
-        if (gUpdateNoticed || galaxy::bench::running()) return 0;
+        // Not again after the home screen's notice: Later there holds until the next start too.
+        if (gUpdateOffered || galaxy::bench::running()) return 0;
         const std::optional<galaxy::update::Release> release = galaxy::update::poll();
         if (!release) return 0;
-        gUpdateNoticed = true;
         galaxy::ui::launcher_offer_update(release->version, release->notes, galaxy::update::can_install());
         gUpdateOffered = true;
         return galaxy::ui::launcher_open_notice() ? 1 : 0;

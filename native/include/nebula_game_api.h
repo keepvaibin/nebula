@@ -392,15 +392,15 @@ enum {
     /* Launcher mode's home screen (docs/using-nebula/command-line-arguments.md --home), opened at the boot's title hold: 1 when the host opened
        it. While it is open and the HOME Menu is not, VIEW, POINT and CHOOSE are its own: the view has bit 16 set, bits
        0-7 the selected answer and bits 8-15 the page (0 the rows Play, Settings, Quit; 1 an update's notice, whose
-       answer is Back). */
+       answers are Skip this version and Later, with bit 18 Update before them). */
     NEBULA_HOME_MENU_LAUNCHER_OPEN,
     NEBULA_HOME_MENU_LAUNCHER_POLL, /* its choice: -1 none yet, 0 play (the boot goes on to the title), 1 quit, 2 the
                                        benchmark (the game quits; the host starts again into it) */
     NEBULA_HOME_MENU_LAUNCHER_TEXT, /* value: bits 16-31 which (0 the update's version, 1 its notes), bits 0-15 a
                                        position: its code point there, 0 past the end */
     /* The title's press: 1 when the host shows the update the start's check found, its notice alone over the title (the
-       launcher's view, page 1). LAUNCHER_POLL then answers 0 for Later (the game goes on) or 3 for Update. Once a
-       session. */
+       launcher's view, page 1). LAUNCHER_POLL then answers 0 for Later and Skip this version (the game goes on) or 3
+       for Update. Once a session. */
     NEBULA_HOME_MENU_LAUNCHER_NOTICE,
     /* Each frame no reset of the game's own runs, past the boot: once when the host asks the game back to its title
        through its reset (GameSystemRestartProcess), the saves read again and the file in play left blank (the benchmark

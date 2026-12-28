@@ -185,6 +185,32 @@ int main() {
         expect(notice(least, 432.0f, pad, 17.0f, answers, 8, pitch).mOver == 0.0f, "eight lines fit whole");
         expect(notice(least, 432.0f, pad, 17.0f, answers, 48, pitch).mOver > 0.0f, "forty-eight lines scroll");
         expect(notice(least, 432.0f, pad, 17.0f, answers, 1, pitch).mHeight == least, "one line keeps the window's least height");
+        // Its answers side by side: Update, Skip this version, Later, as wide as their words need (in the menu's units, the
+        // disc's font: tools/settings_fit.py measures every language), on the screens 16:9, 4:3, 20:9 and the narrowest.
+        const f32 english[3] = {32.7f, 76.0f, 24.3f};
+        const f32 german[3] = {59.5f, 125.8f, 30.6f};  // the longest
+        for (const f32* const words : {english, german}) {
+            for (const f32 screen : {810.0f, 608.0f, 1013.0f, 540.0f, 504.0f}) {
+                for (const s32 count : {3, 2}) {
+                    f32 needs[3];
+                    f32 widths[3];
+                    for (s32 i = 0; i < count; i++) {
+                        needs[i] = words[3 - count + i] + 32.0f;
+                    }
+                    const f32 wide = noticeWidth(screen);
+                    const f32 room = wide - 44.0f - 10.0f * static_cast< f32 >(count - 1);
+                    expect(share(needs, count, room, widths) == 1.0f, "the notice's words whole, at their full size", wide, screen);
+                    expect(wide <= screen - cMargin * 2.0f && wide <= cNoticeWidth, "the notice between the screen's margins", wide, screen);
+                    f32 used = 0.0f;
+                    for (s32 i = 0; i < count; i++) {
+                        expect(widths[i] >= needs[i], "an answer as wide as its word", widths[i], needs[i]);
+                        used += widths[i];
+                    }
+                    expect(std::fabs(used - room) < 0.01f, "the answers fill the notice's width", used, room);
+                    expect(screen < 608.0f || (widths[0] == widths[1] && widths[count - 1] == widths[0]), "all alike at 16:9, 4:3 and 20:9", widths[0], screen);
+                }
+            }
+        }
     }
     // The colours.
     {

@@ -5,6 +5,9 @@
 #include "galaxy/render/host_window.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/ui/launcher_model.h"
+#if defined(NEBULA_UPDATE_CHECK)
+#include "galaxy/update.h"
+#endif
 
 #include <atomic>
 #include <cstddef>
@@ -35,10 +38,30 @@ std::atomic<bool> s_opened{false};
 std::mutex s_text_mutex;
 std::u32string s_version;
 std::u32string s_notes;
+std::string s_release;  // the offered version as the update check has it
+
+// The notice's Skip this version. The notice is closed already: a skip that cannot be kept only means it is asked again.
+void skip_release() {
+#if defined(NEBULA_UPDATE_CHECK)
+    std::string release;
+    {
+        const std::lock_guard<std::mutex> lock(s_text_mutex);
+        release = s_release;
+    }
+    if (galaxy::update::skip(release)) {
+        std::cerr << "[update] Nebula " << release << " is skipped: a start offers only a newer version\n";
+    } else {
+        std::cerr << "[update] Nebula " << release
+                  << " could not be kept as skipped: update-check.json is held by another program or cannot be written; the "
+                     "next start offers it again\n";
+    }
+#endif
+}
 
 void apply(LauncherModel::Effect effect) {
     switch (effect) {
     case LauncherModel::Effect::OpenSettings: galaxy::render::host_window::open_native_settings(0u); break;
+    case LauncherModel::Effect::SkipVersion: skip_release(); break;
     case LauncherModel::Effect::None: break;
     }
 }
@@ -113,6 +136,7 @@ bool launcher_key(std::uintptr_t key, bool was_down, bool accept) noexcept {
 void launcher_offer_update(std::string_view version, std::string_view notes, bool installs) {
     {
         const std::lock_guard<std::mutex> lock(s_text_mutex);
+        s_release = version;
         s_version = notice_code_points(version, kVersionUnits, 1u);
         s_notes = notice_code_points(notice_notes(notes, kNotesUnits, kNotesLines), kNotesUnits, kNotesLines);
     }

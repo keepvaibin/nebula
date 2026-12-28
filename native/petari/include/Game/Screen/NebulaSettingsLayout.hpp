@@ -161,6 +161,13 @@ namespace NebulaSettingsLayout {
     // apart, and its answers `answers` high with the margin under them. The window is `least` high at the least and grows
     // to `most`; notes too long for that show as many whole lines as fit, and scroll `mOver`.
     const f32 cNoticeGap = 12.0f;  // the notes from the head and from the answers
+    // Its window's width on a screen `screen` wide: three answers side by side, each with its words whole (German's Skip
+    // this version is the longest), and no wider than the screen's margins leave.
+    const f32 cNoticeWidth = 540.0f;
+    inline f32 noticeWidth(f32 screen) {
+        const f32 room = screen - cMargin * 2.0f;
+        return room < cNoticeWidth ? room : cNoticeWidth;
+    }
     struct Notice {
         f32 mHeight;
         f32 mHeadY;   // the head's middle
