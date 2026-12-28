@@ -429,6 +429,7 @@ f32 NebulaAchievementToast::getTop() const {
 }
 
 namespace {
+    const f32 cSmall = 0.75f;     // the size tag 0 (CustomTagProcessor::exeFontSizeGroup), which the boxes do not measure
     const f32 cHintSize = 17.0f;  // the line that names the click, under the card's text
     const f32 cHintGap = 5.0f;
     const u32 cHintColor = 0xB9CCF2FFu;
@@ -617,29 +618,50 @@ namespace {
         }
 
     private:
+        void scaleFont(f32 scale) {
+            for (Ui::Pane* pChild : mParts.mText->GetChildList()) {
+                if (Ui::TextBox* const pText = asTextBox(pChild)) {
+                    pText->SetFontSize(Ui::Size(pText->mFontSize.width * scale, pText->mFontSize.height * scale));
+                }
+            }
+        }
+
         void start(const NebulaScreenshotNotice& rNotice) {
             const bool saved = (rNotice.flags & NEBULA_SCREENSHOT_SAVED) != 0;
             mOpens = (rNotice.flags & NEBULA_SCREENSHOT_FOLDER) != 0;
             MR::Text16 words;
             NebulaUi::getText(words, saved ? "Screenshot.Saved" : "Screenshot.Failed");
-            TextRunBuffer text;
-            addSizeAndColor(text, 1, 4);
-            text.addUnits(words.c_str());
-            text.addCode(u'\n');
-            addSizeAndColor(text, 0, 0);
+            TextRunBuffer heading;
+            addSizeAndColor(heading, 1, 4);
+            heading.addUnits(words.c_str());
+            TextRunBuffer line;
             if (saved) {
                 // (The file's name is Nebula's own: letters, digits and signs of ASCII.)
                 for (const char* pName = rNotice.file; *pName != 0; pName++) {
-                    text.addCode(static_cast< u8 >(*pName));
+                    line.addCode(static_cast< u8 >(*pName));
                 }
             } else {
                 NebulaUi::getText(words, "Screenshot.NoFile");
-                text.addUnits(words.c_str());
+                line.addUnits(words.c_str());
             }
-            MR::setTextBoxMessageRecursive(this, "ConfirmC", text.view());
+            TextRunBuffer text;
+            text.addRuns(heading.view());
+            text.addCode(u'\n');
+            addSizeAndColor(text, 0, 0);
+            text.addRuns(line.view());
 
-            f32 textWidth, textHeight;
+            // Each line measured alone, the second at its own size (its letters are smaller, the space between them is not);
+            // then both together, for the height.
+            f32 headingWidth, lineWidth, textWidth, textHeight;
+            MR::setTextBoxMessageRecursive(this, "ConfirmC", heading.view());
+            fitText(mParts.mText, 0.0f, cLineSpace, &headingWidth, &textHeight);
+            MR::setTextBoxMessageRecursive(this, "ConfirmC", line.view());
+            scaleFont(cSmall);
+            fitText(mParts.mText, 0.0f, cLineSpace, &lineWidth, &textHeight);
+            scaleFont(1.0f / cSmall);
+            MR::setTextBoxMessageRecursive(this, "ConfirmC", text.view());
             fitText(mParts.mText, 0.0f, cLineSpace, &textWidth, &textHeight);
+            textWidth = headingWidth > lineWidth ? headingWidth : lineWidth;
             const f32 linesHeight = textHeight;
             f32 hintWidth = 0.0f;
             mParts.mGlyph->SetVisible(mOpens);
