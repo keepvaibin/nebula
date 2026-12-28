@@ -673,6 +673,7 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
     }
     scene_pass_open_ = true;
     ++gpu_window_.passes;
+    ++frame_shape_.passes;
     pass_open_entry_ = -1;
     pass_opened_cleared_ = clear != nullptr || spoil_samples;
     pass_commands_at_open_ = vk::Context::pass_commands();
@@ -786,6 +787,7 @@ void RendererVk::end_held_pass() {
     begin.clearValueCount = held_pass_.value_count;
     begin.pClearValues = held_pass_.value_count != 0u ? held_pass_.values.data() : nullptr;
     vkCmdBeginRenderPass(frame, &begin, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+    ++frame_shape_.held;
     vkCmdExecuteCommands(frame, static_cast<std::uint32_t>(held_pass_.ran.size()), held_pass_.ran.data());
     vkCmdEndRenderPass(frame);
     if (held_pass_.frame_depth && (ops & kDepthUnstored) != 0u && store_check_) [[unlikely]] {
@@ -3376,6 +3378,7 @@ bool RendererVk::parallel_record_begin(const std::uint8_t* chunk_aux, unsigned c
     record_aux_.assign(chunk_aux, chunk_aux + chunk_count);
     record_variant_ = scene_variant();
     recording_parallel_.store(true, std::memory_order_release);
+    ++frame_shape_.parallel;
     return true;
 }
 

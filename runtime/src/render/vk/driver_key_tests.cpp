@@ -6,6 +6,7 @@
 #include "barriers_vk.h"
 #include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/vk/device_quirks_vk.h"
+#include "galaxy/render/vk/gpu_fault_watch.h"
 
 #include <cmath>
 #include <cstddef>
@@ -225,8 +226,54 @@ bool the_copy_uses_cover_a_blit() {
     return ok;
 }
 
+// The silent GPU fault: one line an incident, after failed reads in a row that follow a good one.
+bool a_silent_gpu_fault_is_told_once() {
+    using galaxy::render::vk::GpuFaultWatch;
+    bool ok = true;
+    GpuFaultWatch never;
+    for (unsigned i = 0; i < 100u; ++i) {
+        ok &= expect(!never.note(false) && !never.marks_wanted(), "a device that never gave a time says nothing");
+    }
+    GpuFaultWatch watch;
+    for (unsigned incident = 0; incident < 2u; ++incident) {
+        ok &= expect(!watch.note(true) && !watch.marks_wanted(), "a good read: nothing wanted");
+        unsigned lines = 0u, marks_at = 0u, line_at = 0u;
+        for (unsigned i = 1; i <= 50u; ++i) {
+            if (watch.note(false)) {
+                ++lines;
+                line_at = i;
+            }
+            if (watch.marks_wanted() && marks_at == 0u) {
+                marks_at = i;
+            }
+        }
+        ok &= expect(marks_at == GpuFaultWatch::kFailures, "the marks start after five failed reads");
+        ok &= expect(lines == 1u && line_at == GpuFaultWatch::kFailures + GpuFaultWatch::kMarkFrames && !watch.marks_wanted(),
+                     "one line, once the marks cover a failing frame");
+    }
+    for (unsigned i = 0; i < 4u; ++i) {
+        ok &= expect(!watch.note(false), "a short gap says nothing");
+    }
+    watch.note(true);
+    ok &= expect(!watch.marks_wanted(), "and is forgotten");
+
+    using galaxy::render::vk::describe_pass_marks;
+    const char* const labels[] = {"poses", "clear_scene", "frame-read", "end"};
+    const std::uint64_t all[] = {10u, 1u, 20u, 1u, 30u, 1u, 40u, 1u};
+    const std::uint64_t cut[] = {10u, 1u, 20u, 1u, 0u, 0u, 0u, 0u};
+    const std::uint64_t none[] = {0u, 0u};
+    ok &= expect(describe_pass_marks(all, labels, 4u).find("every pass finished") != std::string::npos, "all written");
+    ok &= expect(describe_pass_marks(cut, labels, 4u) ==
+                     "pass marks 2 of 4 written: last finished poses, first unfinished clear_scene",
+                 "the pass between the last written mark and the first missing one");
+    ok &= expect(describe_pass_marks(none, labels, 1u).find("not the frame's first") != std::string::npos, "nothing ran");
+    ok &= expect(describe_pass_marks(none, labels, 0u) == "no pass marks", "no marks");
+    return ok;
+}
+
 int main() {
     bool ok = true;
+    ok &= a_silent_gpu_fault_is_told_once();
     ok &= the_copy_uses_cover_a_blit();
     ok &= the_depth_format_follows_the_driver_and_tracing();
     ok &= only_pass_images_are_transient();

@@ -41,6 +41,7 @@
 #include "galaxy/render/vk/compose_rows_vk.h"
 #include "galaxy/render/vk/scene_camera_vk.h"
 #include "galaxy/render/vk/game_bloom_vk.h"
+#include "galaxy/render/vk/gpu_fault_watch.h"
 #include "galaxy/render/vk/post_process_vk.h"
 #include "galaxy/render/vk/shader_compile_vk.h"
 #include "galaxy/render/vk/utility_spirv.h"
@@ -1539,6 +1540,18 @@ private:
     } stats_;
     VkQueryPool timestamps_ = VK_NULL_HANDLE;
     std::array<bool, kFramesInFlight> timestamp_pending_{};
+    // The silent GPU fault's watch (gpu_fault_watch.h) and what its line tells of the failing frame.
+    struct FrameShape {
+        std::uint64_t frame = 0u;
+        std::uint32_t passes = 0u, held = 0u, parallel = 0u;
+    };
+    static constexpr std::size_t kPipelineHistory = 64u;
+    vk::GpuFaultWatch fault_watch_;
+    FrameShape frame_shape_;  // the frame being recorded
+    std::array<FrameShape, kFramesInFlight> frame_shapes_{};
+    std::array<std::uint64_t, kPipelineHistory> pipeline_history_{};  // pipelines made so far, at each frame's read
+    std::uint64_t timestamp_reads_ = 0u;
+    void report_gpu_fault(VkResult result, const std::uint64_t (&ticks)[2]);
     double timestamp_period_ns_ = 0.0;
     // --diagnostics present-records (G10.11): what each frame slot's last frame waited on, for its G line (renderer_vk.cpp
     // write_frame_record): the runtime's clock before the submission, the wall time in image acquire and in the wait for

@@ -2106,6 +2106,7 @@ void RendererVk::shutdown() {
         if (stats_queries_ != VK_NULL_HANDLE) vkDestroyQueryPool(device, stats_queries_, nullptr);
         stats_queries_ = VK_NULL_HANDLE;
         timestamp_pending_.fill(false);
+        fault_watch_ = vk::GpuFaultWatch{};
         frame_gpu_.reset_scene_ema();
         frame_scene_drawn_.fill(false);
         pass_mark_count_.fill(0u);
@@ -2312,8 +2313,9 @@ void RendererVk::begin_frame() {
     }
     if (timestamp_pending_[frame_slot_] && timestamps_ != VK_NULL_HANDLE) {
         std::uint64_t ticks[2]{};
-        const bool read = vkGetQueryPoolResults(device, timestamps_, frame_slot_ * 2u, 2u, sizeof(ticks), ticks,
-                                                sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
+        const VkResult result = vkGetQueryPoolResults(device, timestamps_, frame_slot_ * 2u, 2u, sizeof(ticks), ticks,
+                                                      sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT);
+        const bool read = result == VK_SUCCESS;
         if (records != nullptr && read) {
             write_frame_record(records, ticks);
         }
@@ -2333,6 +2335,11 @@ void RendererVk::begin_frame() {
             ++gpu_window_.frames;
         }
         timestamp_pending_[frame_slot_] = false;
+        pipeline_history_[timestamp_reads_++ % kPipelineHistory] = vk_pipelines_made();
+        // Before read_gpu_passes: the line reads this frame's marks.
+        if (fault_watch_.note(interval.has_value())) [[unlikely]] {
+            report_gpu_fault(result, ticks);
+        }
     }
     frame_records_[frame_slot_] = FrameRecord{};
     frame_records_[frame_slot_].slot_wait_ns = slot_wait_ns;
@@ -2500,6 +2507,8 @@ std::uint64_t RendererVk::end_frame(bool present_swap_chain, SubmissionCallback 
     frame_generated_[frame_slot_] = generated;
     frame_scene_drawn_[frame_slot_] = scene_drawn_;
     timestamp_pending_[frame_slot_] = timestamps_ != VK_NULL_HANDLE;
+    frame_shapes_[frame_slot_] = frame_shape_;
+    frame_shape_ = FrameShape{frame_shape_.frame + 1u};
     captures_.submitted(fence);
     galaxy::xr::frame_done();  // the eyes to the headset (svc.xr; one load with no runtime)
     if (on_submitted != nullptr) {
@@ -3640,7 +3649,7 @@ void RendererVk::prepare_gpu_pass_queries() {
     // GPU TIMING. A timestamp at each pass boundary (no pass is split) of every submission then; with neither nothing is
     // recorded or read.
     const bool full = ::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses);
-    const bool wanted = full || gpu_timing_wanted_.load(std::memory_order_relaxed);
+    const bool wanted = full || gpu_timing_wanted_.load(std::memory_order_relaxed) || fault_watch_.marks_wanted();
     profile_frame_ = pass_times_.begin_frame(timestamps_ != VK_NULL_HANDLE && wanted);
     if (!profile_frame_) return;
     const VkDevice device = vk::Context::get().device();
@@ -3657,6 +3666,33 @@ void RendererVk::prepare_gpu_pass_queries() {
         info.pipelineStatistics = kStatsQueryFlags;
         vk::check(vkCreateQueryPool(device, &info, nullptr, &stats_queries_), "GPU invocation query pool");
     }
+}
+
+// The one line of a silent GPU fault (gpu_fault_watch.h), of the frame in this slot, whose fence has passed. The device
+// is not lost, so it has no fault information to ask for (vkGetDeviceFaultInfoEXT is for a lost device).
+void RendererVk::report_gpu_fault(VkResult result, const std::uint64_t (&ticks)[2]) {
+    static_assert(vk::GpuFaultWatch::kMarkFrames > kFramesInFlight);
+    const vk::Context& context = vk::Context::get();
+    const unsigned marks = pass_queries_ != VK_NULL_HANDLE ? pass_mark_count_[frame_slot_] : 0u;
+    std::array<std::uint64_t, 2u * kGpuPassSlots> pairs{};
+    if (marks != 0u) {
+        (void)vkGetQueryPoolResults(context.device(), pass_queries_, frame_slot_ * kGpuPassSlots, marks,
+                                    marks * 2u * sizeof(std::uint64_t), pairs.data(), 2u * sizeof(std::uint64_t),
+                                    VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+    }
+    const FrameShape& shape = frame_shapes_[frame_slot_];
+    const std::uint64_t span = std::min<std::uint64_t>(timestamp_reads_, kPipelineHistory) - 1u;
+    const std::uint64_t made = vk_pipelines_made() - pipeline_history_[(timestamp_reads_ - 1u - span) % kPipelineHistory];
+    std::fprintf(stderr,
+                 "[vk-gpu-fault] frame %llu: no GPU time for %u frames after %llu good ones (VkResult %d, ticks %llu %llu, "
+                 "device not reported lost); %s; that frame: %u scene passes, %u held, %u recorded in parallel; %llu "
+                 "pipelines made in the last %llu frames; %s\n",
+                 static_cast<unsigned long long>(shape.frame), fault_watch_.failed,
+                 static_cast<unsigned long long>(fault_watch_.good), static_cast<int>(result),
+                 static_cast<unsigned long long>(ticks[0]), static_cast<unsigned long long>(ticks[1]),
+                 vk::describe(context.identity()).c_str(), shape.passes, shape.held, shape.parallel,
+                 static_cast<unsigned long long>(made), static_cast<unsigned long long>(span),
+                 vk::describe_pass_marks(pairs.data(), pass_labels_[frame_slot_].data(), marks).c_str());
 }
 
 // The slot's previous frame (its fence passed): each mark's time to the next.
