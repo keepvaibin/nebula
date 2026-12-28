@@ -5,6 +5,7 @@
 
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/vk/vk_context.h"
+#include "galaxy/render/vk/vk_layers.h"
 
 #include "barriers_vk.h"
 
@@ -80,6 +81,13 @@ FsrFrameGenerationVk::~FsrFrameGenerationVk() = default;
 bool FsrFrameGenerationVk::create_swap_chain(const VkSwapchainCreateInfoKHR& info, VkSwapchainKHR& swap_chain, SwapchainCalls& calls) noexcept {
     const Context& context = Context::get();
     if (context.generation_present_queue() == VK_NULL_HANDLE || context.generation_acquire_queue() == VK_NULL_HANDLE) {
+        return false;
+    }
+    if (const std::string layer = loaded_unstable_layer(); !layer.empty()) {
+        // A program put it into the process itself, or NEBULA_KEEP_VK_LAYERS=1 kept it: it ends the game when AMD's swap chain
+        // presents on its own queue. The ordinary swap chain presents on the game's.
+        std::cerr << "[fsr3-fg] " << layer << " is loaded in this process and crashes with FSR 3 frame generation, so frame "
+                     "generation stays off; close the program it belongs to and start the game again\n";
         return false;
     }
     VkFrameInterpolationInfoFFX generation{};

@@ -1080,6 +1080,7 @@ runtime/src/render/host_window_win32.cpp
         runtime/src/pacing.cpp
         runtime/src/pacing_recorder.cpp
         runtime/src/render/vk/vk_context.cpp
+        runtime/src/render/vk/vk_layers.cpp
         runtime/src/render/vk/device_quirks_vk.cpp
         runtime/src/render/vk/vk_libraries.cpp
         runtime/src/render/vk/utility_spirv.cpp

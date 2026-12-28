@@ -19,6 +19,7 @@
 #if defined(_WIN32)
 #include "galaxy/render/xess_library.h"
 #include "galaxy/render/vk/streamline_vk.h"
+#include "galaxy/render/vk/vk_layers.h"
 #endif
 
 #if defined(_WIN32)
@@ -508,6 +509,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     } let_go{*this};
     failure_.clear();
 #if defined(_WIN32)
+    turn_off_unstable_layers();  // before the loader's first call, which reads the layers' variables
     if (!::galaxy::launch_args().software_device) {
         select_rendering_driver(chosen_gpu);
     }

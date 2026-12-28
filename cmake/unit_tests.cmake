@@ -194,6 +194,8 @@ galaxy_test(galaxy_dev_session_tests SOURCES ${rt}/dev_session_tests.cpp ${rt}/d
 galaxy_test(galaxy_luma_net_reach_tests SOURCES ${rt}/luma_net_reach_tests.cpp ${rt}/luma_net_reach.cpp)
 # A swap chain's size where the surface sets none (Wayland): follows the window (galaxy/render/vk/swapchain_extent.h).
 galaxy_test(galaxy_vk_swapchain_extent_tests SOURCES ${rt}/render/vk/swapchain_extent_tests.cpp)
+# The known-crashing implicit Vulkan layers turned off in this process alone (galaxy/render/vk/vk_layers.h).
+galaxy_test(galaxy_vk_layers_tests SOURCES ${rt}/render/vk/vk_layers_tests.cpp ${rt}/render/vk/vk_layers.cpp ${rt}/strict_json.cpp)
 # The devices the system took away: an unplugged camera SDL still lists while open ends with LUMA_E_IO (galaxy/capture_removals.h).
 galaxy_test(galaxy_capture_removals_tests SOURCES ${rt}/capture_removals_tests.cpp)
 # Where crash dumps and reports go: the data folder for a player's program, the Linux SDL host's too (galaxy/crash_folder.h).

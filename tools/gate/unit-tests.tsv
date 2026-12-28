@@ -289,6 +289,7 @@ unit/windows	galaxy_vertex_stages_check_tests
 unit/windows	galaxy_video_memory_reading_tests
 unit/windows	galaxy_vk_driver_key_tests
 unit/windows	galaxy_vk_host_copy_image_tests
+unit/windows	galaxy_vk_layers_tests
 unit/windows	galaxy_vk_present_refresh_tests
 unit/windows	galaxy_vk_stage_interface_tests
 unit/windows	galaxy_vk_swapchain_extent_tests
