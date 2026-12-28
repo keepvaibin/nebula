@@ -16,7 +16,9 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
       with:
         path: ${{ runner.temp }}/host-tools
-        key: host-tools-${{ env.LLVM_VERSION }}-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'platform/sdl/**', 'platform/linux/llvm-toolchain.cmake', 'runtime/**', 'native/include/**', 'tools/dev/**', 'third_party/**', 'tools/fetch_build_deps.sh', '.github/actions/shader-tools/action.yml') }}
+        # Without the release's diagnostics header (tools/diag_endpoint_local.sh writes it before this step): no tool reads it, and
+        # with it the release never found what the check workflow built.
+        key: host-tools-${{ env.LLVM_VERSION }}-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'platform/sdl/**', 'platform/linux/llvm-toolchain.cmake', 'runtime/**', '!runtime/include/galaxy/diag_endpoint_local.h', 'native/include/**', 'tools/dev/**', 'third_party/**', 'tools/fetch_build_deps.sh', '.github/actions/shader-tools/action.yml') }}
     - if: steps.kept.outputs.cache-hit != 'true' || inputs.build == 'true'
       uses: ./.github/actions/ffx-sdk
     - if: steps.kept.outputs.cache-hit != 'true' || inputs.build == 'true'

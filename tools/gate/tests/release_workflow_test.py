@@ -708,6 +708,21 @@ for part in ("host", "game", "game-v2"):
     code, made, said = pack(leave_out=part)
     check(code != 0 and not made and "no " in said, "planted: a program folder without the %s part is refused: %d %s" % (part, code, made))
 
+
+# ---- the shader tools' key is the same in the release, whose Android job writes the diagnostics header first.
+TOOLS_ACTION = (TREE / ".github" / "actions" / "shader-tools" / "action.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+def tools_key_faults(action):
+    key = re.search(r"(?m)^        key: (host-tools-.*)$", action)
+    return [] if key and "'runtime/**', '!runtime/include/galaxy/diag_endpoint_local.h'," in key.group(1) else [
+        "the shader tools' key holds the release's diagnostics header"]
+
+
+check(not tools_key_faults(TOOLS_ACTION), str(tools_key_faults(TOOLS_ACTION)))
+planted = TOOLS_ACTION.replace("'!runtime/include/galaxy/diag_endpoint_local.h', ", "")
+check(planted != TOOLS_ACTION and tools_key_faults(planted), "planted: a key with the diagnostics header is refused")
+
 if failures:
     print("release_workflow_test.py: FAILED:\n  " + "\n  ".join(failures))
     sys.exit(1)
