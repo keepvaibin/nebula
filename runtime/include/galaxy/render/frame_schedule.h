@@ -333,6 +333,12 @@ public:
     // A game step's present request while interpolating, its frame shown by its sequence or alone: the cadence
     // governor's count (`asked`: when the game asked).
     void note_step(std::int64_t asked, std::uint64_t waited_total) { note_cadence(asked, waited_total); }
+    // Another list has come while one waits and the playing sequence has shown nothing yet: its frame, at once, on the
+    // first refresh a picture started now reaches; None where the playing one was seen (frame_owed) or none waits. Replaced instead, the
+    // frame costs the GPU as much and nobody sees it; on a GPU that needs a whole step a frame the next list is in by the
+    // time that walk is done, the slot of the sequence begun after it still ahead, and one after another is made and
+    // thrown away (a Mali-G52 at 120 Hz: 97 of 119 sequences replaced, 10 pictures a second of 54 made).
+    [[nodiscard]] SchedulePicture show_unseen(std::int64_t now);
     // The playing sequence is replaced before its frame: true when one was playing.
     bool supersede() noexcept;
     // Every sequence and pairing forgotten (a lost device).
@@ -473,6 +479,12 @@ private:
     // ahead of now showed no picture for that second; a window, a trial or a back-off waited a second more), counted in
     // ScheduleCounts::clock_steps. A clock that went on (a sleep, a stall) is time that passed: the stall rules take it.
     void follow_clock(std::int64_t now) noexcept;
+    // The playing sequence has shown nothing and its frame shows before the next sequence begins: always where it has no
+    // generated pictures; with them while the GPU is behind (behind_). One frame missed after a single spike is left out,
+    // so the pictures after it keep their moments.
+    [[nodiscard]] bool frame_owed() const noexcept {
+        return sequence_.active && sequence_.next == 0u && (sequence_.generated == 0u || behind_ != 0u);
+    }
     // Every moment kept, moved by `by` ticks (follow_clock); 0, a moment's "none", stays.
     void shift_moments(std::int64_t by) noexcept;
 
@@ -500,6 +512,10 @@ private:
     // The slot of the last sequence with no generated pictures on a display at n x 60 Hz: the frames' own clock, every
     // n-th refresh from it (P-316, begin_waiting). 0: none yet.
     std::int64_t frames_anchor_ = 0;
+    // The sequences left in which an unseen frame is shown rather than replaced: set by each frame replaced unseen or
+    // shown for that reason, so a GPU that needs about a step a frame keeps it and a single spike never starts it.
+    static constexpr unsigned kBehindSequences = 8u;
+    unsigned behind_ = 0u;
     bool unbounded_ = false;
 
     // The display model's lead (display_lead), its rule, and the references' part that follows it.

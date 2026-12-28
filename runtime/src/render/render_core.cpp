@@ -996,7 +996,12 @@ bool RenderCore::ScheduleView::old_governors() const {
 }
 
 void RenderCore::start_interp_sequence(ListEntry& entry, std::int64_t arrived, std::int64_t step) {
-    // A list before the waiting one began: that one begins now, replacing the playing one.
+    // A list before the waiting one began: that one begins now, replacing the playing one, whose frame is shown first
+    // when nothing of it was.
+    const std::int64_t now = galaxy::qpc_now();
+    if (const SchedulePicture unseen = schedule_.show_unseen(now); unseen.kind != SchedulePicture::Kind::None) {
+        show_interp_picture(unseen, now, false);
+    }
     begin_waiting_interp_sequence();
     schedule_.start(galaxy::qpc_now(), arrived, step, interp_stopping_);
     if (schedule_.waiting()) {
@@ -1149,6 +1154,11 @@ void RenderCore::advance_interp_sequence(bool flush) {
         note_schedule_stall(now);
         return;
     }
+    show_interp_picture(picture, now, flush);
+}
+
+// Draws and presents the picture the schedule gave at `now`.
+void RenderCore::show_interp_picture(const SchedulePicture& picture, std::int64_t now, bool flush) {
     interp_picture_qpc_ = now;
     const std::int64_t slot = picture.slot;
     const double t = picture.t;

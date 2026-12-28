@@ -414,6 +414,7 @@ void FrameSchedule::begin_waiting(std::int64_t now) {
     display_refresh_ = display_queue_ != 0u ? vblank_period : 0;
     ++serial_;
     ++counts_.started;
+    behind_ -= behind_ != 0u ? 1u : 0u;
     sequence_ = std::exchange(waiting_, ScheduleSequence{});
     const std::int64_t arrival = sequence_.frame_qpc;
     old_path_ = display_.old_governors();
@@ -1160,9 +1161,54 @@ unsigned FrameSchedule::step_up(unsigned generated) const {
     return frames_;
 }
 
+SchedulePicture FrameSchedule::show_unseen(std::int64_t now) {
+    SchedulePicture picture;
+    follow_clock(now);
+    if (!waiting_.active || !frame_owed()) {
+        return picture;
+    }
+    behind_ = kBehindSequences;
+    std::int64_t slot = now;
+    if (!unbounded_) {
+        std::int64_t vblank = 0;
+        std::int64_t period = 0;
+        const bool on_vblanks = lead_period_ != 0 && display_.vblank_grid(vblank, period) && period > 0;
+        std::int64_t reach = 0;
+        slot = display_queue_ != 0u && display_.queue_time(now, reach) ? reach : now + display_lead_;
+        if (on_vblanks) {
+            slot = first_tick_from(vblank, period, slot);
+        }
+        // Its own slot where that is sooner, and never the slot of the picture before it.
+        slot = std::min(slot, std::max(slot_due_, now));
+        if (last_slot_ != 0 && slot <= last_slot_) {
+            slot = last_slot_ + (on_vblanks ? period : slot_step());
+        }
+        // The frames' own clock goes on from here: at its old phase each frame after this one would wait again.
+        if (sequence_.generated == 0u && frames_anchor_ != 0) {
+            frames_anchor_ = slot;
+        }
+        slot_due_ = slot + slot_step();
+        last_slot_ = slot;
+        ++arbiter_.slots;
+    } else {
+        slot_due_ = now;
+        ++arbiter_.slots;
+    }
+    drawn_leads_[drawn_next_] = {slot, display_lead_};
+    drawn_next_ = (drawn_next_ + 1u) % drawn_leads_.size();
+    picture.kind = SchedulePicture::Kind::Frame;
+    picture.slot = slot;
+    picture.t = 1.0;
+    sequence_.active = false;
+    return picture;
+}
+
 bool FrameSchedule::supersede() noexcept {
     if (!sequence_.active) {
         return false;
+    }
+    if (sequence_.next == 0u) {
+        behind_ = kBehindSequences;
     }
     sequence_.active = false;
     ++counts_.superseded;
@@ -1175,6 +1221,7 @@ void FrameSchedule::forget() noexcept {
     shown_list_ = nullptr;
     locked_reference_ = locked_step_ = locked_period_ = 0;
     last_slot_ = 0;
+    behind_ = 0u;
 }
 
 double FrameSchedule::t_at(std::int64_t slot, std::int64_t reference, double lead) const noexcept {
@@ -1244,10 +1291,14 @@ SchedulePicture FrameSchedule::next(std::int64_t now, bool flush) {
         // seen. Its frame shows first, and the waiting one begins at the next slot. Replaced, a slot clock on the frames'
         // own anchor (begin_waiting) whose ticks fall after the next list's reference replaced every sequence unseen
         // while the game went on (G10.5m: 2.5 s with no picture at 120 Hz, the cadence guard at no in-between pictures,
-        // 150 of 155 sequences superseded; the [schedule] line showed t 1.16 to 1.21 of a sequence never shown).
-        const bool frame_unseen = sequence_.active && sequence_.generated == 0u;
-        if (flush || !sequence_.active ||
-            (!frame_unseen && !edge_slot && t_at(slot, reference, sequence_.lead) > 1e-3)) {
+        // 150 of 155 sequences superseded; the [schedule] line showed t 1.16 to 1.21 of a sequence never shown). The same
+        // holds with generated pictures asked for where the GPU is behind (frame_owed).
+        const bool past = t_at(slot, reference, sequence_.lead) > 1e-3;
+        const bool owed = frame_owed();
+        if (!flush && past && owed && sequence_.generated != 0u) {
+            behind_ = kBehindSequences;
+        }
+        if (flush || !sequence_.active || (!owed && !edge_slot && past)) {
             picture.kind = SchedulePicture::Kind::Begin;
             picture.slot = slot;
             picture.flush = flush;

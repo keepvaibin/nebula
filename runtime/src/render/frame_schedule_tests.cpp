@@ -2553,6 +2553,141 @@ void test_capped_frames_keep_their_refresh() {
     check(display.suspended > 0u, "none fits: the generated pictures' temporal upscaling suspended");
 }
 
+// The render thread on a GPU that needs about a whole game step a frame: a frame's walk holds the thread for the GPU's
+// time whether it is shown or not, the game goes on beside it, up to two lists queued (render_queue_depth), and a list is
+// taken before a slot not yet due (RenderCore::render_loop, start_interp_sequence).
+struct Saturated {
+    double shown_hz = 0.0;
+    double made_hz = 0.0;
+    double longest_ms = 0.0;  // the longest time from a picture shown to the next
+    std::uint64_t unseen = 0;
+};
+
+Saturated run_saturated(SimDisplay& display, double gpu_from_ms, double gpu_to_ms, SimSwapChain* chain) {
+    constexpr std::int64_t kSeconds = 20;
+    constexpr std::size_t kQueued = 2u;
+    FrameSchedule schedule(display, kFrequency);
+    schedule.configure(interpolated_frames_per_game_frame(display.rate), 0);
+    std::mt19937 random{20261228u};
+    std::uniform_real_distribution<double> gpu(gpu_from_ms, gpu_to_ms);
+    struct List {
+        std::int64_t step = 0;
+        std::int64_t arrived = 0;
+    };
+    std::vector<List> queue;
+    const std::int64_t begin = kFrequency;
+    const std::int64_t from = begin + 2 * kFrequency;  // counted once it runs evenly
+    const std::int64_t end = begin + kSeconds * kFrequency;
+    std::int64_t now = begin;
+    std::int64_t step = begin;                    // the game's step under way
+    std::int64_t ready = step + kFrequency / 250;  // and its list
+    std::int64_t last = 0;
+    std::uint64_t shown = 0, made = 0;
+    Saturated result;
+    const auto game = [&] {
+        while (ready <= now && queue.size() < kQueued) {
+            queue.push_back({step, ready});
+            step = std::max(step + static_cast<std::int64_t>(kStep), ready);
+            ready = step + kFrequency / 250;
+        }
+        // Held back by a full queue: its list is handed over when there is room.
+        if (queue.size() >= kQueued) ready = std::max(ready, now);
+    };
+    const auto walk = [&] {
+        now += static_cast<std::int64_t>(gpu(random) * 1e-3 * static_cast<double>(kFrequency));
+        if (now >= from) ++made;
+    };
+    const auto show = [&](const SchedulePicture& picture) {
+        walk();
+        std::int64_t moment = now;
+        if (chain != nullptr) {
+            now = std::max(now, chain->present(picture.slot, now));
+            moment = chain->last_shown;
+        }
+        if (picture.kind == SchedulePicture::Kind::Generated) {
+            schedule.generated_drawn(static_cast<std::uint64_t>(kFrequency / 1000), true);
+        }
+        if (now < from) return;
+        ++shown;
+        if (last != 0) result.longest_ms = std::max(result.longest_ms, static_cast<double>(moment - last) * 1e3 / kFrequency);
+        last = moment;
+    };
+    const auto replace = [&] {
+        if (schedule.supersede()) {
+            ++result.unseen;
+            walk();
+        }
+        schedule.begin_waiting(now);
+    };
+    const auto advance = [&] {
+        SchedulePicture picture = schedule.next(now, false);
+        if (picture.kind == SchedulePicture::Kind::Begin) {
+            replace();
+            picture = schedule.next(now, false);
+        }
+        if (picture.kind == SchedulePicture::Kind::Generated || picture.kind == SchedulePicture::Kind::Frame) show(picture);
+    };
+    while (now < end) {
+        display.now = now;
+        game();
+        const bool due = schedule.busy() && schedule.slot_due() <= now;
+        const bool frame_only = schedule.sequence().active && schedule.sequence().next != 0u && schedule.slot_t() >= 1.0 - 1e-3;
+        if (schedule.busy() && (queue.empty() || (due && !frame_only))) {
+            const std::int64_t before = now;
+            if (!due) now = std::min(schedule.slot_due(), std::max(now + 1, ready));
+            if (schedule.slot_due() <= now) advance();
+            if (now == before) now += kFrequency / 20000;
+            continue;
+        }
+        if (queue.empty()) {
+            now = std::max(now + 1, ready);
+            continue;
+        }
+        const List list = queue.front();
+        queue.erase(queue.begin());
+        if (schedule.waiting()) {
+            if (const SchedulePicture unseen = schedule.show_unseen(now); unseen.kind != SchedulePicture::Kind::None) show(unseen);
+            replace();
+        }
+        schedule.start(now, list.arrived, list.step, false);
+        schedule.note_step(list.arrived, 0u);
+        advance();
+    }
+    const double seconds = static_cast<double>(end - from) / static_cast<double>(kFrequency);
+    result.shown_hz = static_cast<double>(shown) / seconds;
+    result.made_hz = static_cast<double>(made) / seconds;
+    return result;
+}
+
+// A player's Mali-G52 at 120 Hz with FIFO presents, 16.8 ms a frame: no in-between picture fits, and the schedule showed
+// 10 of the 54 frames a second the GPU made. Every frame made is shown, with or without the display's answers.
+void test_slow_gpu_shows_what_it_makes() {
+    for (const double refresh : {120.0, 90.0, 144.0, 60.0}) {
+        for (const double middle : {15.5, 16.8, 18.0, 25.0}) {
+            for (int kind = 0; kind < 4; ++kind) {
+                SimDisplay display = display_at(refresh, true);
+                display.gpu_ms = middle;
+                SimSwapChain chain{display};
+                chain.asks = kind == 2;
+                chain.held = kind == 3 ? 5 : 0;
+                if (kind != 0) {
+                    display.model = &chain.model;
+                    display.queue = kind == 1 ? 1u : 0u;
+                }
+                const Saturated r = run_saturated(display, middle - 1.0, middle + 1.0, kind != 0 ? &chain : nullptr);
+                const double most = std::min(kGameStepRate, 1000.0 / middle);
+                char what[200];
+                std::snprintf(what, sizeof what,
+                              "a slow GPU's frames are shown: %.0f Hz, %.1f ms, display %d: %.1f shown and %.1f made a second, "
+                              "%llu unseen, at most %.0f ms apart",
+                              refresh, middle, kind, r.shown_hz, r.made_hz, static_cast<unsigned long long>(r.unseen),
+                              r.longest_ms);
+                check(r.shown_hz > 0.92 * most && r.longest_ms < 4.0 * 1000.0 / most, what);
+            }
+        }
+    }
+}
+
 // 2D (low-end GPUs): held at 95 % to 150 % of its budget, the scene's GPU time moves the detail and then the resolution
 // down and they settle; they never hunt (a level or a step back up and down again) while the load stays. Near a level's
 // 90 % line the noise may take one more level down late (three pictures over it in a row), never one back up. The two are
@@ -3077,6 +3212,7 @@ int main() {
     test_arbiter_warming();
     test_game_mode_ceiling();
     test_capped_frames_keep_their_refresh();
+    test_slow_gpu_shows_what_it_makes();
     test_detail_governor();
     test_far_scenery_comes_back();
     test_governors_sustained_load();

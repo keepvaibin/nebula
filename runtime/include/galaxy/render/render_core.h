@@ -1113,6 +1113,7 @@ private:
     // (one generated frame or the real frame when due; `flush` presents the real
     // frame now and drops the remaining generated frames).
     void advance_interp_sequence(bool flush);
+    void show_interp_picture(const SchedulePicture& picture, std::int64_t now, bool flush);
     bool render_generated_frame(float t);
     // A walk of `entry` at t: its motion from the picture the temporal history holds (the one walked last), else a new
     // history. `count`: a presented picture, counted in the interpolation stats.
