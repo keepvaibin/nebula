@@ -859,7 +859,12 @@ private:
     bool swapchain_fsr_ = false;
     bool fg_hudless_ready_ = false;
     galaxy::ContentViewport fsr_rect_{};
+    // AMD's swap chain was refused (create_swapchain): the ordinary one runs until the setting is chosen again.
+    bool fsr_swapchain_refused_ = false;
     [[nodiscard]] bool fsr_generation_wanted() const;
+    // The device idle. AMD's swap chain is made quiet first: its threads submit to queues of the device, and Vulkan allows no
+    // submission beside vkDeviceWaitIdle.
+    void drain_device() noexcept;
     // FSR 3's frame generation context for this frame's sizes, made at the frame's start (P-050).
     void prepare_frame_generation();
     // The sizes (render, display) a context was last refused for: not tried again until they change or the swap chain is

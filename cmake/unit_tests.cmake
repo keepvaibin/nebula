@@ -352,6 +352,8 @@ if(ffx_headers)
     target_include_directories(galaxy_fsr_generation_tests SYSTEM PRIVATE ${ffx_headers})
     target_compile_definitions(galaxy_fsr_generation_tests PRIVATE
         GALAXY_RENDERER_D3D12_CPP="${galaxy_root}/runtime/src/render/renderer_d3d12.cpp"
+        GALAXY_RENDERER_VK_CPP="${galaxy_root}/runtime/src/render/vk/renderer_vk.cpp"
+        GALAXY_RENDERER_VK_FRAME_CPP="${galaxy_root}/runtime/src/render/vk/renderer_vk_frame.cpp"
         GALAXY_FSR_GENERATION_VK_CPP="${galaxy_root}/runtime/src/render/vk/fsr_frame_generation_vk.cpp")
 endif()
 # The GPU's time by pass, one copy for the four renderers (P-022).

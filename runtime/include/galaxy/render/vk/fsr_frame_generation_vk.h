@@ -38,6 +38,10 @@ public:
                 bool hdr) noexcept;
     void destroy(VkSwapchainKHR swap_chain) noexcept;
 
+    // Every picture AMD's swap chain still holds is presented and its presenting threads are gone; the next configure starts
+    // them again. They submit to queues of this device on their own, so this comes before any vkDeviceWaitIdle.
+    void quiet(VkSwapchainKHR swap_chain) noexcept;
+
     // This frame's scene, after its upscale: depth and motion in their attachment layouts.
     bool prepare(VkCommandBuffer commands, const TemporalUpscaleInputs& in) noexcept;
 

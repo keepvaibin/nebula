@@ -148,15 +148,20 @@ bool FsrFrameGenerationVk::create(unsigned render_width, unsigned render_height,
     return !s.unavailable;
 }
 
+void FsrFrameGenerationVk::quiet(VkSwapchainKHR swap_chain) noexcept {
+    // Without a context generation was never on: AMD's swap chain has no thread then and presents inside the game's present.
+    if (swap_chain != VK_NULL_HANDLE && impl_->core.created()) {
+        impl_->core.configure(ffxGetSwapchainVK(swap_chain), false, FfxResource{}, 0u, 0u, 0u, 0u);
+        (void)ffxWaitForPresents(ffxGetSwapchainVK(swap_chain));
+    }
+}
+
 void FsrFrameGenerationVk::destroy(VkSwapchainKHR swap_chain) noexcept {
     FsrGenerationCore& core = impl_->core;
     if (!core.created()) {
         return;
     }
-    if (swap_chain != VK_NULL_HANDLE) {
-        core.configure(ffxGetSwapchainVK(swap_chain), false, FfxResource{}, 0u, 0u, 0u, 0u);
-        (void)ffxWaitForPresents(ffxGetSwapchainVK(swap_chain));
-    }
+    quiet(swap_chain);
     core.destroy();
 }
 
@@ -197,6 +202,7 @@ bool FsrFrameGenerationVk::create_swap_chain(const VkSwapchainCreateInfoKHR&, Vk
 bool FsrFrameGenerationVk::matches(unsigned, unsigned, unsigned, unsigned, VkFormat, bool) const noexcept { return false; }
 bool FsrFrameGenerationVk::create(unsigned, unsigned, unsigned, unsigned, VkFormat, bool) noexcept { return false; }
 void FsrFrameGenerationVk::destroy(VkSwapchainKHR) noexcept {}
+void FsrFrameGenerationVk::quiet(VkSwapchainKHR) noexcept {}
 bool FsrFrameGenerationVk::prepare(VkCommandBuffer, const TemporalUpscaleInputs&) noexcept { return false; }
 void FsrFrameGenerationVk::configure(VkSwapchainKHR, bool, const TemporalImage*, unsigned, unsigned, unsigned, unsigned) noexcept {}
 

@@ -4,9 +4,14 @@
 // that keep what they are told: the picture after a cut starts the optical flow and the interpolation over, once, so no frame
 // is made between two shots. The renderers hand it the upscaler's own answer (TemporalUpscaleInputs::reset), read here from
 // their sources. And a test's copy of the frame made is asked of each frame that was made, and of none that failed.
+//
+// Vulkan's swap chain of AMD's presents from threads of its own: before the device is drained, a swap chain is changed or the
+// program ends they are quiet, and a refused one is not asked for again at every frame (read from the sources too).
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -56,6 +61,65 @@ std::string read(const char* path) {
     std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
     return text;
+}
+
+// The text of the function whose definition starts with `head`, to its closing brace at the line's start.
+std::string body(const std::string& text, const char* head) {
+    const std::size_t at = text.find(head);
+    if (at == std::string::npos) return {};
+    const std::size_t end = text.find("\n}\n", at);
+    return end == std::string::npos ? std::string() : text.substr(at, end - at);
+}
+
+// Whether `text` holds all of `parts`, one after the other.
+bool in_order(const std::string& text, std::initializer_list<const char*> parts) {
+    std::size_t at = 0u;
+    for (const char* part : parts) {
+        at = text.find(part, at);
+        if (at == std::string::npos) return false;
+        at += std::strlen(part);
+    }
+    return true;
+}
+
+unsigned count(const std::string& text, const char* what) {
+    unsigned found = 0u;
+    for (std::size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1u)) ++found;
+    return found;
+}
+
+void vulkan_swap_chain() {
+    const std::string amd = read(GALAXY_FSR_GENERATION_VK_CPP);
+    const std::string renderer = read(GALAXY_RENDERER_VK_CPP);
+    const std::string frame = read(GALAXY_RENDERER_VK_FRAME_CPP);
+    check(!amd.empty() && !renderer.empty() && !frame.empty(), "vulkan: the sources are read");
+    check(in_order(body(amd, "void FsrFrameGenerationVk::quiet("), {"impl_->core.configure(ffxGetSwapchainVK(swap_chain), false,", "ffxWaitForPresents("}),
+          "vulkan: AMD's threads end before the last presents are waited for");
+    check(in_order(body(amd, "void FsrFrameGenerationVk::destroy("), {"quiet(swap_chain);", "core.destroy();"}),
+          "vulkan: AMD's context goes once its swap chain is quiet");
+    check(in_order(body(renderer, "void RendererVk::drain_device() noexcept {"),
+                   {"if (swapchain_fsr_) {", "fsr_generation_.quiet(swapchain_.handle);", "vkDeviceWaitIdle("}),
+          "vulkan: AMD's swap chain is quiet before the device is drained");
+    check(count(renderer, "vkDeviceWaitIdle(") == 1u && count(frame, "vkDeviceWaitIdle(") == 0u && count(renderer, "vkQueueWaitIdle(") == 0u &&
+              count(frame, "vkQueueWaitIdle(") == 0u,
+          "vulkan: the renderer drains the device in that one place");
+    const std::string create = body(renderer, "bool RendererVk::create_swapchain() {");
+    check(in_order(create, {"drain_device();", "fsr_generation_.destroy(swapchain_.handle);", "destroy_swapchain();", "create_swap_chain(info, handle, calls);"}),
+          "vulkan: a swap chain made anew: quiet, then AMD's context, then the old swap chain, then the new one");
+    check(in_order(body(renderer, "void RendererVk::shutdown("), {"drain_device();", "fsr_generation_.destroy(swapchain_.handle);", "destroy_swapchain();"}),
+          "vulkan: the same at the end");
+    check(in_order(body(renderer, "void RendererVk::release_surface() noexcept {"), {"drain_device();", "destroy_swapchain();", "vkDestroySurfaceKHR("}),
+          "vulkan: a surface goes after its swap chain");
+    check(in_order(create, {"if (!amd) {", "fsr_swapchain_refused_ = true;", "const bool made = create_swapchain();", "fsr_swapchain_refused_ = made;", "return made;"}) &&
+              body(renderer, "bool RendererVk::fsr_generation_wanted() const {").find("!fsr_swapchain_refused_") != std::string::npos,
+          "vulkan: a refused swap chain of AMD's is not asked for again at the next frame");
+    check(in_order(body(renderer, "void RendererVk::follow_window_and_resize() {"),
+                   {"if (get_render_config().frame_generation != 2u) {", "fsr_swapchain_refused_ = false;", "fsr_generation_wanted() != swapchain_fsr_"}),
+          "vulkan: and asked for again once the setting is chosen again");
+    check(in_order(body(amd, "bool FsrFrameGenerationVk::create_swap_chain("),
+                   {"generation_present_queue() == VK_NULL_HANDLE", "generation_acquire_queue() == VK_NULL_HANDLE", "return false;", "loaded_unstable_layer()",
+                    "return false;", "ffxReplaceSwapchainForFrameinterpolationVK("}),
+          "vulkan: no swap chain of AMD's without its two queues, or beside a layer that crashes with it");
 }
 
 }  // namespace
@@ -128,6 +192,8 @@ int main() {
     check(told.flows == 6u && told.frames == 6u && copies == 6u, "every frame made was offered to the test's copy, as made");
     frame_answer = FFX_ERROR_BACKEND_API_ERROR;
     check(picture(false) != FFX_OK && copies == 6u, "a frame that failed is not");
+    core.configure(nullptr, false, {}, 0u, 0u, 0u, 0u);
+    check(!told.config.frameGenerationEnabled, "a quiet swap chain is told to generate nothing");
     core.destroy();
     check(!core.prepare(nullptr, {}, {}, 0.0f, 0.0f, 1280u, 720u, 16.7f, 1.0f, 1000.0f, 1.0f, false), "nothing is prepared once gone");
 
@@ -135,6 +201,7 @@ int main() {
     const std::string vulkan = read(GALAXY_FSR_GENERATION_VK_CPP);
     check(d3d12.find("            prepare.reset = in.reset;\n") != std::string::npos, "Direct3D 12 hands over the upscaler's reset");
     check(vulkan.find("in.camera_near, in.camera_far, in.fov_y, in.reset);") != std::string::npos, "Vulkan hands over the upscaler's reset");
+    vulkan_swap_chain();
     if (failures == 0) std::puts("fsr generation: ok");
     return failures == 0 ? 0 : 1;
 }

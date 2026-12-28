@@ -1261,14 +1261,13 @@ bool RendererVk::create_swapchain() {
         }
     }
     VkSwapchainKHR handle = VK_NULL_HANDLE;
-    if (swapchain_fsr_) {
-        vkDeviceWaitIdle(device);
-        fsr_generation_.destroy(swapchain_.handle);
-    }
     std::fill(std::begin(fsr_generation_refused_), std::end(fsr_generation_refused_), 0u);
     if (fsr || swapchain_fsr_) {
         // AMD's is made anew: its handle is no swap chain Vulkan could take as the old one.
-        vkDeviceWaitIdle(device);
+        drain_device();
+        if (swapchain_fsr_) {
+            fsr_generation_.destroy(swapchain_.handle);
+        }
         destroy_swapchain();
         swapchain_fsr_ = false;
         info.oldSwapchain = VK_NULL_HANDLE;
@@ -1279,8 +1278,14 @@ bool RendererVk::create_swapchain() {
     if (fsr) {
         amd = vk::FsrFrameGenerationVk::create_swap_chain(info, handle, calls);
         if (!amd) {
-            calls = {vkDestroySwapchainKHR, vkGetSwapchainImagesKHR, vkAcquireNextImageKHR, vkQueuePresentKHR, vkSetHdrMetadataEXT};
-            handle = VK_NULL_HANDLE;
+            // Refused: the ordinary swap chain, with all an ordinary one is made with, and AMD's is not asked for again until
+            // the setting is chosen again. Wanted still, it would be asked for at every frame, each time with the device
+            // drained and the swap chain made anew. A surface that went away refuses both, and AMD's is asked for again then.
+            std::cerr << "[fsr3-fg] no swap chain of AMD's: each picture drawn is presented until frame generation is chosen again\n";
+            fsr_swapchain_refused_ = true;
+            const bool made = create_swapchain();
+            fsr_swapchain_refused_ = made;
+            return made;
         }
     }
     if (!amd) {
@@ -1717,7 +1722,7 @@ void RendererVk::release_surface() noexcept {
         return;
     }
     vk::Context& context = vk::Context::get();
-    vkDeviceWaitIdle(context.device());
+    drain_device();
     destroy_swapchain();
     vkDestroySurfaceKHR(context.instance(), surface_, nullptr);
     surface_ = VK_NULL_HANDLE;
@@ -1979,7 +1984,7 @@ void RendererVk::shutdown() {
     }
     const VkDevice device = context.device();
     if (device != VK_NULL_HANDLE) {
-        vkDeviceWaitIdle(device);
+        drain_device();
         galaxy::xr::release_graphics();
         xr_image_ = {};
         if (swapchain_fsr_) {
@@ -2217,10 +2222,16 @@ void RendererVk::trace_rings() const {
     line("matrix", matrix_ring_);
 }
 
+void RendererVk::drain_device() noexcept {
+    if (swapchain_fsr_) {
+        fsr_generation_.quiet(swapchain_.handle);
+    }
+    vkDeviceWaitIdle(vk::Context::get().device());
+}
+
 void RendererVk::wait_for_gpu_idle() {
-    const VkDevice device = vk::Context::get().device();
-    if (device != VK_NULL_HANDLE) {
-        vkDeviceWaitIdle(device);
+    if (vk::Context::get().device() != VK_NULL_HANDLE) {
+        drain_device();
         vk::Context::get().collect();
     }
 }
@@ -3758,7 +3769,7 @@ void RendererVk::prepare_frame_generation() {
          fsr_generation_refused_format_ == swapchain_.format && fsr_generation_refused_hdr_ == swapchain_.hdr)) {
         return;
     }
-    vkDeviceWaitIdle(vk::Context::get().device());
+    drain_device();
     fsr_generation_.destroy(swapchain_.handle);
     const bool made = fsr_generation_.create(sizes[0], sizes[1], sizes[2], sizes[3], swapchain_.format, swapchain_.hdr);
     fsr_generation_refused_format_ = made ? VK_FORMAT_UNDEFINED : swapchain_.format;
@@ -3797,7 +3808,7 @@ bool RendererVk::fsr_generation_wanted() const {
     const RenderConfig cfg = get_render_config();
     tell_generation_not_offered(cfg.frame_generation);
     const vk::Context& context = vk::Context::get();
-    return fsr_frame_generation_compiled() && cfg.frame_generation == 2u &&
+    return fsr_frame_generation_compiled() && cfg.frame_generation == 2u && !fsr_swapchain_refused_ &&
            (cfg.upscaler == 2u || cfg.upscaler == 4u || cfg.upscaler == 5u) &&
            context.generation_present_queue() != VK_NULL_HANDLE && context.temporal_upscaling();
 }
@@ -3843,6 +3854,9 @@ void RendererVk::follow_window_and_resize() {
         if (width != swapchain_.extent.width || height != swapchain_.extent.height) {
             swapchain_dirty_ = true;
         }
+    }
+    if (get_render_config().frame_generation != 2u) {
+        fsr_swapchain_refused_ = false;
     }
     if (wants_vsync() != swapchain_.vsync || fsr_generation_wanted() != swapchain_fsr_) {
         swapchain_dirty_ = true;
@@ -3901,7 +3915,7 @@ void RendererVk::follow_window_and_resize() {
             return;
         }
         vk::streamline_vk::generation_off();
-        vkDeviceWaitIdle(vk::Context::get().device());
+        drain_device();
         create_swapchain();
     }
     // Asked again at once when the window's way to the display changed (G2.3.5 point 5) or the answer moved.
