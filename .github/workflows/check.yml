@@ -217,7 +217,7 @@ jobs:
           key: ${{ steps.cache.outputs.key }}
 
   windows-game:
-    name: Windows game modules
+    name: Windows game modules (${{ matrix.level }})
     needs: preflight
     # Main and a start by hand, not a candidate (file 04, 8): this machine builds and tests Windows and Android itself, and a
     # landing reads only the jobs of the class must.
@@ -226,29 +226,39 @@ jobs:
     timeout-minutes: 240
     env:
       NEBULA_REQUIRE_NASM: 'ON'
+    # Both CPU levels at once, as the release builds them.
+    strategy:
+      fail-fast: false
+      matrix:
+        level: [avx2, x86-64-v2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
-          name: windows-game
-          size: 1G
+          name: windows-game-${{ matrix.level }}
+          size: 640M
       - uses: ./.github/actions/nasm
       - name: LLVM
         uses: ./.github/actions/llvm
       - name: Both game modules, the headless host and the self-description
         shell: pwsh
+        env:
+          LEVEL: ${{ matrix.level }}
         run: |
           $build = Join-Path $env:RUNNER_TEMP 'game'
           $llvm = Join-Path $env:RUNNER_TEMP 'llvm\bin'
-          & .\native\build.ps1 -Petari native\petari -Build $build -Llvm $llvm -Target all
+          $one = if ($env:LEVEL -eq 'x86-64-v2') { @{ OnlyBaseline = $true } } else { @{ NoBaseline = $true } }
+          & .\native\build.ps1 -Petari native\petari -Build $build -Llvm $llvm -Target all @one
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != ''
         uses: ./.github/actions/compiler-cache-save
         with:
           key: ${{ steps.cache.outputs.key }}
+      # The tests and the kit's check are the avx2 build's, as when one job built both.
       - name: The game's unit tests
+        if: matrix.level == 'avx2'
         shell: pwsh
         run: |
           ctest --test-dir (Join-Path $env:RUNNER_TEMP 'game') --output-on-failure --timeout 600
@@ -257,36 +267,40 @@ jobs:
       # N-1097: installer/lumakit/lumakit.luma must be LumaKit as LumaLink builds it for this game's self-description, as the
       # release's LumaKit check asks; found here, a change to the game's self-description packs the kit again before a release.
       - name: LumaLink at the commit tools/lumacore/lumalink.commit pins
+        if: matrix.level == 'avx2'
         shell: bash
         run: |
           sh tools/fetch_commit.sh https://github.com/keepvaibin/lumalink.git \
             "$(tr -d '\r\n' < tools/lumacore/lumalink.commit)" "$RUNNER_TEMP/lumalink"
           sh tools/fetch_commit.sh https://github.com/keepvaibin/nebula.git \
             "$(tr -d '\r\n' < "$RUNNER_TEMP/lumalink/nebula.commit")" "$RUNNER_TEMP/lumalink/nebula"
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
+      - if: matrix.level == 'avx2'
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       # LumaLink's program is the same for the same pinned commits and Rust: built once, then kept.
       - id: lumalink
+        if: matrix.level == 'avx2'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ${{ runner.temp }}/lumalink/target/release/lumalink.exe
           key: lumalink-exe-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('tools/lumacore/lumalink.commit') }}
-      - if: steps.lumalink.outputs.cache-hit != 'true'
+      - if: matrix.level == 'avx2' && steps.lumalink.outputs.cache-hit != 'true'
         uses: ./.github/actions/cargo-cache
         with:
           name: lumalink
           lock: ${{ runner.temp }}/lumalink/Cargo.lock
       - name: Build LumaLink
-        if: steps.lumalink.outputs.cache-hit != 'true'
+        if: matrix.level == 'avx2' && steps.lumalink.outputs.cache-hit != 'true'
         shell: bash
         run: cd "$RUNNER_TEMP/lumalink" && cargo build --release --locked -p lumalink
-      - if: steps.lumalink.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      - if: matrix.level == 'avx2' && steps.lumalink.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ${{ runner.temp }}/lumalink/target/release/lumalink.exe
           key: ${{ steps.lumalink.outputs.cache-primary-key }}
       - name: installer/lumakit/lumakit.luma is LumaLink's LumaKit, as built for this game
+        if: matrix.level == 'avx2'
         shell: bash
         run: |
           game="$RUNNER_TEMP/game"

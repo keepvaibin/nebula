@@ -50,7 +50,7 @@ ADVISORY = [n for n, c in CLASSES.items() if c == rule.ADVISORY]
 # matrix leg cannot be told from a reading of the workflow file alone, so a real run's names are kept here and the names
 # the parser writes out must be these.
 REAL_RUN_NAMES = [
-    "Linux", "Rust tests (windows-2022)", "Rust tests (ubuntu-24.04)", "Windows game modules",
+    "Linux", "Rust tests (windows-2022)", "Rust tests (ubuntu-24.04)",
     "Windows (three renderers)", "Linux sanitizers (thread)", "Linux sanitizers (address,undefined)",
     "Linux unit tests", "Mac", "Android (arm64-v8a)", "Android (x86_64)", "Android start check (x86_64 emulator)",
     "FSR 3 shaders (Windows)",
@@ -58,7 +58,7 @@ REAL_RUN_NAMES = [
     "Source check", "Mac (arm64, game)", "Mac (arm64, host)", "Mac (x86_64, game)", "Mac (x86_64, host)", "The tracer's shaders for the Mac build", "The tracer's shaders for the Linux build",
     "Windows unit tests (1 of 3)", "Windows unit tests (2 of 3)", "Windows unit tests (3 of 3)",
     # From 2026-12-28: the Linux build's parts, and each Mac half's game modules and program.
-    "Linux (host)", "Linux (game)", "Linux (game-v2)",
+    "Linux (host)", "Linux (game)", "Linux (game-v2)", "Windows game modules (avx2)", "Windows game modules (x86-64-v2)",
 ]
 
 COUNTER = [1000]
@@ -213,7 +213,7 @@ class Rule(unittest.TestCase):
         # modules, Android (unexpanded name) and start check skipped.
         unexpanded = "Android (${{ matrix.abi }})"
         branch = [job(n) for n in MUSTS[:6]] + [
-            job("Windows (three renderers)", conclusion="skipped"), job("Windows unit tests (${{ matrix.part }} of 3)", conclusion="skipped"), job("Windows game modules", conclusion="skipped"),
+            job("Windows (three renderers)", conclusion="skipped"), job("Windows unit tests (${{ matrix.part }} of 3)", conclusion="skipped"), job("Windows game modules (${{ matrix.level }})", conclusion="skipped"),
             job(unexpanded, conclusion="skipped"), job("Android start check (x86_64 emulator)", conclusion="skipped")]
         r, c = make(lambda sha: [run(44901217388, "gate/x", all_green()), run(44896266079, "test/t8a-github", branch)])
         kind, detail, reading = r.wait(120, sleep=c.sleep)
@@ -247,7 +247,7 @@ class Rule(unittest.TestCase):
         self.assertIn("Mac failure on engine/one at ", why)
         for other in (job("Mac", conclusion="cancelled"), job("Mac", conclusion="startup_failure"), job("Mac", "in_progress"),
                       job("Android start check (x86_64 emulator)", conclusion="failure"),
-                      job("Windows game modules", conclusion="failure")):
+                      job("Windows game modules (avx2)", conclusion="failure")):
             r, _ = make(lambda sha, other=other: [run(7, "engine/one", [other])])
             self.assertIsNone(r.red_before(), "%s %s does not refuse" % (other["name"], other["conclusion"]))
         r, _ = make(lambda sha: [run(7, "engine/one", [red])], planned={"Mac"})

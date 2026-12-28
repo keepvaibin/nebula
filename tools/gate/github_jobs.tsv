@@ -36,5 +36,6 @@ Windows (three renderers)	nightly
 Windows unit tests (1 of 3)	nightly
 Windows unit tests (2 of 3)	nightly
 Windows unit tests (3 of 3)	nightly
-Windows game modules	nightly
+Windows game modules (avx2)	nightly
+Windows game modules (x86-64-v2)	nightly
 Android start check (x86_64 emulator)	advisory

@@ -55,7 +55,7 @@ def main():
 
     check(gate.red_on_github("abc", runs_of=away) is None, "GitHub not answering does not stop it")
     check(gate.red_minute(job("x", ended="0001-01-01T00:00:00Z")) == "", "no minute for a job not ended")
-    check(gate.red_on_github("abc", runs_of=lambda sha: runs(("engine/one", [job("Windows game modules", "failure")]))) is None,
+    check(gate.red_on_github("abc", runs_of=lambda sha: runs(("engine/one", [job("Windows game modules (avx2)", "failure")]))) is None,
           "a red job that is not `must` (Windows is nightly) does not stop it")
 
     # 2. While the checks run: the candidate's first red job ends what runs.
