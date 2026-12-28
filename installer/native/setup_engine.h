@@ -159,7 +159,7 @@ std::optional<ReleaseInfo> FindNewer();
 wstring Download(const ReleaseInfo& release, const wstring& directory, const std::function<void(long long)>& onBytes,
                  const CancelToken& cancel);
 // Release notes as GitHub holds them (Markdown) as plain text, cut at a line end before `limit` characters.
-wstring PlainNotes(const wstring& markdown, size_t limit);
+wstring PlainNotes(const wstring& body, size_t limit);
 }  // namespace updater
 
 }  // namespace nebula::setup

@@ -212,14 +212,21 @@ object Updates {
         return key
     }
 
-    /** ReleaseNotes.Plain: GitHub's Markdown as plain text, at most [NOTES_LIMIT] characters. */
+    private val SUMMARY = Regex("""<!--[ \t]*nebula-summary[ \t]*-->(.*?)<!--[ \t]*/nebula-summary[ \t]*-->""", RegexOption.DOT_MATCHES_ALL)
+    private val COMMENT = Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL)
+
+    /**
+     * ReleaseNotes.Plain: GitHub's Markdown as plain text, at most [NOTES_LIMIT] characters: the release's summary block where
+     * it has one, else the whole page. A comment is never shown (as update.cpp's plain_notes).
+     */
     fun plainNotes(markdown: String?): String {
+        val body = (markdown ?: "").replace("\r\n", "\n")
         val link = Regex("""\[([^\]]+)\]\(([^)\s]+)\)""")
         val emphasis = Regex("""(\*\*|__)(.+?)\1|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])""")
         val code = Regex("`([^`]*)`")
         val text = StringBuilder()
         var blank = true
-        for (raw in (markdown ?: "").replace("\r\n", "\n").split('\n')) {
+        for (raw in (SUMMARY.find(body)?.groupValues?.get(1) ?: body).replace(COMMENT, "").split('\n')) {
             var line = raw.trimEnd()
             while (line.startsWith(">")) line = line.substring(1).trimStart()
             line = line.replace(Regex("""^#{1,6}\s+"""), "")

@@ -1609,7 +1609,19 @@ wstring Download(const ReleaseInfo& release, const wstring& directory, const std
     }
 }
 
-wstring PlainNotes(const wstring& markdown, size_t limit) {
+wstring PlainNotes(const wstring& body, size_t limit) {
+    // The release's summary block where it has one, else the whole page; a comment is never shown (as update.cpp's plain_notes).
+    wstring markdown = body;
+    const wstring first = L"<!-- nebula-summary -->", last = L"<!-- /nebula-summary -->";
+    if (const size_t open = markdown.find(first); open != wstring::npos) {
+        if (const size_t close = markdown.find(last, open); close != wstring::npos)
+            markdown = markdown.substr(open + first.size(), close - open - first.size());
+    }
+    for (size_t open; (open = markdown.find(L"<!--")) != wstring::npos;) {
+        const size_t close = markdown.find(L"-->", open);
+        if (close == wstring::npos) break;
+        markdown.erase(open, close + 3 - open);
+    }
     wstring out;
     bool blank = true;
     for (wstring line : Split(Replace(markdown, L"\r\n", L"\n"), L'\n')) {

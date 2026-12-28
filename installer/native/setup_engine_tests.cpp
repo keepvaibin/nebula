@@ -542,6 +542,10 @@ int wmain(int count, wchar_t** arguments) {
         std::puts("setup engine tests FAILED: give --with, the 2.1.0 program and the 2.0.1 program");
         return 1;
     }
+    // What the question before an update shows of a release's page.
+    expect(updater::PlainNotes(L"Top\n<!-- nebula-summary -->\r\n* One\r\n\r\nLast\n<!-- /nebula-summary -->\nRest", 1200) == L"- One\r\n\r\nLast",
+           "a release's summary block is all that is shown of its page");
+    expect(updater::PlainNotes(L"Top\n<!-- nebula-summary -->\nRest", 1200) == L"Top\r\n\r\nRest", "a page without a whole block is shown, but for its comments");
     World w;
     w.base = fs::temp_directory_path() / ("nebula-setup-engine-" + std::to_string(GetCurrentProcessId()));
     w.other = arguments[2];

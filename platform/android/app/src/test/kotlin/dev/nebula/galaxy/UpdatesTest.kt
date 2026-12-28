@@ -118,6 +118,8 @@ class UpdatesTest {
         val notes = Updates.plainNotes("# Title\r\n\r\n* item **bold** [link](https://x)\n> quote `code`\n\n---\n")
         assertEquals("Title\n\n- item bold link (https://x)\nquote code", notes)
         assertEquals("", Updates.plainNotes(null))
+        assertEquals("- One\n\nLast", Updates.plainNotes("Top\n<!-- nebula-summary -->\r\n* One\r\n\r\nLast\n<!-- /nebula-summary -->\nRest"))
+        assertEquals("Top\n\nRest", Updates.plainNotes("Top\n<!-- nebula-summary -->\nRest"))
         val long = Updates.plainNotes("a".repeat(5000))
         assertEquals(4000 + 2, long.length)
         assertTrue(long.endsWith("\n…"))
