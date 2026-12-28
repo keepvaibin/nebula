@@ -39,7 +39,7 @@
     "backup": {
       "div_1": "BACK UP",
       "heading_1": "Backups",
-      "paragraph_1": "Open Settings, then the GENERAL page, and choose Export saves. Choose where to keep the dated ZIP file."
+      "paragraph_1": "Open Settings, then the GENERAL page, choose Export saves and select where to keep the dated ZIP file."
     },
     "dolphin": {
       "div_1": "IMPORT",
@@ -61,9 +61,9 @@
       "item_1": "Windows: %LOCALAPPDATA%\\Nebula\\saves",
       "item_2": "Linux: ~/.local/share/Nebula/saves",
       "item_3": "macOS: ~/Library/Application Support/Nebula/saves",
-      "item_4": "Android: inside the app. Use Export saves and Import saves.",
-      "item_5": "iPhone and iPad: inside the app. Use Export saves before you delete Nebula: deleting the app deletes your saves.",
-      "paragraph_1": "Replaced saves move to a saves-backup-<date> folder beside the saves folder. Saves folder on the GENERAL page opens it.",
+      "item_4": "Android: inside the app, so use Export saves and Import saves to copy them.",
+      "item_5": "iPhone and iPad: inside the app, so use Export saves before you delete Nebula, since that also deletes your saves.",
+      "paragraph_1": "Replaced saves move to a saves-backup-<date> folder beside the saves folder, which you can open with Saves folder on the GENERAL page.",
       "paragraph_2": "Export a backup before a major update or a move to another computer."
     },
     "miis": {
@@ -101,6 +101,6 @@
     }
   },
   "messages": {
-    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases. Not unique players."
+    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players."
   }
 }

@@ -7,7 +7,7 @@ contentType: reference
 
 ## About the LumaLink window
 
-The LumaLink desktop app performs the same operations as the `lumalink` CLI without requiring you to type commands. LumaLink Setup installs both the GUI and CLI together. The interface automatically matches your system language if it is one of the game's 14 supported languages, and you can switch languages in **Settings**. Your language choice persists across sessions.
+The LumaLink desktop app performs the same operations as the `lumalink` CLI without requiring you to type commands. LumaLink Setup installs both the GUI and CLI together. The interface automatically matches your system language if it is one of the game's 14 supported languages, and you can change the language in **Settings**. LumaLink remembers your choice.
 
 Every button invokes the same underlying implementation as its CLI counterpart, so validation results in the window always match `lumalink check`. Findings display their validator code; select a code to view its explanation, or select a filename to reveal that file in your file manager.
 

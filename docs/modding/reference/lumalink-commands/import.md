@@ -9,7 +9,7 @@ contentType: reference
 
 `lumalink import` reads your disc image and prepares the game files that LumaLink uses to validate and pack mods for the active target, matching what Nebula Setup generates.
 
-You only need `lumalink import` when Nebula is not installed, or when the installed Nebula release differs from your active target. LumaLink never bundles game files.
+You only need `lumalink import` when Nebula is not installed, or when the installed Nebula release differs from your active target, since LumaLink does not include any game files.
 
 If an import fails, any previously imported game files remain intact.
 

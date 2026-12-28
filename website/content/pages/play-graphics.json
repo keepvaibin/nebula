@@ -39,7 +39,7 @@
       "div_1": "FRAME RATE",
       "heading_1": "Interpolation",
       "paragraph_1": "The game runs at 60 updates per second. Interpolation draws frames between updates for faster displays.",
-      "paragraph_2": "On the GRAPHICS page, set Interpolation to Native and choose a target frame rate or Match refresh. Higher rates use more GPU time.",
+      "paragraph_2": "On the GRAPHICS page, set Interpolation to Native and choose a target frame rate or Match refresh. Please keep in mind that higher rates use more GPU time.",
       "paragraph_3": "DLSS Frame Generation works with DLSS on NVIDIA RTX 40 and 50 series GPUs. FSR frame generation works with FSR 3, XeSS or SGSR 2 on displays of 119 Hz or more."
     },
     "resolution": {
@@ -54,7 +54,7 @@
       "cell_1_2": "Leave it on Native, or raise it for a sharper image on a fast GPU.",
       "row_16": "Render scale",
       "cell_16_1": "How much of the internal resolution the 3D scene is drawn at, from 33% to 100%, or up to 200% without an upscaler.",
-      "cell_16_2": "Lower this first if the game runs slowly. Menus and text stay sharp.",
+      "cell_16_2": "Lower this first if the game runs slowly, since menus and text stay sharp.",
       "row_2": "Aspect ratio",
       "cell_2_1": "Auto, or a fixed ratio from 4:3 to 48:9.",
       "cell_2_2": "Auto follows your window.",
@@ -62,8 +62,8 @@
       "cell_3_1": "Resolution of text, menus and the HUD.",
       "cell_3_2": "Choose Display for sharp text.",
       "row_4": "Upscaling",
-      "cell_4_1": "DLSS, FSR 3, XeSS, SGSR 2 and MetalFX render fewer pixels and rebuild the image. FSR 1 scales the finished image.",
-      "cell_4_2": "Start at a render scale of 67%; try 58% for more speed.",
+      "cell_4_1": "DLSS, FSR 3, XeSS, SGSR 2 and MetalFX render fewer pixels and rebuild the image, while FSR 1 scales the finished image.",
+      "cell_4_2": "Start at a render scale of 67%, and lower it to 58% if you need a higher frame rate.",
       "row_5": "Anti-aliasing",
       "cell_5_1": "SMAA, or MSAA in the Original look.",
       "cell_5_2": "MSAA costs the most GPU time.",
@@ -86,17 +86,17 @@
       "cell_11_1": "Wide brightness range on an HDR display.",
       "cell_11_2": "Shown when the display is in HDR mode.",
       "row_12": "10-bit output",
-      "cell_12_1": "On the DISPLAY page: the picture is sent at 10 bits a channel instead of 8, for smoother skies and fades. Direct3D 12 and Vulkan.",
-      "cell_12_2": "Turn it on if your display takes 10-bit input. HDR is 10-bit already.",
+      "cell_12_1": "A setting on the DISPLAY page that sends the picture at 10 bits a channel instead of 8 for smoother skies and fades. It works with Direct3D 12 and Vulkan.",
+      "cell_12_2": "Turn it on if your display takes 10-bit input. You don’t need it with HDR, which always uses 10 bits.",
       "row_13": "Ray tracing preset",
-      "cell_13_1": "Low, Medium, High, Ultra or Custom, with the Ray Traced look. Traces shadows, light, reflections, water and fog through the whole scene. Direct3D 12, Vulkan, and Metal on macOS 14 or newer, on GPUs that support ray tracing. There is no ray tracing on Android.",
-      "cell_13_2": "Shown with the Ray Traced look (off by default), where MSAA and ambient occlusion are not offered. Under it, six parts from Off to Ultra: changing one makes the preset Custom. Higher presets lower the frame rate.",
+      "cell_13_1": "Low, Medium, High, Ultra or Custom. The Ray Traced look traces shadows, light, reflections, water and fog through the whole scene. It needs a GPU that supports ray tracing, with Direct3D 12, Vulkan, or Metal on macOS 14 or newer, and it isn’t available on Android.",
+      "cell_13_2": "Shown with the Ray Traced look, which is off by default and doesn’t use MSAA or ambient occlusion. You can also set each of its six parts from Off to Ultra, which changes the preset to Custom. Higher presets lower the frame rate.",
       "row_14": "Denoiser",
       "cell_14_1": "Cleans up the noise of the traced light. Auto uses DLSS Ray Reconstruction with DLSS upscaling, MetalFX’s denoiser with MetalFX upscaling on macOS 26, and the built-in denoiser otherwise. Built-in is NVIDIA NRD, downloaded once (less than 1 MB) and followed by a restart.",
-      "cell_14_2": "Shown while ray tracing is on. Leave it on Auto.",
+      "cell_14_2": "Leave it on Auto (only shown while ray tracing is on).",
       "row_15": "Landing shadow",
       "cell_15_1": "A soft mark under the player to judge a landing: Off, Airborne or Classic.",
-      "cell_15_2": "Shown while ray tracing is on. Airborne shows it only in the air; Classic shows it always, like the original game."
+      "cell_15_2": "Airborne shows it only while the player is in the air, and Classic always shows it, like the original game. The setting is only shown while ray tracing is on."
     },
     "performance": {
       "div_1": "PERFORMANCE",
@@ -107,7 +107,7 @@
       "item_4": "The Performance preset on the GRAPHICS page lowers resolution and turns off optional effects.",
       "item_5": "Choose a lower interpolation target, such as 120 instead of 240.",
       "item_6": "Turn off ambient occlusion or lower MSAA.",
-      "item_7": "On a laptop, connect power. Nebula uses the high-performance GPU by default.",
+      "item_7": "If you play on a laptop, connect it to power. Nebula uses the high-performance GPU by default.",
       "item_8": "To see the frame rate, set SHOW FPS on the GENERAL page. It shows in the top right corner, with the frame time if you choose FPS + frame time.",
       "paragraph_1": "Benchmark on the home screen shows how the game runs at your settings."
     },
@@ -141,6 +141,6 @@
     }
   },
   "messages": {
-    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases. Not unique players."
+    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players."
   }
 }

@@ -41,9 +41,9 @@
       "label_1": "New guide",
       "subheading_1": "HD cutscenes & Switch (Hagi) assets",
       "label_2": "→",
-      "paragraph_4": "Play the HD cutscenes from your own Switch copy, or Wii cutscenes you upscaled.",
+      "paragraph_4": "How to use the HD cutscenes from your own Switch copy or Wii cutscenes you upscaled yourself.",
       "heading_1": "Supported mods",
-      "paragraph_1": ".luma mods, Riivolution packs, disc file replacements, Dolphin texture packs and replacement movies.",
+      "paragraph_1": "Nebula supports .luma mods, Riivolution packs, disc file replacements, Dolphin texture packs and replacement movies.",
       "paragraph_2": "Wii code patches cannot run in a native game, and Nebula lists them at import.",
       "link_1": "Modding docs →",
       "link_2": "LumaLink",
@@ -63,13 +63,13 @@
       "paragraph_3": "Move the mod to the list on the right. When two mods change the same file, the higher one wins.",
       "label_4": "04",
       "subheading_4": "Apply",
-      "paragraph_4": "Choose Apply and restart Nebula. A mod with options has its own Settings button; many options also change while you play."
+      "paragraph_4": "Choose Apply and restart Nebula. A mod with options has its own Settings button, and many options can also be changed while you play."
     },
     "packs": {
       "div_1": "TEXTURES & MOVIES",
       "heading_1": "Texture packs and movies",
-      "paragraph_1": "Dolphin texture packs use tex1_ file names. Texture packs On loads images as needed; Preload loads all of them at startup and uses more memory.",
-      "paragraph_2": "Replacement movies go in the movies folder, named like the game’s videos (for example PrologueA.mp4). Windows plays MP4, MKV and WebM. On macOS, Linux and Android, convert them to .nmov first. 4K video needs hardware video decoding."
+      "paragraph_1": "Dolphin texture packs use tex1_ file names. If you set Texture packs to On, Nebula loads images as it needs them. Preload loads all of them at startup and uses more memory.",
+      "paragraph_2": "Replacement movies go in the movies folder and need the same names as the game’s videos, for example PrologueA.mp4. Windows can play MP4, MKV and WebM files, while macOS, Linux and Android need them converted to .nmov first, as the HD cutscenes guide explains. 4K videos also need hardware video decoding."
     },
     "mod-help": {
       "div_1": "TROUBLESHOOTING",
@@ -107,6 +107,6 @@
     }
   },
   "messages": {
-    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases. Not unique players."
+    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players."
   }
 }

@@ -2,7 +2,7 @@
   "page": "/404.html",
   "metadata": {
     "title": "Page not found — Nebula",
-    "description": "This page does not exist. It may have moved."
+    "description": "This page does not exist or has moved."
   },
   "text": {
     "general": {
@@ -67,6 +67,6 @@
     }
   },
   "messages": {
-    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases. Not unique players."
+    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players."
   }
 }

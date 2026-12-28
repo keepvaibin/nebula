@@ -11,9 +11,9 @@ The `mii` service gives a mod the Miis the player imported into Nebula. A mod ca
 
 A head follows the actor's base or one of its joints (moving and turning as the joint does), is lit by the scene's lights as the game's own Mii characters are, and blinks by itself. Without ray tracing it adds no shadow of its own to the actor's. It is shown while its actor is, and ends with its actor, its scene or its mod.
 
-With the Ray Traced look the head is part of the traced scene like any other object: it casts its shadow, water and mirrors show it, and it can be seen through glass and water. There, the lenses of sunglasses are solid, not see-through. Your mod has nothing to do for it.
+With the Ray Traced look the head is part of the traced scene like any other object: it casts its shadow, water and mirrors show it, and it can be seen through glass and water. The lenses of sunglasses are solid in this look. Your mod does not need to do anything for ray tracing.
 
-A Mii's ID is 16 lower-case hex digits and stays the same for as long as the Mii is in the library. `""` is no Mii. A head whose Mii is removed keeps its face until you detach it.
+A Mii's ID is 16 lower-case hex digits and stays the same for as long as the Mii is in the library. An empty ID (`""`) means no Mii. A head whose Mii is removed keeps its face until you detach it.
 
 | | |
 |---|---|

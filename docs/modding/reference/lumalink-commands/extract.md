@@ -27,7 +27,7 @@ lumalink extract --output <FOLDER> [OPTIONS] <PATH> [ENTRY]...
 | Argument | Description |
 |---|---|
 | `<PATH>` | Path to a `.luma` file, or an asset path inside your imported game archive. |
-| `[ENTRY]...` | Specific entries or directories to extract from a `.luma` package. Extracts all entries if omitted. |
+| `[ENTRY]...` | Specific entries or directories to extract from a `.luma` package. If you leave this out, all entries are extracted. |
 
 ## Options
 

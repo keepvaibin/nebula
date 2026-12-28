@@ -25,7 +25,7 @@ lumalink convert [OPTIONS] <PATH> <FOLDER>
 
 | Argument | Description |
 |---|---|
-| `<FOLDER>` | Destination path for the new mod folder. Must not already exist. |
+| `<FOLDER>` | Destination path for the new mod folder, which must not already exist. |
 | `<PATH>` | Source mod to convert: a folder, archive (`.zip`, `.7z`, `.rar`), or single file. |
 
 ## Options

@@ -11,13 +11,13 @@ The `viewport` service splits the screen. A mod can have up to four views, each 
 
 Each view is the whole game picture drawn again for its camera: the map, objects, players, particles, shadows, lights, water, sky, the mirror, the game's screen effects and the world points of [draw](draw.md). No object, planet or view group is left out because only one view can see it. The game's rules keep using the player's own camera, so enemies and switches act as they do on one screen.
 
-The game's HUD is drawn once over the whole screen. `set_hud` puts it inside one view instead. For a HUD of your own in each view, draw at the view's `area`.
+The game's HUD is drawn once over the whole screen, unless you put it inside one view with `set_hud`. For a HUD of your own in each view, draw at the view's `area`.
 
 Each view costs about as much as the whole picture, so two views take about twice the graphics time of one.
 
 While views are open:
 
-* Ray tracing is not drawn. The views show the Enhanced or Original picture.
+* Ray tracing is not drawn, so the views show the Enhanced or Original picture.
 * Frame generation and in-between pictures are off.
 * A temporal upscaler gets no history, so fine edges can shimmer.
 
@@ -27,7 +27,7 @@ All of these come back when the last view is removed. While a [xr](xr.md) sessio
 
 ### Example
 
-Press A to split the screen in two: the game's camera on the left, a camera high over the player on the right. Press A again for one screen.
+Press A to split the screen in two, with the game's camera on the left and a camera high over the player on the right. Pressing A again goes back to one screen.
 
 ```lumascript
 use svc.viewport

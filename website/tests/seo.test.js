@@ -216,7 +216,7 @@ test('llms.txt and llms-full.txt name Nebula 2.0.1, keepvaibin, laihco and every
     assert.match(text, /website and artwork are by laihco \(https:\/\/github\.com\/laihco\)/);
     assert.match(text, /static recompilation/);
     assert.match(text, /Petari/);
-    assert.match(text, /not in an emulator/);
+    assert.match(text, /doesn’t need an emulator/);
     assert.match(text, /LumaLink/);
     assert.match(text, /https:\/\/nebula\.keepvaibin\.com\/modding\/docs\//);
     for (const route of indexable) assert.ok(text.includes(`(${pageUrl(route.path)})`), route.path);

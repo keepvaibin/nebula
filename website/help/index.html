@@ -45,7 +45,7 @@
             "name": "Is Nebula an emulator or a native PC port?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Nebula is a native port, not an emulator. Nebula v2 builds Super Mario Galaxy from SMGCommunity’s Petari decompilation into native code for each system, and draws it with Direct3D 12, Direct3D 11, Vulkan or Metal. You need your own copy of the game."
+              "text": "Nebula is a native PC port and not an emulator. Nebula v2 builds Super Mario Galaxy from SMGCommunity’s Petari decompilation into native code for each system, and draws it with Direct3D 12, Direct3D 11, Vulkan or Metal. You need your own copy of the game."
             }
           },
           {
@@ -61,7 +61,7 @@
             "name": "Which platforms does Nebula support?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Nebula v2 runs on Windows 7 SP1 or newer (64-bit), on Linux on x86-64 including Steam Deck, on macOS 12 or newer with Apple silicon or Intel, and on Android 8 or newer with 64-bit ARM. On iPhone and iPad with iOS 16 or later, you build Nebula on a Mac and install it yourself: there is no App Store version. Nebula v1.0.2 runs on Windows."
+              "text": "Nebula v2 runs on Windows 7 SP1 or newer (64-bit), on Linux on x86-64 including Steam Deck, on macOS 12 or newer with Apple silicon or Intel, and on Android 8 or newer with 64-bit ARM. There is no App Store version for iPhone and iPad, but you can build Nebula on a Mac and install it yourself on iOS 16 or later. Nebula v1.0.2 only runs on Windows."
             }
           },
           {
@@ -117,7 +117,7 @@
             "name": "A replacement movie stutters",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "4K movies need hardware video decoding. Use a lower-resolution video."
+              "text": "4K movies need hardware video decoding, so use a lower-resolution video if your GPU doesn’t support it."
             }
           },
           {
@@ -141,7 +141,7 @@
             "name": "Security warning on download",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Download Nebula only from its GitHub releases. If Windows shows “Windows protected your PC”, choose More info, then Run anyway. If an antivirus flags a file, ask in Discord before you run it. Windows 11’s Smart App Control is a different thing from that message. Where it is on, it blocks Nebula-Setup.exe, because Setup is not code-signed, and it offers no Run anyway button. You can turn it off in Windows Security, under App & browser control. On an up-to-date Windows 11 you can turn it on again in the same place (an older version needs a reset of Windows for that), but it then blocks Nebula too. If you want to keep it on, leave Nebula off that PC for now. If Windows says instead that the “side-by-side configuration is incorrect”, Nebula-Setup.exe.manifest lies next to Setup: delete that file, you don’t need it."
+              "text": "Download Nebula only from its GitHub releases. If Windows shows “Windows protected your PC”, choose More info, then Run anyway. If an antivirus flags a file, ask in Discord before you run it. Smart App Control in Windows 11 is separate from that message. If it is on, it blocks Nebula-Setup.exe because Setup is not code-signed, and there is no Run anyway button. You can turn it off in Windows Security, under App & browser control. On an up-to-date Windows 11 you can turn it on again in the same place (an older version needs a reset of Windows for that), but it then blocks Nebula too. If you want to keep it on, leave Nebula off that PC for now. If Windows says instead that the “side-by-side configuration is incorrect”, delete the file Nebula-Setup.exe.manifest next to Setup, since you don’t need it."
             }
           }
         ]
@@ -202,9 +202,9 @@
           <details class="help-topic">
             <summary>Is Nebula an emulator or a native PC port?</summary>
             <p>
-              Nebula is a native port, not an emulator. Nebula v2 builds Super Mario Galaxy from
-              SMGCommunity’s Petari decompilation into native code for each system, and draws it
-              with Direct3D 12, Direct3D 11, Vulkan or Metal. You need your own copy of the game.
+              Nebula is a native PC port and not an emulator. Nebula v2 builds Super Mario Galaxy
+              from SMGCommunity’s Petari decompilation into native code for each system, and draws
+              it with Direct3D 12, Direct3D 11, Vulkan or Metal. You need your own copy of the game.
             </p>
           </details>
           <details class="help-topic">
@@ -222,8 +222,9 @@
             <p>
               Nebula v2 runs on Windows 7 SP1 or newer (64-bit), on Linux on x86-64 including Steam
               Deck, on macOS 12 or newer with Apple silicon or Intel, and on Android 8 or newer with
-              64-bit ARM. On iPhone and iPad with iOS 16 or later, you build Nebula on a Mac and
-              install it yourself: there is no App Store version. Nebula v1.0.2 runs on Windows.
+              64-bit ARM. There is no App Store version for iPhone and iPad, but you can build
+              Nebula on a Mac and install it yourself on iOS 16 or later. Nebula v1.0.2 only runs on
+              Windows.
             </p>
           </details>
         </div>
@@ -241,7 +242,7 @@
             data-filter=".help-topic"
           />
           <p class="search-empty" hidden="">
-            No matching topics. Try another word or report the problem below.
+            There are no matching topics, so try another word or report the problem below.
           </p>
           <details class="help-topic">
             <summary>Setup rejects my game</summary>
@@ -293,7 +294,10 @@
           </details>
           <details class="help-topic">
             <summary>A replacement movie stutters</summary>
-            <p>4K movies need hardware video decoding. Use a lower-resolution video.</p>
+            <p>
+              4K movies need hardware video decoding, so use a lower-resolution video if your GPU
+              doesn’t support it.
+            </p>
           </details>
           <details class="help-topic">
             <summary>Audio skips during play</summary>
@@ -318,14 +322,14 @@
               Discord before you run it.
             </p>
             <p>
-              Windows 11’s Smart App Control is a different thing from that message. Where it is on,
-              it blocks Nebula-Setup.exe, because Setup is not code-signed, and it offers no Run
-              anyway button. You can turn it off in Windows Security, under App &amp; browser
-              control. On an up-to-date Windows 11 you can turn it on again in the same place (an
-              older version needs a reset of Windows for that), but it then blocks Nebula too. If
-              you want to keep it on, leave Nebula off that PC for now. If Windows says instead that
-              the “side-by-side configuration is incorrect”, Nebula-Setup.exe.manifest lies next to
-              Setup: delete that file, you don’t need it.
+              Smart App Control in Windows 11 is separate from that message. If it is on, it blocks
+              Nebula-Setup.exe because Setup is not code-signed, and there is no Run anyway button.
+              You can turn it off in Windows Security, under App &amp; browser control. On an
+              up-to-date Windows 11 you can turn it on again in the same place (an older version
+              needs a reset of Windows for that), but it then blocks Nebula too. If you want to keep
+              it on, leave Nebula off that PC for now. If Windows says instead that the
+              “side-by-side configuration is incorrect”, delete the file Nebula-Setup.exe.manifest
+              next to Setup, since you don’t need it.
             </p>
           </details>
         </div>
@@ -426,7 +430,7 @@
 
     <script id="page-messages" type="application/json">
       {
-        "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases. Not unique players."
+        "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players."
       }
     </script>
   </body>

@@ -38,7 +38,7 @@
     "current": {
       "div_1": "LATEST RELEASE",
       "heading_1": "Nebula v2.0.1",
-      "paragraph_1": "For Windows, Linux, macOS and Android. Keep a copy of your saves before you update.",
+      "paragraph_1": "You can download Nebula for Windows, Linux, macOS and Android. Please keep a copy of your saves before you update.",
       "paragraph_2": "Download the file for your system under Assets on the release page.",
       "link_1": "Download v2.0.1 ↗",
       "link_2": "All releases ↗"
@@ -48,25 +48,25 @@
       "heading_1": "Platforms",
       "label_1": "v1.0.2 · v2",
       "subheading_1": "Windows",
-      "paragraph_1": "Windows 7 SP1 or newer, 64-bit. Direct3D 12 needs Windows 10. Windows on ARM runs the x64 version.",
+      "paragraph_1": "64-bit Windows 7 SP1 or newer. Direct3D 12 needs Windows 10 or newer, and Windows on ARM runs the x64 version.",
       "label_2": "v2",
       "subheading_2": "Linux",
-      "paragraph_2": "x86-64, including Steam Deck. Needs glibc 2.39 or newer, for example Ubuntu 24.04 or Fedora 40. Runs as one AppImage file, or installs from the .tar.gz package with install.sh.",
+      "paragraph_2": "x86-64 systems, including the Steam Deck, with glibc 2.39 or newer (for example Ubuntu 24.04 or Fedora 40). You can run the AppImage file, or install the .tar.gz package with install.sh.",
       "label_3": "v2",
       "subheading_3": "macOS",
       "paragraph_3": "macOS 12 or newer, on Apple silicon and Intel Macs. Download it from the GitHub releases page and open Nebula.app.",
       "label_4": "v2",
       "subheading_4": "Android",
-      "paragraph_4": "Android 8 or newer, 64-bit ARM, Vulkan 1.1. Touch controls and controllers. Tested on Qualcomm Adreno graphics; Arm Mali graphics are experimental.",
+      "paragraph_4": "64-bit ARM devices with Android 8 or newer and Vulkan 1.1. You can play with touch controls or a controller. Nebula is tested on Qualcomm Adreno graphics, and Arm Mali graphics are experimental.",
       "label_5": "Build it yourself",
       "subheading_5": "iPhone and iPad",
-      "paragraph_5": "Not on the App Store. Build Nebula on a Mac and install it with a sideloading tool. So far it has only been tested in Apple’s iOS Simulator, not on a real iPhone or iPad.",
+      "paragraph_5": "Nebula isn’t on the App Store, so you need to build it on a Mac and install it with a sideloading tool. It has only been tested in Apple’s iOS Simulator so far.",
       "link_1": "iPhone and iPad steps"
     },
     "before": {
       "div_1": "YOUR GAME",
       "heading_1": "Game files",
-      "paragraph_1": "Nebula includes no game files. You need Super Mario Galaxy for Wii from North America (RMGE01), Europe (RMGP01) or Japan (RMGJ01), as a disc image (ISO, RVZ, WIA, WBFS, CISO or GCZ) or an extracted folder. The Korean disc (RMGK01) is experimental: not yet tested on a real disc.",
+      "paragraph_1": "Nebula includes no game files. You need Super Mario Galaxy for Wii from North America (RMGE01), Europe (RMGP01) or Japan (RMGJ01), as a disc image (ISO, RVZ, WIA, WBFS, CISO or GCZ) or an extracted folder. The Korean disc (RMGK01) is experimental, since it has not been tested with a real disc yet.",
       "link_1": "System requirements"
     },
     "footer": {
@@ -99,6 +99,6 @@
     }
   },
   "messages": {
-    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases. Not unique players."
+    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players."
   }
 }

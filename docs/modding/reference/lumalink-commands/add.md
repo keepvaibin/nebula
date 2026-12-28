@@ -46,7 +46,7 @@ lumalink add [OPTIONS] <ITEM> <VALUE> <FOLDER>
 |---|---|
 | `--replaces <NAME>` | Game character or model to replace: `mario`, `luigi`, or a model name. |
 | `--as <PATH>` | For `character`: write the model as a mod asset at `layers/base/assets/<PATH>.glb` so your mod code can render it on the target character's skeleton without replacing the base game model. |
-| `--joint <GAME=SOURCE>` | For `character`: map game joint `GAME` to model joint `SOURCE`, overriding automatic joint matching. Use `GAME=` to leave a joint unmapped. Repeatable. |
+| `--joint <GAME=SOURCE>` | For `character`: map game joint `GAME` to model joint `SOURCE`, overriding automatic joint matching. Use `GAME=` to leave a joint unmapped. You can use this option more than once. |
 | `--version <RANGE>` | For `need`: compatible semver version range for the dependency. Default: any version. |
 | `--why <TEXT>` | For `conflict`, `permission`, and `save`: single-line explanation displayed to players. |
 | `--host <HOST>` | For `permission net.internet`: allowed destination host (repeatable). |

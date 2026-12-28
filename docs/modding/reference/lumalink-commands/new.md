@@ -26,7 +26,7 @@ lumalink new --id <ID> --name <NAME> --summary <TEXT> --author <AUTHOR>... [OPTI
 
 | Argument | Description |
 |---|---|
-| `<FOLDER>` | Destination path for the new mod folder. Must not already exist. |
+| `<FOLDER>` | Destination path for the new mod folder, which must not already exist. |
 
 ## Options
 

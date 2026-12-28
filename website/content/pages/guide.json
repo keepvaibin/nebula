@@ -40,14 +40,14 @@
     "before": {
       "div_1": "REQUIREMENTS",
       "heading_1": "System requirements",
-      "paragraph_1": "Setup prepares the game from your own copy. Nebula includes no game files.",
+      "paragraph_1": "Nebula includes no game files, so Setup prepares the game from your own copy.",
       "aria_label_1": "Requirement reference",
       "column_1": "Requirement",
       "column_2": "Nebula v2",
       "row_1": "Operating system",
       "cell_1": "Windows 7 SP1 or newer, 64-bit (Direct3D 12 needs Windows 10); Linux on x86-64 with glibc 2.39 or newer (for example Ubuntu 24.04 or Fedora 40); macOS 12 or newer; Android 8 or newer; iOS or iPadOS 16 or newer (Metal, built on a Mac)",
       "row_2": "Processor",
-      "cell_2": "x86-64 with SSE4.2, or ARM64. Processors with AVX2 use a faster build.",
+      "cell_2": "x86-64 with SSE4.2, or ARM64 (processors with AVX2 use a faster build)",
       "row_3": "Graphics",
       "cell_3": "Direct3D 12, Direct3D 11 or Vulkan on Windows, Vulkan on Linux, Metal on macOS, iPhone and iPad, Vulkan 1.1 on Android.",
       "row_4": "Memory",
@@ -82,21 +82,21 @@
       "subheading_4": "Play",
       "paragraph_5": "Open Nebula from the Start menu. The home screen has Play, Settings, Benchmark and Quit.",
       "paragraph_6": "Download Nebula only from its GitHub releases. If Windows shows “Windows protected your PC”, choose More info, then Run anyway.",
-      "paragraph_8": "Windows 11’s Smart App Control is a different thing from that message. Where it is on, it blocks Nebula-Setup.exe, because Setup is not code-signed, and it offers no Run anyway button. You can turn it off in Windows Security, under App & browser control. On an up-to-date Windows 11 you can turn it on again in the same place (an older version needs a reset of Windows for that), but it then blocks Nebula too. If you want to keep it on, leave Nebula off that PC for now.",
+      "paragraph_8": "Smart App Control in Windows 11 is separate from that message. If it is on, it blocks Nebula-Setup.exe because Setup is not code-signed, and there is no Run anyway button. You can turn it off in Windows Security, under App & browser control. On an up-to-date Windows 11 you can turn it on again in the same place (an older version needs a reset of Windows for that), but it then blocks Nebula too. If you want to keep it on, leave Nebula off that PC for now.",
       "paragraph_7": "Other systems:",
       "item_1": "macOS, Linux and Android each download from the",
       "link_2": "GitHub releases page.",
       "item_2": "macOS: move Nebula.app to Applications and open it. Nebula is not signed by Apple, so macOS stops it the first time: open System Settings > Privacy & Security and choose Open Anyway. The first start asks for the disc image once.",
       "item_3": "Linux, AppImage: make the file executable (chmod +x Nebula-Linux-x86_64.AppImage) and open it. On a system without FUSE, start it with --appimage-extract-and-run.",
-      "item_4": "Linux, package: unpack Nebula-Linux-x64.tar.gz, open a terminal in its folder and run ./install.sh. It asks for your disc image.",
+      "item_4": "Linux, package: unpack Nebula-Linux-x64.tar.gz, open a terminal in its folder and run ./install.sh, which asks for your disc image.",
       "item_5": "Android: open Nebula-Android.apk on the device and allow installing apps when Android asks.",
       "item_6": "Windows 7 and 8.1: Setup asks for the Universal C Runtime update (KB2999226) when Windows Update has not installed it. On Windows 7, mods’ own shaders on Direct3D 11 also need the shader compiler update (KB4019990)."
     },
     "iphone-ipad": {
       "div_1": "IPHONE & IPAD",
       "heading_1": "iPhone and iPad",
-      "link_1": "First time? Follow the step-by-step guide →",
-      "paragraph_1": "There is no App Store version. You build Nebula on a Mac and install it yourself. It needs iOS or iPadOS 16 or later. So far it has only been tested in Apple’s iOS Simulator, not on a real iPhone or iPad.",
+      "link_1": "Read the step-by-step guide for iPhone and iPad →",
+      "paragraph_1": "Nebula isn’t on the App Store, so you need to build it on a Mac and install it yourself. It needs iOS or iPadOS 16 or later, and it has only been tested in Apple’s iOS Simulator so far.",
       "subheading_1": "What you need",
       "paragraph_2": "A Mac with Apple silicon and Xcode, the build tools the macOS build uses, and, for a real device, a paid Apple Developer Program account.",
       "subheading_2": "Build",
@@ -111,7 +111,7 @@
       "paragraph_5": "A sideloading tool takes an .ipa: a zip with the app in a folder named Payload.",
       "code_3": "cd ~/nebula-work/ios-device && rm -rf ipa && mkdir -p ipa/Payload && cp -R Nebula.app ipa/Payload/ && (cd ipa && zip -qry ../Nebula.ipa Payload)",
       "subheading_4": "Install",
-      "paragraph_6": "Nebula maps the whole 4.2 GB game.pak into memory, which needs the Extended Virtual Addressing capability. Apple offers it to paid Developer Program accounts only, so a free Apple ID is not enough. Sign with your paid account. When the signature runs out, sign the app again; your game data and saves stay on the device.",
+      "paragraph_6": "Nebula maps the whole 4.2 GB game.pak into memory, which needs the Extended Virtual Addressing capability. Apple only offers it to paid Developer Program accounts, so you need to sign the app with a paid account. When the signature runs out, sign the app again. Your game data and saves stay on the device.",
       "item_1": "AltStore or SideStore: install the tool, copy Nebula.ipa to the device, then in My Apps tap + and choose it.",
       "item_2": "Sideloadly: connect the device, drop Nebula.ipa on its window, enter your Apple ID and click Start.",
       "item_3": "Xcode: add your Apple ID in Settings > Accounts, turn on Developer Mode on the device, build with your team’s identity and a profile for dev.nebula.galaxy (build_ios.sh -c and -e), install it with the command below, then trust your certificate in Settings > General > VPN & Device Management.",
@@ -145,7 +145,7 @@
       "item_2": "macOS: choose Update, then Restart.",
       "item_3": "Linux: choose Update, then Restart. This works for the AppImage and for a copy installed with install.sh.",
       "item_4": "Android: choose Update. The app downloads the new version, and Android’s installer asks you to confirm it.",
-      "item_5": "iPhone and iPad: build the new version, make a new .ipa and install it over the old one with the same tool. Your prepared game and saves stay.",
+      "item_5": "iPhone and iPad: build the new version, make a new .ipa and install it over the old one with the same tool, which keeps your prepared game and saves.",
       "paragraph_2": "Before a major update, choose Export saves on the GENERAL page.",
       "link_1": "Back up or import saves"
     },
@@ -179,6 +179,6 @@
     }
   },
   "messages": {
-    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases. Not unique players."
+    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players."
   }
 }

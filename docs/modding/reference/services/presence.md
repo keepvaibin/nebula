@@ -7,13 +7,13 @@ contentType: reference
 
 ## About the presence service
 
-`presence` puts your mod's status in place of the game's on the player's Discord profile: two lines of text, pictures, a timer and a party. No permission is needed. The player's DISCORD STATUS setting decides whether anything reaches Discord.
+`presence` puts your mod's status in place of the game's on the player's Discord profile, with two lines of text, pictures, a timer and a party. It needs no permission, but the player's DISCORD STATUS setting decides whether anything reaches Discord.
 
 One mod holds presence at a time. When it clears its status and stops watching, or stops, Discord shows the game's galaxy and star again.
 
-A party with a `join_secret` lets other players on Discord ask to join. Your mod hears `JOIN_REQUEST`, and answers with `reply`. When the player joins someone else's party from Discord, your mod hears `JOIN` with that party's secret. Put in the secret what your mod needs to connect, such as a session code. Treat a secret you receive as untrusted input.
+A party with a `join_secret` lets other players on Discord ask to join. Your mod gets a `JOIN_REQUEST` event and answers it with `reply`. When the player joins someone else's party from Discord, your mod hears `JOIN` with that party's secret. Put in the secret what your mod needs to connect, such as a session code. Treat a secret you receive as untrusted input.
 
-Joining has two limits today: Discord's desktop app must be running, and the game and your mod must already be running. Discord does not start Nebula for a join.
+Players can only join while Discord's desktop app, Nebula and your mod are all running, since Discord cannot start Nebula.
 
 ```lumascript
 use svc.presence

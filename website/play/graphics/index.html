@@ -106,7 +106,7 @@
           </p>
           <p>
             On the GRAPHICS page, set Interpolation to Native and choose a target frame rate or
-            Match refresh. Higher rates use more GPU time.
+            Match refresh. Please keep in mind that higher rates use more GPU time.
           </p>
           <p>
             DLSS Frame Generation works with DLSS on NVIDIA RTX 40 and 50 series GPUs. FSR frame
@@ -142,7 +142,9 @@
                     How much of the internal resolution the 3D scene is drawn at, from 33% to 100%,
                     or up to 200% without an upscaler.
                   </td>
-                  <td>Lower this first if the game runs slowly. Menus and text stay sharp.</td>
+                  <td>
+                    Lower this first if the game runs slowly, since menus and text stay sharp.
+                  </td>
                 </tr>
                 <tr>
                   <th scope="row">Aspect ratio</th>
@@ -157,10 +159,13 @@
                 <tr>
                   <th scope="row">Upscaling</th>
                   <td>
-                    DLSS, FSR 3, XeSS, SGSR 2 and MetalFX render fewer pixels and rebuild the image.
-                    FSR 1 scales the finished image.
+                    DLSS, FSR 3, XeSS, SGSR 2 and MetalFX render fewer pixels and rebuild the image,
+                    while FSR 1 scales the finished image.
                   </td>
-                  <td>Start at a render scale of 67%; try 58% for more speed.</td>
+                  <td>
+                    Start at a render scale of 67%, and lower it to 58% if you need a higher frame
+                    rate.
+                  </td>
                 </tr>
                 <tr>
                   <th scope="row">Anti-aliasing</th>
@@ -203,23 +208,26 @@
                 <tr>
                   <th scope="row">10-bit output</th>
                   <td>
-                    On the DISPLAY page: the picture is sent at 10 bits a channel instead of 8, for
-                    smoother skies and fades. Direct3D 12 and Vulkan.
+                    A setting on the DISPLAY page that sends the picture at 10 bits a channel
+                    instead of 8 for smoother skies and fades. It works with Direct3D 12 and Vulkan.
                   </td>
-                  <td>Turn it on if your display takes 10-bit input. HDR is 10-bit already.</td>
+                  <td>
+                    Turn it on if your display takes 10-bit input. You don’t need it with HDR, which
+                    always uses 10 bits.
+                  </td>
                 </tr>
                 <tr>
                   <th scope="row">Ray tracing preset</th>
                   <td>
-                    Low, Medium, High, Ultra or Custom, with the Ray Traced look. Traces shadows,
-                    light, reflections, water and fog through the whole scene. Direct3D 12, Vulkan,
-                    and Metal on macOS 14 or newer, on GPUs that support ray tracing. There is no
-                    ray tracing on Android.
+                    Low, Medium, High, Ultra or Custom. The Ray Traced look traces shadows, light,
+                    reflections, water and fog through the whole scene. It needs a GPU that supports
+                    ray tracing, with Direct3D 12, Vulkan, or Metal on macOS 14 or newer, and it
+                    isn’t available on Android.
                   </td>
                   <td>
-                    Shown with the Ray Traced look (off by default), where MSAA and ambient
-                    occlusion are not offered. Under it, six parts from Off to Ultra: changing one
-                    makes the preset Custom. Higher presets lower the frame rate.
+                    Shown with the Ray Traced look, which is off by default and doesn’t use MSAA or
+                    ambient occlusion. You can also set each of its six parts from Off to Ultra,
+                    which changes the preset to Custom. Higher presets lower the frame rate.
                   </td>
                 </tr>
                 <tr>
@@ -230,7 +238,7 @@
                     built-in denoiser otherwise. Built-in is NVIDIA NRD, downloaded once (less than
                     1 MB) and followed by a restart.
                   </td>
-                  <td>Shown while ray tracing is on. Leave it on Auto.</td>
+                  <td>Leave it on Auto (only shown while ray tracing is on).</td>
                 </tr>
                 <tr>
                   <th scope="row">Landing shadow</th>
@@ -238,8 +246,8 @@
                     A soft mark under the player to judge a landing: Off, Airborne or Classic.
                   </td>
                   <td>
-                    Shown while ray tracing is on. Airborne shows it only in the air; Classic shows
-                    it always, like the original game.
+                    Airborne shows it only while the player is in the air, and Classic always shows
+                    it, like the original game. The setting is only shown while ray tracing is on.
                   </td>
                 </tr>
               </tbody>
@@ -267,7 +275,10 @@
             </li>
             <li>Choose a lower interpolation target, such as 120 instead of 240.</li>
             <li>Turn off ambient occlusion or lower MSAA.</li>
-            <li>On a laptop, connect power. Nebula uses the high-performance GPU by default.</li>
+            <li>
+              If you play on a laptop, connect it to power. Nebula uses the high-performance GPU by
+              default.
+            </li>
             <li>
               To see the frame rate, set SHOW FPS on the GENERAL page. It shows in the top right
               corner, with the frame time if you choose FPS + frame time.
@@ -328,7 +339,7 @@
 
     <script id="page-messages" type="application/json">
       {
-        "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases. Not unique players."
+        "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players."
       }
     </script>
   </body>

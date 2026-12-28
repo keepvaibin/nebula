@@ -46,7 +46,7 @@
     "game": {
       "div_1": "THE GAME",
       "heading_1": "Super Mario Galaxy",
-      "paragraph_1": "Super Mario Galaxy is a Nintendo game. Its worlds, characters, music and story come from your own copy. Nebula is not affiliated with Nintendo."
+      "paragraph_1": "Super Mario Galaxy is a Nintendo game, and its worlds, characters, music and story come from your own copy. Nebula is not affiliated with Nintendo."
     },
     "petari": {
       "div_1": "DECOMPILATION",
@@ -98,6 +98,6 @@
     }
   },
   "messages": {
-    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases. Not unique players."
+    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players."
   }
 }

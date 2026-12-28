@@ -38,13 +38,13 @@
     "licence": {
       "div_1": "LICENSE",
       "heading_1": "Free software",
-      "paragraph_1": "Nebula is licensed under the GNU General Public License v3.0 only. Petari is licensed under CC0 1.0. Other components keep their own licenses.",
+      "paragraph_1": "Nebula is licensed under the GNU General Public License v3.0 only, Petari is licensed under CC0 1.0, and other components keep their own licenses.",
       "link_1": "Nebula license ↗"
     },
     "your-game": {
       "div_1": "YOUR COPY",
       "heading_1": "Game files",
-      "paragraph_1": "Nebula does not distribute Nintendo game files or disc images. Setup prepares the game from your own copy.",
+      "paragraph_1": "Nebula does not distribute Nintendo game files or disc images, so Setup prepares the game from your own copy.",
       "paragraph_2": "Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with, endorsed by or sponsored by Nintendo. Other product names and trademarks belong to their respective owners."
     },
     "privacy": {
@@ -53,7 +53,7 @@
       "paragraph_1": "Nebula checks GitHub for new releases when it starts; Check at start on the SYSTEM page turns this off. DLSS and XeSS download from NVIDIA and Intel only when you choose them. The Built-in denoiser (NVIDIA Real-Time Denoisers) downloads from GitHub only when you agree to it in Setup or choose the look that needs it. Discord status connects only to the Discord app on your computer. Mods ask permission before using the internet, your files, the camera or the microphone.",
       "paragraph_2": "Crash reports and diagnostics recordings stay on your computer unless you attach them to a report.",
       "paragraph_3": "This website has no analytics or accounts. Your browser reads the download count from GitHub. External sites such as GitHub and Discord have their own privacy policies.",
-      "paragraph_4": "After a benchmark, Nebula can send its results if you choose Send. The report holds your graphics card, processor, memory, system version, settings and the benchmark’s measurements, and is encrypted so only keepvaibin can read it. You can add the end of the game log, with names and paths removed. It never holds your user or computer name, file paths, serial numbers, saves, Miis or mods. The server uses your IP address only to limit how often one address can send, and does not store it. Reports are deleted after 180 days."
+      "paragraph_4": "After a benchmark, Nebula can send its results if you choose Send. The report holds your graphics card, processor, memory, system version, settings and the benchmark’s measurements, and is encrypted so only keepvaibin can read it. You can add the end of the game log, with names and paths removed. It never holds your user or computer name, file paths, serial numbers, saves, Miis or mods. The server deletes reports after 180 days. It uses your IP address only to limit how often one address can send, and does not store it."
     },
     "footer": {
       "link_1": "nebula",
@@ -85,6 +85,6 @@
     }
   },
   "messages": {
-    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases. Not unique players."
+    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players."
   }
 }

@@ -13,7 +13,7 @@ It works on Windows with each of Nebula's renderers, and on Linux with Vulkan. O
 
 Each eye is the whole game picture drawn for that eye, as a [viewport](viewport.md) view is: the map, objects, players, particles, shadows, lights, water, sky and screen effects, with that eye's own off-center field of view. The game's HUD and screens are a panel in the room, seen by both eyes: see [The panel](#the-panel). The window shows the left eye on the left and the right eye on the right.
 
-The same things are off as while views are open: ray tracing is not drawn, and frame generation and in-between pictures are off. Each eye has its own lens flare. The headset's picture is SDR. A session and viewport views cannot be open at once.
+The same things are off as while views are open: ray tracing is not drawn, and frame generation and in-between pictures are off. Each eye has its own lens flare, and the headset's picture is SDR. A session and viewport views cannot be open at the same time.
 
 The game's frame rate and VSync settings still pace the game. For a smooth picture in the headset, set the frame rate to the headset's or higher and turn VSync off. Each eye is drawn at the game's own resolution.
 
@@ -23,7 +23,7 @@ The controllers are read through `hand`. They do not play the game by themselves
 
 Everything the game draws over its 3D picture is on the panel: the HUD, the pause, Settings and HOME menus, loading screens, movies and cutscene text. Where a scene has no 3D picture, the eyes are black around it. Frames go on to the headset while a stage loads.
 
-The panel stands before the player and stays there while the head looks around it. When the head has turned further than the follow angle from it, or moved half a meter, it comes after the head. `recenter` puts it before the player again. With the anchor `LUMA_XR_HUD_HEAD` it stays in front of the head at all times. A curve of 0 is a flat panel, 1 a part of a cylinder around the player. `set_hud` sets all of these.
+The panel stands before the player and stays there while the head looks around it. When the head has turned further than the follow angle from it, or moved half a meter, it comes after the head. `recenter` puts it before the player again. With the anchor `LUMA_XR_HUD_HEAD` it stays in front of the head at all times. You can set all of these with `set_hud`, including the curve, where 0 is a flat panel and 1 is a part of a cylinder around the player.
 
 ### Vulkan
 

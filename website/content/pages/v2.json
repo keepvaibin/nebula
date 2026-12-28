@@ -3,7 +3,7 @@
   "trailer_url": "https://www.youtube.com/watch?v=8BU9nsm_LFw",
   "metadata": {
     "title": "Nebula v2 — Native Super Mario Galaxy PC Port",
-    "description": "Native code from the Petari decompilation, every language, Windows, Linux, macOS, Android, iPhone and iPad, more controllers, mods and 35 achievements."
+    "description": "Nebula v2 runs Super Mario Galaxy natively on Windows, Linux, macOS and Android, with every language, ray tracing, more controllers, mods and 35 achievements."
   },
   "text": {
     "general": {
@@ -45,13 +45,13 @@
     "overview": {
       "div_1": "OVERVIEW",
       "heading_1": "Built from the decompilation",
-      "paragraph_1": "Nebula v1 began as a static recompilation of Super Mario Galaxy. Nebula v2 runs the game as native code built from SMGCommunity’s Petari decompilation, not in an emulator.",
-      "paragraph_2": "Setup reads your disc image and prepares the game files. It no longer compiles the game."
+      "paragraph_1": "Nebula v1 was a static recompilation of Super Mario Galaxy. Nebula v2 runs the game as native code built from SMGCommunity’s Petari decompilation, so it doesn’t need an emulator.",
+      "paragraph_2": "Setup reads your disc image and prepares the game files, so it no longer needs to compile the game."
     },
     "showcase": {
       "div_1": "A CLOSER LOOK",
       "heading_1": "A closer look.",
-      "paragraph_1": "Ray tracing off and on, from the same spot at the same moment. Drag across a picture, or use the arrow keys, to compare.",
+      "paragraph_1": "Each picture shows the same spot at the same moment with ray tracing off and on. Drag across a picture or use the arrow keys to compare them.",
       "label_off": "Ray tracing off",
       "label_on": "Ray tracing on",
       "emphasis_1": "Comet Observatory",
@@ -93,7 +93,7 @@
     "raytracing": {
       "div_1": "RAY TRACING (BETA)",
       "heading_1": "Ray tracing (beta)",
-      "paragraph_1": "Nebula v2 can trace light through the whole scene in real time: sun shadows, local and emissive lights, sky and indirect lighting, reflections, water, glass and crystals, and volumetrics. It is off by default and runs on GPUs that support ray tracing: on Windows with Direct3D 12, on Windows and Linux with Vulkan, and on macOS 14 or newer with Metal. There is no ray tracing on Android.",
+      "paragraph_1": "Nebula v2 can trace light through the whole scene in real time: sun shadows, local and emissive lights, sky and indirect lighting, reflections, water, glass and crystals, and volumetrics. It runs on GPUs that support ray tracing, with Direct3D 12 on Windows, Vulkan on Windows and Linux, and Metal on macOS 14 or newer. It is off by default and isn’t available on Android.",
       "paragraph_2": "Turn it on with LOOK on the GRAPHICS page: choose Ray Traced, then a RAY TRACING PRESET. While it is on, MSAA and ambient occlusion are not offered.",
       "item_1": "Presets: Low, Medium, High, Ultra and Custom. Higher presets trace more light and lower the frame rate.",
       "item_2": "Custom: set Sun shadows, Local and emissive lights, Sky and indirect lighting, Reflections, Water, glass and crystals, and Volumetrics each from Off to Ultra. Changing one of them switches the preset to Custom, which keeps your levels.",
@@ -144,7 +144,7 @@
       "cell_6_3": "104",
       "cell_6_4": "47",
       "cell_6_5": "RTX 4090, RTX 5080",
-      "paragraph_5": "The target GPUs are estimates scaled from these results, for about 60 FPS on average at the same settings. They were not measured on those cards. The DLSS rows need an NVIDIA RTX GPU.",
+      "paragraph_5": "The target GPUs are estimates for about 60 FPS on average at the same settings. They are scaled from these results and were not measured on those cards. The DLSS rows need an NVIDIA RTX GPU.",
       "paragraph_4": "Ray tracing is optional. With it off, Nebula v2 runs on every supported GPU: Direct3D 11, Direct3D 12 and Vulkan on Windows, Vulkan on Linux and Android, and Metal on macOS."
     },
     "achievements": {
@@ -189,6 +189,6 @@
     }
   },
   "messages": {
-    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases. Not unique players."
+    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players."
   }
 }

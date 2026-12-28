@@ -142,8 +142,8 @@
     "motion": {
       "div_1": "POINTER & MOTION",
       "heading_1": "Pointer and motion",
-      "item_1": "The mouse moves the pointer. On Xbox controllers, use the right stick.",
-      "item_2": "PlayStation, Switch and Steam controllers point with the gyro. With the gyro off, the right stick points.",
+      "item_1": "Move the pointer with the mouse, or with the right stick on Xbox controllers.",
+      "item_2": "PlayStation, Switch and Steam controllers point with the gyro, or with the right stick when the gyro is off.",
       "item_3": "The recenter button moves the pointer to the middle of the screen.",
       "item_4": "Shake a controller with motion sensors to spin, or press a spin button.",
       "item_5": "Tilt the controller to steer the Star Ball and Ray Surfing. Keyboards and Xbox controllers steer with movement.",
@@ -179,7 +179,7 @@
     "remapping": {
       "div_1": "REMAPPING",
       "heading_1": "Remapping",
-      "paragraph_1": "On the CONTROLS page, choose a device, then a Wii input. Each Wii input takes up to four inputs. Controls are saved per controller family.",
+      "paragraph_1": "On the CONTROLS page, choose a device, then a Wii input. You can assign up to four inputs to each Wii input, and the controls are saved per controller family.",
       "paragraph_2": "Button icons on the GENERAL page sets one button style for every controller."
     },
     "footer": {
@@ -212,6 +212,6 @@
     }
   },
   "messages": {
-    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases. Not unique players."
+    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players."
   }
 }

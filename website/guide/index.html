@@ -129,7 +129,7 @@
         <div class="section-label">REQUIREMENTS</div>
         <div class="section-body">
           <h2>System requirements</h2>
-          <p>Setup prepares the game from your own copy. Nebula includes no game files.</p>
+          <p>Nebula includes no game files, so Setup prepares the game from your own copy.</p>
           <div class="table-scroll" tabindex="0" role="region" aria-label="Requirement reference">
             <table>
               <thead>
@@ -149,7 +149,7 @@
                 </tr>
                 <tr>
                   <th scope="row">Processor</th>
-                  <td>x86-64 with SSE4.2, or ARM64. Processors with AVX2 use a faster build.</td>
+                  <td>x86-64 with SSE4.2, or ARM64 (processors with AVX2 use a faster build)</td>
                 </tr>
                 <tr>
                   <th scope="row">Graphics</th>
@@ -245,12 +245,12 @@
             PC”, choose More info, then Run anyway.
           </p>
           <p>
-            Windows 11’s Smart App Control is a different thing from that message. Where it is on,
-            it blocks Nebula-Setup.exe, because Setup is not code-signed, and it offers no Run
-            anyway button. You can turn it off in Windows Security, under App &amp; browser control.
-            On an up-to-date Windows 11 you can turn it on again in the same place (an older version
-            needs a reset of Windows for that), but it then blocks Nebula too. If you want to keep
-            it on, leave Nebula off that PC for now.
+            Smart App Control in Windows 11 is separate from that message. If it is on, it blocks
+            Nebula-Setup.exe because Setup is not code-signed, and there is no Run anyway button.
+            You can turn it off in Windows Security, under App &amp; browser control. On an
+            up-to-date Windows 11 you can turn it on again in the same place (an older version needs
+            a reset of Windows for that), but it then blocks Nebula too. If you want to keep it on,
+            leave Nebula off that PC for now.
           </p>
           <p>Other systems:</p>
           <ul class="player-list">
@@ -271,7 +271,7 @@
             </li>
             <li>
               Linux, package: unpack Nebula-Linux-x64.tar.gz, open a terminal in its folder and run
-              ./install.sh. It asks for your disc image.
+              ./install.sh, which asks for your disc image.
             </li>
             <li>
               Android: open Nebula-Android.apk on the device and allow installing apps when Android
@@ -290,15 +290,15 @@
         <div class="section-body">
           <h2>iPhone and iPad</h2>
           <p>
-            There is no App Store version. You build Nebula on a Mac and install it yourself. It
-            needs iOS or iPadOS 16 or later. So far it has only been tested in Apple’s iOS
-            Simulator, not on a real iPhone or iPad.
+            Nebula isn’t on the App Store, so you need to build it on a Mac and install it yourself.
+            It needs iOS or iPadOS 16 or later, and it has only been tested in Apple’s iOS Simulator
+            so far.
           </p>
           <p>
             <a
               class="text-link"
               href="https://github.com/keepvaibin/nebula/blob/main/docs/using-nebula/ios.md"
-              >First time? Follow the step-by-step guide →</a
+              >Read the step-by-step guide for iPhone and iPad →</a
             >
           </p>
           <h3>What you need</h3>
@@ -340,9 +340,9 @@
           <h3>Install</h3>
           <p>
             Nebula maps the whole 4.2 GB game.pak into memory, which needs the Extended Virtual
-            Addressing capability. Apple offers it to paid Developer Program accounts only, so a
-            free Apple ID is not enough. Sign with your paid account. When the signature runs out,
-            sign the app again; your game data and saves stay on the device.
+            Addressing capability. Apple only offers it to paid Developer Program accounts, so you
+            need to sign the app with a paid account. When the signature runs out, sign the app
+            again. Your game data and saves stay on the device.
           </p>
           <ul class="player-list">
             <li>
@@ -444,7 +444,7 @@
             </li>
             <li>
               iPhone and iPad: build the new version, make a new .ipa and install it over the old
-              one with the same tool. Your prepared game and saves stay.
+              one with the same tool, which keeps your prepared game and saves.
             </li>
           </ul>
           <p>Before a major update, choose Export saves on the GENERAL page.</p>
@@ -503,7 +503,7 @@
 
     <script id="page-messages" type="application/json">
       {
-        "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases. Not unique players."
+        "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players."
       }
     </script>
   </body>
