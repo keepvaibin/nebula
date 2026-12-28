@@ -3584,9 +3584,6 @@ UpscalerCaps upscaler_caps() noexcept {
          (context.generation_present_queue() != VK_NULL_HANDLE && context.generation_acquire_queue() != VK_NULL_HANDLE &&
           context.temporal_upscaling()));
 #endif
-    if (get_render_config().frame_generation == 2u) {
-        caps.frames_presented = frame_generation_running() && frame_generation_allowed() ? 2u : 1u;
-    }
     return caps;
 }
 
