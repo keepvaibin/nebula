@@ -71,8 +71,11 @@ inline constexpr VkFormat kWaterDepthFormatVk = VK_FORMAT_D32_SFLOAT;
 // for the most presents in flight and the one on the screen: a compositor that holds each picture two refreshes keeps
 // three of them, and with three images in all the next picture had none to be drawn into (110 pictures a second at
 // 165 Hz, 160 at 240 Hz). Without such a wait an image more would be a refresh more of delay.
+// A surface whose minimum is four or more has that spare image in it already (Android's counts the images its compositor
+// holds: a minimum of 6 asked as 7 was made as 11, a queue of 50 to 130 ms): it is asked for its minimum.
 [[nodiscard]] constexpr std::uint32_t fifo_images(std::uint32_t surface_least, bool paced) noexcept {
-    return paced ? std::max(surface_least + 1u, PresentsInFlight::kMost + 1u) : surface_least + 1u;
+    const std::uint32_t images = surface_least >= 4u ? surface_least : surface_least + 1u;
+    return paced ? std::max(images, PresentsInFlight::kMost + 1u) : images;
 }
 
 // A display's turn that changed alone (the size the same) is followed once it has held this long. A phone's display
