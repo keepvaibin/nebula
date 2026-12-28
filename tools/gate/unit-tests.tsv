@@ -41,6 +41,7 @@ unit/windows	galaxy_core_pairing_tests
 unit/windows	galaxy_crash_folder_tests
 unit/windows	galaxy_crash_report_tests
 unit/windows	galaxy_crash_watch_tests
+unit/windows	galaxy_d3d11_bound_state_tests
 unit/windows	galaxy_d3d11_constant_ring_tests
 unit/windows	galaxy_d3d11_constants_watch_tests
 unit/windows	galaxy_desktop_display_tests
@@ -274,6 +275,7 @@ unit/windows	galaxy_test_wait_tests
 unit/windows	galaxy_text_check
 unit/windows	galaxy_text_prose_tests
 unit/windows	galaxy_texture_lists_tests
+unit/windows	galaxy_texture_pack_cache_tests
 unit/windows	galaxy_texture_pack_tests
 unit/windows	galaxy_touch_overlay_tests
 unit/windows	galaxy_unicode_paths_tests
