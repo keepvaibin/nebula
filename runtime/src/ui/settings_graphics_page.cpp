@@ -328,9 +328,18 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                         [](RenderConfig& draft, int) { draft.dynamic_resolution = !draft.dynamic_resolution; },
                         "LOWERS THE RESOLUTION WHEN THE FRAME RATE DROPS AND RAISES IT AGAIN WHEN IT RECOVERS"});
     }
-    rows.push_back({"FAR SCENERY GOVERNOR", render.far_scenery_governor ? "AUTO" : "OFF",
-                    [](RenderConfig& draft, int) { draft.far_scenery_governor = !draft.far_scenery_governor; },
-                    "AUTO SKIPS SMALL DISTANT DETAILS WHEN THE FRAME RATE DROPS. OFF ALWAYS DRAWS EVERYTHING"});
+    {
+        static constexpr const char* kShown[] = {"ORIGINAL", "AUTO", "UNRESTRICTED"};
+        // With ray tracing Original draws past the console's distance all the same (console_draw_distance): the help says so.
+        const bool kept_by_tracing = render.draw_distance == DrawDistance::Original && render.chosen.look == Look::RayTraced;
+        rows.push_back({"DRAW DISTANCE", kShown[static_cast<unsigned>(render.draw_distance)],
+                        [](RenderConfig& draft, int delta) {
+                            draft.draw_distance = static_cast<DrawDistance>(
+                                (static_cast<int>(draft.draw_distance) + (delta < 0 ? 2 : 1)) % 3);
+                        },
+                        kept_by_tracing ? "RAY TRACING ALWAYS DRAWS DISTANT SCENERY, SO THAT ITS SHADOWS AND REFLECTIONS STAY COMPLETE"
+                               : "ORIGINAL DRAWS AS FAR AS THE WII DID. AUTO ADDS DISTANT SCENERY AND DRAWS LESS OF IT WHEN THE FRAME RATE DROPS, AND UNRESTRICTED ALWAYS DRAWS ALL OF IT"});
+    }
     std::snprintf(text, sizeof(text), "%u%%", std::min(render.sharpness, 100u));
     rows.push_back({"SHARPENING", text,
                     [](RenderConfig& draft, int delta) {

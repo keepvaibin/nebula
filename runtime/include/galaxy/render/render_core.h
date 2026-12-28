@@ -210,6 +210,7 @@ public:
                 g_rt_pipelines_making.load(std::memory_order_acquire), pipelines_.warm(), pipelines_.compiles()};
     }
     void set_pipelines_hurried(bool hurried) noexcept { pipelines_.set_hurried(hurried); }
+    void request_pipeline_save() noexcept { pipelines_.request_save(); }
     void set_start_prepared() noexcept { start_prepared_.store(true, std::memory_order_release); }
     // Taken by the render thread's next queueing of the registered pipelines (render_api.h).
     void drain_pipelines() noexcept { pipelines_drain_.store(true, std::memory_order_release); }
@@ -687,6 +688,9 @@ private:
     void walk_draw_items(const NebulaFramePass& pass, Draws& encoder);
     // G10.15: far scenery's (NEBULA_ITEM_FAR) share of the eased detail level as a fade (detail_fade: kFadeSteps all of it,
     // 0 none), by its bound's span on the picture shown.
+    // The pixels a far item's bound spans on the picture shown, from its nearest point; infinite where it cannot be sized.
+    [[nodiscard]] float far_span(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
+                                 const core::GpuMesh* mesh, const WalkView& view) const noexcept;
     [[nodiscard]] unsigned far_fade(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
                                     const core::GpuMesh* mesh, const WalkView& view) const noexcept;
     // A game pipeline's fading form (core/fade_stencil.h: kStateFadeBelow, or kStateFadeParked beside the traced fill's
@@ -1276,6 +1280,7 @@ private:
     // G10.15: the eased detail level (g_detail_eased, dynamic_resolution.h), sampled at each frame start; the fading forms
     // of the game's pipelines (id << 1, their ids) and the dither pattern's pipelines (its four bits, the erase).
     float detail_eased_ = 0.0f;
+    bool console_distance_ = false;  // console_draw_distance of this picture's settings
     // What each item of the walk before and of this one drew (--diagnostics gpu-passes, real pictures only): its far share
     // and its refined share, 0 to kFadeSteps (0xFF: not curved), keyed by its slot, part, pass, mesh and material and its
     // turn among the walk's items of that key (count_fade_pops).

@@ -1520,6 +1520,28 @@ int main() {
         std::filesystem::remove_all(root);
     }
     {
+        using galaxy::render::DrawDistance;
+        const auto read = [](const char* text) { return galaxy::render::read_config_text(text, {}).render.draw_distance; };
+        passed &= expect(read("") == DrawDistance::Auto && read("far_scenery_governor=1\n") == DrawDistance::Auto &&
+                             read("far_scenery_governor=0\n") == DrawDistance::Unrestricted,
+                         "2.0.1's far scenery governor: on is Auto, off is Unrestricted");
+        passed &= expect(read("draw_distance=original\nfar_scenery_governor=0\n") == DrawDistance::Original &&
+                             read("far_scenery_governor=1\ndraw_distance=unrestricted\n") == DrawDistance::Unrestricted,
+                         "a file with both: draw_distance");
+        galaxy::render::ConfigFile file{};
+        file.render.draw_distance = DrawDistance::Original;
+        const std::string written = galaxy::render::config_text(file);
+        passed &= expect(written.find("draw_distance=original\n") != std::string::npos &&
+                             written.find("far_scenery_governor=1\n") != std::string::npos &&
+                             galaxy::render::read_config_text(written, {}).render.draw_distance == DrawDistance::Original,
+                         "Original is kept, and 2.0.1 reads it as Auto");
+        galaxy::render::RenderConfig short_view{};
+        short_view.draw_distance = DrawDistance::Original;
+        passed &= expect(galaxy::render::console_draw_distance(short_view), "Original ends the scenery where the console did");
+        short_view.ray_tracing_enabled = true;
+        passed &= expect(!galaxy::render::console_draw_distance(short_view), "with ray tracing the far scenery stays");
+    }
+    {
         galaxy::render::RenderConfig preset{};
         preset.upscaler = 2u;
         preset.aa_mode = 1u;
@@ -1530,14 +1552,16 @@ int main() {
         preset.max_fps = 144.0f;
         preset.chosen.present_mode = galaxy::render::PresentMode::Vsync;
         preset.curved_surfaces = true;
+        preset.draw_distance = galaxy::render::DrawDistance::Unrestricted;
         galaxy::render::apply_performance_preset(preset);
         passed &= expect(preset.internal_height == 480u && preset.upscaler == 0u && preset.aa_mode == 0u && preset.msaa_samples == 1u &&
                              !preset.ambient_occlusion && preset.bloom == 0u && !preset.enhanced_lighting && !preset.per_pixel_lighting &&
-                             preset.max_fps == 0.0f && preset.dynamic_resolution && preset.frame_generation == 0u &&
+                             preset.max_fps == 60.0f && preset.draw_distance == galaxy::render::DrawDistance::Original &&
+                             !preset.curved_surfaces && preset.dynamic_resolution && preset.frame_generation == 0u &&
                              !preset.hdr &&
                              preset.sharpness == 0u && preset.anisotropic_filtering == 1u,
-                         "the performance preset turns every optional pass off at 480 lines, at the display's rate with "
-                         "dynamic resolution");
+                         "the performance preset turns every optional pass off at 480 lines and 60 pictures a second with "
+                         "dynamic resolution, the console's draw distance and no curved surfaces");
         using galaxy::render::Extent;
         using galaxy::render::SceneExtents;
         const Extent output{1920u, 1080u};
@@ -1559,7 +1583,7 @@ int main() {
                          "a scaler that enlarges the finished picture to the output takes the layer with it; one that makes another size "
                          "has it drawn over the output's picture");
         passed &= picture_sizes();
-        passed &= expect(preset.vsync_interval == 1u && preset.curved_surfaces && preset.post_process,
+        passed &= expect(preset.vsync_interval == 1u && preset.post_process,
                          "the performance preset keeps the present path and choices that are no pass");
     }
     {
@@ -1721,7 +1745,7 @@ int main() {
 
         // The far scenery governor off: every far object drawn, and the resolution alone answers to the budget (it moved
         // only once the detail had reached its deepest level, which a detail held at level 0 never does).
-        cfg.far_scenery_governor = false;
+        cfg.draw_distance = galaxy::render::DrawDistance::Unrestricted;
         DynamicResolution alone;
         // 40 pictures of 20 ms: the governor's settling (20 pictures and 200 ms), then 3 over the budget.
         const FrameMap lowered = steps(alone, 40u, kOverMs);
@@ -1732,7 +1756,7 @@ int main() {
                          "and stops at the floor (8/16 of each side)");
 
         // The governor on: the detail is spent first, the resolution only once it is at its deepest level.
-        cfg.far_scenery_governor = true;
+        cfg.draw_distance = galaxy::render::DrawDistance::Auto;
         DynamicResolution detail_first;
         bool resolution_waited = true;
         unsigned pictures = 0u;

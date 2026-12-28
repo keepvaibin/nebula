@@ -271,6 +271,11 @@ void shapes() {
     expect(core::traced_shape(shape) && !core::traced_shape(world), "a mod's shape is known by its item");
     expect(core::item_in_picture(shape, true) && !core::item_in_picture(shape, false), "the host draws it where the tracer lights the picture alone");
     expect(core::item_in_picture(world, true) && core::item_in_picture(world, false), "and everything else in both");
+    NebulaFrameItem far_item = world;
+    far_item.flags |= NEBULA_ITEM_FAR;
+    expect(!core::item_in_picture(far_item, false, true) && core::item_in_picture(far_item, false, false) &&
+               core::item_in_picture(far_item, true, true) && core::item_in_picture(world, false, true),
+           "at the console's draw distance a far item is left out, never traced and never another item");
 }
 
 }  // namespace

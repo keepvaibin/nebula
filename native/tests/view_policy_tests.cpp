@@ -67,6 +67,15 @@ namespace {
                "no drawn-while-clipped test asks the run volume (its 500-unit near clip)");
     }
 
+    // At the console's draw distance (DRAW DISTANCE Original) no model is flagged far, and one that was is whole at once.
+    void consoleDistance() {
+        const std::string actor = source("LiveActor/LiveActor.cpp");
+        expect(holds(actor, "setModelFar(!ClippingJudge::isConsoleDistance() && MR::isDrawnFar(this));"), "no far flag is asked for");
+        expect(holds(actor, "if (ClippingJudge::isConsoleDistance()) {") &&
+                   (holds(actor, "pModel->offFlag(ModelFlag_Far);\n        return;") || holds(actor, "pModel->offFlag(ModelFlag_Far);\r\n        return;")),
+               "a model that was far is whole at once");
+    }
+
     void distanceModels() {
         expect(!nebula_view::showsDistanceModel(0u, true, false), "no distance model unless the host allows it");
         expect(nebula_view::showsDistanceModel(1u, true, false), "the distance model where allowed and far");
@@ -216,6 +225,7 @@ namespace {
 
 int main() {
     nearPlanes();
+    consoleDistance();
     distanceModels();
     mirrors();
     margins();

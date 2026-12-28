@@ -1,4 +1,5 @@
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "Game/Util/MotionSignal.hpp"
 #include "Game/AudioLib/AudAnmSoundObject.hpp"
@@ -210,7 +211,7 @@ void LiveActor::calcViewAndEntry() {
         return;
     }
 
-    setModelFar(MR::isDrawnFar(this));
+    setModelFar(!ClippingJudge::isConsoleDistance() && MR::isDrawnFar(this));
     mModelManager->calcView();
 }
 
@@ -220,6 +221,14 @@ void LiveActor::setModelFar(bool shownFar, bool again) {
         return;
     }
     constexpr u8 kWhole = static_cast< u8 >(NEBULA_ITEM_FAR_NEAR_STEPS);
+    if (ClippingJudge::isConsoleDistance()) {
+        // Nothing is far: a model that was is whole at once, never left fading in under a flag the walk leaves out.
+        pModel->onFlag(ModelFlag_FarKnown);
+        pModel->mFarNearBefore = kWhole;
+        pModel->mFarNear = kWhole;
+        pModel->offFlag(ModelFlag_Far);
+        return;
+    }
     if (!pModel->checkFlag(ModelFlag_FarKnown)) {
         // First seen: from drawn whole (it may have been drawn before this call), one step toward far if far.
         pModel->onFlag(ModelFlag_FarKnown);

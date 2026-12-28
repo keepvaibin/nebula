@@ -24,6 +24,8 @@ namespace {
     // the step is judged. Not fields of the class, whose layout mods read.
     const f32 cViewMargin = 1.15f;
     u32 sViewCount;
+    // Not a field either: the step's DRAW DISTANCE.
+    bool sConsoleDistance;
     Hex3f sViewRun[LUMA_VIEWPORTS_MOST][ClippingJudge::cFarClipLevelNum];
     Hex3f sViewDraw[LUMA_VIEWPORTS_MOST];
     PictureVolume sViewPicture[LUMA_VIEWPORTS_MOST];
@@ -84,10 +86,16 @@ ClippingJudge::ClippingJudge(const char* pName)
     lumacore::setClass(this, lumacore::kClassId< ClippingJudge >);
     // Once a scene: the switch holds for the scene's length.
     mRunAll = NebulaHost::option(NEBULA_OPTION_RUN_ALL) != 0;
+    ::sConsoleDistance = NebulaHost::option(NEBULA_OPTION_CONSOLE_DISTANCE) != 0;
+}
+
+bool ClippingJudge::isConsoleDistance() {
+    return ::sConsoleDistance;
 }
 
 void ClippingJudge::movement() {
     mStep++;
+    ::sConsoleDistance = NebulaHost::option(NEBULA_OPTION_CONSOLE_DISTANCE) != 0;
     calcViewingVolumes(MR::getFarZ());
 }
 

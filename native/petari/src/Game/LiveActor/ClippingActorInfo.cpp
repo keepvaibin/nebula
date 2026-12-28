@@ -89,6 +89,11 @@ bool ClippingActorInfo::isJudgedToClip() const {
 // Drawn is the draw volume's (ClippingJudge::isJudgedToClipDraw: the camera's own near plane), never the run volume's: a
 // thing nearer than the run volume's near clip is held still and drawn.
 bool ClippingActorInfo::isDrawnWhileClipped() const {
+    // Drawn only as far as the console drew: none. A change of the setting reaches every clipped actor at its next
+    // judgement (updateDrawnClipped, each step).
+    if (ClippingJudge::isConsoleDistance()) {
+        return false;
+    }
 #if defined(NEBULA_PLAIN_MODULE)
     if (sPassStamp != 0 && mTestStamp == sPassStamp && mTestedOut && mActor->mFlag.mIsDrawnClipped == mTestDrawn) {
         return !mViewGroup->mIsHidden && isKindDrawnFar() && !mTestOut && const_cast< ClippingActorInfo* >(this)->isGroundShown();

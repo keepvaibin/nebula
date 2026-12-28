@@ -107,12 +107,25 @@ inline constexpr unsigned kDetailDeepestTraced = 0u;
     return traced ? kDetailDeepestTraced : kDetailLevelCount - 1u;
 }
 
-// The far scenery governor's two settings (RenderConfig::far_scenery_governor): Off holds level 0 (every far object drawn,
-// whatever the GPU's time); Auto follows the budget. Neither lets an actor show its distance model ("<name>Low",
+// The far scenery governor runs at RenderConfig::draw_distance Auto and follows the budget; else it holds level 0 (every
+// far object the game sends is drawn, whatever the GPU's time). Neither lets an actor show its distance model ("<name>Low",
 // NEBULA_OPTION_DISTANCE_MODELS; most are whole planets): 2.0.0 did at its last level, a change the player sees, for
 // almost nothing (12-26, three stages: 1.6 % of the GPU's time at most on an RTX 5090, 0.3 % of the frame rate on a
 // Mali-G52). They stand in for --diagnostics distance-models alone (host_main.cpp).
 [[nodiscard]] constexpr bool detail_allows_distance_models(bool /*governor_auto*/, float /*eased*/) noexcept { return false; }
+
+// On a phone a far object is drawn whole or left out, cut at half its share: a fading form is a pipeline of its own, and a
+// Mali takes tens of milliseconds to compile each one in play.
+#if defined(__ANDROID__)
+inline constexpr bool kFarFadesCut = true;
+#else
+inline constexpr bool kFarFadesCut = false;
+#endif
+[[nodiscard]] constexpr unsigned cut_fade(unsigned fade) noexcept { return fade * 2u >= kFadeSteps ? kFadeSteps : 0u; }
+
+// A far object spanning fewer pixels than this keeps its plain mesh while nothing traces: its refined triangles move the
+// outline by under a pixel there. A larger one keeps the refined mesh, so no visible outline changes where it comes near.
+inline constexpr float kFarRefinePixels = 32.0f;
 
 // The eased level after `ms` towards `level`, at one level each kDetailFadeMs.
 [[nodiscard]] inline float ease_detail_level(float eased, unsigned level, double ms) noexcept {

@@ -32,6 +32,19 @@ inline constexpr unsigned kPipelineMemoryShare = 4u;  // a quarter
     return static_cast<unsigned>(std::max<std::uint64_t>(count, 1u));
 }
 
+// On a phone in play at most this many workers build (the first ones, at the lowest priority): more of them heat the two
+// fast cores and take them from the game. All of them while loading, warming up, or while a draw or the tracer's start
+// waits; and any of them takes a job a draw has missed (urgent), so that one waits no longer than before.
+#if defined(__ANDROID__)
+inline constexpr bool kPipelinePhone = true;
+#else
+inline constexpr bool kPipelinePhone = false;
+#endif
+inline constexpr unsigned kPipelinePlayWorkers = 2u;
+[[nodiscard]] constexpr bool pipeline_worker_may_take(bool phone, unsigned worker, bool in_play, bool urgent_next) noexcept {
+    return !phone || !in_play || urgent_next || worker < kPipelinePlayWorkers;
+}
+
 // A build the driver refused for lack of memory (E_OUTOFMEMORY, VK_ERROR_OUT_OF_HOST/DEVICE_MEMORY, a Metal state
 // with no error or ENOMEM) is not refused for the session: no worker starts a build for kPipelineMemoryWaitMs after it
 // (the next ones would meet the same memory), and the form is asked again, by a worker after the wait and by a draw
@@ -41,10 +54,16 @@ inline constexpr unsigned kPipelineMemoryTries = 4u;
 
 // The driver's cache goes to its file while the run goes on: a phone's system, a crash or a cut run ends a game without an exit, and all
 // it had compiled was lost. A write is the whole cache (58 MB with ray tracing) and `took` as long as that: a tenth of the time at most.
+// On a phone in play it waits longer: a write stalls slow flash in the middle of a stage, and it is also made at a load's
+// end, a menu's opening and before the background (request_pipeline_save), and soon when many are unsaved.
 inline constexpr std::chrono::seconds kPipelineSaveEvery{2};
-[[nodiscard]] constexpr bool pipeline_save_due(bool unsaved, std::chrono::steady_clock::duration since,
+inline constexpr std::chrono::seconds kPipelineSaveEveryPhonePlay{45};
+inline constexpr std::uint64_t kPipelineSaveMany = 64u;
+[[nodiscard]] constexpr bool pipeline_save_due(bool phone, bool in_play, std::uint64_t unsaved, std::chrono::steady_clock::duration since,
                                                std::chrono::steady_clock::duration took) noexcept {
-    return unsaved && since >= std::max<std::chrono::steady_clock::duration>(kPipelineSaveEvery, took * 10);
+    const std::chrono::steady_clock::duration every =
+        phone && in_play && unsaved < kPipelineSaveMany ? kPipelineSaveEveryPhonePlay : kPipelineSaveEvery;
+    return unsaved != 0u && since >= std::max(every, took * 10);
 }
 
 // Whether play begins at this picture: the first with a scene in it, and on a device made after a loss (`restored`) not before

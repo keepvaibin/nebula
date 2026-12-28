@@ -108,6 +108,9 @@ namespace ClippingWorld {
         }
 
         uint32_t option(void*, uint32_t what) {
+            if (what == NEBULA_OPTION_CONSOLE_DISTANCE) {
+                return sState.mConsoleDistance ? 1u : 0u;
+            }
             return what == NEBULA_OPTION_RUN_ALL && sState.mRunAll ? 1u : 0u;
         }
     }  // namespace

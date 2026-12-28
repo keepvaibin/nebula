@@ -787,24 +787,35 @@ void folder_rows() {
     check(!has(rows, "MOVIES FOLDER") && !has(rows, "MOVIES") && !has(rows, "TEXTURE DUMPS FOLDER"), "no folder rows where none opens");
     row(rows, "PRESET").press(config, 0u);
     check(config.chosen.upscaler == UpscalerChoice::Off && config.internal_height == 480u && config.chosen.look == Look::Original &&
-              config.bloom == 0u,
+              config.bloom == 0u && config.draw_distance == DrawDistance::Original && !config.curved_surfaces,
           "PERFORMANCE");
 }
 }  // namespace
 
-// The far scenery governor's row (RenderConfig::far_scenery_governor): Auto by default on every renderer, one step to Off,
-// and Off holds the detail the renderers draw at level 0 whatever the GPU's time.
+// The DRAW DISTANCE row (RenderConfig::draw_distance): Auto by default on every renderer, a step each way, and the
+// governor runs at Auto alone.
 void far_scenery_rows() {
     Host host;
     RenderConfig config{};
-    check(config.far_scenery_governor, "far scenery: Auto is the default");
-    check(value_of(host, config, "FAR SCENERY GOVERNOR") == "AUTO", "far scenery: the row says Auto");
-    step(host, config, "FAR SCENERY GOVERNOR", 1);
-    check(!config.far_scenery_governor && value_of(host, config, "FAR SCENERY GOVERNOR") == "OFF", "far scenery: one step to Off");
-    step(host, config, "FAR SCENERY GOVERNOR", -1);
-    check(config.far_scenery_governor, "far scenery: and back to Auto");
+    check(config.draw_distance == DrawDistance::Auto, "draw distance: Auto is the default");
+    check(value_of(host, config, "DRAW DISTANCE") == "AUTO", "draw distance: the row says Auto");
+    step(host, config, "DRAW DISTANCE", 1);
+    check(config.draw_distance == DrawDistance::Unrestricted && value_of(host, config, "DRAW DISTANCE") == "UNRESTRICTED",
+          "draw distance: one step to Unrestricted");
+    step(host, config, "DRAW DISTANCE", 1);
+    check(config.draw_distance == DrawDistance::Original && value_of(host, config, "DRAW DISTANCE") == "ORIGINAL",
+          "draw distance: and round to Original");
+    auto rows = graphics_page(config, host);
+    const std::string told = row(rows, "DRAW DISTANCE").help;
+    config.chosen.look = Look::RayTraced;
+    rows = graphics_page(config, host);
+    check(row(rows, "DRAW DISTANCE").help != told, "draw distance: under ray tracing the help says what is drawn");
+    config.chosen.look = Look::Original;
+    step(host, config, "DRAW DISTANCE", -1);
+    step(host, config, "DRAW DISTANCE", -1);
+    check(config.draw_distance == DrawDistance::Auto, "draw distance: and back to Auto");
     host.can = nvidia_pc();
-    check(has(graphics_page(config, host), "FAR SCENERY GOVERNOR"), "far scenery: on every graphics card");
+    check(has(graphics_page(config, host), "DRAW DISTANCE"), "draw distance: on every graphics card");
     {
         // Both walk the levels down (--diagnostics detail-steps) to a thinned level, then the walk ends: Auto keeps the
         // level it stands at (the GPU's time moves it, after its settling time), Off goes back to level 0 at once, every

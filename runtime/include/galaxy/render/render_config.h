@@ -110,6 +110,12 @@ inline constexpr const char* kReflexNames[] = {"off", "on", "boost"};
 enum class PresentMode : std::uint8_t { Vsync, Half, Fast, Immediate };
 inline constexpr const char* kPresentModeNames[] = {"vsync", "half", "fast", "immediate"};
 
+// How far the scenery is drawn. Original: as far as the console drew it, nothing past an actor's distance in the level
+// (the game neither keeps it drawn nor flags it, NEBULA_OPTION_CONSOLE_DISTANCE; with ray tracing it is drawn all the
+// same). Auto: past it too, thinned by the far scenery governor (detail_governor.h). Unrestricted: all of it, never thinned.
+enum class DrawDistance : std::uint8_t { Original, Auto, Unrestricted };
+inline constexpr const char* kDrawDistanceNames[] = {"original", "auto", "unrestricted"};
+
 // The scene's size in percent of the output's, each way. Above 100 only without an upscaler.
 inline constexpr unsigned kRenderScaleMin = 25u;
 inline constexpr unsigned kRenderScaleMax = 200u;
@@ -280,10 +286,9 @@ struct RenderConfig {
     // down to half its lines, as the GPU's measured time asks. Off: every picture as without it. Taken only where the back
     // end offers it (dynamic_resolution_offered).
     bool     dynamic_resolution  = false;
-    // The far scenery governor (detail_governor.h): on (Auto) the far scenery Nebula draws past the console's picture is
-    // thinned, smallest first and nothing over 16 pixels, when the GPU's time is over its budget; off, every far
-    // object is drawn whatever the GPU's time. Every actor keeps its full model at every distance.
-    bool     far_scenery_governor = true;
+    // How far the scenery is drawn (DrawDistance). Auto thins it smallest first, nothing over 16 pixels, when the GPU's
+    // time is over its budget. Every actor keeps its full model at every distance.
+    DrawDistance draw_distance = DrawDistance::Auto;
     // RCAS strength 0-100; 0 skips the pass.
     unsigned sharpness           = 0;
     // HDR10 output (post_process_settings.h): offered only while the display reports HDR mode, and written only then
@@ -734,6 +739,12 @@ void hold_unconfirmed_settings(const std::optional<RenderConfig>& before);
 // The first start's internal height before it is measured (render_core.cpp's calibration): 480 on a GPU that shares the
 // system's memory, else 1080; 0 (match display) when the output has no more lines than that.
 [[nodiscard]] unsigned first_start_internal_height(bool shared_memory, unsigned output_lines) noexcept;
+// Whether the scenery ends where the console's did: Original, and no ray tracing, whose shadows and reflections need what
+// stands past the camera's reach.
+[[nodiscard]] inline bool console_draw_distance(const RenderConfig& cfg) noexcept {
+    return cfg.draw_distance == DrawDistance::Original && !cfg.ray_tracing_enabled;
+}
+
 // The PERFORMANCE preset: the 3D scene and the 2D layer at 480 lines and one enlarge at present, every optional pass off.
 void apply_performance_preset(RenderConfig& cfg) noexcept;
 // How the benchmark presents, at every step: the game at its own pace and Nebula's interpolated frames between its

@@ -42,6 +42,8 @@ public:
     // The render thread, each frame: whether a worker writes the files now (pipeline_save_due). `passes`: the tracer's made so far, which
     // join the same file.
     void follow_saves(std::uint32_t passes) noexcept;
+    // On a phone: what is new is written now (a load's end, a menu). Elsewhere nothing. Any thread.
+    void request_save() noexcept;
     // The last stop's parts (DUO1/F-003): the joins, the workers that were in a job as it began (a build in the driver,
     // which the stop waits out, on Vulkan for kStopPatience at the most), and the cache's write with the pipelines' release.
     struct StopTimes {
@@ -264,7 +266,9 @@ private:
     private:
         Pipelines& pipelines_;
     };
-    void worker(std::atomic<bool>& raised_outside);
+    void worker(unsigned index, std::atomic<bool>& raised_outside);
+    void wake_worker() noexcept;  // for one new job
+    [[nodiscard]] std::uint64_t unsaved(std::uint32_t passes) const noexcept;  // made since the last write
     bool set_worker_priority(bool waited) noexcept;  // the calling worker's (pipelines.cpp)
 
     // The texture targets' forms (target_form). Every one prepared and published is in the driver cache, which a later run

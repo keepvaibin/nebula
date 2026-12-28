@@ -35,6 +35,10 @@ public:
         return mDrawNearClip;
     }
 
+    // The DRAW DISTANCE setting's Original (NEBULA_OPTION_CONSOLE_DISTANCE), as read this step: nothing past an actor's
+    // distance is drawn. Read once a step for all actors.
+    static bool isConsoleDistance();
+
     bool isRunAll() const {
         return mRunAll;
     }

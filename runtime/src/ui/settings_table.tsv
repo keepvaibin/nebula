@@ -32,7 +32,7 @@ render_scale	config	render.chosen.render_scale	int	25..200	100	Graphics	RenderSc
 upscaler	config	render.chosen.upscaler	enum	auto|off|dlss|fsr3|xess|metalfx|sgsr2|fsr	off	Graphics	Upscaler	now	-	y	y	what the renderer and the device run; DLSS on NVIDIA RTX, MetalFX on Apple's systems, SGSR 2 with Vulkan and Metal and never ray traced	Upscaling
 sharpness	config	render.sharpness	int	0..100/10	0	Graphics	Sharpness	now	-	y	y	-	Sharpening (0-100)
 dynamic_resolution	config	render.dynamic_resolution	bool	0|1	0	Graphics	DynamicResolution	now	-	y	-	the renderer offers it (dynamic_resolution_offered), upscaling off; the render scale is its upper limit	Dynamic resolution
-far_scenery_governor	config	render.far_scenery_governor	bool	0|1	1	Graphics	FarSceneryGovernor	now	-	y	-	every renderer: Auto thins far scenery under the GPU's budget, Off draws all of it at full detail	Far scenery governor
+draw_distance	config	render.draw_distance	enum	original|auto|unrestricted	auto	Graphics	DrawDistance	now	-	y	-	every renderer: original ends the scenery where the console did (not with ray tracing), auto thins far scenery under the GPU's budget, unrestricted draws all of it	Draw distance
 frame_generation	config	render.chosen.frame_generation	enum	off|dlss|fsr	0	Graphics	Interpolation	rebuild	-	y	y	dlss on NVIDIA RTX with DLSS, fsr with FSR 3 or XeSS on a display of 119 Hz or more	Interpolation
 max_fps	config	render.max_fps	float	0;1..;unlimited	60	Graphics	FrameRate	now	-	y	y	0 the display's rate, unlimited no cap (VSync off); without interpolation 30 or 60	Frame rate limit
 reflex	config	render.chosen.reflex	enum	off|on|boost	off	Graphics	Reflex	rebuild	-	y	-	NVIDIA, where the renderer offers it; on while DLSS frame generation runs	Reflex
@@ -63,6 +63,7 @@ post_process	config	render.post_process	bool	0|1	1	-	-	now	-	s	-	-	-
 output_lines	config	output_lines	int	0..65535	0	-	-	now	-	-	-	written by the game: the output's lines when it saved, which internal_height below is worked out from	-
 gpu	config	start.gpu	text	-	-	System	Gpu	next start	-	y	-	more than one GPU; applies at the next start	Graphics card
 renderer	config	start.renderer	enum	auto|d3d12|d3d11|vulkan	auto	System	Renderer	next start	-	y	-	Windows and Linux: the renderers the GPU runs; applies at the next start	Renderer
+far_scenery_governor	config	draw_distance	old	0|1	-	-	-	-	-	-	-	1: draw_distance auto, 0: unrestricted; written back as 0 for unrestricted	-
 vsync_interval	config	present_mode	old	0|1|2	-	-	-	-	-	-	-	present_mode immediate, vsync, half	-
 ray_tracing_enabled	config	look	old	0|1	-	-	-	-	-	-	-	look ray_traced	-
 enhanced_lighting	config	look	old	0|1	-	-	-	-	-	-	-	look enhanced	-

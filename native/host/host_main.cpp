@@ -4020,6 +4020,13 @@ galaxy::input::CoveredModeHold gModeHold;
 void follow_star_pointer_mode(int32_t mode) {
     char text[64];
     if (gStarPointerMode.exchange(mode, std::memory_order_relaxed) != mode) {
+#if defined(NEBULA_HOST_RENDERER)
+        // A menu opens (the pause menu among them): play stands still, a good time for a phone to write its cache.
+        if (mode >= 0 && static_cast<uint32_t>(mode) < galaxy::input::kStarPointerModeCount &&
+            galaxy::input::play_context_from_star_pointer_mode(static_cast<uint32_t>(mode)) != galaxy::input::PlayContext::Play) {
+            galaxy::render::request_pipeline_save();
+        }
+#endif
         std::snprintf(text, sizeof(text), "star pointer mode %d", static_cast<int>(mode));
         log_line("context:", text);
     }
@@ -4637,6 +4644,7 @@ bool pipelines_wait(bool start) {
         return true;
     }
     galaxy::render::set_pipelines_hurried(false);
+    galaxy::render::request_pipeline_save();  // a load's end
     const int64_t waited = gScenePipelinesWait.waited().count();
     const std::string who = start ? "the start" : "the scene";
     if (left != 0u) {
@@ -4828,10 +4836,17 @@ uint32_t svc_option(void*, uint32_t what) {
             return 1u;
         }
 #if defined(NEBULA_HOST_RENDERER)
-        return galaxy::render::detail_allows_distance_models(galaxy::render::get_render_config().far_scenery_governor,
-                                                             galaxy::render::g_detail_eased.load(std::memory_order_relaxed))
+        return galaxy::render::detail_allows_distance_models(
+                   galaxy::render::get_render_config().draw_distance == galaxy::render::DrawDistance::Auto,
+                   galaxy::render::g_detail_eased.load(std::memory_order_relaxed))
                    ? 1u
                    : 0u;
+#else
+        return 0u;
+#endif
+    case NEBULA_OPTION_CONSOLE_DISTANCE:
+#if defined(NEBULA_HOST_RENDERER)
+        return galaxy::render::console_draw_distance(galaxy::render::get_render_config()) ? 1u : 0u;
 #else
         return 0u;
 #endif
@@ -9351,6 +9366,12 @@ int main(int argc, char** argv) {
                 // are written now (at most half a second on this thread).
                 flush_progress_bounded(500u);
                 log_line("host:", "progress flushed");
+#if defined(__ANDROID__)
+                // The pipeline cache too: in play it is written seldom (pipeline_workers.h), and no exit may come.
+                if (!galaxy::render::save_pipelines_at_exit(1500u)) {
+                    log_line("host:", "the pipeline cache was not written before the background");
+                }
+#endif
             }
         }
         if constexpr (galaxy::kDesktopWindow) {

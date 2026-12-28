@@ -23,6 +23,7 @@ RENDER = [
     ("GALAXY_ANISOTROPIC_FILTERING", "anisotropic_filtering"),
     ("GALAXY_PER_PIXEL_LIGHTING", "per_pixel_lighting"), ("GALAXY_CURVED_SURFACES", "curved_surfaces"),
     ("GALAXY_DYNAMIC_RESOLUTION", "dynamic_resolution"), ("GALAXY_FAR_SCENERY_GOVERNOR", "far_scenery_governor"),
+    ("GALAXY_DRAW_DISTANCE", "draw_distance"),
     ("GALAXY_ENHANCED_LIGHTING", "enhanced_lighting"), ("GALAXY_AMBIENT_OCCLUSION", "ambient_occlusion"),
     ("GALAXY_BLOOM", "bloom"), ("GALAXY_WIDE_SCENE", "wide_scene"), ("GALAXY_AO_SSAO", "ambient_occlusion_ssao"),
     ("GALAXY_POST_PROCESS", "post_process"), ("GALAXY_HUD_OUTPUT_RESOLUTION", "hud_output_resolution"),
@@ -59,7 +60,7 @@ OLD = {
     "ray_tracing_custom": "rt_preset", "ray_tracing_sun": "rt_sun", "ray_tracing_lights": "rt_lights",
     "ray_tracing_gi": "rt_sky", "ray_tracing_reflections": "rt_reflections", "ray_tracing_clear": "rt_clear",
     "ray_tracing_volume": "rt_volumetrics", "ray_tracing_denoiser": "rt_denoiser", "ray_tracing_reconstruction": "rt_denoiser",
-    "audio_sound_output": "audio_speakers", "internal_height": "internal_resolution",
+    "audio_sound_output": "audio_speakers", "internal_height": "internal_resolution", "far_scenery_governor": "draw_distance",
 }
 RUNTIME = [
     ("GALAXY_INPUT_MODE", "input_mode"), ("GALAXY_AUDIO_MASTER_GAIN", "audio_master_gain"),

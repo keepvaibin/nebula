@@ -532,6 +532,9 @@ enum {
     /* The graphics devices made after a loss since the start. Another number than the last read: every target drawn once
        and kept is empty, and whoever keeps one draws it again in this frame. Draw code reads it; game steps never do. */
     NEBULA_OPTION_DEVICES_REMADE,
+    /* 1: draw no further than the console did (the DRAW DISTANCE setting's Original, without ray tracing): an actor past
+       its distance is not kept drawn, nothing is flagged NEBULA_ITEM_FAR. Read once a step (ClippingJudge::movement). */
+    NEBULA_OPTION_CONSOLE_DISTANCE,
 };
 
 /* NEBULA_OPTION_HUD's shapes: the corner displays at the picture's edges, or as far apart as on a 16:9 or 21:9 picture. */

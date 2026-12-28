@@ -75,7 +75,7 @@ public:
         const unsigned before = sixteenths();
         const unsigned detail_before = detail_.level();
         g_scene_extent.store(std::uint64_t{extent.width} << 32u | extent.height, std::memory_order_relaxed);
-        set_detail_auto(cfg.far_scenery_governor);
+        set_detail_auto(cfg.draw_distance == DrawDistance::Auto);
         set_detail_walk(inputs.walk_detail, inputs.fixed_steps);
         set_walk(inputs.offered && inputs.walk_resolution);
         const double rate = present_frame_rate(presented_max_fps(cfg), cfg.vsync_interval, inputs.refresh_hz);
@@ -112,7 +112,7 @@ public:
         detail_walk_ = walk;
         detail_held_ = held && !walk;
     }
-    // The far scenery governor (RenderConfig::far_scenery_governor): off holds the detail at level 0, every far object
+    // The far scenery governor (RenderConfig::draw_distance Auto): off holds the detail at level 0, every far object
     // drawn whatever the GPU's time; the resolution alone answers to the budget.
     void set_detail_auto(bool on) noexcept { detail_auto_ = on; }
     [[nodiscard]] bool detail_auto() const noexcept { return detail_auto_; }

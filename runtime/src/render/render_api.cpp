@@ -64,6 +64,10 @@ void set_pipelines_hurried(bool hurried) noexcept {
     backend().set_pipelines_hurried(hurried);
 }
 
+void request_pipeline_save() noexcept {
+    backend().request_pipeline_save();
+}
+
 void set_start_prepared() noexcept {
     backend().set_start_prepared();
 }

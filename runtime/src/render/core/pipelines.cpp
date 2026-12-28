@@ -171,7 +171,7 @@ void Pipelines::initialize(gpu::Device* device, RootLayout root, void* backend) 
     for (unsigned i = 0; i < count; ++i) {
         threads_.emplace_back([this, i, crew = crew_] {
             pipeline_seat() = PipelineSeat{crew.get(), i};
-            worker(worker_raised_[i]);
+            worker(i, worker_raised_[i]);
             crew->ended(i);
         });
     }
@@ -197,6 +197,10 @@ void Pipelines::raise_workers() {
 Pipelines::DrawWaits::DrawWaits(Pipelines& pipelines) : pipelines_(pipelines) {
     pipelines_.draws_waiting_.fetch_add(1u, std::memory_order_seq_cst);
     pipelines_.raise_workers();
+    if constexpr (kPipelinePhone) {
+        { const std::lock_guard guard(pipelines_.lock_); }
+        pipelines_.wake_.notify_all();
+    }
 }
 
 Pipelines::DrawWaits::~DrawWaits() {
@@ -305,13 +309,44 @@ void Pipelines::follow_saves(std::uint32_t passes) noexcept {
     passes_.store(passes, std::memory_order_relaxed);
     const std::int64_t since = steady_ticks() - saved_at_.load(std::memory_order_relaxed);
     if (!save_asked_.load(std::memory_order_relaxed) &&
-        pipeline_save_due(saved_.load(std::memory_order_relaxed) != created_.load(std::memory_order_relaxed) + passes,
-                          std::chrono::steady_clock::duration(since),
+        pipeline_save_due(kPipelinePhone, gPresentGate.in_play(), unsaved(passes), std::chrono::steady_clock::duration(since),
                           std::chrono::steady_clock::duration(save_took_.load(std::memory_order_relaxed)))) {
         {
             const std::lock_guard guard(lock_);  // a worker between its wait's test and its sleep sees it
             save_asked_.store(true, std::memory_order_relaxed);
         }
+        wake_.notify_one();
+    }
+}
+
+std::uint64_t Pipelines::unsaved(std::uint32_t passes) const noexcept {
+    const std::uint64_t made = created_.load(std::memory_order_relaxed) + passes;
+    const std::uint64_t saved = saved_.load(std::memory_order_relaxed);
+    return made > saved ? made - saved : 0u;
+}
+
+void Pipelines::request_save() noexcept {
+    if constexpr (kPipelinePhone) {
+        if (unsaved(passes_.load(std::memory_order_relaxed)) == 0u) {
+            return;
+        }
+        try {
+            {
+                const std::lock_guard guard(lock_);
+                save_asked_.store(true, std::memory_order_relaxed);
+            }
+            wake_.notify_one();
+        } catch (...) {
+            // The lock failed: the next look asks again.
+        }
+    }
+}
+
+// Where only some workers take a job, waking one may wake one that does not.
+void Pipelines::wake_worker() noexcept {
+    if constexpr (kPipelinePhone) {
+        wake_.notify_all();
+    } else {
         wake_.notify_one();
     }
 }
@@ -525,7 +560,7 @@ void Pipelines::note_missed(std::uint64_t id, const PipelineEntry& entry, unsign
         }
         made_.notify_all();
         if (queued) {
-            wake_.notify_one();
+            wake_worker();
         }
         return;
     }
@@ -540,7 +575,7 @@ void Pipelines::note_missed(std::uint64_t id, const PipelineEntry& entry, unsign
         pending_.fetch_add(1u, std::memory_order_relaxed);
         jobs_.push_front(std::move(now));
     }
-    wake_.notify_one();
+    wake_worker();
 }
 
 void Pipelines::set_hurried(bool hurried) noexcept {
@@ -557,6 +592,7 @@ void Pipelines::set_hurried(bool hurried) noexcept {
         } catch (...) {
             // The lock failed: the workers see the flag at their next job.
         }
+        request_save();  // a stage changes
     }
 }
 
@@ -708,7 +744,7 @@ bool Pipelines::set_worker_priority(bool waited) noexcept {
     return waited;
 }
 
-void Pipelines::worker(std::atomic<bool>& raised_outside) {
+void Pipelines::worker(unsigned index, std::atomic<bool>& raised_outside) {
     // Below the frame's threads on every platform (windows_power.h); on Windows, started on battery, it also asks for
     // efficiency, and on Apple what the compiler does in the system's service for this thread runs at the same class.
     bool raised = set_worker_priority(false);
@@ -724,7 +760,13 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
             }
             // The left forms only once the queue is empty and out of play (left_taken).
             const auto left_ready = [this] { return left_taken() && !left_jobs_.empty(); };
-            wake_.wait(guard, [&] { return quit_ || !jobs_.empty() || left_ready() || save_asked_.load(std::memory_order_relaxed); });
+            const auto job_ready = [this, index, &left_ready] {
+                const bool in_play = scene_shown_.load(std::memory_order_relaxed) && !hurried_.load(std::memory_order_relaxed) &&
+                                     draws_waiting_.load(std::memory_order_seq_cst) == 0u && vis_needed_.load(std::memory_order_relaxed) == 0u;
+                return (!jobs_.empty() || left_ready()) &&
+                       pipeline_worker_may_take(kPipelinePhone, index, in_play, !jobs_.empty() && jobs_.front().urgent);
+            };
+            wake_.wait(guard, [&] { return quit_ || save_asked_.load(std::memory_order_relaxed) || job_ready(); });
             if (quit_) {
                 return;
             }
@@ -911,7 +953,7 @@ void Pipelines::defer(const Job& job) noexcept {
         // Out of memory for the entry: it stays to the draw that first needs it.
     }
     if (left_taken()) {
-        wake_.notify_one();
+        wake_worker();
     }
 }
 

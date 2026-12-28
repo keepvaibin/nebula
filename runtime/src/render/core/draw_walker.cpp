@@ -1517,14 +1517,17 @@ unsigned RenderCore::far_fade(const NebulaFrameItem& item, const NebulaFramePass
     const unsigned near_steps = (item.flags >> NEBULA_ITEM_FAR_NEAR_SHIFT) & 0xFu;
     const float near_share =
         near_steps >= NEBULA_ITEM_FAR_NEAR_STEPS ? 1.0f : static_cast<float>(near_steps) / NEBULA_ITEM_FAR_NEAR_STEPS;
-    const auto fade = [this, near_share](float span) {
-        const float share = eased_detail_share(kDetailFarPixels, span, detail_eased_);
-        return detail_fade(share + near_share * (1.0f - share));
-    };
+    const float share = eased_detail_share(kDetailFarPixels, far_span(item, pass, state, mesh, view), detail_eased_);
+    const unsigned steps = detail_fade(share + near_share * (1.0f - share));
+    return kFarFadesCut ? cut_fade(steps) : steps;
+}
+
+float RenderCore::far_span(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
+                           const core::GpuMesh* mesh, const WalkView& view) const noexcept {
     constexpr float kUnsized = std::numeric_limits<float>::infinity();
     const std::array<float, 4>* bound = view.pixel_scale > 0.0f ? cull_bound(item, pass, state, mesh) : nullptr;
     if (bound == nullptr) {
-        return fade(kUnsized);
+        return kUnsized;
     }
     const std::uint32_t camera = walk_.now->list->blocks[item.block].camera;
     const float* rows = walk_cameras_[camera].data();
@@ -1532,9 +1535,9 @@ unsigned RenderCore::far_fade(const NebulaFrameItem& item, const NebulaFramePass
     const float radius = (*bound)[3] * walk_camera_stretch_[camera];
     const float nearest = depth - radius;
     if (!(nearest > 0.0f) || !std::isfinite(nearest) || !std::isfinite(radius)) {
-        return fade(kUnsized);
+        return kUnsized;
     }
-    return fade(2.0f * radius * view.pixel_scale / nearest);
+    return 2.0f * radius * view.pixel_scale / nearest;
 }
 
 // The pipeline a fading draw takes: the game's with its stencil a test of the stipple's steps (core::stencil_state). It is
@@ -2169,7 +2172,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 continue;
             }
             const NebulaFrameItem& item = list.items[i];
-            if (!core::item_in_picture(item, traced_picture_)) {
+            if (!core::item_in_picture(item, traced_picture_, console_distance_)) {
                 ++i;
                 continue;
             }
@@ -2342,7 +2345,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 (void)pattern_made(aux, made);
             }
             if (far_item) {
-                if (!state_stencil(state)) {
+                if (!state_stencil(state) && (!kFarFadesCut || (item.flags & NEBULA_ITEM_FADE) != 0u)) {
                     ask_fade_forms(item.pipeline, entry, rt_stencil_parked_);
                 }
                 fade = far_fade(item, pass, state, mesh, view);
@@ -2401,9 +2404,12 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             // structures and the visibility buffer do not hold (audit 02 2.7), one with a stencil of its own included.
             const bool refinable = mesh != nullptr && !ring && !instanced && curved_refine_ && mesh->site_stride == 0u &&
                                    mesh->refined_index_count != 0u && (item.flags & NEBULA_ITEM_PLAIN_MESH) == 0u;
-            const unsigned refine = refinable ? kFadeSteps : 0u;
+            // Without tracing a small far object is drawn from its plain mesh (kFarRefinePixels): nothing else holds its shape.
+            const bool far_plain = refinable && !traced_picture_ && (item.flags & NEBULA_ITEM_FAR) != 0u &&
+                                   far_span(item, pass, state, mesh, view) < kFarRefinePixels;
+            const bool refined = refinable && !far_plain;
+            const unsigned refine = refined ? kFadeSteps : 0u;
             const unsigned far_chosen = fade;  // what the run's instances must match
-            const bool refined = refinable;
 
             // Consecutive draws of one mesh under one material are one instanced draw.
             std::uint32_t instances = 1u;
@@ -2444,6 +2450,8 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                                             (rt_zero_walk_ && !rt_zeroes_stencil(i + instances)) || rt_solid_site(i + instances) != rt_solid_site(i) ||
                                             rt_early_item(i + instances) != rt_early_item(i))) ||
                         (far_item && far_fade(next, pass, state, mesh, view) != far_chosen) ||
+                        (refinable && !traced_picture_ && (next.flags & NEBULA_ITEM_FAR) != 0u &&
+                         (far_span(next, pass, state, mesh, view) < kFarRefinePixels) != far_plain) ||
                         (rt_water_vis_walk_ && !rt_water_vis_item(i + instances))) {
                         break;  // a traced drop shadow's volume (left out when its turn comes), or another fade's step
                     }
@@ -2459,7 +2467,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
 
             if (count_draws_) [[unlikely]] {
                 for (std::uint32_t k = 0; k < instances; ++k) {
-                    note_fade_seen(list.items[i + k], pass_index, far_chosen, refinable ? refine : 0xFFu, fade_unmade);
+                    note_fade_seen(list.items[i + k], pass_index, far_chosen, refined ? refine : 0xFFu, fade_unmade);
                 }
                 count_draw(item, mesh, pass, pipeline, instances, ring ? ring_index_count : 0u, refined);
                 draw_counts_.faded_draws += fade != kFadeSteps ? 1u : 0u;
@@ -3368,7 +3376,7 @@ void RenderCore::report_draw_counts() {
                  "ring-index-bytes=%.0f light-sets=%.1f lights=%.1f world-lights=%.1f far=%.1f far-out=%.1f faded-draws=%.1f "
                  "fade-unmade=%.1f fade-patterns=%.1f cross-fades=%.1f detail=%.2f copies-unmade=%.2f copies-filled=%llu "
                  "far-pops=%llu far-pops-level=%llu curve-pops=%llu curve-pops-level=%llu pops-cut=%llu "
-                 "pops-far-flag=%llu pops-unmade=%llu pops-in-fade=%llu pops-hitch=%llu\n",
+                 "pops-far-flag=%llu pops-unmade=%llu pops-in-fade=%llu pops-hitch=%llu fade-forms=%zu\n",
                  static_cast<unsigned long long>(c.walks), c.draw_passes / w, c.recorded_passes / w, c.target_passes / w, c.items / w, c.culled / w,
                  c.draws / w, c.instances / w, c.tris_asked / w, c.tris_drawn / w, c.asked_scene / w, c.drawn_scene / w,
                  c.asked_target / w, c.drawn_target / w, c.refined_draws / w, c.refined_extra / w, c.pipeline_changes / w,
@@ -3384,7 +3392,7 @@ void RenderCore::report_draw_counts() {
                  static_cast<unsigned long long>(c.far_pops_level), static_cast<unsigned long long>(c.curve_pops),
                  static_cast<unsigned long long>(c.curve_pops_level), static_cast<unsigned long long>(c.pops_cut),
                  static_cast<unsigned long long>(c.pops_far_flag), static_cast<unsigned long long>(c.pops_unmade),
-                 static_cast<unsigned long long>(c.pops_in_fade), static_cast<unsigned long long>(c.pops_hitch));
+                 static_cast<unsigned long long>(c.pops_in_fade), static_cast<unsigned long long>(c.pops_hitch), fade_ids_.size());
     report_uploads(renderer_, c.walks);  // Direct3D 11's uploads (R3.12)
     draws_reported_ += c.draws;
     draw_counts_ = DrawCounts{};

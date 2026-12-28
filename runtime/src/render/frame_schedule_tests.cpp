@@ -3013,6 +3013,9 @@ void test_fade_stencil() {
         own_steps = own_steps && galaxy::render::core::game_fade(NEBULA_ITEM_FADE | f << NEBULA_ITEM_FAR_NEAR_SHIFT | NEBULA_ITEM_CATEGORY_MASK) == f;
     }
     check(own_steps, "a solid the game fades is drawn at its own steps, whatever the detail level");
+    check(galaxy::render::cut_fade(0u) == 0u && galaxy::render::cut_fade(kFadeSteps / 2u - 1u) == 0u &&
+              galaxy::render::cut_fade(kFadeSteps / 2u) == kFadeSteps && galaxy::render::cut_fade(kFadeSteps) == kFadeSteps,
+          "a phone's far object is whole from half its share and else left out: never a fading form");
     const StencilState below = stencil_state(kStateFadeBelow), above = stencil_state(kStateFadeAbove);
     const auto passes = [](const StencilState& s, unsigned reference, unsigned value) {
         const unsigned r = reference & s.compare_mask, v = value & s.compare_mask;

@@ -203,10 +203,18 @@ void hash_tests() {
 // When the cache is written while the run goes on (pipeline_save_due).
 void save_tests() {
     using namespace std::chrono_literals;
-    check(!pipeline_save_due(false, 1h, 0ms), "nothing new: nothing written");
-    check(!pipeline_save_due(true, kPipelineSaveEvery - 1ms, 0ms), "one after another: not at each");
-    check(pipeline_save_due(true, kPipelineSaveEvery, 0ms), "a long compile: kept as it goes on, so a run ended half way loses little");
-    check(!pipeline_save_due(true, 5s, 600ms) && pipeline_save_due(true, 6s, 600ms), "a slow disk: a tenth of the time at most");
+    const auto due = [](bool unsaved, std::chrono::steady_clock::duration since, std::chrono::steady_clock::duration took) {
+        return pipeline_save_due(false, true, unsaved ? 1u : 0u, since, took);
+    };
+    check(!pipeline_save_due(false, false, 0u, 1h, 0ms), "nothing new: nothing written");
+    check(!due(true, kPipelineSaveEvery - 1ms, 0ms), "one after another: not at each");
+    check(due(true, kPipelineSaveEvery, 0ms), "a long compile: kept as it goes on, so a run ended half way loses little");
+    check(!due(true, 5s, 600ms) && due(true, 6s, 600ms), "a slow disk: a tenth of the time at most");
+    check(!pipeline_save_due(true, true, 1u, kPipelineSaveEvery, 0ms) && !pipeline_save_due(true, true, 1u, 44s, 0ms) &&
+              pipeline_save_due(true, true, 1u, kPipelineSaveEveryPhonePlay, 0ms),
+          "a phone in play: every 45 s");
+    check(pipeline_save_due(true, false, 1u, kPipelineSaveEvery, 0ms) && pipeline_save_due(true, true, kPipelineSaveMany, kPipelineSaveEvery, 0ms),
+          "a phone out of play, or with many unsaved: every 2 s");
 }
 
 // A run of the renderer as the targets file sees it (Pipelines::decide_warm, note_whole, save_targets): whether nothing is
@@ -312,6 +320,12 @@ void worker_tests() {
     check(pipeline_worker_count(4u, 8192u * mb) == 2u, "four cores: two workers");
     check(pipeline_worker_count(2u, 8192u * mb) == 1u && pipeline_worker_count(1u, 0u) == 1u, "two cores or fewer: one");
     check(pipeline_worker_count(16u, 100u * mb) == 1u, "almost no memory: still one");
+    check(pipeline_worker_may_take(true, 0u, true, false) && pipeline_worker_may_take(true, 1u, true, false) &&
+              !pipeline_worker_may_take(true, 2u, true, false),
+          "a phone in play: two workers build");
+    check(pipeline_worker_may_take(true, 5u, false, false) && pipeline_worker_may_take(true, 5u, true, true) &&
+              pipeline_worker_may_take(false, 5u, true, false),
+          "all of them out of play, for a draw's miss, and on a desktop always");
 }
 
 }  // namespace

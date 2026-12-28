@@ -274,6 +274,7 @@ struct OldKeys {
     std::optional<unsigned> ray_tracing_quality, denoiser;
     std::optional<bool> custom;
     std::optional<unsigned> internal_height;
+    std::optional<bool> far_scenery_governor;
     unsigned levels[6] = {3u, 3u, 3u, 3u, 3u, 3u};  // 2.0.0's own for a part it had no line for: High
 
     // Whether `key` is one of them (its value taken where it is one).
@@ -289,6 +290,7 @@ struct OldKeys {
             return true;
         };
         if (key == "vsync_interval") return place(vsync_interval, Whole(0u, 2u, 1u));
+        if (key == "far_scenery_governor") return flag(far_scenery_governor);
         if (key == "ray_tracing_enabled") return flag(ray_tracing_enabled);
         if (key == "enhanced_lighting") return flag(enhanced_lighting);
         if (key == "per_pixel_lighting") return flag(per_pixel_lighting);
@@ -354,6 +356,10 @@ static void settle_old_keys(ConfigFile& file, const std::set<std::string_view>& 
     } else if (!old.custom.value_or(false) && old.ray_tracing_quality &&
                newer("RtPreset", *old.ray_tracing_quality != now.ray_tracing_quality)) {
         chosen.rt_preset = static_cast<RtPreset>(*old.ray_tracing_quality);
+    }
+    // 2.0.1's switch of the far scenery governor; a file with draw_distance says what it means by that.
+    if (old.far_scenery_governor && !seen.contains("DrawDistance")) {
+        file.render.draw_distance = *old.far_scenery_governor ? DrawDistance::Auto : DrawDistance::Unrestricted;
     }
     if (old.denoiser && newer("RtDenoiser", *old.denoiser != now.ray_tracing_denoiser)) {
         chosen.rt_denoiser = static_cast<RtDenoiser>(*old.denoiser);
@@ -541,6 +547,7 @@ std::string config_text(const ConfigFile& file) {
     derive_engine_fields(old, 0u);
     const auto line = [&text](const char* key, const std::string& value) { text.append(key).append("=").append(value).append("\n"); };
     line("vsync_interval", std::to_string(old.vsync_interval));
+    line("far_scenery_governor", old.draw_distance == DrawDistance::Unrestricted ? "0" : "1");
     line("ray_tracing_enabled", old.ray_tracing_enabled ? "1" : "0");
     line("enhanced_lighting", old.enhanced_lighting ? "1" : "0");
     line("per_pixel_lighting", old.per_pixel_lighting ? "1" : "0");
@@ -841,8 +848,8 @@ void apply_performance_preset(RenderConfig& cfg) noexcept {
     cfg.chosen.render_scale = 100u;
     cfg.chosen.frame_generation = FrameGeneration::Off;
     cfg.internal_height = 480u;
-    // The display's own rate, held by dynamic resolution where the device falls behind (not a fixed 60: the game's step
-    // is the only fixed rate).
+    // The game's own 60 a second: a display of 90 Hz or more asks a weak device for pictures between the steps, at half the
+    // time each. Dynamic resolution holds that rate where the device falls behind.
     cfg.dynamic_resolution = true;
     cfg.aa_mode = 0u;
     cfg.msaa_samples = 1u;
@@ -851,7 +858,9 @@ void apply_performance_preset(RenderConfig& cfg) noexcept {
     cfg.bloom = 0u;
     cfg.anisotropic_filtering = 1u;
     cfg.hdr = false;
-    cfg.max_fps = 0.0f;
+    cfg.max_fps = static_cast<float>(kGameStepsPerSecond);
+    cfg.draw_distance = DrawDistance::Original;
+    cfg.curved_surfaces = false;
     derive_engine_fields(cfg, auto_upscaler());
 }
 

@@ -178,9 +178,33 @@ namespace {
         steps(3);
         expect(pGroup->countDrawn() == 0, "is drawn", "a silent group's members", "gone far, in view");
     }
+    // DRAW DISTANCE Original: past its distance nothing is drawn, as on the console, and the setting changes in play both
+    // ways without the camera or the actor moving.
+    void testConsoleDistance() {
+        ClippingWorld::begin();
+        stand(3000.0f, true);
+        const Model* const pModel = new Model(Vec3f(0.0f, 0.0f, 0.0f));
+        const Group* const pGroup = new Group(Vec3f(200.0f, 0.0f, 0.0f), true);
+        steps(3);
+        stand(cFar, true);
+        steps(3);
+        check(pModel, pGroup, true, false, "far and in view");
+        ClippingWorld::sState.mConsoleDistance = true;
+        steps(2);
+        check(pModel, pGroup, false, false, "Original chosen in play");
+        ClippingWorld::sState.mConsoleDistance = false;
+        steps(2);
+        check(pModel, pGroup, true, false, "Original left in play");
+        ClippingWorld::sState.mConsoleDistance = true;
+        stand(3000.0f, true);
+        steps(3);
+        check(pModel, pGroup, true, true, "near under Original");
+        ClippingWorld::sState.mConsoleDistance = false;
+    }
 }  // namespace
 
 int main() {
+    testConsoleDistance();
     testDistances();
     testNeverDropsOnTheWay();
     testMetFromAfar();

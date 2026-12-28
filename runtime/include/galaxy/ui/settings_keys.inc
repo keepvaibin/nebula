@@ -63,7 +63,7 @@ SETTING_CONFIG(RenderScale, render.chosen.render_scale, "render_scale", Whole(kR
 SETTING_CONFIG(Upscaler, render.chosen.upscaler, "upscaler", Upscalers(), Graphics, Upscaler, Now, "-yy", "Upscaling", "what the renderer and the device run; DLSS on NVIDIA RTX, MetalFX on Apple's systems, SGSR 2 with Vulkan and Metal and never ray traced")
 SETTING_CONFIG(Sharpness, render.sharpness, "sharpness", Whole(0u, 100u, 10u), Graphics, Sharpness, Now, "-yy", "Sharpening (0-100)", "")
 SETTING_CONFIG(DynamicResolution, render.dynamic_resolution, "dynamic_resolution", Bool(), Graphics, DynamicResolution, Now, "-y-", "Dynamic resolution", "the renderer offers it (dynamic_resolution_offered), upscaling off; the render scale is its upper limit")
-SETTING_CONFIG(FarSceneryGovernor, render.far_scenery_governor, "far_scenery_governor", Bool(), Graphics, FarSceneryGovernor, Now, "-y-", "Far scenery governor", "every renderer: Auto thins far scenery under the GPU's budget, Off draws all of it at full detail")
+SETTING_CONFIG(DrawDistance, render.draw_distance, "draw_distance", Named(kDrawDistanceNames), Graphics, DrawDistance, Now, "-y-", "Draw distance", "every renderer: original ends the scenery where the console did (not with ray tracing), auto thins far scenery under the GPU's budget, unrestricted draws all of it")
 SETTING_CONFIG(FrameGeneration, render.chosen.frame_generation, "frame_generation", FrameGenerations(), Graphics, Interpolation, Rebuild, "-yy", "Interpolation", "dlss on NVIDIA RTX with DLSS, fsr with FSR 3 or XeSS on a display of 119 Hz or more")
 SETTING_CONFIG(MaxFps, render.max_fps, "max_fps", FrameRates(), Graphics, FrameRate, Now, "-yy", "Frame rate limit", "0 the display's rate, unlimited no cap (VSync off); without interpolation 30 or 60")
 SETTING_CONFIG(Reflex, render.chosen.reflex, "reflex", Named(kReflexNames), Graphics, Reflex, Rebuild, "-y-", "Reflex", "NVIDIA, where the renderer offers it; on while DLSS frame generation runs")
@@ -123,6 +123,7 @@ SETTING_EXEMPT(RenderConfig, renderer, "the renderer this session runs; the file
 // The keys of 2.0.0 whose settings are the ones above now. Read from a file that has no new key for them, or whose new key
 // says something else (an older Nebula changed them since). Written for one release, so that going back works; the last
 // three are only read.
+SETTING_OLD(Config, "far_scenery_governor", "draw_distance", "0|1", "1: draw_distance auto, 0: unrestricted; written back as 0 for unrestricted")
 SETTING_OLD(Config, "vsync_interval", "present_mode", "0|1|2", "present_mode immediate, vsync, half")
 SETTING_OLD(Config, "ray_tracing_enabled", "look", "0|1", "look ray_traced")
 SETTING_OLD(Config, "enhanced_lighting", "look", "0|1", "look enhanced")

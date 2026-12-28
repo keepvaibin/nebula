@@ -2492,6 +2492,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     effects_lit_ = lights_effects(render);
     pixel_lit_ = lights_at_pixel(render);
     curved_refine_ = render.curved_surfaces;
+    console_distance_ = console_draw_distance(render);
     // G10.15: the renderer's last choice (dynamic_resolution.h: 0 in a run of fixed steps unless a test's switch walks it).
     detail_eased_ = g_detail_eased.load(std::memory_order_relaxed);
     wide_scene_ = scene_wide(render);

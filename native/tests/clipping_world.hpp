@@ -31,6 +31,7 @@ namespace ClippingWorld {
         bool mWallBreaks = false;  // a wall that takes its blow
         s32 mEffectSteps = 30;     // how long an emitted effect lasts
         bool mRunAll = false;
+        bool mConsoleDistance = false;  // the DRAW DISTANCE setting's Original
         // svc.viewport: a split screen's other view, looking from mViewEye along mViewLook; none unless mView is set.
         bool mView = false;
         Vec3f mViewEye = Vec3f(0.0f, 0.0f, 0.0f);
