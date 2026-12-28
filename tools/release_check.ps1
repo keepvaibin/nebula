@@ -562,7 +562,7 @@ function Invoke-Defender([string]$Script, [string[]]$Files) {
             $numbers = @(for ($at = $w; $at -lt $Files.Count; $at += $count) { $at })
             $list = Join-Path $work "$w.txt"
             [IO.File]::WriteAllLines($list, [string[]]@($numbers | ForEach-Object { $Files[$_] }), (New-Object Text.UTF8Encoding $true))
-            $command = "[Console]::OutputEncoding = New-Object Text.UTF8Encoding `$false; & $(& $quoted $Script) -Path @(Get-Content -LiteralPath $(& $quoted $list) -Encoding UTF8); exit `$LASTEXITCODE"
+            $command = "`$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = New-Object Text.UTF8Encoding `$false; & $(& $quoted $Script) -Path @(Get-Content -LiteralPath $(& $quoted $list) -Encoding UTF8); exit `$LASTEXITCODE"
             $start = New-Object Diagnostics.ProcessStartInfo (Get-Process -Id $PID).Path
             $start.Arguments = "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
             $start.UseShellExecute = $false

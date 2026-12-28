@@ -722,54 +722,49 @@ def scan(job, processes=None):
     o = Options(job)
     out = Findings(o)
     processes = processes or min(os.cpu_count() or 1, 16)
-    queue = collections.deque()  # what waits for its processes, in order
-    batch, batch_bytes, waiting = [], 0, 0
+    sent = collections.deque()  # (a batch's answers, or None; its events in the files' order; the bytes it holds)
+    events, batch, batch_bytes, waiting = [], [], 0, 0
 
     def drain(most):
         nonlocal waiting
-        while queue and (waiting > most or queue[0][0] != "scan"):
-            entry = queue.popleft()
-            if entry[0] == "say":
-                out.lines.append((entry[1], entry[2]))
-            elif entry[0] == "found":
-                out.add(entry[1], entry[2], entry[3])
-            elif entry[0] == "end":
-                out.end(entry[1], entry[2])
-            else:
-                _, future, owners, held = entry
-                for (item, s), (found_here, tracer) in zip(owners, future.result()):
+        while sent and waiting > most:
+            future, happened, held = sent.popleft()
+            answers = iter(future.result() if future else ())
+            for event in happened:
+                if event[0] == "say":
+                    out.lines.append((event[1], event[2]))
+                elif event[0] == "found":
+                    out.add(event[1], event[2], event[3])
+                elif event[0] == "end":
+                    out.end(event[1], event[2])
+                else:
+                    found_here, tracer = next(answers)
                     if tracer:
-                        s[1] = False
-                    out.add(item, s, found_here)
-                waiting -= held
+                        event[2][1] = False
+                    out.add(event[1], event[2], found_here)
+            waiting -= held
 
     with concurrent.futures.ProcessPoolExecutor(processes) as pool:
-        owners, later = [], []  # later: what follows a window that is still in the batch
-
         def send():
-            nonlocal batch, batch_bytes, owners, later, waiting
-            if batch:
-                queue.append(("scan", pool.submit(scan_batch, batch, o), owners, batch_bytes))
-                waiting += batch_bytes
-            queue.extend(later)
-            batch, batch_bytes, owners, later = [], 0, [], []
+            nonlocal events, batch, batch_bytes, waiting
+            # A batch without a window counts as a byte, so that drain takes it too.
+            held = batch_bytes + 1
+            sent.append((pool.submit(scan_batch, batch, o) if batch else None, events, held))
+            waiting += held
+            events, batch, batch_bytes = [], [], 0
             drain(256 << 20)
 
         for item, entry in enumerate(job["items"]):
             for event in scan_item(entry, o):
+                events.append((event[0], item, *event[1:]))
                 if event[0] == "window":
                     source = event[2][0]
                     batch.append(event[2])
-                    owners.append((item, event[1]))
                     batch_bytes += source[2] if isinstance(source, tuple) else len(source)
-                    if batch_bytes >= 4 << 20 or len(batch) >= 64:
-                        send()
-                else:
-                    later.append((event[0], item, *event[1:]))
-                    if len(later) > 4096:
-                        send()
+                if batch_bytes >= 4 << 20 or len(batch) >= 64 or len(events) >= 4096:
+                    send()
         send()
-        drain(-1)
+        drain(0)
     return out.lines
 
 
