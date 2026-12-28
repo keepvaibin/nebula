@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 
@@ -197,6 +198,9 @@ class BuildTest(TreeCase):
         with self.assertRaises(self.Ended):                 # ended again before ninja started
             with unittest.mock.patch.object(fb.Folder, "configure", side_effect=self.Ended()):
                 self.build()
+        # That start gave the file the time of now. On some machines a drive's clock moves in steps of up to 16 ms: the edit is taken
+        # back in a later step, as anyone's would be.
+        time.sleep(0.04)
         os.utime(self.tree / "a.cpp", ns=(old, old))
         self.build()
         self.right()
