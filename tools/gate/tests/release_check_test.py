@@ -509,6 +509,82 @@ def tracer_only_with_shaders():
 
 tracer_only_with_shaders()
 
+# A copy of the check beside a stand-in Defender (and, for the planted faults, another scanner).
+STAND_IN_DEFENDER = r"""param([string[]]$Path)
+$bad = 0
+foreach ($one in $Path) {
+    Add-Content -LiteralPath (Join-Path $PSScriptRoot ('scans-' + $PID + '.txt')) -Value $one
+    if ((Split-Path -Leaf $one) -eq 'silent.txt') { continue }
+    if ((Split-Path -Leaf $one) -eq 'threat.txt') { "defender_scan: FAIL ${one}: stand-in: a threat"; $bad++ } else { "defender_scan: clean $one" }
+}
+if ($bad) { exit 1 }
+exit 0
+"""
+
+
+def stand_in_tree(root, scanner=None):
+    (root / "tools").mkdir()
+    for name in ("release_check.ps1", "release_check_allow.txt", "release_scan.py"):
+        shutil.copy(TOOL.parent / name, root / "tools" / name)
+    (root / "tools" / "defender_scan.ps1").write_text(STAND_IN_DEFENDER, encoding="utf-8")
+    if scanner is not None:
+        (root / "tools" / "release_scan.py").write_text(scanner, encoding="utf-8")
+    (root / "dist").mkdir()
+
+
+def stand_in_run(root, definitions="1.1", *more):
+    """(exit code, output, what Defender was asked to scan this time)."""
+    for log in (root / "tools").glob("scans-*.txt"):
+        log.unlink()
+    quoted = lambda path: "'%s'" % str(path).replace("'", "''")  # noqa: E731
+    command = ("function Get-MpComputerStatus { [pscustomobject]@{ AntivirusSignatureVersion = '%s' } }; & %s -Path %s -SkipSource -NoPrivateTerms -NotSignedYet %s; exit $LASTEXITCODE"
+               % (definitions, quoted(root / "tools" / "release_check.ps1"), quoted(root / "dist"), " ".join(more)))
+    done = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command], capture_output=True, text=True, cwd=root)
+    scans = [line for log in (root / "tools").glob("scans-*.txt") for line in log.read_text().splitlines()]
+    return done.returncode, done.stdout + done.stderr, scans
+
+
+def defender_record():
+    with tempfile.TemporaryDirectory(prefix="release-check-defender-") as folder:
+        root = pathlib.Path(folder).resolve()
+        stand_in_tree(root)
+        clean_setup(root / "dist")
+        (root / "dist" / "notes.txt").write_text("one\n")
+        record = "-DefenderRecord '%s'" % (root / "clean.txt")
+        code, out, scans = stand_in_run(root, "1.1", record)
+        check(code == 0 and len(scans) == 3 and str(root / "dist" / "Nebula-Setup.exe") in scans and any(s.endswith("README.md") for s in scans),
+              "Defender is asked about every file and every unpacked one, once: %d %r %s" % (code, scans, out[-400:]))
+        code, out, scans = stand_in_run(root, "1.1", record)
+        check(code == 0 and not scans and "scanned clean with definitions 1.1" in out, "the same bytes and definitions are not scanned again: %d %r %s" % (code, scans, out[-400:]))
+        code, out, scans = stand_in_run(root, "1.2", record)
+        check(code == 0 and len(scans) == 3, "planted: newer definitions scan again: %d %r %s" % (code, scans, out[-400:]))
+        (root / "dist" / "notes.txt").write_text("two\n")
+        code, out, scans = stand_in_run(root, "1.2", record)
+        check(code == 0 and len(scans) == 3, "planted: a changed file is scanned again: %d %r %s" % (code, scans, out[-400:]))
+        (root / "dist" / "threat.txt").write_text("x\n")
+        for _ in range(2):
+            code, out, scans = stand_in_run(root, "1.2", record)
+            check(code == 1 and "threat.txt: stand-in: a threat" in " ".join(out.split()) and str(root / "dist" / "threat.txt") in scans,
+                  "planted: a threat fails, is named by its file, and is never recorded as clean: %d %r %s" % (code, scans, out[-400:]))
+        (root / "dist" / "threat.txt").unlink()
+        (root / "dist" / "silent.txt").write_text("x\n")
+        code, out, scans = stand_in_run(root, "1.2", record)
+        check(code == 1 and "verdict is missing" in " ".join(out.split()), "planted: a file without a verdict is no clean file: %d %s" % (code, out[-400:]))
+
+
+def scanner_that_does_not_end():
+    for what, scanner in (("stops", "import sys\nsys.exit(3)\n"), ("says nothing", "")):
+        with tempfile.TemporaryDirectory(prefix="release-check-scanner-") as folder:
+            root = pathlib.Path(folder).resolve()
+            stand_in_tree(root, scanner)
+            clean_package(root / "dist")
+            code, out, _ = stand_in_run(root, "1.1", "-SkipDefender")
+            check(code == 1 and "did not run to its end" in out, "planted: a scanner that %s is a failure: %d %s" % (what, code, out[-400:]))
+
+
+defender_record()
+scanner_that_does_not_end()
+
 notes_case("finished notes with their table", NOTES, True)
 notes_case("a figure still to be filled in", NOTES.replace("## Downloads", "<!-- GOLD7-FPS-TBD -->\n\n## Downloads"), False,
            ("GOLD7-FPS-TBD",))

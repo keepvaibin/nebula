@@ -22,6 +22,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import types
 import zipfile
 
@@ -29,6 +31,8 @@ TREE = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(TREE / "tools"))
 import release_apk  # noqa: E402
 import release_finish  # noqa: E402
+
+REAL_GH, REAL_SHUTIL = release_finish.gh, release_finish.shutil
 
 failures = []
 
@@ -72,7 +76,7 @@ class GitHub:
         self.run = dict(databaseId=7, headSha=COMMIT, headBranch=TAG, event="push", status="completed", conclusion="success", workflowName="Release")
         self.asked, self.joins = [], True
 
-    def __call__(self, *args):
+    def __call__(self, *args, limit=None):
         self.asked.append(" ".join(args))
         option = lambda name: args[args.index(name) + 1]  # noqa: E731
         if args[0] == "api":
@@ -211,6 +215,82 @@ again.signed()
 said, _ = finish(again, *SIGN, sign=GitHub.signed)
 check(said is None, "a signed draft run again ends well: %r" % said)
 check(finish(GitHub())[0] == "2" and finish(GitHub(), "--dry-run", *SIGN)[0] == "2", "a dry run or a signing, never neither or both")
+
+# ---- a dry run keeps its downloads for the signing: --reuse
+said, started = finish(GitHub(), "--dry-run")
+check("-DefenderRecord" in started[0], "a dry run records its clean Defender scan: %r" % started[0])
+with tempfile.TemporaryDirectory(prefix="release-reuse-test-") as folder:
+    github = GitHub()
+    said, started = finish(github, "--dry-run", "--work", folder + "/dry")
+    check(said is None and (pathlib.Path(folder) / "dry" / "packages" / "Nebula-Setup.exe").is_file(), "a dry run's --work keeps the packages: %r" % said)
+    said, started = finish(github, "--reuse", folder + "/dry", *SIGN, sign=GitHub.signed)
+    command = started[0] if started else []
+    check(said is None and command[command.index("-CachedDir") + 1].endswith("packages") and "-Checked" in command and "-DefenderRecord" in command,
+          "--reuse gives the signing the folder, the run's SHA-256 and the record: %r %r" % (said, command))
+    said, started = finish(GitHub(), "--reuse", folder + "/nothing", *SIGN, sign=GitHub.signed)
+    check(said and not started, "planted: --reuse of a folder that is none stops: %r" % said)
+said, started = finish(GitHub(), *SIGN, sign=GitHub.signed)
+check("-Checked" in started[0] and "-CachedDir" not in started[0], "the signing is always given the run's SHA-256: %r" % started[0])
+
+
+# ---- downloads and uploads beside each other: tried again, ended when they keep failing, and never left hanging
+class Flaky:
+    def __init__(self, fail):
+        self.fail, self.calls = fail, {}
+
+    def __call__(self, *args, limit=None):
+        name = args[args.index("--pattern") + 1] if "--pattern" in args else pathlib.Path(args[3]).name
+        self.calls[name] = self.calls.get(name, 0) + 1
+        if self.calls[name] <= self.fail.get(name, 0):
+            raise release_finish.Wrong("broke off")
+        if "--pattern" in args:
+            pathlib.Path(args[args.index("--dir") + 1], name).write_bytes(name.encode())
+        return ""
+
+
+def stops(call):
+    with contextlib.redirect_stderr(io.StringIO()):
+        try:
+            call()
+            return False
+        except release_finish.Wrong:
+            return True
+
+
+release_finish.time = types.SimpleNamespace(sleep=lambda seconds: None)
+with tempfile.TemporaryDirectory(prefix="release-fetch-test-") as folder:
+    release_finish.gh = flaky = Flaky({"b": 2})
+    check(not stops(lambda: release_finish.fetch("o/r", TAG, ["a", "b", "c"], folder)) and flaky.calls == {"a": 1, "b": 3, "c": 1},
+          "a download that broke off is tried again: %r" % flaky.calls)
+    release_finish.gh = flaky = Flaky({"b": 9})
+    check(stops(lambda: release_finish.fetch("o/r", TAG, ["a", "b"], folder)) and flaky.calls["b"] == release_finish.TRIES,
+          "planted: a download that keeps failing ends the run: %r" % flaky.calls)
+    release_finish.gh = flaky = Flaky({})
+    check(not stops(lambda: release_finish.send("o/r", TAG, ["x/a.sig", "x/b.sig"])) and flaky.calls == {"a.sig": 1, "b.sig": 1},
+          "uploads go beside each other: %r" % flaky.calls)
+    release_finish.gh = Flaky({"b.sig": 9})
+    check(stops(lambda: release_finish.send("o/r", TAG, ["x/a.sig", "x/b.sig"])), "planted: an upload that keeps failing ends the run")
+
+together = threading.Barrier(3, timeout=10)
+
+
+def meet(*args, limit=None):
+    try:
+        together.wait()
+    except threading.BrokenBarrierError:
+        raise release_finish.Wrong("one after the other")
+    return ""
+
+
+release_finish.gh = meet
+check(not stops(lambda: release_finish.transfer([("a",), ("b",), ("c",)])), "the transfers run beside each other")
+
+# The real gh(), with this Python in gh's place: a transfer that hangs is ended at its limit and tried again.
+release_finish.gh, release_finish.subprocess, release_finish.shutil = REAL_GH, subprocess, types.SimpleNamespace(which=lambda name: sys.executable)
+began = time.monotonic()
+check(stops(lambda: release_finish.transfer([("-c", "import time; time.sleep(60)", "x")], limit=1)) and time.monotonic() - began < 30,
+      "planted: a stuck transfer ends at its time limit")
+release_finish.shutil, release_finish.time = REAL_SHUTIL, time
 
 # ---- release_apk.py
 with tempfile.TemporaryDirectory(prefix="release-apk-test-") as folder:

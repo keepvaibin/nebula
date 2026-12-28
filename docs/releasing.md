@@ -21,18 +21,22 @@ signatures. The keys and the private terms never leave that PC.
 2. On the PC with the keys, at the tag's commit:
 
    ```
-   python -X utf8 tools/release_finish.py v<version> --dry-run
+   python -X utf8 tools/release_finish.py v<version> --dry-run --work <new folder>
    ```
 
    It stops unless the whole run is green, the release is still a draft, and every package is, by SHA-256, the file the run checked.
-   Then it downloads the packages and runs the release check with Defender and the private terms. It sends nothing.
+   Then it downloads the packages (six at a time, each tried three times) and runs the release check with Defender and the private
+   terms. It sends nothing. The `--work` folder keeps the downloads and a note of the clean Defender scan for the signing.
 3. Sign:
 
    ```
-   python -X utf8 tools/release_finish.py v<version> -- -AndroidSigning <signing.properties> -Evidence <folder>
+   python -X utf8 tools/release_finish.py v<version> --reuse <the dry run's folder> -- -AndroidSigning <signing.properties> -Evidence <folder>
    ```
 
-   What follows `--` goes to `installer/sign-release.ps1`, which explains its options. At the end the draft is compared with what was
+   What follows `--` goes to `installer/sign-release.ps1`, which explains its options. With `--reuse` nothing is downloaded twice:
+   every file of the folder is hashed again and held against the run's SHA-256, a wrong, extra or missing file ends the run, and
+   Defender does not scan the same files again with the same definitions. Without `--reuse` the packages are downloaded again. Each
+   signature is made over the SHA-256 the file was checked with, and only while the file still has it. At the end the draft is compared with what was
    signed. If it stops half way, run it again: what is signed already is kept.
 4. Look at the draft, then publish it: `gh release edit v<version> --draft=false`.
 
@@ -51,6 +55,9 @@ with the SHA-256 it has on the PC, or it is not uploaded.
 | One package fails | The others go on the draft. `release_finish.py` signs nothing until the whole run is green. |
 | The tag's run a second time | The draft is kept, its files are replaced, old signatures are taken away. |
 | The release is published | Nothing can be added to it any more. Make a new version. |
+
+The release check reads the bytes with `tools/release_scan.py` (Python 3, one process for each processor), so a machine that runs
+`tools/release_check.ps1` needs Python beside PowerShell.
 
 The Mac app and the Android app are built one processor to a machine and joined (`platform/apple/build_macos.sh -S` and `-P`,
 `platform/android/build_apk.ps1 -PartsOnly` and `-Parts`), and Setup's importer is built while the programs are

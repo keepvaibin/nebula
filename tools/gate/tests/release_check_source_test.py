@@ -66,7 +66,7 @@ def small(files, tracked=True, repository=True, scanner=lambda text: text):
         return scan(top / "tools" / "release_check.ps1")
 
 
-NEEDS = [n for n in ("tools/release_check_allow.txt", "CMakeLists.txt", "THIRD-PARTY-NOTICES.md") if (TREE / n).is_file()]
+NEEDS = [n for n in ("tools/release_check_allow.txt", "tools/release_scan.py", "CMakeLists.txt", "THIRD-PARTY-NOTICES.md") if (TREE / n).is_file()]
 
 if not SHELL:
     check(False, "no PowerShell here")

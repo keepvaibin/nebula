@@ -4,7 +4,8 @@
 """The release PC's part of a release, after the release workflow ended green (docs/releasing.md has the whole way).
 
     release_finish.py TAG --dry-run [--run ID] [--work FOLDER]
-    release_finish.py TAG [--run ID] -- -AndroidSigning <signing.properties> -Evidence <folder>
+    release_finish.py TAG [--run ID] [--reuse FOLDER] -- -AndroidSigning <signing.properties> -Evidence <folder>
+    release_finish.py --tool fetch|send|hash|verdicts ...          (installer/sign-release.ps1's helpers, below)
 
 GitHub builds, checks and uploads every package; this PC holds the keys and signs. Both ways first ask GitHub, and stop at the
 first answer that is not right:
@@ -15,15 +16,19 @@ first answer that is not right:
 3. every package on it is, by SHA-256, the file that run checked (the artifacts checked-*, .github/actions/release-check), and
    nothing is on it that nobody made: files are named that are neither the run's, nor signatures, nor the denoiser's.
 
---dry-run then downloads the packages, holds them against the same SHA-256, and runs tools/release_check.ps1 on them with
+--dry-run then downloads the packages (up to six at a time), holds them against the same SHA-256, and runs tools/release_check.ps1 on them with
 Defender, this PC's private terms and the draft's notes, as the signing does first. No key is read, nothing is sent.
 
 Without it, installer/sign-release.ps1 is run with what follows `--` (it downloads and checks the packages again, signs, and sends
-the signatures; of the Android app only its signature, tools/release_apk.py). Then the draft is held against what was signed:
+the signatures; of the Android app only its signature, tools/release_apk.py). It is given the run's SHA-256 and holds every package
+against them. --reuse FOLDER, a dry run's --work folder, gives it those downloads instead: each is copied, hashed again and held
+against the run's SHA-256 (a wrong, extra or missing file ends it), and Defender does not scan them a second time when its
+definitions are the ones that found them clean. Then the draft is held against what was signed:
 every package still the run's, every signature there, SHA256SUMS naming what GitHub has. The release stays a draft: publishing it
 is a person's last step.
 """
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import pathlib
@@ -32,20 +37,95 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 TREE = pathlib.Path(__file__).resolve().parent.parent
 PACKAGES = ("windows-setup", "linux-x64", "macos-universal", "android")
+AT_ONCE = 6            # downloads or uploads beside each other
+LIMIT = 30 * 60        # seconds for one attempt at one file
+TRIES = 3
 
 
 class Wrong(Exception):
     pass
 
 
-def gh(*args):
-    done = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8")
+def gh(*args, limit=None):
+    try:
+        done = subprocess.run([shutil.which("gh") or "gh", *args], capture_output=True, text=True, encoding="utf-8", timeout=limit)
+    except subprocess.TimeoutExpired:
+        raise Wrong("gh %s: no end after %d seconds" % (" ".join(args[:3]), limit))
     if done.returncode != 0:
         raise Wrong("gh %s: %s" % (" ".join(args[:3]), (done.stderr or done.stdout).strip()[-300:]))
     return done.stdout
+
+
+def transfer(calls, limit=None, pause=5):
+    """gh calls beside each other, each tried up to TRIES times with a time limit; the first that keeps failing ends the run."""
+    def one(args):
+        for attempt in range(1, TRIES + 1):
+            try:
+                return gh(*args, limit=limit or LIMIT)
+            except Wrong as wrong:
+                print("%s (attempt %d of %d)" % (wrong, attempt, TRIES), file=sys.stderr, flush=True)
+                if attempt == TRIES:
+                    raise
+                time.sleep(pause)
+
+    with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
+        list(pool.map(one, calls))
+
+
+def fetch(repo, tag, names, folder):
+    # --clobber: an attempt that broke off leaves a part of a file behind.
+    transfer([("release", "download", tag, "--repo", repo, "--pattern", name, "--dir", str(folder), "--clobber") for name in names])
+    missing = [name for name in names if not pathlib.Path(folder, name).is_file()]
+    if missing:
+        raise Wrong("not downloaded: %s" % ", ".join(missing))
+
+
+def send(repo, tag, paths):
+    transfer([("release", "upload", tag, str(path), "--repo", repo, "--clobber") for path in paths])
+
+
+def hashes(paths):
+    """{path: SHA-256}, the files read beside each other."""
+    with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
+        return dict(zip(paths, pool.map(sha256, paths)))
+
+
+def verdicts(commit, evidence, packages):
+    """The names of the (name, file) packages tools/release_verdict.py does not pass, the packages judged beside each other."""
+    def one(item):
+        name, path = item
+        return name, subprocess.run([sys.executable, "-X", "utf8", "-I", str(TREE / "tools" / "release_verdict.py"), "check", "--package", path,
+                                     "--commit", commit, "--evidence", str(pathlib.Path(evidence) / name)],
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+    untested = []
+    with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
+        for name, done in pool.map(one, packages):
+            print((done.stdout + done.stderr).rstrip(), file=sys.stderr, flush=True)
+            if done.returncode != 0:
+                untested.append(name)
+    return untested
+
+
+def tool(argv):
+    """fetch REPO TAG FOLDER NAME... | send REPO TAG FILE... | hash FILE... | verdicts COMMIT EVIDENCE NAME=FILE..."""
+    what, rest = argv[0], argv[1:]
+    if what == "fetch":
+        fetch(rest[0], rest[1], rest[3:], rest[2])
+    elif what == "send":
+        send(rest[0], rest[1], rest[2:])
+    elif what == "hash":
+        for path, digest in hashes(rest).items():
+            print("%s *%s" % (digest, path))
+    elif what == "verdicts":
+        for name in verdicts(rest[0], rest[1], [each.split("=", 1) for each in rest[2:]]):
+            print(name)
+    else:
+        raise Wrong("no such tool: %s" % what)
 
 
 def the_run(repo, tag, commit, chosen=None):
@@ -120,27 +200,36 @@ def sha256(path):
 def dry_run(repo, tag, files, assets, body, work):
     packages = work / "packages"
     packages.mkdir()
-    for name in sorted(files):
-        if name not in assets:
-            print("%s is signed already: its unsigned app is gone" % name)
-            continue
-        gh("release", "download", tag, "--repo", repo, "--pattern", name, "--dir", str(packages))
-        if sha256(packages / name) != files[name]:
+    wanted = sorted(n for n in files if n in assets)
+    for name in sorted(set(files) - set(wanted)):
+        print("%s is signed already: its unsigned app is gone" % name)
+    fetch(repo, tag, wanted, packages)
+    digests = hashes([packages / name for name in wanted])
+    for name in wanted:
+        if digests[packages / name] != files[name]:
             raise Wrong("%s as downloaded is not the file that was checked: run this again" % name)
         print("%s: %d bytes, as checked" % (name, (packages / name).stat().st_size), flush=True)
     notes = work / "notes.md"
     notes.write_text(body, encoding="utf-8")
     done = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(TREE / "tools" / "release_check.ps1"),
-                           "-Path", str(packages), "-ReleaseNotes", str(notes), "-NotSignedYet"])
+                           "-Path", str(packages), "-ReleaseNotes", str(notes), "-NotSignedYet",
+                           "-DefenderRecord", str(work / "defender-clean.txt")])
     if done.returncode != 0:
         raise Wrong("the release check refused the packages or the notes: nothing may be signed")
     print("dry run: every package is the run's and passes the release check with Defender and the private terms.\n"
           "To be signed: the Android app, and %s" % ", ".join(n[:-4] for n in signatures_wanted(files)))
 
 
-def sign(repo, tag, files, more):
+def sign(repo, tag, files, more, work, reuse=None):
+    checked = work / "checked.txt"
+    checked.write_text("".join("%s *%s\n" % (digest, name) for name, digest in sorted(files.items())), encoding="ascii", newline="\n")
+    given = ["-Checked", str(checked)]
+    if reuse:
+        if not (reuse / "packages").is_dir():
+            raise Wrong("%s is no dry run's --work folder: it holds no packages" % reuse)
+        given += ["-CachedDir", str(reuse / "packages"), "-DefenderRecord", str(reuse / "defender-clean.txt")]
     done = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(TREE / "installer" / "sign-release.ps1"),
-                           "-Tag", tag, "-Repository", repo, *more])
+                           "-Tag", tag, "-Repository", repo, *given, *more])
     if done.returncode != 0:
         raise Wrong("installer/sign-release.ps1 ended with %d: read what it says above, then run this again" % done.returncode)
     assets, _ = the_draft(repo, tag)
@@ -160,16 +249,25 @@ def sign(repo, tag, files, more):
 
 
 def main():
+    if sys.argv[1:2] == ["--tool"]:
+        try:
+            tool(sys.argv[2:])
+        except (Wrong, OSError, IndexError, ValueError) as wrong:
+            sys.exit("release_finish.py: %s" % wrong)
+        return
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("tag")
     p.add_argument("--repo", default="keepvaibin/nebula")
     p.add_argument("--run", type=int, help="the run's number, for one started by hand")
     p.add_argument("--work", type=pathlib.Path, help="a new folder for the downloads (a dry run keeps them there)")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--reuse", type=pathlib.Path, help="a dry run's --work folder: its downloads are checked again and signed")
     own, more = sys.argv[1:], []
     if "--" in own:
         own, more = own[:own.index("--")], own[own.index("--") + 1:]
     a = p.parse_args(own)
+    if a.dry_run and a.reuse:
+        p.error("--reuse is for the signing")
     if a.dry_run == bool(more):
         p.error("--dry-run, or `--` and what installer/sign-release.ps1 is given")
     work = a.work or pathlib.Path(tempfile.mkdtemp(prefix="nebula-release-"))
@@ -187,7 +285,7 @@ def main():
         if a.dry_run:
             dry_run(a.repo, a.tag, files, assets, body, work)
         else:
-            sign(a.repo, a.tag, files, more)
+            sign(a.repo, a.tag, files, more, work, a.reuse)
     except (Wrong, OSError, ValueError, KeyError) as wrong:
         sys.exit("release_finish.py: %s" % wrong)
     finally:
