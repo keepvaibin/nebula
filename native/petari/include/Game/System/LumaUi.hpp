@@ -94,6 +94,8 @@ namespace luma {
 
         // Whether a mod hides the HUD layout pActor (ui.set_vanilla_hud_visible): one load while none does.
         bool hudHidden(const LayoutActor* pActor);
+        // Whether the mods hide every part of the game's HUD, as for a picture with nothing over it.
+        bool hudAllHidden();
         // A picture pane set_pane_texture holds is given its texture again before a layout draws: a layout's own
         // texture animation (the HUD coin's spin) would else put its picture back.
         void paintHeld();

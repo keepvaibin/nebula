@@ -135,7 +135,7 @@ namespace NebulaDeviceSign {
         drawLine(pFont, sLine, width * 0.5f, top + cMargin, white, true);
         if (!sNoticeTold && luma::modlog::facts()) {
             luma::modlog::jsonString(sJson, sizeof(sJson), sLine);
-            luma::modlog::fact("screenshot.notice", sJson);
+            luma::modlog::fact("xr.notice", sJson);
         }
         sNoticeTold = true;
     }

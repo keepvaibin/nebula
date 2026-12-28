@@ -102,6 +102,8 @@ namespace LayoutFit {
         // and top-right corners, sliding in from above as the file select's top buttons do.
         {"NebulaQuitButton", "StartButton", FitLeft | FitTop},
         {"NebulaQuitButton", "SButton", FitFlipSlide},
+        // The screenshot's card (NebulaScreenshotToast), where the achievement's is.
+        {"NebulaScreenshotToast", "InfoWindowCenter", FitRight | FitBottom},
         {"NebulaSettingsButton", "StartButton", FitRight | FitTop},
         {"NebulaSettingsButton", "SButton", FitFlipSlide},
         {"P2Manual", "BG", FitWidth | FitHeight},

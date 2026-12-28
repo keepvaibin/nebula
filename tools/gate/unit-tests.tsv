@@ -421,6 +421,7 @@ unit/game	native_swap_tables_tests
 unit/game	native_text_replace_tests
 unit/game	native_text_store_tests
 unit/game	native_text_string_tests
+unit/game	native_toast_stack_tests
 unit/game	native_traced_mesh_tests
 unit/game	native_ui_data_check_tests
 unit/game	native_uninstall_choice_tests

@@ -54,6 +54,7 @@
 #include "Game/NPC/NebulaMiiIcons.hpp"
 #include "Game/System/LumaMii.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
+#include "Game/Screen/NebulaAchievementToast.hpp"
 #include "Game/Screen/NebulaDeviceSign.hpp"
 #include "Game/Screen/NebulaFrameCounter.hpp"
 #include "Game/Screen/NebulaPadBattery.hpp"
@@ -197,6 +198,7 @@ void GameSystem::initAfterSystemArchiveLoaded() {
     NebulaSettingsMenu::init();
     NebulaPrepare::init();
     NebulaBenchmarkPanel::init();
+    NebulaScreenshotToast::init();
     mSceneController->initAfterSystemArchiveLoaded();
     mSequenceDirector->initAfterResourceLoaded();
 }
@@ -298,6 +300,7 @@ void GameSystem::draw() {
     drawOwn(Own_Restart);
     SingletonHolder< GameSystemRestartProcess >::get()->draw();
     NebulaDeviceSign::drawNotice();
+    NebulaScreenshotToast::draw();
     luma::viewport::frameEnd();
 }
 
@@ -340,6 +343,7 @@ void GameSystem::update() {
     }
 
     updateNerve();
+    NebulaScreenshotToast::update();  // after the scene, whose achievement card it stands on
 }
 
 void GameSystem::updateSceneController() {

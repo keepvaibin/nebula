@@ -2532,6 +2532,8 @@ namespace luma {
             return false;
         }
 
+        bool hudAllHidden() { return sHudHidden == (1u << LUMA_UI_HUD_ALL) - 1u; }
+
         const LumaServiceProvider* provider() { return &cProvider; }
 
         namespace panels {

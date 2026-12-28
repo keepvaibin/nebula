@@ -252,6 +252,8 @@ native_test(native_scene_point_ray_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/scen
     "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
 # The frame counter's text and its place in the safe area (SHOW FPS, header only).
 native_test(native_frame_counter_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/frame_counter_tests.cpp")
+# Where the screenshot's card stands beside the achievement's (header only).
+native_test(native_toast_stack_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/toast_stack_tests.cpp")
 # A note's sends as typed records against the mix words they were (P-221), and the filter values as floats (P-222).
 native_test(native_sound_send_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sound_send_tests.cpp" "${game_src}/Sound/IIRCutoff.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
