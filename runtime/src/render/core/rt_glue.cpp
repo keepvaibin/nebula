@@ -4899,7 +4899,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 std::memcpy(&words[9], &core::kRtMiiCut, sizeof(float));
                 words[12] = 0x00FFFFFFu;  // white, no painted reflection
                 words[13] = walk_previous_[item.block];
-                const pbr::SurfaceRecord surface = core::rt_mii_record(part, (picture & pbr::kNoTexture) | wraps);
+                const pbr::SurfaceRecord surface = core::rt_mii_record(part, (picture & pbr::kNoTexture) | wraps, rt_->hot_white);
                 words[11] = core::rt_look_of_record(core::RtLook{}.look, surface);
                 words[18] = kRtRecordFlag | rt_->frame_records.add(surface);
                 if (moved) {

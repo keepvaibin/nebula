@@ -5646,6 +5646,25 @@ bool a_mods_mii_head_is_a_solid_of_the_scene() {
     ok &= expect(rt_mii_face_level(1024u, 4.0f * whole, 0.0f) == 2u && rt_mii_face_level(1024u, 4.0f * whole, -1.0f) == 1u, "mii: four texels a pixel, the third; under an upscaler a finer one");
     ok &= expect(rt_mii_face_level(1024u, 1.0e9f, 0.0f) == 7u && rt_mii_face_level(1024u, std::nanf(""), 0.0f) == 0u && rt_mii_face_level(8u, 1.0f, 0.0f) == 0u,
                  "mii: far off the smallest, and no level of what is no size");
+    // svc.mii's look (rows 5 and 6): the record's gain and base as the program tints, its own light, and no faded part.
+    const auto looked = [](float form, float alpha, float mix, float glow) {
+        const float rows[7][4] = {{0.5f, 0.25f, 0.75f, 1.0f}, {form, 2.0f, 1.0f, 0.0f}, {}, {}, {0.0f, 0.0f, 2.0f, 1.0f},
+                                  {0.5f, 1.0f, 0.25f, alpha}, {glow, 0.0f, 0.0f, mix}};
+        return rt_mii_part(rows, 7u);
+    };
+    ok &= expect(looked(0.0f, 1.0f, 0.0f, 0.0f).known && !looked(0.0f, 0.35f, 0.0f, 0.0f).known && !looked(0.0f, 0.0f, 0.0f, 0.0f).known,
+                 "mii: a faded part is not of the traced scene");
+    const float plain_rows[7][4] = {{0.5f, 0.25f, 0.75f, 1.0f}, {1.0f, 2.0f, 1.0f, 2.0f}, {}, {}, {0.0f, 0.0f, 2.0f, 1.0f}, {1.0f, 1.0f, 1.0f, 1.0f}, {}};
+    const pbr::SurfaceRecord record_a = rt_mii_record(rt_mii_part(plain_rows, 7u), kMap), record_b = rt_mii_record(part_of(1.0f, 2.0f), kMap);
+    ok &= expect(std::memcmp(&record_a, &record_b, sizeof(record_a)) == 0,
+                 "mii: no tint is the same record");
+    const pbr::SurfaceNumbers tinted = pbr::unpack_surface(rt_mii_record(looked(1.0f, 1.0f, 0.6f, 0.0f), kMap));
+    ok &= expect(near_to(tinted.gain.x, 0.25f * 0.5f * 0.4f) && near_to(tinted.base.x, 0.25f * 0.5f * 0.4f + 0.5f * 0.6f) &&
+                     near_to(tinted.base.y, 0.125f * 0.4f + 0.6f) && tinted.emission.x == 0.0f,
+                 "mii: a tinted cap's gain and base follow the program");
+    const pbr::SurfaceNumbers lit = pbr::unpack_surface(rt_mii_record(looked(0.0f, 1.0f, 0.0f, 1.0f), pbr::kNoTexture, 200.0f));
+    ok &= expect(std::fabs(lit.emission.x - 200.0f) < 2.0f && lit.emission.y == 0.0f, "mii: a part's own light at the stage's white");
+
     const auto finished_place = place(kRtMiiFinishedRows, 2.0f, 1.0f);
     ok &= expect(near_to(finished_place[0], 1.0f) && near_to(finished_place[1], 0.5f), "mii: a finished picture holds two whole coordinates");
     return ok;

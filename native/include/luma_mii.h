@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* The mii service 1.1 (docs/modding/reference/services/mii.md): the player's Miis as a mod reads them, a Mii's head on
-   any actor with its expressions and face parts, and a Mii's face as a picture. Import: LUMA_SERVICE(slot, "mii", "1.1").
+/* The mii service 1.2 (docs/modding/reference/services/mii.md): the player's Miis as a mod reads them, a Mii's head on
+   any actor with its expressions and face parts, and a Mii's face as a picture. Import:
+   LUMA_SERVICE(slot, "mii", "1.1"), or "1.2" for the parts.
 
    A Mii's ID is its create ID as 16 lower-case hex digits; "" is no Mii. The ID of a Mii that was removed stays a good
    text: find answers that there is none, and no other Mii ever takes it.
@@ -26,7 +27,7 @@ extern "C" {
 
 #define LUMA_MII_NAME "mii"
 #define LUMA_MII_MAJOR 1u
-#define LUMA_MII_MINOR 1u
+#define LUMA_MII_MINOR 2u
 
 /* A head on an actor. */
 typedef LumaHandle LumaMiiHead;
@@ -61,6 +62,30 @@ typedef struct LumaMiiFaceOverride {
     int32_t mouth_type;            /* 0 to 24, or -1 */
     int32_t mouth_scale_delta;     /* -8 to 8; the sum is held to 0..8 */
 } LumaMiiFaceOverride; /* 1.0: 32 bytes */
+
+/* 1.2. The parts of a head. */
+typedef enum LumaMiiPart {
+    LUMA_MII_PART_ALL = -1,      /* every part */
+    LUMA_MII_PART_BEARD = 0,
+    LUMA_MII_PART_NOSE = 1,
+    LUMA_MII_PART_FOREHEAD = 2,
+    LUMA_MII_PART_HAIR = 3,
+    LUMA_MII_PART_CAP = 4,
+    LUMA_MII_PART_FACE = 5,      /* the head's own surface, its skin and make-up */
+    LUMA_MII_PART_MASK = 6,      /* the drawn eyes, brows, mouth, mustache and mole */
+    LUMA_MII_PART_NOSE_LINE = 7,
+    LUMA_MII_PART_GLASSES = 8,
+    LUMA_MII_PART_COUNT = 9
+} LumaMiiPart;
+
+/* 1.2. How one part is shown. Colours are 0 to 1 in the values the screen shows. */
+typedef struct LumaMiiPartLook {
+    uint32_t size;       /* sizeof(LumaMiiPartLook) as the mod was built */
+    bool visible;        /* true: shown */
+    float tint[4];       /* red, green, blue and opacity, each 0 to 1; 1, 1, 1, 1 changes nothing */
+    float tint_mix;      /* 0 to 1: 0 multiplies the part's colour by the tint, 1 replaces it with the tint */
+    float emissive[3];   /* red, green and blue added after the light, 0 or more */
+} LumaMiiPartLook; /* 1.2: 40 bytes */
 
 /* A Mii of the library. */
 typedef struct LumaMiiInfo {
@@ -157,6 +182,18 @@ typedef struct LumaMiiService {
        picture this frame: LUMA_E_LIMIT. */
     int32_t (*icon_bytes)(const LumaMod* mod, const void* data, uint32_t size, LumaMiiExpression expr,
                           LumaDrawTexture* out);
+    /* 1.2. A part of the head shown (as attached) or hidden; `part` LUMA_MII_PART_ALL: every part. The same flag as
+       LumaMiiPartLook.visible. LUMA_OK; a part that is none of LumaMiiPart: LUMA_E_ARGUMENT, reported; an ended handle:
+       LUMA_E_HANDLE, reported. */
+    int32_t (*set_part_visible)(const LumaMod* mod, LumaMiiHead head, int32_t part, bool visible);
+    /* 1.2. How a part (or, with LUMA_MII_PART_ALL, each part) is shown from now on; `look` (null: none) gives it back
+       as attached. The whole struct is taken, its visible too. LUMA_OK; a part that is none of LumaMiiPart, a struct
+       below its size, a tint or tint_mix outside 0 to 1, a negative emissive or a value that is not a finite number:
+       LUMA_E_ARGUMENT, reported, and nothing changes; an ended handle: LUMA_E_HANDLE, reported. */
+    int32_t (*set_part_look)(const LumaMod* mod, LumaMiiHead head, int32_t part, const LumaMiiPartLook* look);
+    /* 1.2. The whole head's opacity, 1 as attached, 0 to 1, times each part's tint[3]. LUMA_OK; outside 0 to 1 or not a
+       number: LUMA_E_ARGUMENT, reported; an ended handle: LUMA_E_HANDLE, reported. */
+    int32_t (*set_opacity)(const LumaMod* mod, LumaMiiHead head, float opacity);
 } LumaMiiService;
 
 #ifdef __cplusplus

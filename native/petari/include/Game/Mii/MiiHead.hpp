@@ -6,6 +6,7 @@
 
 #include "Game/Mii/Mii.hpp"
 #include "Game/Mii/MiiFaceMath.hpp"
+#include "Game/Mii/MiiPartLook.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include <NebulaGpuTypes.h>
 #include <nebula_math.h>
@@ -44,8 +45,17 @@ namespace Mii {
         bool ownHair;
     };
 
+    // The state a faded part draws in: first depth alone (`depthOnly`), so nothing of the head shows through another part
+    // of it, then blended with no depth written. `cull`: NEBULA_CULL_*.
+    PassState fadedPass(bool depthOnly, u8 cull);
+    // The faded forms' pipelines, registered at the game's start: no draw meets one that is not made.
+    void registerFadedForms();
+
     class Head {
     public:
+        // The parts, in the order of svc.mii's LumaMiiPart. MiiHead.cpp walks PartBeard to PartFace by number.
+        enum PartName { PartBeard, PartNose, PartForehead, PartHair, PartCap, PartFace, PartMask, PartNoseLine, PartGlasses, PartCount };
+
         Head();
         ~Head();
 
@@ -70,11 +80,16 @@ namespace Mii {
         void placeInWorld() { mInWorld = true; }
         void drawOpa(const Style& rStyle) const;
         void drawXlu(const Style& rStyle) const;
+        // How its parts are shown (svc.mii): `pLooks` PartCount of them, kept by the caller while the head draws; null:
+        // as built.
+        void setLooks(const PartLook* pLooks, f32 opacity) { mLooks = pLooks; mOpacity = opacity; }
+        // Some part is faded: drawOpa leaves the faded parts out and drawXlu draws nothing; drawFaded draws them all.
+        bool isFaded() const;
+        // The faded solid parts and, over them, the drawn face, nose line and glasses, at the scene's translucent stage:
+        // `rSolid` and `rDrawn` give each its light, the pass is fadedPass.
+        void drawFaded(const Style& rSolid, const Style& rDrawn) const;
 
     private:
-        // MiiHead.cpp walks PartBeard to PartFace by number.
-        enum PartName { PartBeard, PartNose, PartForehead, PartHair, PartCap, PartFace, PartMask, PartNoseLine, PartGlasses, PartCount };
-
         struct Part {
             SiteMesh< VertexPNT >* mesh;
             bool present;
@@ -87,6 +102,8 @@ namespace Mii {
 
         void release();
         void drawPart(const Part& rPart, const Style& rStyle, const GameTexture* pTexture) const;
+        PartShown shown(u32 part) const;
+        const GameTexture* expressionFace() const;
 
         Part mParts[PartCount];
         // The face texture of each expression built, with its levels: a target of its own, with its id and sampler (P-155).
@@ -97,6 +114,8 @@ namespace Mii {
         bool mBuilt;
         bool mInWorld = false;
         const GameTexture* mOwnFace = nullptr;
+        const PartLook* mLooks = nullptr;
+        f32 mOpacity = 1.0f;
         // Of a head in the world: the pictures of the face, the nose line and the glasses in their finished colours, by
         // PartFace, PartNoseLine and PartGlasses.
         GameTexture* mFinished[PartCount] = {};

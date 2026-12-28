@@ -17,6 +17,7 @@
 #include "Game/Scene/SceneFunction.hpp"
 #include "Game/System/LumaCore.hpp"
 #include "Game/System/LumaDraw.hpp"
+#include "Game/System/LumaMii.hpp"
 #include "Game/System/LumaMainCameraCuts.hpp"
 #include "Game/System/LumaModLog.hpp"
 #include "Game/Util/ActorMovementUtil.hpp"
@@ -337,6 +338,7 @@ namespace luma {
                     SceneFunction::executeDrawListOpa();  // the draw-type lists: the player (DrawType_Player), plants, fur
                     SceneFunction::executeDrawBufferListNormalXlu();
                     SceneFunction::executeDrawListXlu();
+                    luma::mii::drawFaded(true);
 
                     ModelSys::mViewOverride = nullptr;
                     MR::setCameraViewMtx(contextView);

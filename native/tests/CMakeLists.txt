@@ -327,6 +327,8 @@ native_test(native_state_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/state_tests.cp
 native_test(native_mii_face_levels_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/mii_face_levels_tests.cpp")
 # A Mii's face arithmetic over every value: expressions and changes alter only what they name (header only).
 native_test(native_mii_face_math_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/mii_face_math_tests.cpp")
+# svc.mii's part looks: the values it takes, what a part draws as, the service's layout and minor (headers only).
+native_test(native_mii_part_look_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/mii_part_look_tests.cpp")
 # The benchmark run screen's part names (header only).
 native_test(native_run_parts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/run_parts_tests.cpp")
 # The pointer's touch ids from a counter, one a target (P-237, header only).

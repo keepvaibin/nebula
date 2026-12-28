@@ -17,6 +17,7 @@
 #include "Game/System/LumaModLog.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/NebulaHost.hpp"
+#include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/JointUtil.hpp"
 #include "Game/Util/LightUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
@@ -73,6 +74,8 @@ namespace luma {
                 bool shown;
                 bool blinks;
                 bool waiting;  // to be built at the next draw
+                ::Mii::PartLook looks[::Mii::Head::PartCount];
+                f32 opacity = 1.0f;
             };
 
             struct Watch {
@@ -106,6 +109,7 @@ namespace luma {
             u32 sIdles = 0;
             bool sIdleDue = false;
             u32 sFacesBefore = 0;  // face pictures alive before the scene's first head
+            bool sInView = false;  // the faded heads go into a mod's view, under its own camera
 
             // ---- Calls ----
 
@@ -780,6 +784,93 @@ namespace luma {
                 return LUMA_OK;
             }
 
+            static_assert(static_cast< int >(LUMA_MII_PART_BEARD) == static_cast< int >(::Mii::Head::PartBeard) && static_cast< int >(LUMA_MII_PART_FACE) == static_cast< int >(::Mii::Head::PartFace) &&
+                          static_cast< int >(LUMA_MII_PART_MASK) == static_cast< int >(::Mii::Head::PartMask) && static_cast< int >(LUMA_MII_PART_GLASSES) == static_cast< int >(::Mii::Head::PartGlasses) &&
+                          static_cast< int >(LUMA_MII_PART_COUNT) == static_cast< int >(::Mii::Head::PartCount));
+
+            // `part` of set_part_visible and set_part_look: from *pFrom up to *pTo, or false.
+            bool partsOf(int32_t part, u32* pFrom, u32* pTo) {
+                if (part < LUMA_MII_PART_ALL || part >= LUMA_MII_PART_COUNT) {
+                    return false;
+                }
+                *pFrom = part == LUMA_MII_PART_ALL ? 0u : static_cast< u32 >(part);
+                *pTo = part == LUMA_MII_PART_ALL ? static_cast< u32 >(LUMA_MII_PART_COUNT) : *pFrom + 1u;
+                return true;
+            }
+
+            int32_t svcSetPartVisible(const LumaMod* pMod, LumaMiiHead head, int32_t part, bool visible) {
+                const char* const pWhere = "mii.set_part_visible";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                Entry* const pEntry = headOf(pMod, pWhere, head);
+                if (pEntry == nullptr) {
+                    return LUMA_E_HANDLE;
+                }
+                u32 from = 0, to = 0;
+                if (!partsOf(part, &from, &to)) {
+                    return bad(pMod, pWhere, "part");
+                }
+                for (u32 i = from; i < to; i++) {
+                    pEntry->looks[i].visible = visible;
+                }
+                return LUMA_OK;
+            }
+
+            int32_t svcSetPartLook(const LumaMod* pMod, LumaMiiHead head, int32_t part, const LumaMiiPartLook* pGiven) {
+                const char* const pWhere = "mii.set_part_look";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                ::Mii::PartLook look;
+                if (pGiven != nullptr) {
+                    if (!sized(pMod, pWhere, pGiven, static_cast< u32 >(sizeof(LumaMiiPartLook)), "look", "LumaMiiPartLook")) {
+                        return LUMA_E_ARGUMENT;
+                    }
+                    LumaMiiPartLook given = {};
+                    if (luma_struct_in(sKernel, pMod, pGiven, sizeof(given), &given) != LUMA_OK) {
+                        return bad(pMod, pWhere, "look");
+                    }
+                    u8 visible = 0;
+                    memcpy(&visible, &given.visible, sizeof(visible));
+                    look.visible = visible != 0;
+                    memcpy(look.tint, given.tint, sizeof(look.tint));
+                    look.tintMix = given.tint_mix;
+                    memcpy(look.emissive, given.emissive, sizeof(look.emissive));
+                }
+                Entry* const pEntry = headOf(pMod, pWhere, head);
+                if (pEntry == nullptr) {
+                    return LUMA_E_HANDLE;
+                }
+                u32 from = 0, to = 0;
+                if (!partsOf(part, &from, &to)) {
+                    return bad(pMod, pWhere, "part");
+                }
+                if (!::Mii::lookValid(look)) {
+                    return bad(pMod, pWhere, "look");
+                }
+                for (u32 i = from; i < to; i++) {
+                    pEntry->looks[i] = look;
+                }
+                return LUMA_OK;
+            }
+
+            int32_t svcSetOpacity(const LumaMod* pMod, LumaMiiHead head, float opacity) {
+                const char* const pWhere = "mii.set_opacity";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                Entry* const pEntry = headOf(pMod, pWhere, head);
+                if (pEntry == nullptr) {
+                    return LUMA_E_HANDLE;
+                }
+                if (!::Mii::inUnit(opacity)) {
+                    return bad(pMod, pWhere, "opacity");
+                }
+                pEntry->opacity = opacity;
+                return LUMA_OK;
+            }
+
             s32 iconOf(const LumaMod* pMod, const char* pWhere, const char* pIdGiven, u32 face, LumaDrawTexture* pOut) {
                 if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
                     return status;
@@ -901,6 +992,9 @@ namespace luma {
                 svcExportBytes,
                 svcAttachHeadBytes,
                 svcIconBytes,
+                svcSetPartVisible,
+                svcSetPartLook,
+                svcSetOpacity,
             };
 
             // ---- The provider ----
@@ -999,6 +1093,7 @@ namespace luma {
                     return false;
                 }
                 rEntry.head->setMatrix(world);
+                rEntry.head->setLooks(rEntry.looks, rEntry.opacity);
                 return true;
             }
 
@@ -1019,7 +1114,60 @@ namespace luma {
                 }
             }
 
-            // Both passes under the camera of ModelSys::mViewMtx, lit as MiiFacePartsHolder::draw lights the game's own.
+            // As MiiFacePartsHolder::draw lights the game's own.
+            ::Mii::Style lit() {
+                MR::loadLight(1);
+                ::Mii::Style style = {};
+                style.lightMask = MODEL_FILE_LIGHT0 | MODEL_FILE_LIGHT1;
+                style.diffuse = MODEL_FILE_DIFFUSE_CLAMP;
+                style.atten = MODEL_FILE_ATTEN_NONE;
+                style.ambient = NebulaColor8{128, 128, 128, 128};
+                style.material = NebulaColor8{165, 165, 165, 255};
+                return style;
+            }
+
+            // The heads with a faded part, farthest first, each whole before the next.
+            void drawFadedHeads(bool mirror) {
+                u32 order[kMostHeads];
+                f32 depth[kMostHeads];
+                u32 count = 0;
+                for (u32 i = 0; i < sHigh; i++) {
+                    if (!place(sHeads[i], mirror) || !sHeads[i].head->isFaded()) {
+                        continue;
+                    }
+                    Mtx world;
+                    headMatrix(sHeads[i], world);
+                    if (count == 0 && !mirror && !sInView) {
+                        MR::loadViewMtx();
+                        MR::loadProjectionMtx();
+                    }
+                    const f32(*view)[4] = ModelSys::mViewMtx;
+                    const f32 at = view[2][0] * world[0][3] + view[2][1] * world[1][3] + view[2][2] * world[2][3] + view[2][3];
+                    u32 j = count++;
+                    for (; j > 0 && depth[j - 1] > at; j--) {
+                        order[j] = order[j - 1];
+                        depth[j] = depth[j - 1];
+                    }
+                    order[j] = i;
+                    depth[j] = at;
+                }
+                if (count == 0) {
+                    return;
+                }
+                ::Mii::Style solid = lit();
+                solid.chain = ::Mii::ChainNpcOpa;
+                solid.alphaTest = 0;
+                ::Mii::Style drawn = solid;
+                drawn.chain = ::Mii::ChainNpcXlu;
+                for (u32 k = 0; k < count; k++) {
+                    const Entry& rEntry = sHeads[order[k]];
+                    MotionSignal::drawObject(rEntry.slot, rEntry.epoch);
+                    Frame::setPart(NEBULA_PART_MOD_MII + 64u + (mirror ? 32u : 0u));
+                    rEntry.head->drawFaded(solid, drawn);
+                }
+            }
+
+            // Both passes under the camera of ModelSys::mViewMtx.
             void drawHeads(bool mirror) {
                 bool placed[kMostHeads];
                 bool any = false;
@@ -1030,13 +1178,7 @@ namespace luma {
                 if (mirror && !any) {
                     return;
                 }
-                MR::loadLight(1);
-                ::Mii::Style style = {};
-                style.lightMask = MODEL_FILE_LIGHT0 | MODEL_FILE_LIGHT1;
-                style.diffuse = MODEL_FILE_DIFFUSE_CLAMP;
-                style.atten = MODEL_FILE_ATTEN_NONE;
-                style.ambient = NebulaColor8{128, 128, 128, 128};
-                style.material = NebulaColor8{165, 165, 165, 255};
+                ::Mii::Style style = lit();
                 style.chain = ::Mii::ChainNpcOpa;
                 style.alphaTest = 1;
                 style.pass = PassStates::use(NEBULA_FACTOR_ONE, NEBULA_FACTOR_ZERO, 1, NEBULA_COMPARE_LEQUAL, 1, NEBULA_CULL_NONE, 1, 2);
@@ -1153,6 +1295,21 @@ namespace luma {
                 return;
             }
             drawHeads(true);
+        }
+
+        void drawFaded(bool view) {
+            if (sLive == 0) {
+                return;
+            }
+            sInView = view;
+            drawFadedHeads(false);
+        }
+
+        void drawMirrorFaded() {
+            if (sLive == 0) {
+                return;
+            }
+            drawFadedHeads(true);
         }
 
         // ---- svc.state (LumaState.cpp) ----

@@ -35,7 +35,7 @@ static const unsigned char nebula_shader_rows[] = {
     16, /* FUR */
     27, /* PARTICLE */
     3, /* OCEAN_BOWL_BLOOM */
-    5, /* MII_FACE */
+    7, /* MII_FACE */
     3, /* MII_TEXTURE */
     3, /* IMAGE_EFFECT */
     1, /* GAUSSIAN_BLUR */

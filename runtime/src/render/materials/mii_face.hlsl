@@ -20,6 +20,9 @@
 //     2 the cap's cloth: the soft brightening of its threads toward its rim (Estevez and Kulla 2017).
 //     3 the drawn face: as skin, its highlight sharper.
 //     4 glasses: a clear coat (roughness 0.12), its highlight whole where the lens is thin.
+//   A part a mod tints (svc.mii) takes its colour times the tint, moved toward the tint by tint_extra.w, before the light,
+//   and tint_extra.rgb after it. A faded part (tint_rgba.a below 0.999) keeps its picture's alpha times that, whatever
+//   its chain and alpha test say.
 struct MaterialConstants {
     float4 kcolor;     // the part's constant colour (rgba, 0-1)
     float4 params;     // x form, y chain, z the alpha test, w the substance
@@ -27,6 +30,8 @@ struct MaterialConstants {
     float4 amb_color;  // and its ambient colour
     float4 lights;     // x the colour channel's light mask, y its diffuse function, z its attenuation form, w 1: a head the
                        // tracer's scene holds (svc.mii)
+    float4 tint_rgba;  // svc.mii: the tint and, below 0.999, the part's opacity; 1, 1, 1, 1 changes nothing
+    float4 tint_extra; // rgb added after the light, w how far the colour is the tint itself; 0, 0, 0, 0 changes nothing
 };
 
 #define NATIVE_COORDS 1
@@ -211,6 +216,8 @@ float4 material_color(NativeVaryings i) {
         discard;
     }
 #endif
+    c = lerp(c * material.tint_rgba.rgb, material.tint_rgba.rgb, material.tint_extra.w);
+    const bool faded = material.tint_rgba.a < 0.999;
     const uint chain = uint(material.params.y);
     if (chain != 0u) {
         const float3 eye = i.color.xyz;
@@ -224,12 +231,12 @@ float4 material_color(NativeVaryings i) {
             const float3 lit = material.mat_color.rgb * saturate(mii_lights(eye, nrm, float3(0.0, 0.0, 0.0)));
             c = chain == 1u ? c * lit : chain == 2u ? saturate((c + mii_rim(eye, nrm)) * lit * 2.0) : saturate(c * lit * 2.0);
         }
-        if (chain == 2u) {
+        if (chain == 2u && !faded) {
             a = 128.0 / 255.0;
         }
     }
-    if (material.params.z != 0.0 ? abs(a - 1.0) < 0.5 / 255.0 : a <= 0.0) {
+    if (material.params.z != 0.0 && !faded ? abs(a - 1.0) < 0.5 / 255.0 : a <= 0.0) {
         discard;
     }
-    return float4(c, a);
+    return float4(c + material.tint_extra.rgb, faded ? a * material.tint_rgba.a : a);
 }

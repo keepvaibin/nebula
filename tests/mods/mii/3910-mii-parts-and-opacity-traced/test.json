@@ -1,0 +1,374 @@
+{
+ "harness": 1,
+ "name": "3910-mii-parts-and-opacity-traced",
+ "about": "The same with the Ray Traced look: hidden and faded parts leave the traced scene, a faded head is blended over the traced picture.",
+ "proves": [
+  "mii.head"
+ ],
+ "renderers": [
+  "d3d12",
+  "vulkan"
+ ],
+ "mods": [
+  "../mods/mii-parts",
+  "../../world/mods/fm-mirror"
+ ],
+ "stage": {
+  "name": "HeavenlyBeachGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 500,
+ "settings": [
+  "GALAXY_LOOK=ray_traced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 100,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    2756
+   ]
+  },
+  {
+   "at": 1000,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    4801
+   ]
+  },
+  {
+   "at": 1050,
+   "picture": "default"
+  },
+  {
+   "at": 1060,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    4802
+   ]
+  },
+  {
+   "at": 1110,
+   "picture": "nohair"
+  },
+  {
+   "at": 1120,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    4803
+   ]
+  },
+  {
+   "at": 1170,
+   "picture": "noglasses"
+  },
+  {
+   "at": 1180,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    4804
+   ]
+  },
+  {
+   "at": 1230,
+   "picture": "nocap"
+  },
+  {
+   "at": 1240,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    4805
+   ]
+  },
+  {
+   "at": 1290,
+   "picture": "ghost"
+  },
+  {
+   "at": 1300,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    4806
+   ]
+  },
+  {
+   "at": 1350,
+   "picture": "parts"
+  },
+  {
+   "at": 1360,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    4807
+   ]
+  },
+  {
+   "at": 1410,
+   "picture": "back"
+  },
+  {
+   "at": 1420,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    4808
+   ]
+  },
+  {
+   "at": 1430,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.mii-parts.eye",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.glass",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.cap",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.toad",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.no_hair",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.no_glasses",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.no_cap",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.tint",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.fade",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.glow",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.one_faded",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.all_hidden",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.all_back",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.part_low",
+   "is": 1
+  },
+  {
+   "fact": "mod.mii-parts.part_high",
+   "is": 1
+  },
+  {
+   "fact": "mod.mii-parts.look_part",
+   "is": 1
+  },
+  {
+   "fact": "mod.mii-parts.look_short",
+   "is": 1
+  },
+  {
+   "fact": "mod.mii-parts.tint_over",
+   "is": 1
+  },
+  {
+   "fact": "mod.mii-parts.alpha_nan",
+   "is": 1
+  },
+  {
+   "fact": "mod.mii-parts.mix_under",
+   "is": 1
+  },
+  {
+   "fact": "mod.mii-parts.glow_under",
+   "is": 1
+  },
+  {
+   "fact": "mod.mii-parts.opacity_over",
+   "is": 1
+  },
+  {
+   "fact": "mod.mii-parts.opacity_nan",
+   "is": 1
+  },
+  {
+   "fact": "mod.mii-parts.ended_visible",
+   "is": 1
+  },
+  {
+   "fact": "mod.mii-parts.ended_look",
+   "is": 1
+  },
+  {
+   "fact": "mod.mii-parts.ended_opacity",
+   "is": 1
+  },
+  {
+   "no_log": "DEVICE REMOVED"
+  },
+  {
+   "no_log": "\\[fault\\]"
+  },
+  {
+   "no_log": "missed by a draw in play"
+  },
+  {
+   "no_log": "registered after the first picture"
+  },
+  {
+   "picture": "default",
+   "box": [
+    772,
+    288,
+    24,
+    24
+   ],
+   "mean_rgb": [
+    99,
+    59,
+    38
+   ],
+   "within": 10
+  },
+  {
+   "picture": "nohair",
+   "box": [
+    772,
+    288,
+    24,
+    24
+   ],
+   "mean_rgb": [
+    226,
+    204,
+    185
+   ],
+   "within": 10
+  },
+  {
+   "picture": "noglasses",
+   "box": [
+    828,
+    384,
+    24,
+    24
+   ],
+   "mean_rgb": [
+    146,
+    135,
+    124
+   ],
+   "within": 10
+  },
+  {
+   "picture": "nocap",
+   "box": [
+    1108,
+    296,
+    24,
+    24
+   ],
+   "mean_rgb": [
+    130,
+    74,
+    55
+   ],
+   "within": 10
+  },
+  {
+   "picture": "ghost",
+   "box": [
+    948,
+    352,
+    24,
+    24
+   ],
+   "mean_rgb": [
+    131,
+    133,
+    131
+   ],
+   "within": 10
+  },
+  {
+   "picture": "parts",
+   "box": [
+    708,
+    96,
+    24,
+    24
+   ],
+   "mean_rgb": [
+    236,
+    40,
+    32
+   ],
+   "within": 10
+  },
+  {
+   "picture": "back",
+   "box": [
+    772,
+    288,
+    24,
+    24
+   ],
+   "mean_rgb": [
+    98,
+    59,
+    37
+   ],
+   "within": 10
+  }
+ ],
+ "save": {
+  "spin": true
+ },
+ "saves": "saves"
+}

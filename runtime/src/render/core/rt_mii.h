@@ -40,6 +40,9 @@ struct RtMiiPart {
     bool known = false;
     std::uint32_t form = Colour, substance = Skin;
     std::array<float, 3> colour{};
+    // A mod's tint (svc.mii): the colour times `tint`, moved toward `tint` by `mix`; `emissive` added over it.
+    std::array<float, 3> tint{1.0f, 1.0f, 1.0f}, emissive{};
+    float mix = 0.0f;
     // Drawn by its picture's alpha: a cutout to every ray (kRtMiiCut).
     [[nodiscard]] bool cut() const noexcept { return form >= Mask; }
     // Painted on the skin under it: the drawn face and the nose's line.
@@ -66,6 +69,20 @@ inline constexpr float kRtMiiCut = 0.5f;
     if (!(form >= 0.0f && form < static_cast<float>(RtMiiPart::Forms)) || !(substance >= 0.0f && substance < static_cast<float>(RtMiiPart::Substances))) {
         return part;
     }
+    if (row_count >= 7u) {
+        // A faded part is not of the tracer's scene: it is blended over the traced picture.
+        if (!(rows[5][3] >= 0.999f) || !std::isfinite(rows[6][3])) {
+            return part;
+        }
+        for (unsigned c = 0u; c < 3u; ++c) {
+            if (!std::isfinite(rows[5][c]) || !std::isfinite(rows[6][c])) {
+                return part;
+            }
+            part.tint[c] = std::clamp(rows[5][c], 0.0f, 1.0f);
+            part.emissive[c] = std::max(rows[6][c], 0.0f);
+        }
+        part.mix = std::clamp(rows[6][3], 0.0f, 1.0f);
+    }
     part.form = static_cast<std::uint32_t>(form);
     part.substance = static_cast<std::uint32_t>(substance);
     part.known = true;
@@ -75,7 +92,8 @@ inline constexpr float kRtMiiCut = 0.5f;
 // The part's surface: its colour in the game's encoded values (`map` times the gain, and the base) and what it is made
 // of, by the numbers of the same matter in the cook's table (crates/nebula-import/data/substances.tsv: skin, hair, felt).
 // `map`: its colour picture's heap slot (pbr::kNoTexture none), its wraps at bits 23 and 25 as the record holds them.
-[[nodiscard]] inline pbr::SurfaceRecord rt_mii_record(const RtMiiPart& part, std::uint32_t map) noexcept {
+// `white`: the luminance (cd/m2) the stage shows as white, which a part's own light is given in.
+[[nodiscard]] inline pbr::SurfaceRecord rt_mii_record(const RtMiiPart& part, std::uint32_t map, float white = 100.0f) noexcept {
     pbr::SurfaceNumbers s;
     const pbr::float3 colour{part.colour[0], part.colour[1], part.colour[2]};
     if ((map & pbr::kNoTexture) == pbr::kNoTexture) {
@@ -87,6 +105,18 @@ inline constexpr float kRtMiiCut = 0.5f;
         s.base = part.form == RtMiiPart::Cap ? colour * 0.5f : pbr::float3{0.0f, 0.0f, 0.0f};
         s.texture[0] = map;
     }
+    // The tint as the program has it: lerp(c * tint, tint, mix) with c the map's value times the gain, plus the base.
+    const auto tinted = [&part](pbr::float3 value, bool base) {
+        const float keep = 1.0f - part.mix;
+        return pbr::float3{value.x * part.tint[0] * keep + (base ? part.tint[0] * part.mix : 0.0f),
+                           value.y * part.tint[1] * keep + (base ? part.tint[1] * part.mix : 0.0f),
+                           value.z * part.tint[2] * keep + (base ? part.tint[2] * part.mix : 0.0f)};
+    };
+    s.gain = tinted(s.gain, false);
+    s.base = tinted(s.base, true);
+    // The part's own light, in the encoded values the program adds, as light.
+    const auto linear = [white](float v) { return (v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f)) * white; };
+    s.emission = {linear(part.emissive[0]), linear(part.emissive[1]), linear(part.emissive[2])};
     switch (part.substance) {
         case RtMiiPart::Hair:  // no way of its strands is known (its mesh has no coordinate): both highlights round
             s.roughness = 0.5f;

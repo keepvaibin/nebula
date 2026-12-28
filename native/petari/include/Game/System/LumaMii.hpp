@@ -15,6 +15,11 @@ namespace luma {
         void draw();
         // GameScene::drawMirror, between its opaque and translucent lists: the heads as the mirror's camera sees them.
         void drawMirror();
+        // After the scene's opaque and indirect lists, so what is behind a faded head is drawn: the heads with a faded
+        // part. `view`: into a mod's view (draw.view), whose camera stays; else under the game's.
+        void drawFaded(bool view);
+        // GameScene::drawMirror, after its translucent lists.
+        void drawMirrorFaded();
         // svc.state (LumaState.cpp): the newest handle so far; before a restore end what is newer; after it match the game to the table.
         u64 stateMark();
         void stateRewinding(u64 mark);

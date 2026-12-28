@@ -116,6 +116,7 @@ void GameSystem::init() {
     const NebulaHostServices* const pHost = nebula_host();
     pHost->mods_start(pHost->user);
     Frame::registerPipelineList();
+    Mii::registerFadedForms();  // svc.mii's faded parts (not in the cook's list)
     mObjHolder = new GameSystemObjHolder();
     mFontHolder = new GameSystemFontHolder();
     mFontHolder->createFontFromEmbeddedData();

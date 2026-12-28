@@ -620,6 +620,7 @@ void GameScene::drawMirror() const {
         luma::mii::drawMirror();
         CategoryList::drawXlu(MR::DrawBufferType_MirrorMapObj);
         luma::content::model::drawMirror(true);
+        luma::mii::drawMirrorFaded();
         MR::endCaptureScreenTarget();
         if (pContext != nullptr) {
             CameraContext::sViewShiftX = shift;

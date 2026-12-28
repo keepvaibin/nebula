@@ -823,6 +823,7 @@ void test_mii_levels() {
     face.texture(0, picture);
     std::vector<float> constants = {0, 0, 0, 1, 3, 0, 0, 3};
     constants.resize(20, 0.0f);
+    constants.insert(constants.end(), {1, 1, 1, 1, 0, 0, 0, 0});  // no tint (svc.mii)
     float first_level = 0.0f, all_levels = 0.0f;
     for (const float over : {1.0f, 2.7f, 5.3f, 11.0f, 24.0f}) {
         Pixels p = whole_picture(static_cast<std::uint32_t>(static_cast<float>(side) / over));
@@ -922,7 +923,7 @@ void test_mii_light() {
         p.w[0] = 1.0f;
         const float material = 165.0f / 255.0f, ambient = 128.0f / 255.0f;
         return shader.draw(p, {colour[0], colour[1], colour[2], 1, form, chain, 0, substance, material, material, material, 1,
-                               ambient, ambient, ambient, ambient, 3, 2, 2, 0}).front();
+                               ambient, ambient, ambient, ambient, 3, 2, 2, 0, 1, 1, 1, 1, 0, 0, 0, 0}).front();
     };
     const auto around = [&](float degrees) {  // from the key light away from it, about the head
         const float a = degrees * 3.14159265f / 180.0f, at = std::atan2(key[0], key[2]) + a;
@@ -990,6 +991,42 @@ void test_mii_light() {
     expect(thin[0] > 1.0f && std::fabs(thin[3] - 0.1f) < 0.001f, "a thin lens shows its highlight");
     // A wide target or not, unlit is as painted.
     expect(shade(half_way, 0, 0, 0, 6)[0] == 0.8f, "an unlit part is its colour");
+}
+
+// svc.mii's look (mii_face.hlsl tint_rgba, tint_extra): the colour times the tint moved toward it by the mix, before the
+// light, the emissive after it, and a faded part's alpha, whatever its chain and alpha test say.
+void test_mii_tint() {
+    MaterialShader shader;
+    if (!open(shader, "mii_face.hlsl")) return;
+    const float k[3] = {0.8f, 0.6f, 0.45f};
+    const auto draw = [&](float chain, float alpha_test, std::array<float, 8> look, std::uint32_t flags = 0) {
+        View view;
+        view.flags = flags;
+        shader.view(view);
+        Pixels p;
+        p.color = {0, 0, -100, 0};
+        p.color1 = {0, 0, 1, 0};
+        p.w[0] = 1.0f;
+        std::vector<float> c = {k[0], k[1], k[2], 1, 0, chain, alpha_test, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 2, 0};
+        c.insert(c.end(), look.begin(), look.end());
+        return shader.draw(p, c).front();
+    };
+    const std::array<float, 8> none{1, 1, 1, 1, 0, 0, 0, 0};
+    const Texel plain = draw(0, 0, none);
+    expect(plain[0] == k[0] && plain[1] == k[1] && plain[2] == k[2] && plain[3] == 1.0f, "no tint is the part's colour, bit for bit");
+    expect(draw(2, 1, none)[3] == 128.0f / 255.0f, "no tint keeps the holder's alpha");
+    const float tint[3] = {0.5f, 1.0f, 0.25f}, mix = 0.6f;
+    const Texel tinted = draw(0, 0, {tint[0], tint[1], tint[2], 1, 0.1f, 0.0f, 0.2f, mix});
+    const float glow[3] = {0.1f, 0.0f, 0.2f};
+    bool formula = true;
+    for (int c = 0; c < 3; ++c) {
+        formula &= std::fabs(tinted[c] - (k[c] * tint[c] * (1 - mix) + tint[c] * mix + glow[c])) < 0.002f;
+    }
+    expect(formula, "a tinted part is its colour times the tint, moved toward it, and its own light: " + std::to_string(tinted[0]));
+    for (const float chain : {0.0f, 2.0f, 3.0f}) {
+        const Texel faded = draw(chain, 1, {1, 1, 1, 0.35f, 0, 0, 0, 0});
+        expect(std::fabs(faded[3] - 0.35f) < 0.001f, "a faded part's alpha is its opacity, under chain " + std::to_string(chain) + ": " + std::to_string(faded[3]));
+    }
 }
 
 // ---- fur.hlsl: the enhanced shells' highlight (W4d). A strand lying across the view (T = +x), one light at 60 degrees
@@ -1426,6 +1463,7 @@ int main() {
     test_fur_highlight();
     test_mii_levels();
     test_mii_light();
+    test_mii_tint();
     test_particle_pixel();
     test_particle_vertex();
     test_movie();

@@ -303,6 +303,7 @@ void SceneFunction::executeDrawAfterIndirect() {
     CategoryList::execute(MR::DrawType_EffectDrawIndirect);
     CategoryList::execute(MR::DrawType_EffectDrawAfterIndirect);
     CategoryList::execute(MR::DrawType_OceanRingPipeInside);
+    luma::mii::drawFaded(false);  // the mods' faded Mii heads, over all that writes depth
     CategoryList::execute(MR::DrawType_WaterCameraFilter);
 }
 
