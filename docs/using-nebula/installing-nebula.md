@@ -169,6 +169,8 @@ By downloading the denoiser, you accept the [NVIDIA RTX SDKs License](https://gi
 
 Nebula checks GitHub for updates automatically on startup. To check manually, open **Settings** > **SYSTEM** > **UPDATES** > **Check for updates**. To disable automatic checks, set **Check at start** to **OFF** and select **Apply**.
 
+When a newer version is available, a notice at the title screen lists its changes. Where Nebula can update itself, **Update** installs the new version. **Later** closes the notice until you start Nebula again, and **Skip this version** stops it from appearing until an even newer version is released. You can still install a skipped version from the **UPDATES** page.
+
 All updates are cryptographically signed, and Nebula verifies the signature before installing.
 
 * **Windows:** Select **Update** on the **UPDATES** page. Nebula closes and Nebula Setup installs the new version.
