@@ -192,8 +192,38 @@ void test_pack(const fs::path& root) {
     expect(files_in(root / "cooked") == 1u, "and is cooked into the cache afterwards");
     const TexturePackPixels again = load("Wall");
     expect(again.format == TexelFormat::Bc7 && again.levels.size() == 7u, "the next load has it as BC7");
-    expect(load("Count").format == TexelFormat::Rgba8, "the HUD's stays RGBA8");
-    expect(load("Short").format == TexelFormat::Rgba8, "one with a lower level of a wrong size stays RGBA8");
+    // The HUD's and one with a lower level of a wrong size are not cooked. A cooked one is loaded beside each and waited
+    // for; an encoder's time later the cache still holds that one alone.
+    for (const char* name : {"Count", "Short"}) {
+        const fs::path one = root / name, cooked = root / (std::string(name) + "-cooked");
+        fs::create_directories(one / TexturePacks::kGameId);
+        for (const fs::directory_entry& entry : fs::directory_iterator(pack)) {
+            const std::string stem = entry.path().stem().string();
+            if (stem == "Wall" || stem == name || stem == std::string(name) + "_mip1") {
+                fs::copy_file(entry.path(), one / TexturePacks::kGameId / entry.path().filename());
+            }
+        }
+        TexturePacks packs;
+        packs.set_block_forms({true, true, false});
+        packs.set_cache_folder(cooked);
+        TexturePackSettings settings;
+        settings.packs = {one};
+        settings.preload = true;
+        settings.budget_bytes = 64ull << 20;
+        packs.configure(settings);
+        std::vector<std::pair<std::uint32_t, TexturePackPixels>> uploads;
+        std::size_t arrived = 0;
+        (void)galaxy::test_wait([&] {
+            packs.begin_frame();
+            (void)packs.pump(uploads);
+            arrived += uploads.size();
+            uploads.clear();
+            return arrived == 2u && files_in(cooked) >= 1u;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        expect(arrived == 2u && files_in(cooked) == 1u,
+               name == std::string("Count") ? "the HUD's is not cooked" : "one with a lower level of a wrong size is not cooked");
+    }
 }
 
 int survey(const fs::path& folder, const fs::path& table) {
