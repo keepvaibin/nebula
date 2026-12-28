@@ -101,6 +101,7 @@ bool hold_to(unsigned count) {
 struct Urgent {
     std::thread::id caller;
     std::atomic<std::uint32_t> by_pool{0u};
+    std::chrono::steady_clock::time_point patience{};  // until then the caller waits for a thread of the pool
 };
 
 void started(unsigned) {
@@ -257,7 +258,9 @@ int main(int argc, char** argv) {
         // of its own as in the game. The process is held to four processors first, as a runner of four is: the pool is
         // sized from those, not from the machine's (more spinning threads than processors and any thread, a caller too,
         // waits out the system's whole time slice whatever the pool does; a server's slices are longer than the normal
-        // pass). No thread is spare: the threads take the urgent pass's ranges between their own, so it ends first.
+        // pass). No thread is spare: the threads take the urgent pass's ranges between their own. The normal pass has items
+        // left until the urgent one has ended, and the urgent caller waits for a thread of the pool in its first item, so
+        // a busy machine only makes it slower: a pool that kept its threads in the normal pass never answers.
         if (hold_to(4u)) {
             check(galaxy::logical_cores() == 4u, "a process held to four processors counts four");
         }
@@ -269,31 +272,45 @@ int main(int argc, char** argv) {
             // The pool and its two callers (the game thread, the render thread) fit the processors.
             check(threads + 2u <= galaxy::logical_cores(), "the pool and its two callers fit the processors");
             WorkerPool pool(threads, nullptr);
-            // The normal pass: 60 items of 2 ms for each thread and its caller (120 ms at best).
-            const std::uint32_t normal_items = 60u * (threads + 1u);
+            // The normal pass: items of 2 ms, more than kPatience of them for every thread and its caller; once the urgent
+            // pass has ended the rest are empty.
             using Clock = std::chrono::steady_clock;
+            constexpr std::chrono::seconds kPatience{30};
+            const std::uint32_t normal_items = 2u * 500u * static_cast<std::uint32_t>(kPatience.count()) * (threads + 1u);
             std::atomic<Clock::rep> normal_end{0};
-            std::thread normal_caller([&pool, &normal_end, normal_items] {
+            std::atomic<std::uint32_t> normal_started{0};
+            std::atomic<bool> urgent_done{false};
+            struct Normal {
+                std::atomic<std::uint32_t>& started;
+                std::atomic<bool>& stop;
+            } normal{normal_started, urgent_done};
+            std::thread normal_caller([&pool, &normal, &normal_end, normal_items] {
                 pool.run(normal_items, 1u,
-                         [](void*, std::uint32_t first, std::uint32_t last) {
-                             spin_for(2000 * static_cast<int>(last - first));
+                         [](void* context, std::uint32_t first, std::uint32_t last) {
+                             Normal& n = *static_cast<Normal*>(context);
+                             n.started.fetch_add(last - first);
+                             if (!n.stop.load()) spin_for(2000 * static_cast<int>(last - first));
                          },
-                         nullptr);
+                         &normal);
                 normal_end.store(Clock::now().time_since_epoch().count());
             });
-            spin_for(6000);
+            // Every thread of the pool and the caller are inside the normal pass: more items than that have begun.
+            while (normal_started.load() < 2u * (threads + 1u)) std::this_thread::yield();
             Urgent urgent;
             urgent.caller = std::this_thread::get_id();
+            urgent.patience = Clock::now() + kPatience;
             const Clock::time_point published = Clock::now();
             pool.run(32u, 1u, [](void* context, std::uint32_t first, std::uint32_t last) {
                 Urgent& u = *static_cast<Urgent*>(context);
                 for (std::uint32_t i = first; i < last; ++i) {
                     if (std::this_thread::get_id() != u.caller) u.by_pool.fetch_add(1u);
+                    while (u.by_pool.load() == 0u && Clock::now() < u.patience) std::this_thread::yield();
                     spin_for(500);
                 }
             }, &urgent, WorkerPool::Lane::urgent);
             const Clock::time_point urgent_end = Clock::now();
             const bool first = normal_end.load() == 0;
+            urgent_done.store(true);
             normal_caller.join();
             const auto ms = [published](Clock::time_point at) {
                 return std::chrono::duration<double, std::milli>(at - published).count();
