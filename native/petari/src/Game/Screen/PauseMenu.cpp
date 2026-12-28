@@ -106,6 +106,7 @@ void PauseMenu::init(const TableIter& /*rIter*/) {
         MR::hidePaneRecursive(this, "LetterButton");
     }
 
+    NebulaPauseSettingsButton::makeRoom(this);
     mSettingsButton = new NebulaPauseSettingsButton();
     mSettingsButton->initWithoutIter();
 

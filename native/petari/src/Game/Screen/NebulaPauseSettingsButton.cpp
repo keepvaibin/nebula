@@ -14,10 +14,27 @@
 #include "Game/System/LumaCore.hpp"
 
 namespace {
-    // The middle of the pause menu's lower band, between its counters' two rows (4 and -32 about their pane at -147).
-    const f32 cBandMiddle = -161.0f;
-    // The button at the size of the counters beside it.
-    const f32 cScale = 0.62f;
+    // The column between the menu's bands (their edges are at 77 and -123): its middle, a little above theirs for the
+    // buttons' shadows, and the step from one button to the next.
+    const f32 cColumnMiddle = -22.0f;
+    const f32 cColumnStep = 64.0f;
+    // A button is 77 high in the layout and grows by 15 % while it is pointed at: at this size three stay clear of each
+    // other and of the bands.
+    const f32 cScale = 0.68f;
+
+    // The layout's two buttons, each so many steps above the column's middle.
+    void placeInColumn(LayoutActor* pLayout, f32 upper, f32 lower) {
+        Ui::Pane* pGroup = MR::getPane(pLayout, "BackButton");
+        Ui::Pane* pUpper = MR::getPane(pLayout, "BackUp");
+        Ui::Pane* pLower = MR::getPane(pLayout, "BackDown");
+        if (pGroup == nullptr || pUpper == nullptr || pLower == nullptr) {
+            return;
+        }
+        pGroup->mScale = Vec2f(cScale, cScale);
+        pGroup->mTranslate.y = cColumnMiddle;
+        pUpper->mTranslate.y = upper * cColumnStep / cScale;
+        pLower->mTranslate.y = lower * cColumnStep / cScale;
+    }
 };  // namespace
 
 NebulaPauseSettingsButton::NebulaPauseSettingsButton() : LayoutActor("NebulaPauseSettings", true), mButton(nullptr) {
@@ -34,18 +51,13 @@ void NebulaPauseSettingsButton::init(const TableIter& /*rIter*/) {
     pManager->mLayoutName = new char[sizeof(cLayoutName)];
     memcpy(pManager->mLayoutName, cLayoutName, sizeof(cLayoutName));
 
-    // The menu's lower button alone, moved down into the band.
+    // The menu's lower button alone, in the middle of the column.
     Ui::Pane* pRoot = pManager->mLayout->mpRootPane;
     for (Ui::Pane* pChild : pRoot->GetChildList()) {
         pChild->SetVisible(MR::isEqualString(pChild->mName, "BackButton"));
     }
     MR::hidePane(this, "NBackUp");
-    Ui::Pane* pGroup = MR::getPane(this, "BackButton");
-    Ui::Pane* pLower = MR::getPane(this, "BackDown");
-    if (pGroup != nullptr && pLower != nullptr) {
-        pGroup->mScale = Vec2f(cScale, cScale);
-        pGroup->mTranslate.y = cBandMiddle - pLower->mTranslate.y * cScale;
-    }
+    ::placeInColumn(this, 0.0f, 0.0f);
     MR::Text16 label;
     NebulaUi::getText(label, "SettingsTitle");
     MR::setTextBoxMessageRecursive(this, "NBackDown", label.c_str());
@@ -56,6 +68,10 @@ void NebulaPauseSettingsButton::init(const TableIter& /*rIter*/) {
     // the save's) and under Luigi's letter, as the menu's own buttons are.
     MR::connectToSceneLayoutOnPauseMovementCalcAnim(this);
     kill();
+}
+
+void NebulaPauseSettingsButton::makeRoom(LayoutActor* pPauseMenu) {
+    ::placeInColumn(pPauseMenu, 1.0f, -1.0f);
 }
 
 void NebulaPauseSettingsButton::control() {
