@@ -3095,8 +3095,13 @@ void RendererVk::present_swapchain_image() {
         stats_.pace_wait_max_ms = std::max(stats_.pace_wait_max_ms, pace_wait_ms);
     }
     // Presents per second over the last second (the FRAME RATE row).
+#if defined(_WIN32)
+    const unsigned dlss_pictures = streamline::frames_presented();
+#else
+    constexpr unsigned dlss_pictures = 1u;
+#endif
     if (present_rate_.note(present_end, galaxy::qpc_frequency(),
-                           pictures_per_present(frame_generation_running(), frame_generation_allowed(), swapchain_fsr_, streamline::frames_presented()))) {
+                           pictures_per_present(frame_generation_running(), frame_generation_allowed(), swapchain_fsr_, dlss_pictures))) {
         measured_present_hz_.store(present_rate_.presents_hz(), std::memory_order_relaxed);
         host_window::note_present_rate(present_rate_);
     }
