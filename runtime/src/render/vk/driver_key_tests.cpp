@@ -3,6 +3,7 @@
 // The Vulkan driver key (device_quirks_vk.h), which names the Vulkan pipeline cache file: one file per device, driver
 // build and pipeline cache UUID.
 #include "attachment_usage_vk.h"
+#include "barriers_vk.h"
 #include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/vk/device_quirks_vk.h"
 
@@ -210,8 +211,23 @@ bool bloom_level_1_is_capped_on_shared_memory() {
     return ok;
 }
 
+// Every vkCmdBlitImage is guarded by the copy uses: synchronization2's COPY stage does not cover a blit.
+bool the_copy_uses_cover_a_blit() {
+    using galaxy::render::vk::scope_of;
+    using galaxy::render::vk::stages_v1;
+    bool ok = true;
+    for (const galaxy::render::gpu::Use use : {galaxy::render::gpu::Use::CopySource, galaxy::render::gpu::Use::CopyDest}) {
+        const VkPipelineStageFlags2 stages = scope_of(use, false).stages;
+        ok &= expect((stages & VK_PIPELINE_STAGE_2_BLIT_BIT) != 0u, "a copy use waits for blits and they for it");
+        ok &= expect((stages & VK_PIPELINE_STAGE_2_COPY_BIT) != 0u, "and copies");
+        ok &= expect(stages_v1(stages, true) == VK_PIPELINE_STAGE_TRANSFER_BIT, "without synchronization2: the transfer stage");
+    }
+    return ok;
+}
+
 int main() {
     bool ok = true;
+    ok &= the_copy_uses_cover_a_blit();
     ok &= the_depth_format_follows_the_driver_and_tracing();
     ok &= only_pass_images_are_transient();
     ok &= bloom_level_1_is_capped_on_shared_memory();
