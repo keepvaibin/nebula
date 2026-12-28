@@ -362,6 +362,11 @@ function makeMarked() {
         if (!alert) return `<blockquote>\n${html}</blockquote>\n`;
         const kind = alert[1].toLowerCase();
         html = html.slice(alert[0].length).replace(/^<\/p>\s*/, '');
+        // A tip that opens with a linked page's name in bold, then what it is about: that page's banner.
+        const page =
+          kind === 'tip' &&
+          /^<strong><a href="([^"]+)">(.+?)<\/a><\/strong>\s*(.+?)<\/p>\s*$/s.exec(html);
+        if (page) return bannerLink(page[1], page[2], page[3]);
         if (!html.startsWith('<')) html = `<p>${html}`;
         const titles = {
           note: 'Note',
@@ -528,6 +533,11 @@ function breadcrumb(site, doc) {
   );
   links.push(`<li><span aria-current="page">${escapeHtml(doc.navTitle || doc.title)}</span></li>`);
   return `<nav class="docs-breadcrumb" aria-label="Breadcrumb"><ol>${links.join('')}</ol></nav>`;
+}
+
+/** A link to one page across the whole column; `name` and `text` are HTML. */
+function bannerLink(href, name, text) {
+  return `<a class="docs-banner" href="${href}"><span class="docs-banner-body"><strong>${name}</strong><span class="docs-card-text">${text}</span></span><span class="docs-banner-arrow" aria-hidden="true">→</span></a>\n`;
 }
 
 function card(depth, doc, extra = '') {
@@ -722,6 +732,9 @@ function renderHub(ctx) {
         .join('')}</ul></article>`;
     })
     .join('');
+  const bannerPage = text.banner && byKey.get(text.banner.page);
+  if (text.banner && !bannerPage)
+    throw new Error(`site.json: the banner links to no page: ${text.banner.page}`);
   const popular = text.popular
     .map((key) => byKey.get(key))
     .filter(Boolean)
@@ -734,7 +747,7 @@ function renderHub(ctx) {
 <section class="docs-hero"><h1>${escapeHtml(hub.title)}</h1><p class="docs-lead">${escapeHtml(hub.description)}</p>
 ${searchBox(site, depth, 'hub')}
 ${popular ? `<div class="docs-popular"><h2 id="popular">${escapeHtml(text.popularLabel)}</h2><ul>${popular}</ul></div>` : ''}
-<p class="docs-notice"><strong>${escapeHtml(site.docs.preview)}</strong> ${escapeHtml(site.docs.previewText)} <a href="${r}play/mods/">${escapeHtml(text.playerTipLink)}</a></p></section>
+<p class="docs-notice"><strong>${escapeHtml(site.docs.preview)}</strong> ${escapeHtml(site.docs.previewText)} <a href="${r}play/mods/">${escapeHtml(text.playerTipLink)}</a></p>${bannerPage ? bannerLink(r + bannerPage.path, escapeHtml(bannerPage.title), escapeHtml(text.banner.text)) : ''}</section>
 ${paths ? `<section class="docs-band" aria-labelledby="band-paths"><h2 id="band-paths">${escapeHtml(text.pathsHeading)}</h2><div class="docs-section-grid">${paths}</div></section>` : ''}
 ${startCards ? `<section class="docs-band" aria-labelledby="band-start"><h2 id="band-start">${escapeHtml(text.startHeading)}</h2><p class="docs-band-intro">${escapeHtml(text.startIntro)}</p><ol class="docs-steps">${startCards}</ol></section>` : ''}
 ${bands}

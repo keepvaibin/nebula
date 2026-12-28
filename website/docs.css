@@ -853,6 +853,46 @@ a.docs-nav-heading[aria-current='page'] {
   color: #c3a6ff;
 }
 
+/* A banner: one page's link across the column */
+.docs-banner {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin: 0 0 26px;
+  padding: 20px 24px;
+  background: linear-gradient(100deg, #14305c, #241a4d);
+  border: 1px solid #4a74b8;
+  border-radius: 14px;
+  text-decoration: none !important;
+  transition:
+    border-color 0.15s,
+    transform 0.15s;
+}
+.docs-banner:hover {
+  border-color: #8fc8f5;
+  transform: translateY(-2px);
+}
+.docs-banner-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+}
+.docs-banner strong {
+  font: 20px/1.3 var(--display);
+  color: var(--heading);
+}
+.docs-banner .docs-card-text {
+  color: var(--ink);
+}
+.docs-banner-arrow {
+  font-size: 24px;
+  color: #8fc8f5;
+}
+.docs-hero .docs-banner {
+  margin: 26px 0 0;
+}
+
 /* A block the reader opens (a challenge's solution) */
 .docs-details {
   margin: 0 0 22px;

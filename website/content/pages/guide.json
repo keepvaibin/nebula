@@ -95,6 +95,7 @@
     "iphone-ipad": {
       "div_1": "IPHONE & IPAD",
       "heading_1": "iPhone and iPad",
+      "link_1": "First time? Follow the step-by-step guide →",
       "paragraph_1": "There is no App Store version. You build Nebula on a Mac and install it yourself. It needs iOS or iPadOS 16 or later. So far it has only been tested in Apple’s iOS Simulator, not on a real iPhone or iPad.",
       "subheading_1": "What you need",
       "paragraph_2": "A Mac with Apple silicon and Xcode, the build tools the macOS build uses, and, for a real device, a paid Apple Developer Program account.",

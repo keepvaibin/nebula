@@ -7,6 +7,10 @@ contentType: get-started
 
 ## About LumaLink
 
+> [!TIP]
+> **[HD cutscenes & Switch (Hagi) assets](hd-cutscenes-and-switch-assets.md)**
+> How to use the HD cutscenes from your own Switch copy or Wii cutscenes you upscaled yourself, and why Switch textures don't work in Nebula yet.
+
 LumaLink is the official modding toolkit for Nebula on Windows, Linux, and macOS. It includes:
 
 * The **LumaLink** desktop app.
@@ -107,9 +111,9 @@ LumaLink Setup requires glibc 2.35 or later (for example, Ubuntu 22.04+, Debian 
 | **Add LumaLink to PATH** | On | Makes `lumalink` available in every new terminal window. |
 | **Start menu shortcut** (Windows), **Applications menu entry** (Linux), or **Add to Applications** (macOS) | On | Adds the LumaLink desktop app to your application launcher. |
 | **Desktop shortcut** | Off | Creates a shortcut to LumaLink on your desktop. |
-| **Check for updates when LumaLink starts** | On | Prompts when a newer release is available. See [Updating LumaLink](#updating-lumalink). |
+| **Check for updates when LumaLink starts** | On | Tells you when a newer release is available, as described in [Updating LumaLink](#updating-lumalink). |
 
-You can also customize the install directory. Re-running Setup remembers your previous selections.
+You can also choose the install directory. Setup remembers your selections when you run it again.
 
 ### Where LumaLink is installed
 
@@ -126,7 +130,7 @@ Uninstalling LumaLink does not delete your mod projects. It removes installed SD
 When **Add LumaLink to PATH** is enabled, any new terminal session can run `lumalink` from any directory. Existing terminals must be restarted to pick up the change.
 
 * **Windows:** Adds LumaLink's folder to your user `PATH` variable (leaving the system `PATH` untouched).
-* **Linux and macOS:** Writes `env` and `env.fish` inside the install folder and appends one sourced line ending with `# LumaLink Setup` to `~/.profile`, `~/.bashrc`, `~/.bash_profile`, `~/.zshenv`, and `~/.config/fish/conf.d/lumalink.fish`. Uninstalling removes these lines automatically.
+* **Linux and macOS:** Writes `env` and `env.fish` inside the install folder and appends one sourced line ending with `# LumaLink Setup` to `~/.profile`, `~/.bashrc`, `~/.bash_profile`, `~/.zshenv`, and `~/.config/fish/conf.d/lumalink.fish`. These lines are removed again when you uninstall LumaLink.
 
 If you opt out of modifying `PATH`, invoke LumaLink by its full path (for example, `~/.local/share/lumalink/lumalink --help`).
 

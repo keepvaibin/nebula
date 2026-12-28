@@ -7,12 +7,17 @@ contentType: get-started
 
 ## About installing mods
 
+> [!TIP]
+> **[HD cutscenes & Switch (Hagi) assets](hd-cutscenes-and-switch-assets.md)**
+> How to use the HD cutscenes from your own Switch copy or Wii cutscenes you upscaled yourself, and why Switch textures don't work in Nebula yet.
+
 You install and manage mods directly inside Nebula on the **Mods** page in **Settings**. Nebula supports:
 
 * **`.luma` files:** Native mods built with LumaLink.
 * **`.lumas` files:** Modpacks bundling multiple `.luma` mods in a predefined load order.
 * **Riivolution packs and loose folders:** Asset replacements structured after Wii disc layouts.
 * **Dolphin texture packs:** High-resolution replacement texture packs.
+* **Replacement cutscenes:** HD videos in a `movies` folder. See [HD cutscenes & Switch (Hagi) assets](hd-cutscenes-and-switch-assets.md).
 
 > [!NOTE]
 > Wii mods that inject PowerPC assembly patches cannot run directly because Nebula executes native platform code rather than Wii binaries. Nebula flags unsupported code patches during import. Many legacy Wii mods can be converted into `.luma` packages with LumaLink—see [Converting existing mods](../how-tos/converting-existing-mods.md).

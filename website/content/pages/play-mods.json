@@ -38,6 +38,10 @@
     },
     "supported": {
       "div_1": "COMPATIBILITY",
+      "label_1": "New guide",
+      "subheading_1": "HD cutscenes & Switch (Hagi) assets",
+      "label_2": "→",
+      "paragraph_4": "Play the HD cutscenes from your own Switch copy, or Wii cutscenes you upscaled.",
       "heading_1": "Supported mods",
       "paragraph_1": ".luma mods, Riivolution packs, disc file replacements, Dolphin texture packs and replacement movies.",
       "paragraph_2": "Wii code patches cannot run in a native game, and Nebula lists them at import.",
@@ -65,7 +69,7 @@
       "div_1": "TEXTURES & MOVIES",
       "heading_1": "Texture packs and movies",
       "paragraph_1": "Dolphin texture packs use tex1_ file names. Texture packs On loads images as needed; Preload loads all of them at startup and uses more memory.",
-      "paragraph_2": "On Windows, replacement movies go in the movies folder, named like the game’s videos (for example PrologueA.mp4), as MP4, MKV or WebM. 4K video needs hardware video decoding."
+      "paragraph_2": "Replacement movies go in the movies folder, named like the game’s videos (for example PrologueA.mp4). Windows plays MP4, MKV and WebM. On macOS, Linux and Android, convert them to .nmov first. 4K video needs hardware video decoding."
     },
     "mod-help": {
       "div_1": "TROUBLESHOOTING",

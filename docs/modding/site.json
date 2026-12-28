@@ -61,7 +61,11 @@
       "reference/services/save.md",
       "reference/validator-rules.md"
     ],
-    "playerTipLink": "see Using mods."
+    "playerTipLink": "see Using mods.",
+    "banner": {
+      "page": "get-started/hd-cutscenes-and-switch-assets.md",
+      "text": "How to use the HD cutscenes from your own Switch copy or Wii cutscenes you upscaled yourself, and why Switch textures don't work in Nebula yet."
+    }
   },
   "footer": {
     "legal": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.",

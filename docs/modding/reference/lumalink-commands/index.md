@@ -30,6 +30,10 @@ children:
 
 ## About LumaLink commands
 
+> [!TIP]
+> **[HD cutscenes & Switch (Hagi) assets](../../get-started/hd-cutscenes-and-switch-assets.md)**
+> How to use the HD cutscenes from your own Switch copy or Wii cutscenes you upscaled yourself, and why Switch textures don't work in Nebula yet.
+
 Run `lumalink COMMAND --help` to display help for a specific command, or `lumalink --help` to list all commands.
 
 The LumaLink desktop app runs the same underlying commands through its UI. For a mapping of screens and buttons to CLI commands, see [The LumaLink window](window.md).

@@ -16,6 +16,7 @@ If you are new to modding Nebula, follow these articles in order. By the end of 
 | [Quickstart for Nebula mods](quickstart.md) | |
 | [Learn LumaScript](learn-lumascript/index.md) | |
 | [Installing mods](installing-mods.md) | |
+| [HD cutscenes & Switch (Hagi) assets](hd-cutscenes-and-switch-assets.md) | |
 | [Modding glossary](glossary.md) | |
 
 ## Further reading

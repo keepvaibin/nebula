@@ -14,6 +14,7 @@ Nebula mods can replace or add game assets, patch data tables, customize ray-tra
 Install mods and modpacks, manage load order, and switch between saved mod profiles.
 
 * [Installing mods](get-started/installing-mods.md)
+* [HD cutscenes & Switch (Hagi) assets](get-started/hd-cutscenes-and-switch-assets.md)
 * [About permissions](concepts/permissions.md)
 * [When a mod fails](concepts/when-a-mod-fails.md)
 
