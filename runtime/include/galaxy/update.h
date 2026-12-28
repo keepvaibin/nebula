@@ -27,7 +27,7 @@ inline constexpr int kFreshBudgetMs = 400;
 
 struct Release {
     std::string version;  // "2.1.0" or "2.1.0-beta.3"
-    std::string notes;    // plain text, UTF-8, at most 1500 bytes
+    std::string notes;    // plain text, UTF-8, at most 1500 UTF-16 units (plain_notes)
     std::string tag;
     std::string package_url;
     std::string manifest_url;
@@ -121,7 +121,8 @@ bool start_setup_update();
 [[nodiscard]] bool takes(std::string_view installed, std::string_view version) noexcept;
 // RSA PKCS#1 v1.5 with SHA-256 over `data`, against the Nebula release key.
 [[nodiscard]] bool verify_signature(std::string_view data, std::string_view signature_base64) noexcept;
-// Release notes as GitHub holds them (Markdown) as plain text, cut at a line end before `limit` bytes.
-[[nodiscard]] std::string plain_notes(std::string_view markdown, std::size_t limit);
+// A release's body as GitHub holds it (Markdown) as plain text: its summary block, `<!-- nebula-summary -->` to
+// `<!-- /nebula-summary -->`, or all of it without one; longer than `limit` UTF-16 units, cut as ui::notice_notes cuts.
+[[nodiscard]] std::string plain_notes(std::string_view body, std::size_t limit);
 
 }  // namespace galaxy::update

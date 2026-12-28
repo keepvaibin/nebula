@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 
 namespace {
     int sFailures = 0;
@@ -146,6 +147,44 @@ int main() {
             expect(scrollAt(top, high, thumb, over, top + 500.0f) == 0.0f && scrollAt(top, high, thumb, over, top - 900.0f) == over,
                    "past the track's ends the list stops at its own");
         }
+    }
+    // An update's notice (its window's middle at 0, up positive): head, notes and answers never lie over each other, the
+    // window stays on the screen, and the notes scroll from their first line to their last, no further.
+    {
+        const f32 pad = 26.0f, answers = 52.0f, pitch = 15.12f, least = 180.0f;
+        for (f32 screen = 260.0f; screen <= 456.0f; screen += 28.0f) {
+            for (f32 head = 17.0f; head <= 60.0f; head += 19.0f) {
+                for (const s32 lines : {0, 1, 7, 8, 9, 12, 48, 130}) {
+                    const f32 most = screen - cMargin * 2.0f;
+                    const Notice at = notice(least, most, pad, head, answers, lines, pitch);
+                    const f32 top = at.mHeight * 0.5f;
+                    const f32 answersTop = -top + answers;
+                    expect(at.mHeight >= least && at.mHeight <= most + 0.01f, "a notice's window on the screen", at.mHeight, most);
+                    expect(at.mHeadY + head * 0.5f <= top - pad + 0.01f, "its head under the window's edge", at.mHeadY, top);
+                    expect(at.mTop <= at.mHeadY - head * 0.5f - cNoticeGap + 0.01f, "the notes under the head", at.mTop, at.mHeadY);
+                    expect(at.mBottom >= answersTop + cNoticeGap - 0.01f, "the notes above the answers", at.mBottom, answersTop);
+                    const f32 high = at.mTop - at.mBottom;
+                    const f32 whole = high / pitch;
+                    expect(std::fabs(whole - std::round(whole)) < 0.01f && (whole > 0.5f) == (lines > 0), "whole lines are shown", whole, lines);
+                    expect(std::fabs(high + at.mOver - pitch * static_cast< f32 >(lines)) < 0.05f && at.mOver >= 0.0f, "the scroll reaches the last line", at.mOver,
+                           lines);
+                    for (f32 asked = -400.0f; asked <= 2400.0f; asked += 6.7f) {
+                        for (const bool moving : {false, true}) {
+                            const f32 scroll = noticeScroll(asked, at.mOver, pitch, moving);
+                            expect(scroll >= 0.0f && scroll <= at.mOver + 0.01f, "the notes' scroll between its ends", scroll, at.mOver);
+                            const f32 line = scroll / pitch;
+                            expect(moving || std::fabs(line - std::round(line)) < 0.01f, "a whole line at rest", line, asked);
+                            expect(!(moving && asked > 0.0f && asked < at.mOver) || scroll == asked, "a drag is followed as it moves", scroll,
+                                   asked);
+                        }
+                    }
+                }
+            }
+        }
+        // A 16:9 screen at the menu's own text size: eight lines need no scroll bar.
+        expect(notice(least, 432.0f, pad, 17.0f, answers, 8, pitch).mOver == 0.0f, "eight lines fit whole");
+        expect(notice(least, 432.0f, pad, 17.0f, answers, 48, pitch).mOver > 0.0f, "forty-eight lines scroll");
+        expect(notice(least, 432.0f, pad, 17.0f, answers, 1, pitch).mHeight == least, "one line keeps the window's least height");
     }
     // The colours.
     {

@@ -27,9 +27,6 @@ constexpr std::uintptr_t kKeyUp = 0x26u;
 constexpr std::uintptr_t kKeyRight = 0x27u;
 constexpr std::uintptr_t kKeyDown = 0x28u;
 
-// The notice's page fits on the screen with its notes' head: the full notes are on the release's page.
-constexpr std::size_t kNotesUnits = 400u;
-constexpr std::size_t kNotesLines = 8u;
 constexpr std::size_t kVersionUnits = 64u;
 
 LauncherModel s_model;
@@ -98,9 +95,9 @@ bool launcher_key(std::uintptr_t key, bool was_down, bool accept) noexcept {
         action = LauncherAction::Accept;
     } else {
         switch (key) {
-        case kKeyUp:
+        case kKeyUp: action = LauncherAction::Up; break;
+        case kKeyDown: action = LauncherAction::Down; break;
         case kKeyLeft: action = LauncherAction::Previous; break;
-        case kKeyDown:
         case kKeyRight: action = LauncherAction::Next; break;
         case kKeyReturn:
         case kKeySpace: action = LauncherAction::Accept; break;
@@ -117,7 +114,7 @@ void launcher_offer_update(std::string_view version, std::string_view notes, boo
     {
         const std::lock_guard<std::mutex> lock(s_text_mutex);
         s_version = notice_code_points(version, kVersionUnits, 1u);
-        s_notes = notice_code_points(notes, kNotesUnits, kNotesLines);
+        s_notes = notice_code_points(notice_notes(notes, kNotesUnits, kNotesLines), kNotesUnits, kNotesLines);
     }
     s_model.offer_notice(installs);
 }

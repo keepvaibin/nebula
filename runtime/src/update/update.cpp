@@ -4,6 +4,7 @@
 // update_transport_*.cpp and update_install_*.cpp.
 #include "update_internal.h"
 #include "galaxy/path_text.h"
+#include "galaxy/ui/launcher_model.h"
 #include "galaxy/ui/settings_journal.h"
 
 #include "galaxy/atomic_file.h"
@@ -25,6 +26,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <utility>
 #include <variant>
 
 #if !defined(_WIN32)
@@ -43,7 +45,7 @@ constexpr std::size_t kMaxListingBytes = 8u << 20;   // a listing is a few hundr
 constexpr std::size_t kMaxManifestBytes = 4096u;
 constexpr std::size_t kMaxSignatureBytes = 65536u;
 constexpr std::uint64_t kMaxPackageBytes = 2ull << 30;  // a release without a size in the listing
-constexpr std::size_t kNotesLimit = 1500u;
+constexpr std::size_t kNotesLimit = ui::kNotesUnits;
 // As Nebula Setup reads it (installer/native/setup_engine.cpp, updater::FindNewer).
 constexpr const char* kReleasesUrl = "https://api.github.com/repos/keepvaibin/nebula/releases?per_page=30";
 
@@ -369,7 +371,42 @@ std::optional<Release> select_newer(std::string_view listing_json, std::string_v
     return best;
 }
 
-std::string plain_notes(std::string_view markdown, std::size_t limit) {
+namespace {
+
+// The comment `<!-- name -->` in `text` from `from` on, spaces around the name or not: its place and its end, or npos.
+std::pair<std::size_t, std::size_t> find_comment(std::string_view text, std::string_view name, std::size_t from) {
+    for (std::size_t at = from; (at = text.find("<!--", at)) != std::string_view::npos; at += 4u) {
+        const std::size_t begin = text.find_first_not_of(" \t", at + 4u);
+        if (begin == std::string_view::npos || !text.substr(begin).starts_with(name)) continue;
+        const std::size_t end = text.find_first_not_of(" \t", begin + name.size());
+        if (end != std::string_view::npos && text.substr(end).starts_with("-->")) return {at, end + 3u};
+    }
+    return {std::string_view::npos, std::string_view::npos};
+}
+
+// What of a release's body the notice shows: what stands between `<!-- nebula-summary -->` and `<!-- /nebula-summary -->`
+// (its first such block; GitHub's page shows neither mark, tools/release_check.ps1 refuses notes without them), or,
+// without both marks, all of it. Comments are left out, as GitHub leaves them out.
+std::string noted_part(std::string_view body) {
+    if (const auto open = find_comment(body, "nebula-summary", 0u); open.first != std::string_view::npos) {
+        const auto close = find_comment(body, "/nebula-summary", open.second);
+        if (close.first != std::string_view::npos) body = body.substr(open.second, close.first - open.second);
+    }
+    std::string out;
+    for (std::size_t at = 0; at < body.size();) {
+        const std::size_t open = body.find("<!--", at);
+        const std::size_t close = open == std::string_view::npos ? open : body.find("-->", open + 4u);
+        out += body.substr(at, close == std::string_view::npos ? std::string_view::npos : open - at);
+        if (close == std::string_view::npos) break;
+        at = close + 3u;
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string plain_notes(std::string_view body, std::size_t limit) {
+    const std::string markdown = noted_part(body);
     // As the Windows prompt shows them (ReleaseNotes.Plain): quotes and headings as their text, list items with a
     // dash, links as their text (and address when it differs), no emphasis or code marks, rules and repeated blank
     // lines dropped.
@@ -449,16 +486,7 @@ std::string plain_notes(std::string_view markdown, std::size_t limit) {
         }
     }
     while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
-    if (out.size() <= limit) return out;
-    std::size_t cut = out.rfind('\n', limit);
-    if (cut == std::string::npos || cut <= limit / 2u) {
-        cut = limit;
-        while (cut > 0u && (static_cast<unsigned char>(out[cut]) & 0xC0u) == 0x80u) --cut;  // not inside a character
-    }
-    out.resize(cut);
-    while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
-    out += "\n\xE2\x80\xA6";  // …
-    return out;
+    return ui::notice_notes(out, limit, std::string::npos);
 }
 
 // ---- The service ----

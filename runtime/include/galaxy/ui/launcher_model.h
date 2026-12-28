@@ -10,7 +10,7 @@
 
 namespace galaxy::ui {
 
-enum class LauncherAction { Previous, Next, Accept, Back, Ignore };
+enum class LauncherAction { Previous, Next, Up, Down, Accept, Back, Ignore };
 
 // The home screen of launcher mode: Play, Settings, Benchmark and Quit, and over them the update notice's page while one
 // is offered. The window, game and renderer share this state. Mutations hold mutex.
@@ -24,11 +24,14 @@ struct LauncherModel {
     // view(): the selected answer in bits 0-7, the page in bits 8-15, kLauncherView (the HOME Menu's views never have
     // it) and kNoBenchmark where the host cannot start the benchmark (no restart: iOS, Android's own launcher): the rows
     // are then Play, Settings, Quit. Pages: 0 the rows, 1 the notice's. The notice's page has kNoticeInstall where this
-    // install updates itself (its answers Update, Later), else its one answer Back.
+    // install updates itself (its answers Update, Later), else its one answer Back, and in the 8 bits from kNotesShift
+    // the steps Up and Down have moved its notes, down positive, modulo 256: the game, which lays the notes out, takes the
+    // change since the last view and holds it to the text's ends.
     static constexpr unsigned kNoticePage = 1u << 8;
     static constexpr unsigned kLauncherView = 1u << 16;
     static constexpr unsigned kNoBenchmark = 1u << 17;
     static constexpr unsigned kNoticeInstall = 1u << 18;
+    static constexpr unsigned kNotesShift = 19u;
     // The notice's answers where the install updates itself, in its order; Update is the one selected first.
     enum Notice : unsigned { NoticeUpdate, NoticeLater, NoticeNum };
 
@@ -43,6 +46,7 @@ struct LauncherModel {
     bool notice_held = false;
     bool installs = false;  // the notice offers Update (set with the offer)
     unsigned notice_answer = NoticeUpdate;
+    unsigned notes_steps = 0u;  // Up's and Down's on the notice's notes (view)
     bool notice_only = false;  // the notice shows alone (open_notice): leaving it goes on with the game
     bool benchmark = true;     // set before the screen opens
 
@@ -85,7 +89,8 @@ struct LauncherModel {
     int view() {
         if (!visible.load(std::memory_order_acquire)) return -1;
         const std::lock_guard<std::mutex> lock(mutex);
-        const unsigned shown = notice_page ? kNoticePage | (installs ? kNoticeInstall | notice_answer : 0u) : row;
+        const unsigned shown =
+            notice_page ? kNoticePage | (installs ? kNoticeInstall | notice_answer : 0u) | (notes_steps & 0xFFu) << kNotesShift : row;
         return static_cast<int>(shown | kLauncherView | (benchmark ? 0u : kNoBenchmark));
     }
 
@@ -113,9 +118,18 @@ struct LauncherModel {
     }
 
     Effect key(LauncherAction action, bool was_down) {
-        if (was_down && action != LauncherAction::Previous && action != LauncherAction::Next) return Effect::None;
+        const bool moves = action != LauncherAction::Accept && action != LauncherAction::Back;
+        if (was_down && !moves) return Effect::None;
         const std::lock_guard<std::mutex> lock(mutex);
         if (!visible.load(std::memory_order_relaxed)) return Effect::None;
+        // Up and Down go along the rows; on the notice's page, whose answers are side by side, they move its notes.
+        if (action == LauncherAction::Up || action == LauncherAction::Down) {
+            if (paged()) {
+                notes_steps += action == LauncherAction::Down ? 1u : ~0u;
+                return Effect::None;
+            }
+            action = action == LauncherAction::Up ? LauncherAction::Previous : LauncherAction::Next;
+        }
         switch (action) {
         case LauncherAction::Previous:
             if (choosing()) {
@@ -133,7 +147,7 @@ struct LauncherModel {
             return Effect::None;
         case LauncherAction::Accept: return accept();
         case LauncherAction::Back: return leave_page();  // the rows have nothing to go back to
-        case LauncherAction::Ignore: return Effect::None;
+        default: return Effect::None;
         }
         return Effect::None;
     }
@@ -179,6 +193,29 @@ private:
     }
 };
 
+// The notes the update notice holds and scrolls, in UTF-16 units and lines: the update check keeps as many (update.cpp),
+// the game has the room (cLauncherNotesUnits, NebulaSettingsMenu.cpp), and tools/release_check.ps1 holds each release's
+// summary to them.
+inline constexpr std::size_t kNotesUnits = 1500u;
+inline constexpr std::size_t kNotesLines = 48u;
+
+// The code point of the UTF-8 `text` at `at`, which goes past it; a byte of a malformed sequence is U+FFFD.
+inline char32_t notice_code_point(std::string_view text, std::size_t& at) {
+    const auto lead = static_cast<unsigned char>(text[at]);
+    const std::size_t length = lead < 0x80u ? 1u : (lead >> 5) == 0x6u ? 2u : (lead >> 4) == 0xEu ? 3u : (lead >> 3) == 0x1Eu ? 4u : 0u;
+    char32_t code = length == 1u ? lead : length == 2u ? (lead & 0x1Fu) : length == 3u ? (lead & 0x0Fu) : (lead & 0x07u);
+    bool valid = length != 0u && at + length <= text.size();
+    for (std::size_t k = 1; valid && k < length; ++k) {
+        const auto next = static_cast<unsigned char>(text[at + k]);
+        valid = (next & 0xC0u) == 0x80u;
+        code = (code << 6) | (next & 0x3Fu);
+    }
+    constexpr char32_t kLeast[] = {0, 0, 0x80, 0x800, 0x10000};
+    valid = valid && code >= kLeast[length] && code <= 0x10FFFFu && (code < 0xD800u || code > 0xDFFFu);
+    at += valid ? length : 1u;
+    return valid ? code : char32_t{0xFFFDu};
+}
+
 // The update notice's text for the game (launcher_text): UTF-8 as code points, at most `limit` UTF-16 units of them
 // (the game's room) and `lines` lines, without control characters but line breaks; a malformed sequence becomes U+FFFD.
 inline std::u32string notice_code_points(std::string_view text, std::size_t limit, std::size_t lines) {
@@ -187,21 +224,8 @@ inline std::u32string notice_code_points(std::string_view text, std::size_t limi
     std::size_t breaks = 0;
     std::size_t i = 0;
     while (i < text.size()) {
-        const auto lead = static_cast<unsigned char>(text[i]);
-        const std::size_t length = lead < 0x80u ? 1u : (lead >> 5) == 0x6u ? 2u : (lead >> 4) == 0xEu ? 3u : (lead >> 3) == 0x1Eu ? 4u : 0u;
-        char32_t code = length == 1u ? lead : length == 2u ? (lead & 0x1Fu) : length == 3u ? (lead & 0x0Fu) : (lead & 0x07u);
-        bool valid = length != 0u && i + length <= text.size();
-        for (std::size_t k = 1; valid && k < length; ++k) {
-            const auto next = static_cast<unsigned char>(text[i + k]);
-            valid = (next & 0xC0u) == 0x80u;
-            code = (code << 6) | (next & 0x3Fu);
-        }
-        constexpr char32_t kLeast[] = {0, 0, 0x80, 0x800, 0x10000};
-        valid = valid && code >= kLeast[length] && code <= 0x10FFFFu && (code < 0xD800u || code > 0xDFFFu);
-        i += valid ? length : 1u;
-        if (!valid) {
-            code = 0xFFFDu;
-        } else if (code < 0x20u && code != u'\n') {
+        const char32_t code = notice_code_point(text, i);
+        if (code < 0x20u && code != u'\n') {
             continue;  // control characters: the game's text writer reads U+001A as a tag's start
         }
         const std::size_t width = code > 0xFFFFu ? 2u : 1u;
@@ -212,6 +236,42 @@ inline std::u32string notice_code_points(std::string_view text, std::size_t limi
         out.push_back(code);
     }
     return out;
+}
+
+// A release's notes (UTF-8) as the notice shows them: whole within `limit` UTF-16 units and `lines` lines. Longer ones end
+// where a line or a sentence does, then an ellipsis on a line of its own; a text with neither ends after a word.
+inline std::string notice_notes(std::string_view text, std::size_t limit, std::size_t lines) {
+    constexpr std::string_view kEllipsis = "\n\xE2\x80\xA6";  // two units and a line
+    std::size_t units = 0;
+    std::size_t line = 1;
+    std::size_t fits = 0;     // the bytes that leave the ellipsis its room
+    std::size_t whole = 0;    // of those, up to the last line's or sentence's end
+    std::size_t word = 0;     // and up to the last word's
+    bool sentence = false;    // the character before ends one, and closing marks after it
+    char32_t before = 0;
+    for (std::size_t i = 0; i < text.size();) {
+        const std::size_t at = i;
+        const char32_t code = notice_code_point(text, i);
+        if (code < 0x20u && code != U'\n') continue;  // never shown (notice_code_points)
+        if (units + 2u <= limit && line < lines) {
+            fits = at;
+            if (code == U'\n' || (sentence && (code == U' ' || before >= 0x3000u))) whole = at;
+            if (code == U'\n' || code == U' ') word = at;
+        }
+        units += code > 0xFFFFu ? 2u : 1u;
+        line += code == U'\n' ? 1u : 0u;
+        if (units > limit || line > lines) {
+            std::string cut(text.substr(0, whole != 0u ? whole : word != 0u ? word : fits));
+            while (!cut.empty() && (cut.back() == '\n' || cut.back() == ' ')) cut.pop_back();
+            return cut.append(kEllipsis);
+        }
+        // A number's point ends no sentence ("1. First").
+        const bool stop = code == U'!' || code == U'?' || code == 0x3002u || code == 0xFF01u || code == 0xFF1Fu ||
+                          (code == U'.' && !(before >= U'0' && before <= U'9'));
+        sentence = stop || (sentence && (code == U'"' || code == U')' || code == 0x201Du || code == 0x300Du || code == 0xFF09u));
+        before = code;
+    }
+    return std::string(text);
 }
 
 }  // namespace galaxy::ui

@@ -156,4 +156,35 @@ namespace NebulaSettingsLayout {
         const f32 at = run > 0.0f ? (top - thumb * 0.5f - y) / run : 0.0f;
         return over * (at < 0.0f ? 0.0f : at > 1.0f ? 1.0f : at);
     }
+
+    // An update's notice, its window's middle at 0 and up positive: its head `head` high, `lines` lines of notes `pitch`
+    // apart, and its answers `answers` high with the margin under them. The window is `least` high at the least and grows
+    // to `most`; notes too long for that show as many whole lines as fit, and scroll `mOver`.
+    const f32 cNoticeGap = 12.0f;  // the notes from the head and from the answers
+    struct Notice {
+        f32 mHeight;
+        f32 mHeadY;   // the head's middle
+        f32 mTop;     // the notes' box
+        f32 mBottom;
+        f32 mOver;
+    };
+    inline Notice notice(f32 least, f32 most, f32 pad, f32 head, f32 answers, s32 lines, f32 pitch) {
+        const f32 around = pad + head + answers + cNoticeGap * (lines > 0 ? 2.0f : 1.0f);
+        const s32 room = static_cast< s32 >((most - around) / pitch + 0.001f);
+        const s32 fits = room > 1 ? room : 1;
+        const s32 shown = lines < fits ? lines : fits;
+        const f32 needed = around + pitch * static_cast< f32 >(shown);
+        Notice out;
+        out.mHeight = needed > least ? needed : least;
+        out.mHeadY = needed * 0.5f - pad - head * 0.5f;
+        out.mTop = out.mHeadY - head * 0.5f - cNoticeGap;
+        out.mBottom = out.mTop - pitch * static_cast< f32 >(shown);
+        out.mOver = pitch * static_cast< f32 >(lines - shown);
+        return out;
+    }
+    // Its notes' scroll, held to their ends; at rest no line is cut at the box's edges.
+    inline f32 noticeScroll(f32 scroll, f32 over, f32 pitch, bool moving) {
+        const f32 held = scroll < 0.0f ? 0.0f : scroll > over ? over : scroll;
+        return moving ? held : pitch * static_cast< f32 >(static_cast< s32 >(held / pitch + 0.5f));
+    }
 }  // namespace NebulaSettingsLayout
