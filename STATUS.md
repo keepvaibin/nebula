@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-12-27 12:16. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-12-27 21:27. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 167 of 173 (97%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -548,7 +548,7 @@ No tool was mended.
 - 2026-12-17 D-28: Compressed shader programs (locked decision 6.1, miniz in runtime/src/render) are waived for v2: shader programs ship as they are built (because the owner's sign-off of 2026-12-17 (UNIFIED-DIRECTIVE-2026-12-17, item 4) waives the optional extra)
 - 2026-12-17 D-28: BC6H sky transcoding (locked decision 6.3) is waived for v2 (because the owner's sign-off of 2026-12-17 waives it; Agent 2's retirement of the dead sky (A-002, C-02) takes its place)
 
-## Checks changed during the run (512)
+## Checks changed during the run (522)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -1062,6 +1062,16 @@ No tool was mended.
 - 2026-12-27 v2.0.1 tests/mods/viewport/7101-viewport-cycle/test.json: the headset part is asked for on Windows and Linux only; on a phone, a Mac and an iPad the start must be refused (allowed by found by the full check of 2026-12-27)
 - 2026-12-27 v2.0.1 tests/mods/viewport/7100-viewport-split/test.json: the time limit is 900 s, was 300 s (allowed by found by the full check of 2026-12-27)
 - 2026-12-27 v2.0.1 tools/test_driver/extension/xr_fake_runtime.cpp: the stand-in headset sends its mark before its slow job, not in one with it, and waits 5 ms before it calls a picture still in use (allowed by found by the full check of 2026-12-27)
+- 2026-12-27 v2.0.1 cmake/unit_tests.cmake: two tests' lines are given back with more in them: galaxy_diag_report_tests links the atomic file library too, galaxy_discord_presence_tests has a second source and a library (allowed by part of the work ordered for 2.0.1 on 2026-12-26 and 12-27; this line was written late, when the check was first run on the commit itself)
+- 2026-12-27 v2.0.1 tools/gate/icarus.py: the rows of .github and of the denoiser's header name more tests (nasm_build_test, pinned_tools_test, release_finish_test, release_graph_test) (allowed by part of the work ordered for 2.0.1 on 2026-12-26 and 12-27; this line was written late, when the check was first run on the commit itself)
+- 2026-12-27 v2.0.1 tools/gate/scope.tsv: rows for tools/check_file_moves, check_gpu_shared, check_path_text and the other new source checks (allowed by part of the work ordered for 2.0.1 on 2026-12-26 and 12-27; this line was written late, when the check was first run on the commit itself)
+- 2026-12-27 v2.0.1 tools/gate/tests/events_page_test.py: the number of events in events.md is held against nebula_mod_api.h, was the fixed number 29 (allowed by part of the work ordered for 2.0.1 on 2026-12-26 and 12-27; this line was written late, when the check was first run on the commit itself)
+- 2026-12-27 v2.0.1 tools/gate/tests/gate_data_test.py: the stand-in for the import gives back its exit and what it took (allowed by part of the work ordered for 2.0.1 on 2026-12-26 and 12-27; this line was written late, when the check was first run on the commit itself)
+- 2026-12-27 v2.0.1 tools/lumacore/luma_test.py: the check that nothing the game asked for was lost also fails on a sound that found no notes left (allowed by part of the work ordered for 2.0.1 on 2026-12-26 and 12-27; this line was written late, when the check was first run on the commit itself)
+- 2026-12-27 v2.0.1 tools/lumacore/tests/harness_menu_test.py: one comment is longer (Space lifts a mod); cases added (allowed by part of the work ordered for 2.0.1 on 2026-12-26 and 12-27; this line was written late, when the check was first run on the commit itself)
+- 2026-12-27 v2.0.1 tools/lumacore/tests/harness_rate_test.py: the plan's text may not name a game rate, was: may not hold the word rate anywhere (allowed by part of the work ordered for 2.0.1 on 2026-12-26 and 12-27; this line was written late, when the check was first run on the commit itself)
+- 2026-12-27 v2.0.1 tools/lumacore/tests/harness_rt_probe_controls_test.py: the folder the gate hands every self-test (--work) is not read as a picture (allowed by part of the work ordered for 2.0.1 on 2026-12-26 and 12-27; this line was written late, when the check was first run on the commit itself)
+- 2026-12-27 v2.0.1 tools/release_cases.json: Windows asks for eight cases more; Android asks for an Adreno and a Mali phone and for the sound, was one start on the tablet (allowed by part of the work ordered for 2.0.1 on 2026-12-26 and 12-27; this line was written late, when the check was first run on the commit itself)
 
 ## Tool faults
 
