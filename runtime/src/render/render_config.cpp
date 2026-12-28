@@ -864,6 +864,27 @@ void apply_performance_preset(RenderConfig& cfg) noexcept {
     derive_engine_fields(cfg, auto_upscaler());
 }
 
+void apply_normal_preset(RenderConfig& cfg, const DeviceDefaults& device) noexcept {
+    const RenderConfig usual{};
+    cfg.chosen.look = usual.chosen.look;
+    cfg.chosen.upscaler = usual.chosen.upscaler;
+    cfg.chosen.render_scale = usual.chosen.render_scale;
+    cfg.chosen.frame_generation = usual.chosen.frame_generation;
+    cfg.internal_height = first_start_internal_height(device.shared_memory, device.output_lines);
+    cfg.dynamic_resolution = usual.dynamic_resolution;
+    cfg.aa_mode = usual.aa_mode;
+    cfg.msaa_samples = usual.msaa_samples;
+    cfg.sharpness = usual.sharpness;
+    cfg.ambient_occlusion = usual.ambient_occlusion;
+    cfg.bloom = usual.bloom;
+    cfg.anisotropic_filtering = usual.anisotropic_filtering;
+    cfg.hdr = usual.hdr;
+    cfg.max_fps = even_first_frame_rate(usual.max_fps, device.display_hz, device.display_kind);
+    cfg.draw_distance = usual.draw_distance;
+    cfg.curved_surfaces = usual.curved_surfaces;
+    derive_engine_fields(cfg, auto_upscaler());
+}
+
 void apply_benchmark_presenting(RenderConfig& cfg) noexcept {
     cfg.chosen.present_mode = PresentMode::Immediate;
     cfg.chosen.frame_generation = FrameGeneration::Off;

@@ -30,6 +30,7 @@ struct GraphicsPageState {
     Capabilities can;                 // what this device runs, and why not (graphics_rules.h)
     std::vector<unsigned> upscalers;  // the ones the UPSCALING row lists, by RenderConfig::upscaler
     render::Extent output_size;       // the window, or the display in full screen; none before one is known
+    render::DeviceDefaults device;    // what the NORMAL preset goes back to
     render::SceneExtents sizes;       // the draft's internal resolution and scene on it, as the renderer would make them
     bool dlss_supported = false;
     bool dlss_installed = false;

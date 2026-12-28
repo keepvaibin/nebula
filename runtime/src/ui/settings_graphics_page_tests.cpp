@@ -15,6 +15,8 @@
 
 #include <algorithm>
 #include <iostream>
+#include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -66,6 +68,8 @@ public:
     unsigned upscaler_seen = 0;
     mutable int opened = -1;
     unsigned largest = 16384u;  // the device's largest picture
+    bool curved_offered = false;
+    DeviceDefaults device{false, 2160u, 60.0, RefreshKind::kFixed};
     GraphicsPageState query(const RenderConfig& render) const override {
         GraphicsPageState state{.can = can, .upscalers = upscalers, .output_size = output, .sizes = {}};
         state.sizes.target = internal_extent(output.first, output.second, render.internal_height, largest);
@@ -85,6 +89,8 @@ public:
         state.dynamic_resolution_offered = dynamic_offered;
         state.temporal_upscaling = temporal;
         state.folders_open = folders;
+        state.curved_surfaces_offered = curved_offered;
+        state.device = device;
         state.anti_aliasing_text = "ANTI-ALIASING: OFF";
         state.texture_packs = {7, 2, true, {}, {}};
         state.rt_start = rt_start;
@@ -118,6 +124,10 @@ void step(const Host& host, RenderConfig& config, const char* label, int delta) 
 std::string value_of(const Host& host, const RenderConfig& config, const char* label) {
     auto rows = graphics_page(config, host);
     return row(rows, label).value;
+}
+std::vector<std::string> row_buttons(const Host& host, const RenderConfig& config) {
+    auto rows = graphics_page(config, host);
+    return row(rows, "PRESET").buttons;
 }
 std::string help_of(const Host& host, const RenderConfig& config, const char* label) {
     auto rows = graphics_page(config, host);
@@ -785,7 +795,7 @@ void folder_rows() {
     host.folders = false;
     rows = graphics_page(config, host);
     check(!has(rows, "MOVIES FOLDER") && !has(rows, "MOVIES") && !has(rows, "TEXTURE DUMPS FOLDER"), "no folder rows where none opens");
-    row(rows, "PRESET").press(config, 0u);
+    row(rows, "PRESET").press(config, 1u);
     check(config.chosen.upscaler == UpscalerChoice::Off && config.internal_height == 480u && config.chosen.look == Look::Original &&
               config.bloom == 0u && config.draw_distance == DrawDistance::Original && !config.curved_surfaces,
           "PERFORMANCE");
@@ -794,6 +804,134 @@ void folder_rows() {
 
 // The DRAW DISTANCE row (RenderConfig::draw_distance): Auto by default on every renderer, a step each way, and the
 // governor runs at Auto alone.
+// What config.ini would hold, key by key: each setting's saved word, without the lines for 2.0.0 that follow them.
+std::map<std::string, std::string> saved_of(const RenderConfig& config) {
+    std::istringstream text(config_text(ConfigFile{config, {}, 1080u}));
+    std::map<std::string, std::string> keys;
+    for (std::string line; std::getline(text, line) && line.rfind("vsync_interval=", 0u) != 0u;) {
+        if (const auto equals = line.find('='); equals != std::string::npos) keys[line.substr(0, equals)] = line.substr(equals + 1u);
+    }
+    return keys;
+}
+// The keys that keep `config` from `wanted`'s. HDR's row is on the DISPLAY page.
+std::vector<std::string> keys_apart(const RenderConfig& config, const std::map<std::string, std::string>& wanted) {
+    std::vector<std::string> apart;
+    for (const auto& [key, word] : saved_of(config)) {
+        const auto found = wanted.find(key);
+        if (key != "hdr" && found != wanted.end() && found->second != word) apart.push_back(key);
+    }
+    return apart;
+}
+// What stays apart from `before` once the graphics page's rows have set back all they can, from `config`: each time the
+// row, stepped either way, that leaves the fewest keys apart.
+std::vector<std::string> rows_cannot_set_back(const Host& host, RenderConfig config, const RenderConfig& before) {
+    const auto wanted = saved_of(before);
+    for (auto apart = keys_apart(config, wanted); !apart.empty();) {
+        RenderConfig best = config;
+        std::size_t fewest = apart.size();
+        const std::size_t count = graphics_page(config, host).size();
+        for (std::size_t i = 0; i < count; ++i) {
+            for (const int delta : {1, -1}) {
+                RenderConfig draft = config;
+                for (int pressed = 0; pressed < 16; ++pressed) {
+                    auto rows = graphics_page(draft, host);
+                    if (i >= rows.size() || !rows[i].change) break;
+                    rows[i].change(draft, delta);
+                    if (const std::size_t left = keys_apart(draft, wanted).size(); left < fewest) {
+                        fewest = left;
+                        best = draft;
+                    }
+                }
+            }
+        }
+        if (fewest == apart.size()) return apart;
+        config = best;
+        apart = keys_apart(config, wanted);
+    }
+    return {};
+}
+// NORMAL and PERFORMANCE set nothing a player cannot see and set back, and NORMAL gives a device its defaults again.
+void preset_rows() {
+    Host host;
+    host.can = nvidia_pc();
+    host.upscalers = {0u, 1u, 2u, 3u, 4u, 5u};
+    host.dynamic_offered = host.curved_offered = host.generated = true;
+    const auto press = [&host](RenderConfig& config, unsigned button) {
+        auto rows = graphics_page(config, host);
+        row(rows, "PRESET").press(config, button);
+    };
+    check(row_buttons(host, RenderConfig{}) == std::vector<std::string>{"NORMAL", "PERFORMANCE"}, "the two presets");
+
+    RenderConfig usual{};
+    usual.internal_height = 1080u;  // dedicated memory, a 4K output: the first start's
+    derive_engine_fields(usual, 0u);
+    RenderConfig normal = usual;
+    press(normal, 0u);
+    check(normal == usual, "NORMAL leaves a device's defaults as they are");
+
+    RenderConfig rich = usual;
+    rich.chosen.look = Look::RayTraced;
+    rich.chosen.upscaler = UpscalerChoice::Dlss;
+    rich.chosen.render_scale = 50u;
+    rich.chosen.frame_generation = FrameGeneration::Dlss;
+    rich.internal_height = 1440u;
+    rich.dynamic_resolution = true;
+    rich.msaa_samples = 4u;
+    rich.sharpness = 50u;
+    rich.ambient_occlusion = true;
+    rich.bloom = 50u;
+    rich.anisotropic_filtering = 16u;
+    rich.hdr = true;
+    rich.max_fps = 0.0f;
+    rich.draw_distance = DrawDistance::Unrestricted;
+    rich.curved_surfaces = false;
+    // Choices no preset has a part in.
+    rich.texture_packs = !rich.texture_packs;
+    rich.texture_dump = !rich.texture_dump;
+    rich.display_mode = kDisplayBorderless;
+    rich.window_width = 1600u;
+    rich.chosen.present_mode = PresentMode::Vsync;
+    derive_engine_fields(rich, 0u);
+    // A raster picture has the rows a traced or upscaled one hides.
+    RenderConfig raster = rich;
+    raster.chosen.look = Look::Enhanced;
+    raster.chosen.upscaler = UpscalerChoice::Off;
+    raster.chosen.frame_generation = FrameGeneration::Off;
+    derive_engine_fields(raster, 0u);
+    rich.msaa_samples = 1u;
+    rich.ambient_occlusion = false;
+    rich.aa_mode = 0u;
+
+    for (const RenderConfig& before : {usual, raster, rich}) {
+        for (const unsigned button : {0u, 1u}) {
+            RenderConfig after = before;
+            press(after, button);
+            for (const std::string& key : rows_cannot_set_back(host, after, before)) {
+                check(false, std::string(button == 0u ? "NORMAL" : "PERFORMANCE") + " changes " + key +
+                                 ", which no row sets back from " + saved_of(after)[key] + " to " + saved_of(before)[key]);
+            }
+        }
+    }
+    RenderConfig round = usual;
+    press(round, 1u);
+    check(round != usual, "PERFORMANCE changes the defaults");
+    press(round, 0u);
+    check(round == usual, "PERFORMANCE then NORMAL: the device's defaults again");
+    RenderConfig kept = rich, direct = rich;
+    press(kept, 1u);
+    press(kept, 0u);
+    press(direct, 0u);
+    check(kept == direct && kept.texture_packs == rich.texture_packs && kept.texture_dump == rich.texture_dump &&
+              kept.display_mode == rich.display_mode && kept.window_width == rich.window_width &&
+              kept.chosen.present_mode == rich.chosen.present_mode,
+          "a preset leaves the other choices alone");
+    host.device = {true, 1080u, 144.0, RefreshKind::kFixed};
+    RenderConfig phone = rich;
+    press(phone, 0u);
+    check(phone.internal_height == 480u && phone.max_fps == 0.0f,
+          "NORMAL takes this device's start height and even frame rate");
+}
+
 void far_scenery_rows() {
     Host host;
     RenderConfig config{};
@@ -957,6 +1095,7 @@ int main() {
         frame_rows();
         folder_rows();
         far_scenery_rows();
+        preset_rows();
         std::cout << "graphics page: passed\n";
         return 0;
     } catch (const std::exception& error) {

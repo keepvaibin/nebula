@@ -747,6 +747,16 @@ void hold_unconfirmed_settings(const std::optional<RenderConfig>& before);
 
 // The PERFORMANCE preset: the 3D scene and the 2D layer at 480 lines and one enlarge at present, every optional pass off.
 void apply_performance_preset(RenderConfig& cfg) noexcept;
+
+// What a device's own defaults depend on, as the first start reads it.
+struct DeviceDefaults {
+    bool shared_memory = false;  // one memory for the CPU and the GPU
+    unsigned output_lines = 0;   // the window's, or the display's in full screen
+    double display_hz = 0.0;
+    RefreshKind display_kind = RefreshKind::kUnknown;
+};
+// The NORMAL preset: everything PERFORMANCE changes as a first start on this device has it. Every other choice stays.
+void apply_normal_preset(RenderConfig& cfg, const DeviceDefaults& device) noexcept;
 // How the benchmark presents, at every step: the game at its own pace and Nebula's interpolated frames between its
 // frames as fast as the device makes them, without VSync (kUnlimitedFrameRate). While a benchmark runs the GPU's
 // generated-frame budget is not applied (RenderCore::interp_gpu_governor): each picture shows the moment it is drawn

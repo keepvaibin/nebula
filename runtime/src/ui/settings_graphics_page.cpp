@@ -43,8 +43,12 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
     const GraphicsPageState state = host.query(render);
     std::vector<SettingsRow> rows;
     char text[96]{};
-    rows.push_back(button_row("PRESET", {"PERFORMANCE"}, [](RenderConfig& draft, unsigned) { apply_performance_preset(draft); },
-                              "LOWERS THE RESOLUTION AND TURNS OFF OPTIONAL EFFECTS FOR A STEADY FRAME RATE"));
+    rows.push_back(button_row("PRESET", {"NORMAL", "PERFORMANCE"},
+                              [device = state.device](RenderConfig& draft, unsigned button) {
+                                  button == 0u ? apply_normal_preset(draft, device) : apply_performance_preset(draft);
+                              },
+                              "PERFORMANCE LOWERS THE RESOLUTION AND TURNS OFF OPTIONAL EFFECTS FOR A STEADY FRAME RATE. NORMAL "
+                              "PUTS THOSE SETTINGS BACK TO THE DEFAULTS FOR THIS DEVICE"));
     const bool traced = look_run(render, state.can) == Look::RayTraced;
     rows.push_back({"PICTURE", {}, nullptr, {}, true});
     {
