@@ -9104,11 +9104,12 @@ NativeSettingsView build_native_settings_view() {
                 switch (info.kind) {
                 case ControlsRow::CoStar: view.help = "A SECOND PLAYER HELPS WITH A CONTROLLER OR A MOUSE"; break;
                 case ControlsRow::PhonePointer:
-                    view.help = "AIM THE STAR POINTER BY MOVING THE DEVICE. TOUCH STILL WORKS";
+                    view.help = "AIM THE STAR POINTER BY MOVING THE DEVICE, OR BY TOUCH";
                     break;
                 case ControlsRow::PhoneShake: view.help = "SHAKE THE DEVICE TO SPIN"; break;
                 case ControlsRow::DeviceMotion:
-                    view.help = "AIM, TILT AND SHAKE BY THIS DEVICE FOR A CONTROLLER WITH NO GYROSCOPE. AUTO: BUILT-IN CONTROLS ONLY";
+                    view.help = "USES THIS DEVICE'S MOTION SENSORS IF YOUR CONTROLLER HAS NO GYROSCOPE. AUTO ONLY DOES THIS FOR "
+                                "BUILT-IN CONTROLS";
                     break;
                 case ControlsRow::TouchSize:
                     view.help = "SAVED FOR EACH SCREEN SIZE AND ORIENTATION. AUTO SIZES THE BUTTONS FOR THIS SCREEN";
