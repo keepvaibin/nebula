@@ -14,9 +14,9 @@
 // TexturePacks owns the index of every pack folder (the player's pack and the mods' textures/ folders, a later folder
 // winning a name; built on a loader thread), the loaders (PNG through stb_image, DDS BC1-BC7 through bcdec or 32-bit
 // RGBA/BGRA, to RGBA8 levels, missing levels generated), the resident replacements (shared by the texture cache's
-// entries, held to a VRAM budget: Worth) and the dump writer. A PNG goes to the GPU as BC7 (or RGB565) where nobody sees
-// the difference (picture_codecs.h compress_texture_pack_pixels), cooked once and kept on the disk
-// (texture_pack_cache.h). The texture cache uploads finished loads
+// entries, held to a VRAM budget: Worth) and the dump writer. A PNG is also cooked to BC7 (or RGB565) where nobody sees
+// the difference (picture_codecs.h compress_texture_pack_pixels) and kept on the disk (texture_pack_cache.h). The load
+// that finds none shows the PNG as it is and cooks it afterwards, for the next time: a first load waits for no encoder. The texture cache uploads finished loads
 // through its own staging and backend (any GPU API). Render thread only, except where noted.
 
 #include "galaxy/render/gpu_types.h"
@@ -329,6 +329,8 @@ private:
     };
 
     std::unique_ptr<Load> load(const Record& record, std::uint32_t slot, std::uint64_t generation);
+    // Puts a PNG's cooked form in the cache, after the loads that wait and one picture at a time.
+    void cook_later(const Record& record, const TexturePackCache::Key& key);
     void request(std::uint32_t slot);
     [[nodiscard]] Worth worth(const Slot& slot) const noexcept {
         if (slot.users == 0u) return Worth::Unused;
@@ -378,6 +380,7 @@ private:
     Maker maker_;
     BlockForms block_forms_;
     TexturePackCache cache_;
+    std::atomic<std::uint32_t> from_cache_{0u};  // PNG pictures read cooked (the preload's line)
     std::shared_ptr<const Index> index_;
     std::vector<Slot> slots_;
     std::deque<std::uint32_t> ready_queue_;
@@ -411,6 +414,10 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable wake_;
     std::deque<std::function<void()>> jobs_;
+    std::deque<std::function<void()>> cooks_;
+    std::unordered_set<std::filesystem::path::string_type> to_cook_;  // entries in cooks_ or being cooked
+    bool cooking_ = false;
+    std::uint32_t cooked_now_ = 0u;  // since the last line in the log
     std::vector<std::unique_ptr<Load>> finished_;
     std::shared_ptr<Index> built_;
     std::uint64_t dumped_count_ = 0;

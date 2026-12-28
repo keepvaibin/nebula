@@ -7,6 +7,7 @@
 #endif
 
 #include "galaxy/render/texture_pack_cache.h"
+#include "galaxy/atomic_file.h"
 
 #include <algorithm>
 #include <bit>
@@ -178,7 +179,7 @@ void TexturePackCache::write(const Key& key, const DecodedTexturePixels* image) 
                 return;
             }
         }
-        std::filesystem::rename(part, key.file, error);
+        galaxy::io::move_path(part, key.file, error);
         if (error) {
             // Another run holds the entry open: its own serves.
             std::filesystem::remove(part, error);

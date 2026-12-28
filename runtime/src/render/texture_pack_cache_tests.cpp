@@ -164,7 +164,8 @@ void test_pack(const fs::path& root) {
     // A lower level of a wrong size.
     expect(write_png(pack / "Short_mip1.png", 16u, 16u, grey.data()), "odd mip written");
 
-    const auto load = [&](const char* name) {
+    // `cooked`: the files the cache holds before the packs are let go of.
+    const auto load = [&](const char* name, std::size_t cooked = 0u) {
         TexturePacks packs;
         packs.set_block_forms({true, true, false});
         packs.set_cache_folder(root / "cooked");
@@ -183,13 +184,14 @@ void test_pack(const fs::path& root) {
             }
             return !uploads.empty();
         });
+        (void)galaxy::test_wait([&] { return cooked == 0u || files_in(root / "cooked") >= cooked; });
         return uploads.empty() ? TexturePackPixels{} : std::move(uploads.front().second);
     };
-    const TexturePackPixels first = load("Wall");
-    expect(first.format == TexelFormat::Bc7 && first.levels.size() == 7u, "a pack's PNG arrives as BC7");
-    expect(files_in(root / "cooked") == 1u, "and is kept");
+    const TexturePackPixels first = load("Wall", 1u);
+    expect(first.format == TexelFormat::Rgba8 && first.levels.size() == 7u, "a pack's PNG arrives as it is the first time");
+    expect(files_in(root / "cooked") == 1u, "and is cooked into the cache afterwards");
     const TexturePackPixels again = load("Wall");
-    expect(again.format == TexelFormat::Bc7 && again.levels == first.levels, "and read back");
+    expect(again.format == TexelFormat::Bc7 && again.levels.size() == 7u, "the next load has it as BC7");
     expect(load("Count").format == TexelFormat::Rgba8, "the HUD's stays RGBA8");
     expect(load("Short").format == TexelFormat::Rgba8, "one with a lower level of a wrong size stays RGBA8");
 }

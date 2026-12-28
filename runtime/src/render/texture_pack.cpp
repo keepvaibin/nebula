@@ -54,7 +54,43 @@ std::filesystem::path from_utf8(std::string_view text) {
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
 }
 
+// A PNG as RGBA8 levels, its custom lower levels in place of generated ones where their size is right. `odd`: one is not.
+bool load_png(const TexturePacks::Record& record, DecodedTexturePixels& out, std::string* error, bool& odd) {
+    odd = false;
+    if (!load_texture_pack_image(record.file, false, out, error)) return false;
+    for (std::size_t level = 1; level < record.mips.size() && level < out.levels.size(); ++level) {
+        if (record.mips[level].empty()) continue;
+        DecodedTexturePixels mip;
+        if (load_texture_pack_image(record.mips[level], false, mip, nullptr) && mip.width == std::max(1u, out.width >> level) &&
+            mip.height == std::max(1u, out.height >> level)) {
+            out.levels[level] = std::move(mip.levels[0]);
+        } else {
+            odd = true;  // the picture stays as it was before there was a smaller form
+        }
+    }
+    return true;
+}
+
 }  // namespace
+
+void TexturePacks::cook_later(const Record& record, const TexturePackCache::Key& key) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (stopping_ || !to_cook_.insert(key.file.native()).second) return;
+    cooks_.push_back([this, record, key] {
+        DecodedTexturePixels pixels;
+        bool odd = false;
+        const bool read = load_png(record, pixels, nullptr, odd);
+        const bool smaller = read && !odd && compress_texture_pack_pixels(pixels, block_forms_);
+        if (read) cache_.write(key, smaller ? &pixels : nullptr);
+        const std::lock_guard<std::mutex> done(mutex_);
+        to_cook_.erase(key.file.native());
+        cooked_now_ += smaller ? 1u : 0u;
+        if (cooks_.empty() && cooked_now_ != 0u) {
+            std::cerr << "[texture-pack] cooked " << std::exchange(cooked_now_, 0u) << " pictures for the next load\n";
+        }
+    });
+    wake_.notify_one();
+}
 
 void TexturePacks::start_workers() {
     if (!workers_.empty()) return;
@@ -82,6 +118,8 @@ void TexturePacks::stop_workers() noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
         stopping_ = true;
         jobs_.clear();
+        cooks_.clear();
+        to_cook_.clear();
     }
     wake_.notify_all();
     for (std::thread& worker : workers_) {
@@ -156,18 +194,26 @@ void TexturePacks::worker_main() {
     settle_priority(hurry);
     for (;;) {
         std::function<void()> job;
+        bool cook = false;
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            wake_.wait(lock, [this] { return stopping_ || !jobs_.empty(); });
+            wake_.wait(lock, [this] { return stopping_ || !jobs_.empty() || (!cooking_ && !cooks_.empty()); });
             if (stopping_) return;
-            job = std::move(jobs_.front());
-            jobs_.pop_front();
+            cook = jobs_.empty();
+            std::deque<std::function<void()>>& from = cook ? cooks_ : jobs_;
+            job = std::move(from.front());
+            from.pop_front();
+            if (cook) cooking_ = true;
         }
         if (hurry_.load(std::memory_order_seq_cst) != hurry) settle_priority(hurry);
         try {
             job();
         } catch (const std::exception& error) {
             std::cerr << "[texture-pack] loader error: " << error.what() << '\n';
+        }
+        if (cook) {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            cooking_ = false;
         }
     }
 }
@@ -555,41 +601,25 @@ std::unique_ptr<TexturePacks::Load> TexturePacks::load(const Record& record, std
     result->slot = slot;
     result->generation = generation;
     std::string error;
-    // A PNG goes into a smaller form where the GPU has one and nothing is seen of it, once: after that the cache has it.
-    const bool compress = !record.dds && !record.plain && (block_forms_.bc7 || block_forms_.rgb565);
+    // A PNG arrives in its smaller form when the cache has it. Else it arrives as it is, and is cooked afterwards: no
+    // picture waits for the encoder, and none changes while it is shown.
     TexturePackCache::Key key;
     TexturePackCache::Found cached = TexturePackCache::Found::None;
-    if (compress && cache_.on()) {
+    if (!record.dds && !record.plain && (block_forms_.bc7 || block_forms_.rgb565) && cache_.on()) {
         std::vector<std::filesystem::path> sources{record.file};
         sources.insert(sources.end(), record.mips.begin(), record.mips.end());
         key = cache_.key(sources, block_forms_);
         cached = cache_.read(key, result->pixels);
     }
-    // A file with lower levels of its own as pictures is put together as texels.
-    const bool mips = std::any_of(record.mips.begin(), record.mips.end(), [](const auto& mip) { return !mip.empty(); });
+    bool odd = false;
     if (cached == TexturePackCache::Found::Cooked) {
-        // As it was cooked.
-    } else if (!load_texture_pack_image(record.file, record.dds, result->pixels, &error, mips ? BlockForms{} : block_forms_)) {
+        ++from_cache_;
+    } else if (record.dds ? !load_texture_pack_image(record.file, true, result->pixels, &error, block_forms_)
+                          : !load_png(record, result->pixels, &error, odd)) {
         std::cerr << "[texture-pack] skipped " << display(record.file.filename()) << ": " << error << '\n';
         result->failed = true;
-    } else {
-        // Custom lower levels (PNG _mip<n>) in place of generated ones, where their size is right.
-        bool odd = false;
-        for (std::size_t level = 1; level < record.mips.size() && level < result->pixels.levels.size(); ++level) {
-            if (record.mips[level].empty()) continue;
-            TexturePackPixels mip;
-            if (load_texture_pack_image(record.mips[level], false, mip, nullptr) &&
-                mip.width == std::max(1u, result->pixels.width >> level) &&
-                mip.height == std::max(1u, result->pixels.height >> level)) {
-                result->pixels.levels[level] = std::move(mip.levels[0]);
-            } else {
-                odd = true;  // the picture stays as it was before there was a smaller form
-            }
-        }
-        if (compress && !odd && cached != TexturePackCache::Found::Kept) {
-            const bool smaller = compress_texture_pack_pixels(result->pixels, block_forms_);
-            cache_.write(key, smaller ? &result->pixels : nullptr);
-        }
+    } else if (cached == TexturePackCache::Found::None && !key.file.empty() && !odd) {
+        cook_later(record, key);
     }
     if (!result->failed && stager_) {
         // Staged here: the render thread then only records the copies (a 2048x8192 chain is 89 MB to write).
@@ -871,7 +901,7 @@ bool TexturePacks::pump(std::vector<std::pair<std::uint32_t, TexturePackPixels>>
         const auto now = static_cast<std::uint64_t>(
             std::chrono::steady_clock::now().time_since_epoch() / std::chrono::nanoseconds(1));
         std::cerr << "[texture-pack] preloaded resident=" << resident_count_ << " mb=" << (resident_bytes_ >> 20u)
-                  << " ms=" << (now - preload_start_ns_) / 1000000u << '\n';
+                  << " ms=" << (now - preload_start_ns_) / 1000000u << " from_cache=" << from_cache_.load() << '\n';
         preload_start_ns_ = 0;
     }
     return changed;
