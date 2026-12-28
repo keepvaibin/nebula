@@ -138,6 +138,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/render/texture_store.cpp
     ${rt}/render/texture_pack.cpp
     ${rt}/render/texture_pack_codecs.cpp
+    ${rt}/render/texture_pack_cache.cpp
     ${rt}/render/movie_playback.cpp
     ${rt}/render/movie_upscale.cpp
     ${rt}/render/frame_snapshot.cpp
