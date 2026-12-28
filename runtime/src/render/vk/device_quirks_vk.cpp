@@ -127,6 +127,8 @@ DeviceQuirks quirks_for(const DeviceIdentity& id, bool windows) {
     // Dolphin BUG_BROKEN_D32F_CLEAR: 32-bit depth clears have no effect in Adreno's Vulkan driver, no version known to
     // be fixed; its workaround is D24S8 there.
     quirks.depth_d24 = qualcomm;
+    // ARM's Mali best practices: D24S8 over D32F with stencil, which takes eight bytes a sample.
+    quirks.depth_d24_untraced = arm;
     // MoltenVK 1.4.2 reads a pipeline cache by compiling each of its shaders with Metal, one after another, inside
     // vkCreatePipelineCache: measured on a Radeon Pro 560, a cache of 6358 pipelines (12.6 MB) kept the first draw
     // waiting for over a minute, where the same pipelines built by the workers hold nothing up. Metal keeps the shaders
@@ -194,6 +196,7 @@ std::string describe(const DeviceQuirks& quirks) {
     add(quirks.coherent_readback, "coherent-readback");
     add(quirks.clear_by_command, "clear-by-command");
     add(quirks.depth_d24, "depth-d24");
+    add(quirks.depth_d24_untraced, "depth-d24-untraced");
     add(quirks.no_cache_file, "no-cache-file");
     add(quirks.no_present_wait, "no-present-wait");
     add(quirks.bound_tables, "bound-tables");

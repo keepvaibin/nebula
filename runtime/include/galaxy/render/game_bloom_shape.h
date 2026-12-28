@@ -68,10 +68,19 @@ struct Shape {
     float box = 1.0f;
 };
 
-inline Shape shape_of(unsigned frame_width, unsigned frame_height, float scale) {
+// Level 1's most lines on a GPU that shares the processor's memory, where its passes' traffic costs the frame most: 0, no
+// cap. The Gaussians' widths follow the shape (widths_of), so the glow keeps its size on screen.
+[[nodiscard]] constexpr unsigned level1_lines(bool shared_memory) noexcept {
+    return shared_memory ? 180u : 0u;
+}
+
+inline Shape shape_of(unsigned frame_width, unsigned frame_height, float scale, unsigned most_lines = 0u) {
     Shape s;
     scale = std::max(scale, 1.0f);
     s.f = scale <= 8.0f ? 4u : (static_cast<unsigned>(std::ceil(scale)) + 1u) / 2u;
+    if (most_lines != 0u) {
+        s.f = std::max(s.f, (frame_height + most_lines - 1u) / most_lines);
+    }
     s.w1 = (frame_width + s.f - 1u) / s.f;
     s.h1 = (frame_height + s.f - 1u) / s.f;
     constexpr unsigned cap = 228u;
@@ -89,14 +98,15 @@ struct Capacity {
     unsigned w1 = 0, h1 = 0, w2 = 0, h2 = 0;
 };
 
-inline Capacity largest_shape(unsigned extent_width, unsigned extent_height, double lines, unsigned lowest_sixteenths) {
+inline Capacity largest_shape(unsigned extent_width, unsigned extent_height, double lines, unsigned lowest_sixteenths,
+                              unsigned most_lines = 0u) {
     Capacity c;
     for (const unsigned sixteenths : kResolutionSixteenths) {
         if (sixteenths < lowest_sixteenths && sixteenths != 16u) {
             break;
         }
         const auto [width, height] = resolution_rectangle(extent_width, extent_height, sixteenths);
-        const Shape s = shape_of(width, height, static_cast<float>(height / lines));
+        const Shape s = shape_of(width, height, static_cast<float>(height / lines), most_lines);
         c.w1 = std::max(c.w1, s.w1);
         c.h1 = std::max(c.h1, s.h1);
         c.w2 = std::max(c.w2, s.w2);

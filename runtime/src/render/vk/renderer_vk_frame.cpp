@@ -9,6 +9,7 @@
 #include "galaxy/render/dynamic_resolution_live.h"
 #include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/program_table.h"
+#include "attachment_usage_vk.h"
 #include "renderer_vk_internal.h"
 #include "galaxy/render/vk/renderer_vk.h"
 
@@ -101,8 +102,10 @@ bool RendererVk::create_scene_set(SceneSet& set, const FrameMap& map, unsigned s
     gpu::TextureRef ms_depth;
     if (samples > 1u) {
         const auto count = static_cast<VkSampleCountFlagBits>(samples);
+        // Nothing reads its samples outside a pass: no memory behind it where they stay on the chip (attachment_usage_vk.h).
         ms_color = context.create_texture(width, height, 1u, scene_format,
-                                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, true, "scene target color MSAA", count);
+                                          vk::attachment_usage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT), true,
+                                          "scene target color MSAA", count);
         ms_depth = context.create_texture(width, height, 1u, depth_format_,
                                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                                           true, "scene target depth MSAA", count);

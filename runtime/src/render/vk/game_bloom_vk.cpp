@@ -446,10 +446,12 @@ bool GameBloomVk::prepare(VkCommandBuffer commands, const Inputs& in, const Para
     // A traced frame's glow is light on light (game_bloom_shape.h light_glow): the composite reads the scene it writes over.
     const float light = bloom::light_glow(in.traced, normal, in.unclamped);
     const bool added = additive && light == 0.0f;
-    const bloom::Shape s = bloom::shape_of(in.frame_width, in.frame_height, in.scale);
+    const unsigned most_lines =
+        bloom::level1_lines(Context::get().properties().deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
+    const bloom::Shape s = bloom::shape_of(in.frame_width, in.frame_height, in.scale, most_lines);
     // The images at the largest shape of every step the frame may take: a step change makes none again.
     const bloom::Capacity cap = bloom::largest_shape(in.whole_width(), in.whole_height(), kAuthoredLines,
-                                                     in.lowest_sixteenths);
+                                                     in.lowest_sixteenths, most_lines);
     const unsigned blurs1 = normal ? 2u : 1u;
     bool made = ensure(dummy_, 1u, 1u, kWorkFormat, true, "bloom unused slot") &&
                 ensure(work_, cap.w1, cap.h1, kWorkFormat, true, "bloom work") &&

@@ -2524,9 +2524,18 @@ std::shared_ptr<Texture> Context::create_texture(std::uint32_t width, std::uint3
     VmaAllocationCreateInfo alloc_info{};
     alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     VmaAllocationInfo allocated{};
-    if (const VkResult result =
-            vmaCreateImage(allocator_, &image_info, &alloc_info, &texture->image, &texture->allocation, &allocated);
-        result != VK_SUCCESS) {
+    VkResult result = VK_ERROR_FEATURE_NOT_PRESENT;
+    if ((usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT) != 0u) {
+        // Lazily allocated memory where the device has a type of it (tile-based GPUs), else as any image.
+        VmaAllocationCreateInfo lazy{};
+        lazy.usage = VMA_MEMORY_USAGE_GPU_LAZILY_ALLOCATED;
+        lazy.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+        result = vmaCreateImage(allocator_, &image_info, &lazy, &texture->image, &texture->allocation, &allocated);
+    }
+    if (result != VK_SUCCESS) {
+        result = vmaCreateImage(allocator_, &image_info, &alloc_info, &texture->image, &texture->allocation, &allocated);
+    }
+    if (result != VK_SUCCESS) {
         if (no_memory != nullptr) {
             *no_memory = result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY;
         }

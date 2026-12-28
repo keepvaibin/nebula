@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The Vulkan driver key (device_quirks_vk.h), which names the Vulkan pipeline cache file: one file per device, driver
 // build and pipeline cache UUID.
+#include "attachment_usage_vk.h"
+#include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/vk/device_quirks_vk.h"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
@@ -152,8 +155,66 @@ bool the_allocator_gets_the_version_in_use() {
     return ok;
 }
 
+// The scene depth's format: D24S8 on Adreno always, on Mali only where the device cannot ray trace.
+bool the_depth_format_follows_the_driver_and_tracing() {
+    const auto quirks = [](DriverKind kind) {
+        DeviceIdentity id;
+        id.driver = kind;
+        return quirks_for(id);
+    };
+    using galaxy::render::vk::scene_depth_d24;
+    bool ok = true;
+    ok &= expect(scene_depth_d24(quirks(DriverKind::ArmProprietary), false), "ARM without ray tracing: D24S8");
+    ok &= expect(!scene_depth_d24(quirks(DriverKind::ArmProprietary), true), "ARM that can trace: D32F");
+    ok &= expect(scene_depth_d24(quirks(DriverKind::QualcommProprietary), true) &&
+                     scene_depth_d24(quirks(DriverKind::QualcommProprietary), false),
+                 "Adreno: D24S8 either way");
+    ok &= expect(!scene_depth_d24(quirks(DriverKind::NvidiaProprietary), false), "a desktop driver: D32F");
+    return ok;
+}
+
+// Only an image that lives in its passes alone may have no memory behind it.
+bool only_pass_images_are_transient() {
+    using galaxy::render::vk::attachment_usage;
+    bool ok = true;
+    ok &= expect((attachment_usage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT) != 0u,
+                 "a colour attachment alone is transient");
+    for (const VkImageUsageFlags read : {VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_USAGE_STORAGE_BIT,
+                                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_USAGE_TRANSFER_DST_BIT}) {
+        const VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | read;
+        ok &= expect(attachment_usage(usage) == usage, "an image read or written outside its passes keeps its memory");
+    }
+    return ok;
+}
+
+// Bloom level 1 on a shared-memory GPU: at most 180 lines, the glow as wide on screen; elsewhere the shape as it was.
+bool bloom_level_1_is_capped_on_shared_memory() {
+    namespace bloom = galaxy::render::bloom;
+    bool ok = true;
+    for (const unsigned height : {456u, 720u, 1080u, 1440u, 2160u}) {
+        const unsigned width = height * 16u / 9u;
+        const float scale = static_cast<float>(height) / 456.0f;
+        const bloom::Shape desktop = bloom::shape_of(width, height, scale, bloom::level1_lines(false));
+        ok &= expect(desktop.f == 4u && desktop.h1 == (height + 3u) / 4u, "a desktop GPU: a quarter, uncapped");
+        const bloom::Shape shared = bloom::shape_of(width, height, scale, bloom::level1_lines(true));
+        ok &= expect(shared.h1 <= 180u && shared.f >= 4u, "shared memory: level 1 at most 180 lines");
+        const bloom::Widths a = bloom::widths_of(false, desktop, width, height, 1.0f, 1.0f);
+        const bloom::Widths b = bloom::widths_of(false, shared, width, height, 1.0f, 1.0f);
+        // The Gaussian's width in frame heights: within a tenth of the uncapped chain's.
+        const float wide_a = a.y1[0] * static_cast<float>(desktop.f) / static_cast<float>(height);
+        const float wide_b = b.y1[0] * static_cast<float>(shared.f) / static_cast<float>(height);
+        ok &= expect(std::abs(wide_b - wide_a) <= 0.1f * wide_a, "the glow keeps its size on screen");
+    }
+    const bloom::Capacity capped = bloom::largest_shape(1920u, 1080u, 456.0, 8u, bloom::level1_lines(true));
+    ok &= expect(capped.h1 <= 180u, "the images of every resolution step follow the cap");
+    return ok;
+}
+
 int main() {
     bool ok = true;
+    ok &= the_depth_format_follows_the_driver_and_tracing();
+    ok &= only_pass_images_are_transient();
+    ok &= bloom_level_1_is_capped_on_shared_memory();
     ok &= the_allocator_gets_the_version_in_use();
     ok &= quirks_follow_the_driver();
     ok &= nvidia_on_linux_has_no_present_wait();

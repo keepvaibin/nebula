@@ -63,6 +63,9 @@ struct DeviceQuirks {
     bool clear_by_command = false;
     // Scene depth D24S8, not D32F with stencil (Adreno's 32-bit depth clears have no effect).
     bool depth_d24 = false;
+    // The same where the device cannot ray trace (ARM's driver): a tile-based GPU keeps half as many bytes of depth and
+    // stencil on chip and writes half as many. A device that can trace keeps D32F: the setting changes in play.
+    bool depth_d24_untraced = false;
     // No pipeline cache file is read or written (MoltenVK compiles every shader of a cache it is given as it reads it,
     // on the thread that made the cache; Metal keeps what it compiled itself).
     bool no_cache_file = false;
@@ -89,6 +92,10 @@ struct DeviceQuirks {
 [[nodiscard]] DeviceQuirks quirks_for(const DeviceIdentity& identity);
 // The same for a system given (the tests run both): `windows` is whether the program runs on Windows.
 [[nodiscard]] DeviceQuirks quirks_for(const DeviceIdentity& identity, bool windows);
+// Whether the scene depth is D24S8, by the quirks and whether the device can ray trace.
+[[nodiscard]] inline bool scene_depth_d24(const DeviceQuirks& quirks, bool can_trace) noexcept {
+    return quirks.depth_d24 || (quirks.depth_d24_untraced && !can_trace);
+}
 [[nodiscard]] const char* driver_kind_name(DriverKind kind) noexcept;
 // "Adreno (TM) 840, Qualcomm proprietary 512.842.19 (Driver Build: ...), Vulkan 1.4"
 [[nodiscard]] std::string describe(const DeviceIdentity& identity);
