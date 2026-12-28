@@ -579,7 +579,7 @@ public static class NebulaReleaseScan
     }
 
     // ---- A Mac program's code signature holds the sum of each of the program's pages: bytes like any others, among which chance puts
-    // what reads as an address (2.0.1's first package: "7_@M.KBMY"). An entry that is its page's sum is read as zeros, as nobody can
+    // what reads as an address (2.0.1's first package held one). An entry that is its page's sum is read as zeros, as nobody can
     // write a text into one; an entry that is not, and everything else in the signature, is read like the rest of the file.
     private static uint Big(byte[] b, long at)
     {
