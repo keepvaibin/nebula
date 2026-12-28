@@ -108,6 +108,10 @@ void vulkan_swap_chain() {
           "vulkan: a swap chain made anew: quiet, then AMD's context, then the old swap chain, then the new one");
     check(in_order(body(renderer, "void RendererVk::shutdown("), {"drain_device();", "fsr_generation_.destroy(swapchain_.handle);", "destroy_swapchain();"}),
           "vulkan: the same at the end");
+    check(in_order(body(renderer, "void RendererVk::shutdown("),
+                   {"drain_device();", "        }\n        vk::FsrFrameGenerationVk::release_composition();", "context.shutdown("}) &&
+              body(amd, "void FsrFrameGenerationVk::release_composition(").find("releaseUiBlitGpuResources(nullptr);") != std::string::npos,
+          "vulkan: what AMD keeps for the whole program goes before its device, whichever swap chain was the last");
     check(in_order(body(renderer, "void RendererVk::release_surface() noexcept {"), {"drain_device();", "destroy_swapchain();", "vkDestroySurfaceKHR("}),
           "vulkan: a surface goes after its swap chain");
     check(in_order(create, {"if (!amd) {", "fsr_swapchain_refused_ = true;", "const bool made = create_swapchain();", "fsr_swapchain_refused_ = made;", "return made;"}) &&

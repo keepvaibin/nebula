@@ -18,6 +18,9 @@
 #include <FidelityFX/host/ffx_fsr3.h>
 
 #include "../fsr_frame_generation_core.inl"
+
+// AMD's, in none of its headers (FrameInterpolationSwapchainVK_UiComposition.cpp, as cmake/fidelityfx_vulkan_fixes.cmake leaves it).
+void releaseUiBlitGpuResources(const VkAllocationCallbacks* pAllocator);
 #endif
 
 namespace galaxy::render {
@@ -165,6 +168,8 @@ void FsrFrameGenerationVk::destroy(VkSwapchainKHR swap_chain) noexcept {
     core.destroy();
 }
 
+void FsrFrameGenerationVk::release_composition() noexcept { releaseUiBlitGpuResources(nullptr); }
+
 bool FsrFrameGenerationVk::prepare(VkCommandBuffer commands, const TemporalUpscaleInputs& in) noexcept {
     if (commands == VK_NULL_HANDLE) {
         return false;
@@ -203,6 +208,7 @@ bool FsrFrameGenerationVk::matches(unsigned, unsigned, unsigned, unsigned, VkFor
 bool FsrFrameGenerationVk::create(unsigned, unsigned, unsigned, unsigned, VkFormat, bool) noexcept { return false; }
 void FsrFrameGenerationVk::destroy(VkSwapchainKHR) noexcept {}
 void FsrFrameGenerationVk::quiet(VkSwapchainKHR) noexcept {}
+void FsrFrameGenerationVk::release_composition() noexcept {}
 bool FsrFrameGenerationVk::prepare(VkCommandBuffer, const TemporalUpscaleInputs&) noexcept { return false; }
 void FsrFrameGenerationVk::configure(VkSwapchainKHR, bool, const TemporalImage*, unsigned, unsigned, unsigned, unsigned) noexcept {}
 

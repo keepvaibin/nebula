@@ -12,8 +12,8 @@ python -X utf8 -I tools/gate/tests/fsr3_build_test.py
   where the build runs on another system than Windows with no shader headers given (planted SDK folder, no download), and where
   NEBULA_FSR3 is OFF, and stops there in a package build.
 - cmake/fidelityfx_vulkan_fixes.cmake, by cmake alone over a planted copy of the lines it changes: the copy of AMD's Vulkan swap chain
-  names no event; the SDK given stays as it was; with any one of AMD's lines different, gone or there twice the configure stops and
-  names the file.
+  names no event, and what lays the 2D layer over a generated picture goes with its own device; the SDK given stays as it was; with
+  any one of AMD's lines different, gone or there twice the configure stops and names the file.
 - platform/linux/build_linux.sh: a package build without -s stops with the reason before it builds anything; so does a -s folder that
   is not FidelityFX's.
 - The workflows: the Linux job of release.yml and of check.yml needs the ffx-shaders job, takes its artifact, gives the build script
@@ -194,7 +194,12 @@ with tempfile.TemporaryDirectory(prefix="fsr3-build-") as folder:
         lines = {folder + ".cpp": [
             '    presentInfo.presentEvent       = CreateEvent(NULL, FALSE, FALSE, TEXT("PresentEvent"));\n',
             '    presentInfo.interpolationEvent = CreateEvent(NULL, FALSE, TRUE, TEXT("InterpolationEvent"));\n',
-            '    presentInfo.pacerEvent         = CreateEvent(NULL, FALSE, FALSE, TEXT("PacerEvent"));\n']}
+            '    presentInfo.pacerEvent         = CreateEvent(NULL, FALSE, FALSE, TEXT("PacerEvent"));\n'],
+            folder + "_UiComposition.cpp": [
+            "void releaseUiBlitGpuResources(const VkAllocationCallbacks* pAllocator)\n{\n",
+            "        vkFreeDescriptorSets(s_uiCompositionDevice, s_uiCompositionDescriptorPool, 1, &s_uiCompositionDescriptorSets[i]);\n",
+            "        s_uiCompositionFramebuffers[i] = VK_NULL_HANDLE;\n    }\n",
+            "            releaseUiBlitGpuResources(pAllocator);\n"]}
         callback = "include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h"
 
         def mend(name, changed=None, by=None):
@@ -213,9 +218,13 @@ with tempfile.TemporaryDirectory(prefix="fsr3-build-") as folder:
         code, said, amd, copy = mend("mended")
         check(code == 0 and "REACHED" in said, "AMD's own text is mended: %s" % said[-300:])
         if code == 0:
-            (events,) = ((copy / file).read_text(encoding="utf-8") for file in lines)
+            events, layer = ((copy / file).read_text(encoding="utf-8") for file in lines)
             check(events.count("CreateEvent(") == 3 and events.count(", nullptr);") == 3 and "TEXT(" not in events,
                   "the swap chain's three events have no names, which another process could ask for: %s" % events)
+            check(re.search(r"pAllocator\)\n\{\n    if \(s_uiCompositionDevice == VK_NULL_HANDLE\)\n        return;\n", layer) is not None
+                  and "vkFreeDescriptorSets" not in layer and re.search(r"\n    s_uiCompositionDevice = VK_NULL_HANDLE;\n", layer) is not None
+                  and "releaseUiBlitGpuResources(pAllocator);\n            s_uiCompositionDevice = device;\n" in layer,
+                  "what lays the 2D layer over a generated picture goes once, with its own device, and the next one is written down: %s" % layer)
             check(all((amd / file).read_bytes().decode() == "".join(texts) for file, texts in lines.items()), "the SDK given stays as it was")
         number = 0
         for file, texts in lines.items():

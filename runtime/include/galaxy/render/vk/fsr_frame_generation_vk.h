@@ -42,6 +42,10 @@ public:
     // them again. They submit to queues of this device on their own, so this comes before any vkDeviceWaitIdle.
     void quiet(VkSwapchainKHR swap_chain) noexcept;
 
+    // What AMD's swap chain lays the 2D layer over a generated picture with. AMD keeps it for the whole program, beside the
+    // device it was made on, so it goes before that device does; with no swap chain of AMD's presenting any more.
+    static void release_composition() noexcept;
+
     // This frame's scene, after its upscale: depth and motion in their attachment layouts.
     bool prepare(VkCommandBuffer commands, const TemporalUpscaleInputs& in) noexcept;
 

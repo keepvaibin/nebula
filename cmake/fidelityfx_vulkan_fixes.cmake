@@ -39,5 +39,17 @@ function(nebula_fidelityfx_vulkan_sdk source destination result)
         [[TEXT("PresentEvent"))]] "nullptr)"
         [[TEXT("InterpolationEvent"))]] "nullptr)"
         [[TEXT("PacerEvent"))]] "nullptr)")
+    # What lays the 2D layer over a generated picture is kept in the file's globals for as long as the program runs, with the
+    # device it was made on. After a lost device it was destroyed on that one, which was gone, and the game ended there; the new
+    # one was never written down. The renderer now lets it go before its device ends (FsrFrameGenerationVk::release_composition),
+    # which may come before any of it is made. The sets go with their pool: this one takes no single set back.
+    nebula_fidelityfx_vulkan_change("${source}" "${destination}" "${swap_chain}_UiComposition.cpp"
+        "void releaseUiBlitGpuResources(const VkAllocationCallbacks* pAllocator)\n{"
+        "void releaseUiBlitGpuResources(const VkAllocationCallbacks* pAllocator)\n{\n    if (s_uiCompositionDevice == VK_NULL_HANDLE)\n        return;"
+        "        vkFreeDescriptorSets(s_uiCompositionDevice, s_uiCompositionDescriptorPool, 1, &s_uiCompositionDescriptorSets[i]);\n" ""
+        "        s_uiCompositionFramebuffers[i] = VK_NULL_HANDLE;\n    }\n"
+        "        s_uiCompositionFramebuffers[i] = VK_NULL_HANDLE;\n    }\n    s_uiCompositionDevice = VK_NULL_HANDLE;\n"
+        "            releaseUiBlitGpuResources(pAllocator);\n"
+        "            releaseUiBlitGpuResources(pAllocator);\n            s_uiCompositionDevice = device;\n")
     set(${result} "${destination}" PARENT_SCOPE)
 endfunction()

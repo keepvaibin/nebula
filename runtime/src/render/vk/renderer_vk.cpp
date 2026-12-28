@@ -1990,6 +1990,7 @@ void RendererVk::shutdown() {
         if (swapchain_fsr_) {
             fsr_generation_.destroy(swapchain_.handle);
         }
+        vk::FsrFrameGenerationVk::release_composition();  // an earlier swap chain's too: the last one may be an ordinary one
         // Release every renderer-owned child while its device and allocator still exist.
         // Member destructors run after Context::shutdown and cannot perform this cleanup then.
         upscaler_report_.cleared();
