@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-12-27 21:27. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-12-27 21:39. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 167 of 173 (97%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -548,7 +548,7 @@ No tool was mended.
 - 2026-12-17 D-28: Compressed shader programs (locked decision 6.1, miniz in runtime/src/render) are waived for v2: shader programs ship as they are built (because the owner's sign-off of 2026-12-17 (UNIFIED-DIRECTIVE-2026-12-17, item 4) waives the optional extra)
 - 2026-12-17 D-28: BC6H sky transcoding (locked decision 6.3) is waived for v2 (because the owner's sign-off of 2026-12-17 waives it; Agent 2's retirement of the dead sky (A-002, C-02) takes its place)
 
-## Checks changed during the run (522)
+## Checks changed during the run (536)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -1072,6 +1072,20 @@ No tool was mended.
 - 2026-12-27 v2.0.1 tools/lumacore/tests/harness_rate_test.py: the plan's text may not name a game rate, was: may not hold the word rate anywhere (allowed by part of the work ordered for 2.0.1 on 2026-12-26 and 12-27; this line was written late, when the check was first run on the commit itself)
 - 2026-12-27 v2.0.1 tools/lumacore/tests/harness_rt_probe_controls_test.py: the folder the gate hands every self-test (--work) is not read as a picture (allowed by part of the work ordered for 2.0.1 on 2026-12-26 and 12-27; this line was written late, when the check was first run on the commit itself)
 - 2026-12-27 v2.0.1 tools/release_cases.json: Windows asks for eight cases more; Android asks for an Adreno and a Mali phone and for the sound, was one start on the tablet (allowed by part of the work ordered for 2.0.1 on 2026-12-26 and 12-27; this line was written late, when the check was first run on the commit itself)
+- 2026-12-27 v2.0.1 .github/workflows/check.yml: the Mac app is built in two jobs, one for each processor, and joined; the Windows unit tests run in three jobs of their own; every job waits for the source check (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
+- 2026-12-27 v2.0.1 .github/workflows/release.yml: the Mac app and the Android app are built one processor to a job and joined, the importer in a job of its own; every job waits for the source check; a newer dry run ends the older one, a tag's run is never ended (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
+- 2026-12-27 v2.0.1 .github/workflows/apple.yml: the compiler cache it reads has the new name (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
+- 2026-12-27 v2.0.1 tools/gate/github_jobs.tsv: new rows: Source check, both halves of the Mac app, the tracer's shaders, the three parts of the Windows unit tests; Windows (three renderers, unit tests) is Windows (three renderers) now (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
+- 2026-12-27 v2.0.1 tools/gate/icarus.py: the row of .github names two tests more (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
+- 2026-12-27 v2.0.1 tools/gate/tests/release_workflow_test.py: the rules on the Mac app and on the tracer's shaders read the two halves, the join and the shared action, where the steps are now; the release check of a package is asked for with -SkipSource (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
+- 2026-12-27 v2.0.1 tools/gate/tests/release_graph_test.py: what a package job may wait for has the source check, the halves and the importer in it; eight checks are looked for in the jobs they moved to (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
+- 2026-12-27 v2.0.1 tools/gate/tests/release_guard_test.py: the guard runs in the second job: only the source check, which builds nothing, may come before it; a candidate leaves out eight jobs, was five (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
+- 2026-12-27 v2.0.1 tools/gate/tests/nasm_build_test.py: joining finished parts does not count as compiling; on Linux cmake is told its make program (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
+- 2026-12-27 v2.0.1 tools/gate/tests/fsr3_build_test.py: the Mac and Android rules read the jobs of the halves too (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
+- 2026-12-27 v2.0.1 tools/gate/tests/pinned_tools_test.py: the cache's end is told how the job ended; six cases added (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
+- 2026-12-27 v2.0.1 tools/gate/tests/github_rule_test.py: the jobs' new names (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
+- 2026-12-27 v2.0.1 tools/gate/tests/github_after_test.py: the nightly jobs are named one by one, was a count of three (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
+- 2026-12-27 v2.0.1 tools/gate/tests/gate_github_test.py: the Windows job's new name (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
 
 ## Tool faults
 
