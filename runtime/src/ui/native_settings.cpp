@@ -152,6 +152,12 @@ std::atomic<double> measured_shown_hz{0.0};
 void note_present_rate(const PresentRate& rate) noexcept {
     measured_present_hz.store(rate.presents_hz(), std::memory_order_relaxed);
     measured_shown_hz.store(rate.shown_hz(), std::memory_order_relaxed);
+    // One line where frame generation starts, stops or shows another number of pictures a present.
+    static long told = 1;
+    const long times = rate.presents_hz() > 0.0 ? std::lround(rate.shown_hz() / rate.presents_hz()) : 1;
+    if (std::exchange(told, times) != times) {
+        std::fprintf(stderr, "[frame-generation] %.1f presents, %.1f pictures a second on the screen\n", rate.presents_hz(), rate.shown_hz());
+    }
 }
 std::atomic<std::int32_t> pointer_wheel{0};
 std::atomic<float> mod_mouse_x{0.0f};
