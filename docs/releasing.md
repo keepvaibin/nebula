@@ -5,7 +5,22 @@ signatures. The keys and the private terms never leave that PC.
 
 ## Before the tag
 
-1. The release notes are in `.github/release-notes/<version>.md`, the version is in `CMakeLists.txt`.
+1. The release notes are in `.github/release-notes/<version>.md`, the version is in `CMakeLists.txt`. Every release's notes have
+   the short summary that the update notice inside the game shows, between two marks that GitHub's page does not show:
+
+   ```
+   <!-- nebula-summary -->
+   * The first change players notice, in one sentence.
+   * The next one.
+
+   Nebula will always be free. If you'd like to support keepvaibin, you can do so at https://keepvaibin.com/donate
+   <!-- /nebula-summary -->
+   ```
+
+   The notice shows what stands between the marks and nothing else of the page. The summary lists the version's key changes, ends with
+   that last line word for word, and has at most 1500 characters and 48 lines. `tools/release_check.ps1 -ReleaseNotes <file>` refuses
+   notes without it, here, in the release workflow and again before the signing. Nebula 2.0.1 and older do not know the marks: their
+   notice shows the page's first 8 lines, at most 400 characters, and a mark among those as a line of text.
 2. `python -X utf8 tools/preflight.py` passes. It is what both workflows run first: the release check's scan of the sources and the tests of
    the release's own tools. Nothing is compiled before it passed.
 3. The commit is on `main` and its [Check](../.github/workflows/check.yml) run is green. The release refuses any other commit.
