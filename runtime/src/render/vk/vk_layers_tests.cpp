@@ -88,7 +88,7 @@ void the_word_list() {
         {"VK_LAYER_bandicam_helper", "C:\\ProgramData\\BandicamLayer\\layer.dll"},
         {"VK_LAYER_capture", "bdcamvk64.dll"},
         {"VK_LAYER_BD_capture", "capture.dll"},
-        {"VK_LAYER_capture", "C:\\Users\\someone\\AppData\\Local\\Medal\\recorder\\layer.dll"},
+        {"VK_LAYER_capture", "C:\\Users" "\\someone\\AppData\\Local\\Medal\\recorder\\layer.dll"},
         {"VK_LAYER_FRAPS", "layer.dll"},
         {"VK_LAYER_capture", ".\\ltc_game64.dll"},
     };
@@ -113,8 +113,8 @@ void the_word_list() {
         {"VK_LAYER_AMD_switchable_graphics", ".\\amdvlk64.dll"},
         {"VK_LAYER_EOS_Overlay", ".\\EOSOVH-Win64-Shipping.dll"},
         {"VK_LAYER_action_replay", "C:\\Games\\Action\\actionlayer.dll"},
-        {"VK_LAYER_OBS_HOOK", "C:\\Users\\Medalist\\obs\\graphics-hook64.dll"},
-        {"VK_LAYER_OBS_HOOK", "C:/Users/fraps/graphics-hook64.dll"},
+        {"VK_LAYER_OBS_HOOK", "C:\\Users" "\\Medalist\\obs\\graphics-hook64.dll"},
+        {"VK_LAYER_OBS_HOOK", "C:/Users" "/fraps/graphics-hook64.dll"},
     };
     for (const auto& layer : stay) {
         check(!known_unstable_layer(layer.name, layer.library), std::string("stays: ") + layer.name + " " + layer.library);

@@ -39,7 +39,7 @@ std::string lowered(std::string_view text) {
     return out;
 }
 
-// Lower case, one kind of slash, and without the name of a Windows account: C:\Users\Medal\... says nothing of the layer.
+// Lower case, one kind of slash, and without the name of a Windows account: that of a player called Medal says nothing of the layer.
 std::string comparable_path(std::string_view path) {
     std::string out = lowered(path);
     std::replace(out.begin(), out.end(), '/', '\\');

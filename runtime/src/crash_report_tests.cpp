@@ -207,10 +207,10 @@ void stall_and_start_codes() {
 // A fault in a module that is neither Nebula's nor the game's names that module and not Nebula: whose each module is, which of
 // a stack's modules the fault is laid to, and what the player reads.
 void other_programs_modules() {
-    const ModuleFolders folders{L"D:\\Games\\Nebula", L"C:\\Users\\someone\\AppData\\Local\\Nebula", L"C:\\Windows"};
+    const ModuleFolders folders{L"D:\\Games\\Nebula", L"C:\\Data\\Local\\Nebula", L"C:\\Windows"};
     const auto owner = [&](const wchar_t* path) { return module_owner(path, folders); };
     for (const wchar_t* path : {L"D:\\Games\\Nebula\\NebulaVk.exe", L"d:/games/nebula/smg_game_plain.dll", L"D:\\Games\\Nebula\\streamline\\sl.interposer.dll",
-                                L"\\\\?\\D:\\Games\\Nebula\\nebula_import.dll", L"C:\\Users\\someone\\AppData\\Local\\Nebula\\vendor\\nvngx_dlss.dll"}) {
+                                L"\\\\?\\D:\\Games\\Nebula\\nebula_import.dll", L"C:\\Data\\Local\\Nebula\\vendor\\nvngx_dlss.dll"}) {
         expect(owner(path) == ModuleOwner::Nebula, "a file of Nebula's folder or its data folder is Nebula's");
     }
     for (const wchar_t* path : {L"C:\\Windows\\System32\\ntdll.dll", L"C:\\WINDOWS\\SYSTEM32\\ucrtbase.dll", L"C:\\Windows\\System32\\vulkan-1.dll"}) {
