@@ -314,6 +314,12 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             settle(draft, host.query(draft));
                         },
                         "THE RESOLUTION THE PICTURE IS MADE AT BEFORE IT IS FITTED TO THE SCREEN. NATIVE IS THE SCREEN'S OWN"});
+        rows.push_back({"HUD RESOLUTION", render.hud_resolution == HudResolution::Internal ? "INTERNAL" : "DISPLAY",
+                        [](RenderConfig& draft, int) {
+                            draft.hud_resolution = draft.hud_resolution == HudResolution::Internal ? HudResolution::Display
+                                                                                                   : HudResolution::Internal;
+                        },
+                        "INTERNAL DRAWS THE COUNTERS AND TEXT OF PLAY AT THE INTERNAL RESOLUTION, WHICH RUNS FASTER ON SLOW DEVICES"});
         const unsigned scale = render.chosen.render_scale;
         if (sized) {
             std::snprintf(text, sizeof(text), "%u%% (%uP -> %uP)", scale, height, state.sizes.scene.second);

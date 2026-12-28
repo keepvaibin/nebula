@@ -2197,8 +2197,17 @@ void RendererVk::use_shot_set(bool use) {
 }
 
 bool RendererVk::begin_output_scene(bool resolve_msaa_only) {
+    const RenderConfig cfg = get_render_config();
+    // The 2D layer's size (hud_extent) in the output's place; a screenshot and Nebula's menus keep the output's own.
+    const auto layer = [&](const FrameMap& full_size) {
+        if (!shot_output_.empty() || sharp_2d_requested()) return full_size;
+        const Extent made = hud_extent(cfg, {full_size.width, full_size.height},
+                                       upscale_output_.empty() ? Extent{full_size.width, full_size.height}
+                                                               : Extent{upscale_output_.width, upscale_output_.height});
+        return FrameMap(made.first, made.second);
+    };
     if (resolve_msaa_only) {
-        const FrameMap output = shot_output_.empty() ? output_frame_for_window() : shot_output_;
+        const FrameMap output = shot_output_.empty() ? layer(output_frame_for_window()) : shot_output_;
         if (output_scene_active_ || scene_temporal_ || live_->samples <= 1u || output != *live_map_) {
             return false;
         }
@@ -2209,16 +2218,15 @@ bool RendererVk::begin_output_scene(bool resolve_msaa_only) {
     if (output_scene_active_) {
         return false;
     }
-    FrameMap output = !shot_output_.empty()      ? shot_output_
-                      : content_output_.empty() ? output_frame_for_window()
-                                                : content_output_;
+    FrameMap output = !shot_output_.empty() ? shot_output_
+                                             : layer(content_output_.empty() ? output_frame_for_window() : content_output_);
     if (!shot_output_.empty() && (temporal || output != *live_map_ || *live_map_ != *live_extent_)) {
         use_shot_set(true);
         if (!ensure_output_set(output, false)) {
             std::cerr << "[screenshot] no target of " << output.width << "x" << output.height << ": the window's size\n";
             use_shot_set(false);
             shot_output_ = {};
-            output = content_output_;
+            output = layer(content_output_);
         }
     }
     if (output.empty()) {
@@ -2226,14 +2234,13 @@ bool RendererVk::begin_output_scene(bool resolve_msaa_only) {
         return false;
     }
     const FrameMap target = upscale_output_.empty() ? output : upscale_output_;
-    const RenderConfig cfg = get_render_config();
     if (temporal) {
         // The upscaler makes the internal resolution: in the output set itself where the two are one size, else in a picture
         // of its own, which is fitted to the output before the 2D layer.
         const FrameMap made(temporal_output_w_, temporal_output_h_);
         const bool storage = temporal_kind_ != 5u;
         if (!made.empty() && made.width >= live_map_->width) {
-            if (made == (shot_output_.empty() ? output : content_output_)) {  // as every frame's
+            if (made == output) {  // as every frame's
                 if (ensure_output_set(output, storage) && record_temporal_upscale(*alt_scene_.color, made)) {
                     swap_scene_sets();
                     take_fg_hudless_scene();

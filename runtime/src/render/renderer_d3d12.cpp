@@ -7034,8 +7034,17 @@ void RendererD3D12::use_shot_set(bool use) {
 }
 
 bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
+    const RenderConfig cfg = get_render_config();
+    // The 2D layer's size (hud_extent) in the output's place; a screenshot and Nebula's menus keep the output's own.
+    const auto layer = [&](const FrameMap& full_size) {
+        if (!shot_output_.empty() || sharp_2d_requested()) return full_size;
+        const Extent made = hud_extent(cfg, {full_size.width, full_size.height},
+                                       upscale_output_.empty() ? Extent{full_size.width, full_size.height}
+                                                               : Extent{upscale_output_.width, upscale_output_.height});
+        return FrameMap(made.first, made.second);
+    };
     if (resolve_msaa_only && (output_scene_active_ || scene_temporal_ || live_->msaa.samples <= 1u ||
-                             (shot_output_.empty() ? output_frame_for_window() : shot_output_) != live_->map)) {
+                             (shot_output_.empty() ? layer(output_frame_for_window()) : shot_output_) != live_->map)) {
         return false;
     }
     const bool temporal = scene_temporal_;
@@ -7046,10 +7055,9 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     // Dynamic resolution's rectangle: the rest of the frame (post AA's result, the 2D layer, the display picture) at the
     // output's size, whatever the step (the HUD never follows it).
     const bool rectangle = live_->map != live_->extent;
-    const RenderConfig cfg = get_render_config();
     const FrameMap output = !shot_output_.empty() ? shot_output_
-                              : resolve_msaa_only || content_output_.empty() ? output_frame_for_window()
-                                                                              : content_output_;
+                              : layer(resolve_msaa_only || content_output_.empty() ? output_frame_for_window()
+                                                                                   : content_output_);
     const FrameMap target = upscale_output_.empty() ? output : upscale_output_;
     const SceneExtents sizes{{target.width, target.height}, {live_->map.width, live_->map.height}};
     const bool full = resolve_msaa_only || temporal || rectangle ||
@@ -7080,7 +7088,7 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     bool upscaled = false;
     if (temporal) {
         const FrameMap made(temporal_output_w_, temporal_output_h_);
-        const bool direct = made == (shot_output_.empty() ? output : content_output_);  // as every frame's
+        const bool direct = made == output;  // as every frame's
         scene_temporal_ = true;
         upscaled = (direct || ensure_upscaled(made)) &&
                    record_temporal_upscale(direct ? alt_scene_.color.Get() : upscaled_.Get(), made) &&

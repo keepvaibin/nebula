@@ -116,6 +116,10 @@ inline constexpr const char* kPresentModeNames[] = {"vsync", "half", "fast", "im
 enum class DrawDistance : std::uint8_t { Original, Auto, Unrestricted };
 inline constexpr const char* kDrawDistanceNames[] = {"original", "auto", "unrestricted"};
 
+// The size the 2D layer of play is drawn at (hud_extent). Display: the output's. Internal: the internal resolution's.
+enum class HudResolution : std::uint8_t { Display, Internal };
+inline constexpr const char* kHudResolutionNames[] = {"display", "internal"};
+
 // The scene's size in percent of the output's, each way. Above 100 only without an upscaler.
 inline constexpr unsigned kRenderScaleMin = 25u;
 inline constexpr unsigned kRenderScaleMax = 200u;
@@ -289,6 +293,7 @@ struct RenderConfig {
     // How far the scenery is drawn (DrawDistance). Auto thins it smallest first, nothing over 16 pixels, when the GPU's
     // time is over its budget. Every actor keeps its full model at every distance.
     DrawDistance draw_distance = DrawDistance::Auto;
+    HudResolution hud_resolution = HudResolution::Display;
     // RCAS strength 0-100; 0 skips the pass.
     unsigned sharpness           = 0;
     // HDR10 output (post_process_settings.h): offered only while the display reports HDR mode, and written only then
@@ -522,7 +527,16 @@ struct SceneExtents {
 // of what they enlarge (the menu's own text is drawn at the output's size all the same, sharp_2d). Where the target is another
 // size, they make the target, and the output's picture is made of it before the layer.
 inline bool render_hud_at_output(const RenderConfig& cfg, Extent output, const SceneExtents& sizes) {
-    return cfg.upscaler == 0u ? sizes.scene != output : sizes.target != output;
+    return cfg.upscaler == 0u || cfg.hud_resolution == HudResolution::Internal ? sizes.scene != output : sizes.target != output;
+}
+// The size every renderer gives the 2D layer (begin_output_scene), `output` above from here on: with HUD RESOLUTION
+// internal the internal resolution where that is smaller than the output, else the output's. Frame generation composes
+// the layer at the output's size. Nebula's own menus (sharp_2d) and screenshots do not ask: they are the output's size.
+inline Extent hud_extent(const RenderConfig& cfg, Extent output, Extent target) {
+    const bool smaller = target.first < output.first || target.second < output.second;
+    return cfg.hud_resolution == HudResolution::Internal && cfg.frame_generation == 0u && smaller && target.first && target.second
+               ? target
+               : output;
 }
 
 inline constexpr unsigned kDisplayWindowed = 0u;

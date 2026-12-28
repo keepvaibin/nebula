@@ -465,17 +465,21 @@ bool RendererD3D11::begin_output_scene(bool resolve_msaa_only) {
     if (output_scene_active_ || !live_->color) {
         return false;
     }
-    const FrameMap output = !shot_output_.empty()                        ? shot_output_
-                            : resolve_msaa_only || content_output_.empty() ? output_frame_for_window()
-                                                                            : content_output_;
+    const RenderConfig cfg = get_render_config();
+    FrameMap output = !shot_output_.empty()                        ? shot_output_
+                      : resolve_msaa_only || content_output_.empty() ? output_frame_for_window()
+                                                                      : content_output_;
     const FrameMap target = target_map_.empty() ? output : target_map_;
+    if (shot_output_.empty() && !sharp_2d_requested()) {  // the 2D layer's size (hud_extent)
+        const Extent made = hud_extent(cfg, {output.width, output.height}, {target.width, target.height});
+        output = FrameMap(made.first, made.second);
+    }
     bool finished = false;
     if (resolve_msaa_only) {
         if (live_->samples <= 1u || output != *live_map_) {
             return false;
         }
     } else {
-        const RenderConfig cfg = get_render_config();
         // Dynamic resolution's rectangle: the rest of the frame (post AA's result, the 2D layer, the display picture)
         // at the output's size, whatever the step (the HUD never follows it).
         const bool rectangle = *live_map_ != *live_extent_;

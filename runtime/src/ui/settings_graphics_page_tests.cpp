@@ -544,8 +544,9 @@ void resolution_rows() {
     Host host;
     RenderConfig config = config_of(UpscalerChoice::Off);
     auto rows = graphics_page(config, host);
-    check(at(rows, "INTERNAL RESOLUTION") == at(rows, "UPSCALING") + 1u && at(rows, "RENDER SCALE") == at(rows, "UPSCALING") + 2u,
-          "the internal resolution and the render scale are under the upscaler");
+    check(at(rows, "INTERNAL RESOLUTION") == at(rows, "UPSCALING") + 1u && at(rows, "HUD RESOLUTION") == at(rows, "UPSCALING") + 2u &&
+              at(rows, "RENDER SCALE") == at(rows, "UPSCALING") + 3u,
+          "the internal resolution, the HUD's and the render scale are under the upscaler");
     check(value_of(host, config, "UPSCALING") == "OFF" && value_of(host, config, "INTERNAL RESOLUTION") == "NATIVE (1920X1080)" &&
               value_of(host, config, "RENDER SCALE") == "100% (1080P -> 1080P)",
           "no upscaler, full size");
@@ -884,6 +885,7 @@ void preset_rows() {
     rich.hdr = true;
     rich.max_fps = 0.0f;
     rich.draw_distance = DrawDistance::Unrestricted;
+    rich.hud_resolution = HudResolution::Internal;
     rich.curved_surfaces = false;
     // Choices no preset has a part in.
     rich.texture_packs = !rich.texture_packs;

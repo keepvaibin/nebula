@@ -861,6 +861,7 @@ void apply_performance_preset(RenderConfig& cfg) noexcept {
     cfg.max_fps = static_cast<float>(kGameStepsPerSecond);
     cfg.draw_distance = DrawDistance::Original;
     cfg.curved_surfaces = false;
+    cfg.hud_resolution = HudResolution::Internal;
     derive_engine_fields(cfg, auto_upscaler());
 }
 
@@ -881,6 +882,7 @@ void apply_normal_preset(RenderConfig& cfg, const DeviceDefaults& device) noexce
     cfg.hdr = usual.hdr;
     cfg.max_fps = even_first_frame_rate(usual.max_fps, device.display_hz, device.display_kind);
     cfg.draw_distance = usual.draw_distance;
+    cfg.hud_resolution = usual.hud_resolution;
     cfg.curved_surfaces = usual.curved_surfaces;
     derive_engine_fields(cfg, auto_upscaler());
 }

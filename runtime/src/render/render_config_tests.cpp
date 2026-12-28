@@ -1557,7 +1557,7 @@ int main() {
         passed &= expect(preset.internal_height == 480u && preset.upscaler == 0u && preset.aa_mode == 0u && preset.msaa_samples == 1u &&
                              !preset.ambient_occlusion && preset.bloom == 0u && !preset.enhanced_lighting && !preset.per_pixel_lighting &&
                              preset.max_fps == 60.0f && preset.draw_distance == galaxy::render::DrawDistance::Original &&
-                             !preset.curved_surfaces && preset.dynamic_resolution && preset.frame_generation == 0u &&
+                             !preset.curved_surfaces && preset.hud_resolution == galaxy::render::HudResolution::Internal && preset.dynamic_resolution && preset.frame_generation == 0u &&
                              !preset.hdr &&
                              preset.sharpness == 0u && preset.anisotropic_filtering == 1u,
                          "the performance preset turns every optional pass off at 480 lines and 60 pictures a second with "
@@ -1583,6 +1583,26 @@ int main() {
                          "a scaler that enlarges the finished picture to the output takes the layer with it; one that makes another size "
                          "has it drawn over the output's picture");
         passed &= picture_sizes();
+        {
+            // HUD RESOLUTION (hud_extent): the size every renderer gives the 2D layer.
+            using galaxy::render::hud_extent;
+            const Extent lines480{853u, 480u};
+            galaxy::render::RenderConfig shown{}, inside{};
+            inside.hud_resolution = galaxy::render::HudResolution::Internal;
+            passed &= expect(hud_extent(shown, output, lines480) == output && hud_extent(inside, output, lines480) == lines480 &&
+                                 hud_extent(inside, output, output) == output &&
+                                 hud_extent(inside, output, {3840u, 2160u}) == output,
+                             "the 2D layer has the internal resolution's size only where that is chosen and smaller than the output");
+            passed &= expect(hud_at_output(shown, lines480, lines480) &&
+                                 !galaxy::render::render_hud_at_output(inside, lines480, SceneExtents{lines480, lines480}),
+                             "a scene of the layer's size has the layer in itself, with no second pass");
+            inside.chosen.upscaler = galaxy::render::UpscalerChoice::Fsr1;
+            galaxy::render::derive_engine_fields(inside, 0u);
+            passed &= expect(galaxy::render::render_hud_at_output(inside, lines480, SceneExtents{lines480, {640u, 360u}}),
+                             "a smaller scene under a spatial upscaler is enlarged to the layer's size before the layer");
+            inside.frame_generation = 2u;
+            passed &= expect(hud_extent(inside, output, lines480) == output, "frame generation composes the layer at the output's size");
+        }
         passed &= expect(preset.vsync_interval == 1u && preset.post_process,
                          "the performance preset keeps the present path and choices that are no pass");
     }
