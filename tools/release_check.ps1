@@ -81,7 +81,8 @@ $repo = Split-Path -Parent $PSScriptRoot
 
 # ---- 0. The release's notes (-ReleaseNotes; alone, without -Path, nothing else is checked) ----------------------------
 # The text a release is published with holds no figure still to be filled in (a "...-TBD" mark) and no table without its
-# figures: no rows under the heading, or a row with an empty cell.
+# figures: no rows under the heading, or a row with an empty cell. It has the short summary the game's update notice shows.
+$supportLine = "Nebula will always be free. If you'd like to support keepvaibin, you can do so at https://keepvaibin.com/donate"
 foreach ($page in $ReleaseNotes) {
     if (-not (Test-Path -LiteralPath $page -PathType Leaf)) { $failures.Add("${page}: no such release notes file"); continue }
     $name = Split-Path -Leaf $page
@@ -98,6 +99,23 @@ foreach ($page in $ReleaseNotes) {
         }
         if ($rows -eq 0) { $failures.Add("$name line $($i + 1): an empty table") }
     }
+    # The block Nebula's own update notice shows its players in place of the whole page (plain_notes, runtime/src/update/
+    # update.cpp): the first one, whole in the notice's room (kNotesUnits and kNotesLines, galaxy/ui/launcher_model.h).
+    $block = [regex]::Match(($lines -join "`n"), '(?s)<!--[ \t]*nebula-summary[ \t]*-->(.*?)<!--[ \t]*/nebula-summary[ \t]*-->')
+    if (-not $block.Success) {
+        $failures.Add("${name}: no summary for the game's update notice (<!-- nebula-summary --> ... <!-- /nebula-summary -->; docs/releasing.md)")
+        continue
+    }
+    $summary = $block.Groups[1].Value.Trim()
+    if ($summary -eq "") { $failures.Add("${name}: the summary between the nebula-summary marks is empty"); continue }
+    if ($summary.Length -gt 1500) { $failures.Add("${name}: the summary has $($summary.Length) characters; the game's update notice shows 1500") }
+    $summaryLines = $summary.Split("`n").Count
+    if ($summaryLines -gt 48) { $failures.Add("${name}: the summary has $summaryLines lines; the game's update notice shows 48") }
+    if (-not $summary.EndsWith($supportLine, [StringComparison]::Ordinal)) {
+        $failures.Add("${name}: the summary does not end with the line: $supportLine")
+    } elseif ($summary.Length -eq $supportLine.Length) {
+        $failures.Add("${name}: the summary names no change of this version")
+    }
 }
 if ($SourceOnly -and ($Path -or $SkipSource -or $Installer.Count)) { Write-Output "release_check: -SourceOnly checks the sources and nothing else"; exit 1 }
 if (-not $Path -and -not $SourceOnly) {
@@ -107,7 +125,7 @@ if (-not $Path -and -not $SourceOnly) {
         $failures | ForEach-Object { Write-Output "  $_" }
         exit 1
     }
-    Write-Output "release_check: the release notes passed (no figure still to be filled in, no empty table)"
+    Write-Output "release_check: the release notes passed (no figure still to be filled in, no empty table, the update notice's summary)"
     exit 0
 }
 

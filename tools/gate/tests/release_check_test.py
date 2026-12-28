@@ -136,7 +136,9 @@ def notes_case(what, text, expect_ok, words=()):
             failures.append("%s (exit %d): %s" % (what, done.returncode, out.strip().replace("\n", " | ")[:600]))
 
 
-NOTES = """## Downloads
+SUPPORT = "Nebula will always be free. If you'd like to support keepvaibin, you can do so at https://keepvaibin.com/donate"
+SUMMARY = "<!-- nebula-summary -->\n* The update notice scrolls.\n\n" + SUPPORT + "\n<!-- /nebula-summary -->\n\n"
+NOTES = SUMMARY + """## Downloads
 
 | Preset | Average FPS | 1% low |
 |---|---|---|
@@ -590,6 +592,30 @@ notes_case("a figure still to be filled in", NOTES.replace("## Downloads", "<!--
            ("GOLD7-FPS-TBD",))
 notes_case("a table with no rows", NOTES.replace("| Ultra | 90 | 60 |\n", ""), False, ("an empty table",))
 notes_case("a table with an empty figure", NOTES.replace("| 90 |", "|  |"), False, ("an empty cell",))
+
+
+def summary(text):
+    return NOTES.replace(SUMMARY, "<!-- nebula-summary -->\n" + text + "\n<!-- /nebula-summary -->\n\n")
+
+
+# The summary the game's update notice shows: every release has one, whole in the notice's room, the support line last.
+notes_case("a summary with Windows line ends", NOTES.replace("\n", "\r\n"), True)
+notes_case("marks without their spaces, the block last", NOTES.replace(SUMMARY, "") +
+           SUMMARY.replace("<!-- ", "<!--").replace(" -->", "-->"), True)
+notes_case("no summary", NOTES.replace(SUMMARY, ""), False, ("no summary for the game's update notice",))
+notes_case("a summary without its end", NOTES.replace("<!-- /nebula-summary -->", ""), False, ("no summary for the game's update notice",))
+notes_case("an empty summary", summary(" \n"), False, ("is empty",))
+notes_case("a second summary does not make up for the first", summary("") + SUMMARY, False, ("is empty",))
+notes_case("a summary without the support line", summary("* The update notice scrolls."), False, ("does not end with the line: " + SUPPORT,))
+notes_case("the support line not last", summary(SUPPORT + "\n\n* The update notice scrolls."), False, ("does not end with the line",))
+notes_case("the support line outside the summary", summary("* The update notice scrolls.") + SUPPORT + "\n", False,
+           ("does not end with the line",))
+notes_case("a summary of the support line alone", summary(SUPPORT), False, ("names no change",))
+fill = 1500 - len("* ") - len("\n\n" + SUPPORT)
+notes_case("a summary of 1500 characters", summary("* " + "a" * fill + "\n\n" + SUPPORT), True)
+notes_case("a summary of 1501 characters", summary("* " + "a" * (fill + 1) + "\n\n" + SUPPORT), False, ("has 1501 characters",))
+notes_case("a summary of 48 lines", summary("* a\n" * 47 + SUPPORT), True)
+notes_case("a summary of 49 lines", summary("* a\n" * 48 + SUPPORT), False, ("has 49 lines",))
 if failures:
     print("release_check_test.py: FAILED:\n  " + "\n  ".join(failures))
     sys.exit(1)
