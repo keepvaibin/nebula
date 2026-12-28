@@ -185,6 +185,9 @@ struct RuntimeSettings {
     FocusLoss focus_loss = FocusLoss::KeepRunning;
     // The frame counter (runtime_settings.ini: show_fps=off|fps|fps_frame_time).
     ShowFps show_fps = ShowFps::Off;
+    // The key that takes a screenshot on a computer, a virtual-key code (F2), 0: none (runtime_settings.ini: screenshot_key,
+    // a key's name as the bindings have it, or none).
+    std::uint8_t screenshot_key = 0x71u;
     // A mod the player let read the picture or the microphone goes on doing so while the window is minimised
     // (runtime_settings.ini: capture_while_hidden). Off: it reads nothing until the window is back.
     bool capture_while_hidden = false;

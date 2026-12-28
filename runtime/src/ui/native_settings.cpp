@@ -259,6 +259,7 @@ using ui::button_row;
 std::vector<SettingsRow> settings_page(unsigned tab, const RenderConfig& draft, const RuntimeSettings& runtime,
                                        const RenderFeatureCaps& caps);
 bool settings_page_tab(unsigned tab) { return tab != 2u && tab != 3u; }
+bool selected_row_takes_a_key(unsigned tab);
 
 // The temporal upscaler this configuration runs here, FSR 3.1 where it stands in for DLSS or XeSS (ui::temporal_upscaler_runs);
 // once the renderer spoke of this setting, the one that does run (upscaler_status.h).
@@ -524,6 +525,8 @@ std::size_t s_capture_target = galaxy::input::kGameInputCount;
 // as those are. The draft holds, per scheme, only the actions edited since it was taken, by "<mod id>/<action id>"; the
 // rest show their live bindings. A capture for action i waits as s_capture_target kModCaptureBase + i.
 constexpr std::size_t kModCaptureBase = galaxy::input::kGameInputCount + 1u;
+// General's screenshot key waits as this one, for a key whatever controller CONTROLS shows.
+constexpr std::size_t kScreenshotKeyCapture = std::numeric_limits<std::size_t>::max();
 ui::ModBinds& s_mod_binds_draft = s_transaction.draft().mod_binds;
 // The harness facts controls.<mod id> last written per action ("<mod id>/<action id>"), written when they change.
 std::map<std::string, std::string> s_mod_action_facts;
@@ -699,6 +702,13 @@ void sanitize_settings_draft(RenderConfig& render) {
 std::string menu_bindings(galaxy::input::ControlScheme scheme, const galaxy::input::TargetBindings& bindings) {
     return galaxy::input::menu_binding_names(scheme, bindings,
                                              [](galaxy::input::InputSource source) { return galaxy::host::key_character(source); });
+}
+
+// The screenshot key as the menu shows it, None for none.
+std::string screenshot_key_name(std::uint8_t key) {
+    galaxy::input::TargetBindings bindings{};
+    if (key != 0u) bindings[0] = {galaxy::input::SourceKind::Key, key};
+    return menu_bindings(galaxy::input::ControlScheme::Keyboard, bindings);
 }
 
 // The declared actions on the scheme being edited (none until the first code mod begins: services/input.md 3).
@@ -934,6 +944,12 @@ bool controls_capturing() {
     return s_capture_target != galaxy::input::kGameInputCount;
 }
 
+// The row that waits takes a key (the keyboard's bindings, the screenshot key), not a controller's input.
+bool capturing_a_key() {
+    return controls_capturing() &&
+           (s_capture_target == kScreenshotKeyCapture || s_controls_scheme == galaxy::input::ControlScheme::Keyboard);
+}
+
 void end_controls_capture() {
     if (controls_capturing()) {
         s_capture_target = galaxy::input::kGameInputCount;
@@ -941,13 +957,13 @@ void end_controls_capture() {
     }
 }
 
-// `target`: a GameInput, or kModCaptureBase + a mod action's place.
+// `target`: a GameInput, kModCaptureBase + a mod action's place, or kScreenshotKeyCapture.
 void start_controls_capture_at(std::size_t target) {
     s_capture_target = target;
     s_capture_left_ms = kCaptureTimeoutMs;
     s_capture_seen_ms = galaxy::steady_ms();
     s_capture_focus_lost.store(false, std::memory_order_relaxed);
-    if (galaxy::input::scheme_is_gamepad(s_controls_scheme)) {
+    if (!capturing_a_key()) {
         galaxy::host::arm_controller_binding_capture(s_controls_scheme, s_controls_device.slot);
     }
 }
@@ -956,8 +972,22 @@ void start_controls_capture(galaxy::input::GameInput target) {
     start_controls_capture_at(static_cast<std::size_t>(target));
 }
 
+void set_screenshot_key(std::uint8_t key) {
+    s_runtime_draft.screenshot_key = key;
+    std::cerr << "[settings] SCREENSHOT KEY: " << screenshot_key_name(key) << '\n';
+}
+
 void finish_controls_capture(galaxy::input::InputSource source) {
     if (!controls_capturing()) {
+        return;
+    }
+    if (s_capture_target == kScreenshotKeyCapture) {
+        end_controls_capture();
+        if (source.kind != galaxy::input::SourceKind::Key || !screenshot::key_allowed(source.code)) {
+            show_controls_message("THAT INPUT CANNOT DRIVE THIS ROW");
+            return;
+        }
+        set_screenshot_key(source.code);
         return;
     }
     if (s_capture_target >= kModCaptureBase) {
@@ -1427,6 +1457,10 @@ void step_native_setting_round(int direction) {
         adjust_native_setting(direction);
         return;
     }
+    if (selected_row_takes_a_key(tab)) {
+        adjust_native_setting(direction);
+        return;
+    }
     const auto state = [tab, row] {
         return SettingsStepState{s_transaction.draft(), s_controls_device,
                                  native_settings_row_text(tab, row, s_settings_draft, s_runtime_draft,
@@ -1729,12 +1763,20 @@ void set_native_settings_visible(bool visible) {
 // Binds a mouse button while a keyboard-scheme row waits for an input.
 bool native_settings_capture_mouse_button(galaxy::input::MouseButton button) {
     const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
-    if (!s_native_settings_visible.load(std::memory_order_relaxed) || !controls_capturing() ||
-        s_controls_scheme != galaxy::input::ControlScheme::Keyboard) {
+    if (!s_native_settings_visible.load(std::memory_order_relaxed) || !capturing_a_key() ||
+        s_capture_target == kScreenshotKeyCapture) {
         return false;
     }
     finish_controls_capture({galaxy::input::SourceKind::Mouse, static_cast<std::uint8_t>(button)});
     return true;
+}
+
+// The selected row of a page of rows is one whose value is a key (SettingsRow::input: General's screenshot key).
+bool selected_row_takes_a_key(unsigned tab) {
+    if (!settings_page_tab(tab)) return false;
+    const std::vector<SettingsRow> page = settings_page(tab, s_settings_draft, s_runtime_draft, get_render_feature_caps());
+    const unsigned row = s_native_settings_row.load(std::memory_order_relaxed);
+    return row < page.size() && page[row].input;
 }
 
 // Keys on the CONTROLS page that differ from the other pages: Enter/A on a
@@ -1753,10 +1795,10 @@ bool handle_controls_key(std::uintptr_t key, bool was_down, bool from_pad) {
     }
     if (controls_capturing()) {
         // A controller's B ends a keyboard row's wait; in a controller row's wait every button is the row's.
-        if (key == VK_ESCAPE && (!from_pad || s_controls_scheme == galaxy::input::ControlScheme::Keyboard)) {
+        if (key == VK_ESCAPE && (!from_pad || capturing_a_key())) {
             s_capture_key_held = !from_pad;
             end_controls_capture();
-        } else if (s_controls_scheme == galaxy::input::ControlScheme::Keyboard && !from_pad && !was_down) {
+        } else if (capturing_a_key() && !from_pad && !was_down) {
             s_capture_key_held = true;
             const std::uint32_t vk = s_handled_key_normalized != 0u ? s_handled_key_normalized
                                                                     : static_cast<std::uint32_t>(key);
@@ -1766,7 +1808,15 @@ bool handle_controls_key(std::uintptr_t key, bool was_down, bool from_pad) {
     }
     const unsigned tab = s_native_settings_tab.load(std::memory_order_relaxed) % kNativeSettingsTabCount;
     if (tab != kControlsTab) {
-        return false;
+        // A page's row whose value is a key, as a binding's row below.
+        if ((key != VK_SPACE && key != VK_BACK) || !selected_row_takes_a_key(tab)) return false;
+        if (key == VK_SPACE) {
+            if (from_pad) return false;  // Y applies
+            if (!was_down) adjust_native_setting(1);
+        } else if (!was_down) {
+            set_screenshot_key(0u);
+        }
+        return true;
     }
     const ControlsRowInfo info = controls_row(s_native_settings_row.load(std::memory_order_relaxed));
     switch (key) {
@@ -2425,6 +2475,12 @@ void open_folder_in_explorer(const std::filesystem::path& folder) {
 
 // Explorer at the Mii import folder (its files join the database at every start).
 void open_mii_folder() { open_folder_in_explorer(galaxy::host::mii_import_folder()); }
+
+// <data>/screenshots; empty without a data folder.
+std::filesystem::path screenshot_folder() {
+    const std::filesystem::path data = galaxy::nebula_data_directory();
+    return data.empty() ? data : data / "screenshots";
+}
 
 // SAVES (GENERAL page): an import is picked, read and checked (save_transfer::plan_import). A save of this release is
 // read by the game (save_transfer::game_reader, nebula_save_import.h) and the player places its files one by one; at
@@ -7141,6 +7197,9 @@ public:
         // The desktop hosts pause or mute a game whose window is not in front (host_main.cpp follow_focus_loss).
         state.focus_loss_offered = galaxy::kDesktopWindow;
         state.discord_offered = galaxy::discord::supported();
+        state.screenshots_offered = screenshot::kOffered;
+        state.screenshot_key = screenshot_key_name(settings.screenshot_key);
+        state.choosing_screenshot_key = s_capture_target == kScreenshotKeyCapture;
         state.mii_count = s_mii_count.load(std::memory_order_acquire);
         if (state.mii_count < 0) {
             state.mii_count = static_cast<int>(galaxy::host::mii_library_count());
@@ -7158,6 +7217,8 @@ public:
         case ui::GeneralPageAction::CancelImport: cancel_saves_import(); break;
         case ui::GeneralPageAction::ExportSaves: start_saves_export(); break;
         case ui::GeneralPageAction::OpenSaveFolder: open_folder_in_explorer(galaxy::save_transfer::game_save_root()); break;
+        case ui::GeneralPageAction::ChooseScreenshotKey: start_controls_capture_at(kScreenshotKeyCapture); break;
+        case ui::GeneralPageAction::OpenScreenshotFolder: open_folder_in_explorer(screenshot_folder()); break;
         }
     }
     void step_import_target(unsigned file, int delta) const override {
@@ -7639,6 +7700,7 @@ std::vector<ui::SettingLine> settings_page_lines(unsigned tab, const std::vector
             line.at = settings_slider(tab, row, page, rows).at;
             line.setting = !from.heading && from.buttons.empty() && static_cast<bool>(from.change) && from.list == 0u;
             if (tab == 0u && from.label == "MONITOR") line.words |= ui::SettingLine::kValueName;
+            if (from.input) line.words = ui::SettingLine::kInputs;
         }
     } else if (tab == kControlsTab) {
         for (const ControlsRowInfo& info : rows) {
@@ -9010,6 +9072,8 @@ NativeSettingsView build_native_settings_view() {
             shown.mii = page[row].mii;
             shown.thumb = page[row].thumb;
             shown.buttons = !page[row].buttons.empty();
+            shown.inputs = page[row].input;
+            if (page[row].waiting) shown.value = "PRESS AN INPUT";
             if (row == view.selected) {
                 view.help = page[row].help;
                 view.help_as_is = (page[row].names & 4u) != 0u;
@@ -9224,8 +9288,7 @@ NativeSettingsView build_native_settings_view() {
     } else if (s_diagnostics_ask.load(std::memory_order_acquire)) {
         view.status = NativeSettingsStatus::DiagnosticsAsk;
     } else if (controls_capturing()) {
-        view.status = s_controls_scheme == galaxy::input::ControlScheme::Keyboard ? NativeSettingsStatus::CaptureKey
-                                                                                   : NativeSettingsStatus::CapturePad;
+        view.status = capturing_a_key() ? NativeSettingsStatus::CaptureKey : NativeSettingsStatus::CapturePad;
     } else if (s_controls_message_until_ms > now_ms) {
         view.status = NativeSettingsStatus::Message;
         view.status_text = s_controls_message;
@@ -9323,35 +9386,41 @@ void native_settings_focus_lost() noexcept {
 
 namespace {
 
-// F2 (render/screenshot.h): a picture, unless the player's own bindings or a running mod have the key, or a binding
-// waits for one. The key then goes on as it did before there were screenshots.
-void ask_for_screenshot(bool was_down, bool modified) {
+// `bindings` have key `vk`: named as a key, or as a letter's place that is this key on the keyboard in use.
+bool bound_to_key(const galaxy::input::TargetBindings& bindings, std::uint8_t vk) {
+    if (galaxy::input::bindings_take_key(bindings, vk)) return true;
+    return std::any_of(bindings.begin(), bindings.end(), [vk](const galaxy::input::InputSource& source) {
+        return source.kind == galaxy::input::SourceKind::KeyPosition &&
+               galaxy::input::logical_key_of(source.code, galaxy::host::key_character(source)) == vk;
+    });
+}
+
+// The screenshot key (render/screenshot.h): a picture, unless the player's own bindings or a running mod have the key, or a
+// row waits for one. The key then goes on as it did before there were screenshots.
+void ask_for_screenshot(std::uint8_t key, bool was_down, bool modified) {
     screenshot::KeyPress press;
-    press.key = screenshot::kKey;
+    press.set = galaxy::get_runtime_settings().screenshot_key;
+    // (Shift in the file is either Shift.)
+    if (press.set == 0u || !bound_to_key({{{galaxy::input::SourceKind::Key, static_cast<std::uint8_t>(press.set)}}}, key)) return;
+    press.key = press.set;
     press.held = was_down;
     press.modified = modified;
     press.benchmark = galaxy::bench::running();
     {
         const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
-        press.choosing_a_key = controls_capturing();
+        press.choosing_a_key = controls_capturing() || s_text_editing.load(std::memory_order_acquire);
     }
-    constexpr auto f2 = static_cast<std::uint8_t>(screenshot::kKey);
-    const auto keys = galaxy::input::referenced_keys(
-        galaxy::input::get_controls_config().table(galaxy::input::ControlScheme::Keyboard));
-    press.bound = std::find(keys.keys.begin(), keys.keys.begin() + keys.count, f2) != keys.keys.begin() + keys.count;
+    const galaxy::input::BindingTable table = galaxy::input::get_controls_config().table(galaxy::input::ControlScheme::Keyboard);
+    press.bound = std::any_of(table.targets.begin(), table.targets.end(),
+                              [key](const galaxy::input::TargetBindings& bindings) { return bound_to_key(bindings, key); });
     if (galaxy::input::mod_actions::any()) {
-        const galaxy::input::InputSource source{galaxy::input::SourceKind::Key, f2};
         for (const auto& action : galaxy::input::mod_actions::list(galaxy::input::ControlScheme::Keyboard)) {
             // Its own binding, else its default.
-            const bool own = !std::all_of(action.bindings.begin(), action.bindings.end(),
-                                          [](const galaxy::input::InputSource& bound) { return bound.empty(); });
-            press.used_by_mod |= own ? std::find(action.bindings.begin(), action.bindings.end(), source) != action.bindings.end()
-                                     : action.key == source;
+            press.used_by_mod |= bound_to_key(no_bindings(action.bindings) ? galaxy::input::TargetBindings{action.key} : action.bindings, key);
         }
     }
     if (!screenshot::key_takes_picture(press)) return;
-    const std::filesystem::path data = galaxy::nebula_data_directory();
-    screenshot::set_folder(data.empty() ? data : data / "screenshots");
+    screenshot::set_folder(screenshot_folder());
     (void)screenshot::request();
 }
 
@@ -9363,8 +9432,8 @@ bool native_settings_handle_window_key(
     std::uint32_t normalized,
     bool shift,
     bool modified) {
-    if (screenshot::kOffered && virtual_key == screenshot::kKey) {
-        ask_for_screenshot(was_down, modified);
+    if (screenshot::kOffered) {
+        ask_for_screenshot(static_cast<std::uint8_t>(normalized != 0u ? normalized : virtual_key), was_down, modified);
     }
     {
         const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
@@ -9817,18 +9886,25 @@ std::int32_t take_pointer_wheel() noexcept {
     return host_window::pointer_wheel.exchange(0, std::memory_order_relaxed);
 }
 
+std::optional<screenshot::Notice> screenshot_notice() {
+    std::optional<screenshot::Notice> notice = screenshot::notice();
+    if (notice) notice->folder &= screenshot::kOffered && host_window::folders_open();
+    return notice;
+}
+
+bool screenshot_card_click(bool down, int x, int y) {
+    const screenshot::CardClick click = screenshot::click_card(down, x, y);
+    if (click == screenshot::CardClick::Open) open_folder_in_explorer(screenshot_folder());
+    return click != screenshot::CardClick::Passed;
+}
+
 }  // namespace galaxy::render
 
 std::string galaxy::ui::device_sign(unsigned index) {
     if (index == NEBULA_SIGN_SCREENSHOT) {
-        const auto notice = galaxy::render::screenshot::notice();
-        if (!notice) {
-            // Else why the headset could not be used (svc.xr's start).
-            const std::string xr = galaxy::xr::notice();
-            return xr.empty() ? std::string() : galaxy::modlog::row_words(xr.c_str(), {}, {});
-        }
-        return notice->saved ? galaxy::modlog::row_words("Screenshot.Saved", {}, {{"file", notice->file}})
-                             : galaxy::modlog::row_words("Screenshot.Failed", {}, {});
+        // Why the headset could not be used (svc.xr's start).
+        const std::string xr = galaxy::xr::notice();
+        return xr.empty() ? std::string() : galaxy::modlog::row_words(xr.c_str(), {}, {});
     }
     const std::vector<galaxy::luma_capture::DeviceInUse> open = galaxy::luma_capture::devices_in_use();
     if (index >= open.size()) return {};

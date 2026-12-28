@@ -41,6 +41,8 @@ struct SettingsRow {
     std::uint16_t slider_at = 0u;
     // A slider the row moves itself to a step (a mod's number), in place of stepping there.
     std::function<void(RenderConfig&, unsigned)> slide;
+    bool input = false;    // its value is a key, as a control's binding: changing it waits for one, Backspace clears it
+    bool waiting = false;  // it waits for one now
     bool off = false;  // disabled (a mod option's enabled_when): dimmed, its help says why
     bool swatch = false;  // its button's word is a colour (#RRGGBB, #RRGGBBAA), shown beside it
     std::string mii;

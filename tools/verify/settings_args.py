@@ -69,7 +69,7 @@ RUNTIME = [
     ("GALAXY_AUDIO_AMBIENCE_GAIN", "audio_ambience_gain"), ("GALAXY_AUDIO_CUTSCENE_GAIN", "audio_cutscene_gain"),
     ("GALAXY_AUDIO_WIIMOTE_SPEAKER_GAIN", "audio_wiimote_speaker_gain"), ("GALAXY_TEXT_SPEED", "text_speed"),
     ("GALAXY_LANGUAGE", "language"), ("GALAXY_STORY_LANGUAGE", "story_language"),
-    ("GALAXY_SHOW_FPS", "show_fps"), ("GALAXY_CO_STAR", "co_star"),
+    ("GALAXY_SHOW_FPS", "show_fps"), ("GALAXY_SCREENSHOT_KEY", "screenshot_key"), ("GALAXY_CO_STAR", "co_star"),
     ("GALAXY_DEVICE_MOTION", "device_motion_with_controller"),
     ("GALAXY_PHONE_GYRO_POINTER", "phone_gyro_pointer"), ("GALAXY_PHONE_GYRO_SENSITIVITY", "phone_gyro_sensitivity"),
     ("GALAXY_PHONE_INVERT_POINTER_Y", "phone_invert_pointer_y"), ("GALAXY_PHONE_SHAKE", "phone_shake"),

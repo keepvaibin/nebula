@@ -3,6 +3,7 @@
 #include "galaxy/render/screenshot.h"
 
 #include "galaxy/atomic_file.h"
+#include "galaxy/content_viewport.h"
 #include "galaxy/path_text.h"
 #include "galaxy/render/texture_pack.h"
 
@@ -19,13 +20,13 @@
 #include <mutex>
 #include <system_error>
 #include <thread>
+#include <utility>
 
 namespace galaxy::render::screenshot {
 namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr auto kNoticeShown = std::chrono::milliseconds(2000);
 // The game's pictures presented without the notice before one is copied: more than are under way between the game's
 // thread and the display.
 constexpr unsigned kCleanPictures = 4u;
@@ -57,10 +58,11 @@ struct State {
     std::deque<Asked> taken;  // copied by the GPU, not yet delivered
     std::deque<Job> jobs;     // delivered, not yet written
     unsigned writing = 0u;    // jobs the thread holds now
+    bool writing_save = false;  // and that one is a file
     bool thread = false;
     unsigned threads = 0u;    // writing threads started
     Notice notice;
-    Clock::time_point notice_until{};
+    Card card;  // where it was drawn last
     // The render thread's: what it last saw of the notice and of the pictures.
     std::uint64_t seen_drawn = 0u;
     std::uint64_t last_picture = 0u;
@@ -75,9 +77,10 @@ State& state() {
 // False until the key is first pressed: till then nothing here locks, allocates or starts a thread.
 std::atomic<bool> g_used{false};
 std::atomic<unsigned> g_waiting{0u};      // asked, not yet taken
-std::atomic<std::uint64_t> g_drawn{0u};   // game frames that drew the notice
+std::atomic<std::uint64_t> g_drawn{0u};   // game frames that drew the confirmation
 std::atomic<bool> g_notice{false};        // a notice is set
 std::atomic<bool> g_in_between{false};
+std::atomic<bool> g_card{false};          // a card that opens the folder is on the screen
 
 std::tm local_time(std::time_t now) {
     std::tm out{};
@@ -90,9 +93,18 @@ std::tm local_time(std::time_t now) {
 }
 
 void say(State& s, bool saved, const std::filesystem::path& file) {
-    s.notice = Notice{saved, galaxy::path_text(file.filename())};
-    s.notice_until = Clock::now() + kNoticeShown;
+    const std::uint32_t next = s.notice.id + 1u;
+    std::error_code error;
+    s.notice = Notice{next != 0u ? next : 1u, saved, saved || std::filesystem::is_directory(s.folder, error), false,
+                      galaxy::path_text(file.filename())};
     g_notice.store(true, std::memory_order_release);
+}
+
+// A picture that ends in a notice of its own is on its way.
+bool saving(const State& s) {
+    const auto file = [](const auto& each) { return each.save; };
+    return s.writing_save || std::any_of(s.asked.begin(), s.asked.end(), file) || std::any_of(s.taken.begin(), s.taken.end(), file) ||
+           std::any_of(s.jobs.begin(), s.jobs.end(), file);
 }
 
 // One thread at the program's own priority: below it, the picture was on disk as late as 19 s after the press on a busy
@@ -112,6 +124,7 @@ void write_jobs() {
             job = std::move(s.jobs.front());
             s.jobs.pop_front();
             s.writing = 1u;
+            s.writing_save = job.save;
             folder = s.folder;
         }
         if (job.done) {
@@ -135,6 +148,7 @@ void write_jobs() {
         }
         const std::lock_guard<std::mutex> hold(s.lock);
         s.writing = 0u;
+        s.writing_save = false;
         say(s, !file.empty(), file);
         if (file.empty()) {
             std::cerr << "[screenshot] not saved\n";
@@ -356,15 +370,51 @@ bool wait(std::chrono::milliseconds limit) {
 }
 
 std::optional<Notice> notice() {
-    if (!g_notice.load(std::memory_order_acquire) || pending()) return std::nullopt;
+    if (!g_notice.load(std::memory_order_acquire)) return std::nullopt;
     State& s = state();
     const std::lock_guard<std::mutex> hold(s.lock);
-    if (Clock::now() >= s.notice_until) {
-        g_notice.store(false, std::memory_order_release);
-        return std::nullopt;
-    }
-    g_drawn.fetch_add(1u, std::memory_order_relaxed);
+    if (saving(s)) return std::nullopt;
     return s.notice;
+}
+
+bool card_drawn(const Card& card) {
+    const auto held = [] {
+        if (pending()) card_gone();
+        return pending();
+    };
+    if (held()) return false;
+    // Counted, then asked again: a press that arrives in between finds this picture counted and waits for a clean one.
+    g_drawn.fetch_add(1u);
+    if (held()) return false;
+    State& s = state();
+    const std::lock_guard<std::mutex> hold(s.lock);
+    s.card = card;
+    g_card.store(card.opens, std::memory_order_release);
+    return true;
+}
+
+void card_gone() { g_card.store(false, std::memory_order_release); }
+
+bool on_card(int x, int y) {
+    if (!g_card.load(std::memory_order_acquire)) return false;
+    const auto content = galaxy::g_presentation_content.read();
+    if (!content || content->viewport.width <= 0 || content->viewport.height <= 0) return false;
+    const float across = (static_cast<float>(x - content->viewport.left) + 0.5f) / static_cast<float>(content->viewport.width);
+    const float down = (static_cast<float>(y - content->viewport.top) + 0.5f) / static_cast<float>(content->viewport.height);
+    if (across < 0.0f || across > 1.0f || down < 0.0f || down > 1.0f) return false;
+    State& s = state();
+    const std::lock_guard<std::mutex> hold(s.lock);
+    return across >= s.card.left && across <= s.card.right && down >= s.card.top && down <= s.card.bottom;
+}
+
+CardClick click_card(bool down, int x, int y) {
+    static bool held = false;  // the press was the card's: its release is too
+    if (!down) return std::exchange(held, false) ? CardClick::Taken : CardClick::Passed;
+    held = on_card(x, y);
+    if (!held) return CardClick::Passed;
+    State& s = state();
+    const std::lock_guard<std::mutex> hold(s.lock);
+    return std::exchange(s.notice.opened, true) ? CardClick::Taken : CardClick::Open;
 }
 
 unsigned threads_started() {
@@ -384,6 +434,7 @@ void reset_for_test() {
     s.seen_drawn = s.last_picture = 0u;
     g_in_between.store(false);
     s.clean = kCleanPictures;
+    g_card.store(false);
     g_waiting.store(0u);
     g_drawn.store(0u);
     g_notice.store(false);

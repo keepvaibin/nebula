@@ -5238,6 +5238,36 @@ uint32_t svc_device_sign(void*, uint32_t index, char* text, uint32_t capacity) {
 #endif
 }
 
+// The player's last screenshot, and the card that says so (galaxy/render/screenshot.h).
+uint32_t svc_screenshot_notice(void*, NebulaScreenshotNotice* out) {
+#if defined(NEBULA_HOST_RENDERER)
+    const auto notice = galaxy::render::screenshot_notice();
+    if (!notice || out == nullptr) return 0;
+    *out = {};
+    out->id = notice->id;
+    out->flags = (notice->saved ? NEBULA_SCREENSHOT_SAVED : 0u) | (notice->folder ? NEBULA_SCREENSHOT_FOLDER : 0u) |
+                 (notice->opened ? NEBULA_SCREENSHOT_OPENED : 0u);
+    std::snprintf(out->file, sizeof(out->file), "%s", notice->file.c_str());
+    return 1;
+#else
+    (void)out;
+    return 0;
+#endif
+}
+
+uint32_t svc_screenshot_card(void*, const float* sides, uint32_t opens) {
+#if defined(NEBULA_HOST_RENDERER)
+    if (sides != nullptr) {
+        return galaxy::render::screenshot::card_drawn({sides[0], sides[1], sides[2], sides[3], opens != 0u}) ? 1u : 0u;
+    }
+    galaxy::render::screenshot::card_gone();
+#else
+    (void)sides;
+    (void)opens;
+#endif
+    return 0;
+}
+
 // The column of localization/NebulaText.tsv Nebula's own words are in, fixed with the language folder.
 uint32_t svc_text_column(void*, char* column, uint32_t capacity) {
 #if defined(NEBULA_HOST_RENDERER)
@@ -9160,6 +9190,8 @@ int main(int argc, char** argv) {
     services.language_folder = svc_language_folder;
     services.text_column = svc_text_column;
     services.device_sign = svc_device_sign;
+    services.screenshot_notice = svc_screenshot_notice;
+    services.screenshot_card = svc_screenshot_card;
     // The worker threads: threads_for the processors the process may use (galaxy::logical_cores), or a test's count.
     {
         const std::uint32_t tested = galaxy::extensions::worker_threads();

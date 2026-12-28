@@ -38,6 +38,7 @@
 #include "galaxy/render/display_modes.h"
 #include "galaxy/render/host_window.h"
 #include "galaxy/render/present_clock.h"
+#include "galaxy/render/screenshot.h"
 #include "galaxy/render/variable_refresh.h"
 #if defined(NEBULA_GPU_METAL)
 #include <climits>
@@ -1849,17 +1850,21 @@ void follow_display_settings() {
 }
 
 // The system's pointer is hidden while the game's window has the focus (the game draws its own pointer); SDL hides it over
-// the window's picture only, so the frame, another window and the desktop show the system's.
+// the window's picture only, so the frame, another window and the desktop show the system's. It shows over a screenshot's
+// card, which a click opens and which covers the game's pointer.
 void update_os_cursor() {
     if (g_window == nullptr || galaxy::render::host_window::hidden_window_mode_enabled()) {
         return;
     }
     bool focused = false;
+    bool card = false;
     {
         const std::lock_guard<std::mutex> lock(g_input_mutex);
         focused = g_input.window_focused;
+        card = g_input.mouse_inside &&
+               galaxy::render::screenshot::on_card(static_cast<int>(g_input.finger_x), static_cast<int>(g_input.finger_y));
     }
-    const bool hidden = desktop::os_cursor_hidden(focused, g_background.load(std::memory_order_acquire));
+    const bool hidden = desktop::os_cursor_hidden(focused, g_background.load(std::memory_order_acquire)) && !card;
     if (hidden != g_cursor_hidden) {
         g_cursor_hidden = hidden;
         (void)(hidden ? SDL_HideCursor() : SDL_ShowCursor());
@@ -2383,6 +2388,13 @@ void pump_events(int timeout_ms) noexcept {
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP: {
             const bool down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+            const float density = g_window != nullptr ? SDL_GetWindowPixelDensity(g_window) : 1.0f;
+            const float x = event.button.x * (density > 0.0f ? density : 1.0f);
+            const float y = event.button.y * (density > 0.0f ? density : 1.0f);
+            if (event.button.button == SDL_BUTTON_LEFT &&
+                galaxy::render::screenshot_card_click(down, static_cast<int>(x), static_cast<int>(y))) {
+                break;
+            }
             const unsigned bit = event.button.button == SDL_BUTTON_LEFT ? 0u
                 : event.button.button == SDL_BUTTON_RIGHT ? 1u
                 : event.button.button == SDL_BUTTON_MIDDLE ? 2u
@@ -2397,9 +2409,8 @@ void pump_events(int timeout_ms) noexcept {
                 g_keys_pressed.mouse = static_cast<std::uint8_t>(g_keys_pressed.mouse | (1u << bit));
                 g_last_input.store(kLastKeyboard, std::memory_order_relaxed);
             }
-            const float density = g_window != nullptr ? SDL_GetWindowPixelDensity(g_window) : 1.0f;
-            g_input.finger_x = event.button.x * (density > 0.0f ? density : 1.0f);
-            g_input.finger_y = event.button.y * (density > 0.0f ? density : 1.0f);
+            g_input.finger_x = x;
+            g_input.finger_y = y;
             g_input.finger_ms = galaxy::steady_ms();
             g_input.mouse_pointer = true;
             g_input.mouse_inside = true;

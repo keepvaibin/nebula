@@ -54,6 +54,11 @@ struct GeneralPageState {
     bool folders_open = true;  // the platform shows a folder's files (host_window::folders_open)
     bool focus_loss_offered = false;  // the host acts on a window that loses focus (the desktop hosts)
     bool discord_offered = false;     // Discord's desktop IPC exists here (galaxy::discord::supported)
+    // SCREENSHOT KEY: where a key takes screenshots (render/screenshot.h), the set one's name as the keyboard in use prints
+    // it, and whether the row waits for another.
+    bool screenshots_offered = false;
+    std::string screenshot_key;
+    bool choosing_screenshot_key = false;
     // SAVES: where the game has a save folder (save_transfer).
     bool saves_offered = false;
     bool saves_of_mod = false;  // the save in play is a mod's own: export and import act on it, and say so
@@ -80,7 +85,9 @@ enum class GeneralPageAction {
     ReplaceAllSaves,
     CancelImport,
     ExportSaves,
-    OpenSaveFolder
+    OpenSaveFolder,
+    ChooseScreenshotKey,
+    OpenScreenshotFolder
 };
 class GeneralPageHost {
 public:

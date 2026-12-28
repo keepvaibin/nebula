@@ -173,6 +173,7 @@ SETTING_RUNTIME(ButtonIcons, button_icons, "button_icons", Named(kButtonIconName
 SETTING_RUNTIME(MenuTextSize, menu_text_size, "menu_text_size", AutoWhole(70u, 200u, 10u), General, MenuTextSize, Now, "-yy", "Menu text size", "0 automatic, else 70..200")
 SETTING_RUNTIME(FocusLoss, focus_loss, "focus_loss", Named(kFocusLossNames), General, FocusLoss, Now, "-yy", "On losing focus", "desktop")
 SETTING_RUNTIME(ShowFps, show_fps, "show_fps", Named(kShowFpsNames), General, ShowFps, Now, "-yy", "Show FPS", "")
+SETTING_RUNTIME(ScreenshotKey, screenshot_key, "screenshot_key", ScreenshotKeys(), General, ScreenshotKey, Now, "-yy", "Screenshot key", "desktop")
 SETTING_RUNTIME(DiscordStatus, discord_status, "discord_status", Bool(), General, DiscordStatus, Now, "-yy", "Discord status", "desktop")
 SETTING_RUNTIME(CaptureWhileHidden, capture_while_hidden, "capture_while_hidden", Bool(), System, CaptureWhileHidden, Now, "-y-", "Capture while hidden", "a mod may read the picture or the microphone while the window is minimised")
 SETTING_RUNTIME(HudShape, hud.shape, "hud_shape", Named(kHudShapeNames), Display, HudShape, Now, "-yy", "HUD shape", "")

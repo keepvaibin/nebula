@@ -1087,9 +1087,20 @@ typedef struct NebulaLoadCost {
                                 where the GPU has no BC1); counted only under --diagnostics scene-loads */
 } NebulaLoadCost;
 
-/* device_sign's index for the other line the host puts over the picture: that a screenshot was saved, or could not be
-   (NebulaDeviceSign::drawNotice). 0 while there is none, and while a screenshot waits to be taken. */
+/* device_sign's index for the other line the host puts over the picture: why the headset could not be used
+   (NebulaDeviceSign::drawNotice). 0 while there is none. (A screenshot's own words were here too, until its card had
+   them: screenshot_notice.) */
 #define NEBULA_SIGN_SCREENSHOT 0x80000000u
+
+/* What became of a screenshot (screenshot_notice). */
+#define NEBULA_SCREENSHOT_SAVED 1u  /* `file` was written; else the picture could not be saved */
+#define NEBULA_SCREENSHOT_FOLDER 2u /* its folder can be opened from the card (a computer, and the folder is there) */
+#define NEBULA_SCREENSHOT_OPENED 4u /* the card was clicked and the folder opened: it leaves */
+typedef struct NebulaScreenshotNotice {
+    uint32_t id; /* another for each screenshot, never 0 */
+    uint32_t flags;
+    char file[64]; /* the file's name, UTF-8; empty when none was written */
+} NebulaScreenshotNotice;
 
 /* svc.xr: what the host's OpenXR session located last (galaxy/render/xr_bridge.h). Metres, in the runtime's local space:
    x right, y up, z back; orientations x, y, z, w; fov radians, all positive: left, right, up, down. */
@@ -1427,6 +1438,14 @@ typedef struct NebulaHostServices {
     void (*mii_encode)(void* user, const NebulaMii* mii, uint8_t* record);
     /* The memory all save states together may take (svc.state; nebula_state_budget.h), 0: no limit. Game thread. */
     uint64_t (*state_budget)(void* user);
+    /* What became of the player's last screenshot, for its card (NebulaScreenshotToast): 0 and nothing written while there
+       is none, or another one is on its way. The same one is given until the next: its id tells them apart. Asked each
+       frame. Game thread. */
+    uint32_t (*screenshot_notice)(void* user, NebulaScreenshotNotice* notice);
+    /* Before the card is drawn into a frame: its left, top, right and bottom sides across and down the picture, 0 to 1;
+       `opens` 1 when a click on it is to open the pictures' folder. 0: not now, a screenshot is about to be taken, and none
+       may show the card. `sides` null: the card is off the screen. Game thread. */
+    uint32_t (*screenshot_card)(void* user, const float* sides, uint32_t opens);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

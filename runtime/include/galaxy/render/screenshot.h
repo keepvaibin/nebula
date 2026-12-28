@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-// The player's screenshots (F2 on a computer). The window's thread asks (request), the render thread takes the request
-// at a picture it presents and copies that picture out with the renderer's own capture path (take, deliver), and one
-// thread of its own writes <data>/screenshots/nebula-YYYYMMDD-HHMMSS.png. The game draws the confirmation (notice),
-// which no screenshot contains. A player who never
-// presses the key pays a few atomic reads a present and a game frame: no lock, no allocation, no thread.
+// The player's screenshots (RuntimeSettings::screenshot_key on a computer, F2 at first). The window's thread asks
+// (request), the render thread takes the request at a picture it presents and copies that picture out with the renderer's
+// own capture path (take, deliver), and one thread of its own writes <data>/screenshots/nebula-YYYYMMDD-HHMMSS.png. The
+// game draws the confirmation (notice, card_drawn), which no screenshot contains. A player who never presses the key pays a
+// few atomic reads a present and a game frame: no lock, no allocation, no thread.
 #pragma once
 
 #include <chrono>
@@ -29,21 +29,27 @@ inline constexpr bool kOffered = false;
 inline constexpr bool kOffered = true;
 #endif
 
-inline constexpr std::uintptr_t kKey = 0x71u;  // VK_F2
+// A key (virtual-key code) that may be set to take screenshots: not Ctrl, Alt or Windows (with one held no press takes a
+// picture), nor Escape and F1, which leave and open the settings, nor a mouse button.
+[[nodiscard]] constexpr bool key_allowed(std::uintptr_t key) noexcept {
+    const bool modifier = key == 0x11u || key == 0x12u || (key >= 0xA2u && key <= 0xA5u) || key == 0x5Bu || key == 0x5Cu;
+    return key >= 0x08u && key <= 0xFEu && !modifier && key != 0x1Bu && key != 0x70u;
+}
 
 // One key going down, with what decides whether it takes a picture.
 struct KeyPress {
     std::uintptr_t key = 0u;
+    std::uintptr_t set = 0u;      // the player's screenshot key; 0: none
     bool held = false;            // the key's own repeat
     bool modified = false;        // Ctrl, Alt, Windows or Command held with it
-    bool choosing_a_key = false;  // Controls waits for a binding
+    bool choosing_a_key = false;  // a row of the settings waits for a key, or a text is typed
     bool bound = false;           // the player's own keyboard bindings use it
     bool used_by_mod = false;     // a running mod's action is on it
     bool benchmark = false;       // a benchmark measures
 };
 
 [[nodiscard]] constexpr bool key_takes_picture(const KeyPress& press, bool offered = kOffered) noexcept {
-    return offered && press.key == kKey && !press.held && !press.modified && !press.choosing_a_key && !press.bound &&
+    return offered && press.set != 0u && press.key == press.set && !press.held && !press.modified && !press.choosing_a_key && !press.bound &&
            !press.used_by_mod && !press.benchmark;
 }
 
@@ -111,11 +117,35 @@ void abandon_all();
 bool wait(std::chrono::milliseconds limit = std::chrono::seconds(10));
 
 struct Notice {
+    std::uint32_t id = 0u;  // another for each picture, never 0
     bool saved = false;
-    std::string file;  // the file's name; empty when it could not be saved
+    bool folder = false;    // the pictures' folder is there
+    bool opened = false;    // its card was clicked
+    std::string file;       // the file's name; empty when it could not be saved
 };
-// What the game shows now: nothing while a picture is waiting to be taken. Game thread, once a drawn frame.
+// What became of the last picture: the game shows each once (by its id). Nothing before the first, nor while another one is
+// on its way, whose own notice follows. Any thread.
 [[nodiscard]] std::optional<Notice> notice();
+
+// The confirmation's card on the screen: its sides across and down the game's picture, 0 to 1.
+struct Card {
+    float left = 0.0f;
+    float top = 0.0f;
+    float right = 0.0f;
+    float bottom = 0.0f;
+    bool opens = false;  // a click on it opens the pictures' folder
+};
+// The game is about to draw the card into its picture: false while a picture waits to be taken, and it is not drawn.
+// Game thread.
+[[nodiscard]] bool card_drawn(const Card& card);
+// The card is off the screen.
+void card_gone();
+// The pixel x, y of the window is on a card that opens the folder (not in the black bars beside the picture). Any thread.
+[[nodiscard]] bool on_card(int x, int y);
+// The left mouse button went down or up there. Not Passed: the click is the card's, and neither its press nor its release
+// goes to the game. Open: the folder is to be opened, once for each card. The window's thread.
+enum class CardClick : std::uint8_t { Passed, Taken, Open };
+[[nodiscard]] CardClick click_card(bool down, int x, int y);
 
 // For the tests: everything forgotten.
 void reset_for_test();
@@ -123,3 +153,12 @@ void reset_for_test();
 [[nodiscard]] unsigned threads_started();
 
 }  // namespace galaxy::render::screenshot
+
+namespace galaxy::render {
+// For the game's card (NebulaHostServices::screenshot_notice): the notice whose folder can be opened from here only where
+// the platform shows folders.
+[[nodiscard]] std::optional<screenshot::Notice> screenshot_notice();
+// The left mouse button went down or up at the window's pixel x, y: true when that is the card's, whose click opens the
+// pictures' folder. The window's thread.
+[[nodiscard]] bool screenshot_card_click(bool down, int x, int y);
+}  // namespace galaxy::render

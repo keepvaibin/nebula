@@ -111,6 +111,7 @@ button_icons	runtime	button_icons	enum	auto|game|xbox|nintendo|playstation|keybo
 menu_text_size	runtime	menu_text_size	int	0;70..200/10	0	General	MenuTextSize	now	-	y	y	0 automatic, else 70..200	Menu text size
 focus_loss	runtime	focus_loss	enum	keep|pause|mute	keep	General	FocusLoss	now	-	y	y	desktop	On losing focus
 show_fps	runtime	show_fps	enum	off|fps|fps_frame_time	off	General	ShowFps	now	-	y	y	-	Show FPS
+screenshot_key	runtime	screenshot_key	enum	none|<a key's name, as the bindings below have it>	F2	General	ScreenshotKey	now	-	y	y	desktop	Screenshot key
 discord_status	runtime	discord_status	bool	0|1	0	General	DiscordStatus	now	-	y	y	desktop	Discord status
 capture_while_hidden	runtime	capture_while_hidden	bool	0|1	0	System	CaptureWhileHidden	now	-	y	-	a mod may read the picture or the microphone while the window is minimised	Capture while hidden
 hud_shape	runtime	hud.shape	enum	match|16:9|21:9	match	Display	HudShape	now	-	y	y	-	HUD shape

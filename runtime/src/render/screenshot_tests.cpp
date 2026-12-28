@@ -2,17 +2,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The player's screenshots (galaxy/render/screenshot.h): which key press takes one, the file's name and size, how it is
 // written, how many may wait, that no picture holds the confirmation, and the key's way through the settings menu.
+#include "galaxy/content_viewport.h"
 #include "galaxy/input/mod_actions.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/path_text.h"
 #include "galaxy/render/renderer_check.h"
 #include "galaxy/render/screenshot.h"
+#include "galaxy/native_settings_pad.h"
 #include "galaxy/render_api.h"
+#include "galaxy/runtime_settings.h"
 #include "galaxy/ui/settings_threads.h"
 #include "galaxy/ui/device_sign.h"
 
 #include <nebula_game_api.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -59,10 +63,19 @@ void expect(bool ok, const std::string& what) {
 constexpr std::uintptr_t kF2 = 0x71u;
 
 void key_rule() {
-    const KeyPress plain{kF2};
+    const KeyPress plain{kF2, kF2};
     expect(screenshot::key_takes_picture(plain, true), "F2 alone takes a picture");
     expect(!screenshot::key_takes_picture(plain, false), "not on a phone or a tablet");
-    expect(!screenshot::key_takes_picture({0x70u}, true), "F1 takes none");
+    expect(!screenshot::key_takes_picture({'P', kF2}, true), "another key takes none");
+    expect(screenshot::key_takes_picture({'P', 'P'}, true) && !screenshot::key_takes_picture({kF2, 'P'}, true),
+           "the key that is set takes it, and F2 no more");
+    expect(!screenshot::key_takes_picture({kF2, 0u}, true) && !screenshot::key_takes_picture({0u, 0u}, true), "no key set, no picture");
+    for (const std::uintptr_t key : {0x11u, 0x12u, 0xA2u, 0xA3u, 0xA4u, 0xA5u, 0x5Bu, 0x5Cu, 0x1Bu, 0x70u, 0x01u, 0x00u}) {
+        expect(!screenshot::key_allowed(key), "not to be set: " + std::to_string(key));
+    }
+    for (const std::uintptr_t key : {0x71u, 0x7Bu, 0x50u, 0x20u, 0xA0u, 0x6Bu, 0xDEu}) {
+        expect(screenshot::key_allowed(key), "may be set: " + std::to_string(key));
+    }
     const auto with = [&](bool KeyPress::*flag) {
         KeyPress press = plain;
         press.*flag = true;
@@ -84,7 +97,8 @@ void never_pressed() {
     bool quiet = true;
     for (std::uint64_t picture = 0u; picture < 1000u; ++picture) {
         screenshot::set_in_between((picture & 1u) != 0u);
-        quiet = quiet && !take(picture) && !screenshot::pending() && !screenshot::notice() &&
+        quiet = quiet && !take(picture) && !screenshot::pending() && !galaxy::render::screenshot_notice() && !screenshot::on_card(5, 5) &&
+                !galaxy::render::screenshot_card_click(true, 5, 5) && !galaxy::render::screenshot_card_click(false, 5, 5) &&
                 galaxy::ui::device_sign(NEBULA_SIGN_SCREENSHOT).empty();
         screenshot::abandon_all();
         screenshot::wait();
@@ -212,13 +226,33 @@ void queue_and_notice(const std::filesystem::path& root) {
     expect(screenshot::notice().has_value(), "and said on the screen");
 
     // The confirmation is on the screen: the next press waits for pictures that do not have it.
+    const screenshot::Card card{0.7f, 0.8f, 0.95f, 0.95f, true};
+    expect(screenshot::card_drawn(card), "the card is drawn");
     expect(screenshot::request(), "pressed again");
-    expect(!screenshot::notice(), "no confirmation while a picture waits");
+    expect(!screenshot::notice() && !screenshot::card_drawn(card), "no confirmation while a picture waits");
     expect(!take(20u) && !take(21u) && !take(21u) && !take(22u) &&
                !take(23u),
            "the pictures drawn with the confirmation are left");
-    expect(take(24u), "the first picture without it is taken");
+    expect(!screenshot::card_drawn(card) && take(24u), "the first picture without it is taken, asked for the card or not");
+    // Taken, not yet a file: the card before it does not come back for a moment, this picture's own follows.
+    expect(!screenshot::pending() && !screenshot::notice(), "none between two pictures");
     screenshot::abandon();
+    expect(screenshot::notice() && !screenshot::notice()->saved && screenshot::notice()->file.empty(), "then its own");
+
+    // A mod's own picture, which is no file and says nothing: the card is away for it alone, and there again after it.
+    screenshot::reset_for_test();
+    expect(screenshot::request() && take(25u), "a player's");
+    screenshot::abandon();
+    const auto before = screenshot::notice();
+    expect(before && screenshot::card_drawn(card), "said on the card");
+    expect(screenshot::request([](std::uint32_t, std::uint32_t, std::vector<std::uint8_t>) {}, false), "a mod's");
+    expect(!screenshot::card_drawn(card) && !take(26u), "not with the card in it");
+    for (std::uint64_t picture = 27u; picture < 30u; ++picture) (void)(screenshot::card_drawn(card) || take(picture));
+    expect(!screenshot::card_drawn(card) && take(30u), "soon taken without it");
+    expect(screenshot::notice() && before && screenshot::notice()->id == before->id && screenshot::card_drawn(card),
+           "the player's card is still there, and no other");
+    screenshot::abandon();
+    expect(screenshot::notice()->id == before->id, "a mod's picture says nothing to the player");
 
     screenshot::reset_for_test();
     screenshot::set_in_between(true);
@@ -235,10 +269,77 @@ void queue_and_notice(const std::filesystem::path& root) {
     screenshot::reset_for_test();
 }
 
-// F2 through the window's keys as the hosts hand them over.
-bool pressed(bool was_down = false, bool modified = false) {
+// The card: which notice it shows, whether it opens the folder, and which clicks are its own.
+void the_card(const std::filesystem::path& root) {
+    using screenshot::CardClick;
+    const std::vector<std::uint8_t> rows(3u * 16u, 0x22u);
     screenshot::reset_for_test();
-    (void)galaxy::render::native_settings_handle_window_key(kF2, was_down, static_cast<std::uint32_t>(kF2), false, modified);
+    screenshot::set_folder(root / "card");
+    const auto shot = [&](std::uint64_t picture) {
+        // (The pictures with the card before it in them are left.)
+        bool taken = false;
+        expect(screenshot::request(), "asked");
+        for (std::uint64_t next = picture; next < picture + 8u && !taken; ++next) taken = take(next);
+        expect(taken, "taken");
+        screenshot::deliver(2u, 3u, rows.data(), 16u);
+        screenshot::wait();
+        return screenshot::notice().value_or(screenshot::Notice{});
+    };
+    // Failed before there was a folder, then saved, then failed with the folder there.
+    expect(screenshot::request() && take(50u), "taken");
+    screenshot::abandon();
+    const auto first = screenshot::notice();
+    expect(first && first->id != 0u && !first->saved && !first->folder, "failed, and no folder to open");
+    const auto saved = shot(51u);
+    expect(saved.saved && saved.folder && !saved.opened && saved.id != first->id, "saved: another card, whose folder is there");
+    expect(screenshot::notice()->id == saved.id, "the same one until the next");
+    expect(screenshot::request() && take(52u), "taken");
+    screenshot::abandon();
+    expect(!screenshot::notice()->saved && screenshot::notice()->folder && screenshot::notice()->id != saved.id, "failed, with a folder");
+
+    // A picture of 4:3 between black bars in a window of 1920 by 1080, the card in its lower right corner.
+    galaxy::ContentViewport picture{240, 0, 1440, 1080};
+    expect(galaxy::g_presentation_content.publish(1920, 1080, picture), "the picture's place in the window");
+    const screenshot::Card card{0.75f, 0.8f, 0.99f, 0.98f, true};  // 1320 to 1665.6 across, 864 to 1058.4 down
+    const auto press = [](int x, int y) { return screenshot::click_card(true, x, y); };
+    const auto release = [](int x, int y) { return screenshot::click_card(false, x, y); };
+    expect(press(1500, 1000) == CardClick::Passed && release(1500, 1000) == CardClick::Passed, "no card on the screen: the click is the game's");
+    const auto shown = shot(60u);
+    expect(screenshot::card_drawn(card), "on the screen");
+    const struct {
+        int x, y;
+        bool on;
+    } places[] = {{1500, 1000, true},  {1320, 864, true},   {1665, 1057, true},  {1319, 1000, false}, {1666, 1000, false},
+                  {1500, 863, false},  {1500, 1058, false}, {1700, 1000, false}, {100, 1000, false},  {960, 540, false}};
+    for (const auto& place : places) {
+        expect(screenshot::on_card(place.x, place.y) == place.on, "the pixel " + std::to_string(place.x) + ' ' + std::to_string(place.y));
+    }
+    expect(press(1319, 1000) == CardClick::Passed && release(1500, 1000) == CardClick::Passed && !screenshot::notice()->opened,
+           "pressed beside it and let go over it: the game's, both");
+    expect(press(1500, 1000) == CardClick::Open && screenshot::notice()->opened && screenshot::notice()->id == shown.id, "a click opens the folder");
+    expect(release(100, 100) == CardClick::Taken && release(100, 100) == CardClick::Passed, "its release is the card's too, wherever, and once");
+    expect(screenshot::card_drawn(card) && press(1500, 1000) == CardClick::Taken && release(1500, 1000) == CardClick::Taken,
+           "a second click on the leaving card opens nothing more and is not the game's");
+    screenshot::card_gone();
+    expect(press(1500, 1000) == CardClick::Passed && release(1500, 1000) == CardClick::Passed, "gone: the game's again");
+    (void)shot(70u);
+    expect(screenshot::card_drawn(card) && press(1500, 1000) == CardClick::Open && release(1500, 1000) == CardClick::Taken, "the next card opens it again");
+    // A card that opens nothing (no folder, a phone) takes no click.
+    screenshot::Card plain = card;
+    plain.opens = false;
+    expect(screenshot::card_drawn(plain) && press(1500, 1000) == CardClick::Passed && release(1500, 1000) == CardClick::Passed, "nothing to open: the game's");
+    // The whole window's picture.
+    expect(galaxy::g_presentation_content.publish(1920, 1080, {0, 0, 1920, 1080}) && screenshot::card_drawn(card) &&
+               !screenshot::on_card(1439, 1000) && screenshot::on_card(1440, 1000) && screenshot::on_card(1900, 1000),
+           "the card follows the picture's place");
+    screenshot::reset_for_test();
+    expect(!screenshot::on_card(1500, 1000), "and is gone with it");
+}
+
+// A key through the window's keys as the hosts hand them over.
+bool pressed(bool was_down = false, bool modified = false, std::uintptr_t key = kF2) {
+    screenshot::reset_for_test();
+    (void)galaxy::render::native_settings_handle_window_key(key, was_down, static_cast<std::uint32_t>(key), false, modified);
     const bool asked = screenshot::pending();
     screenshot::reset_for_test();
     return asked;
@@ -265,10 +366,36 @@ void the_key() {
     mod_actions::declare({action}, nullptr);
     expect(!pressed(), "a mod's default F2 stays the mod's");
     TargetBindings moved{};
-    moved[0] = {SourceKind::Key, 'P'};
+    moved[0] = {SourceKind::Key, 'O'};
     (void)mod_actions::bind(ControlScheme::Keyboard, "shot-test", "photo", moved);
     expect(pressed(), "moved off F2 by the player: free");
     mod_actions::declare({}, nullptr);
+
+    // Another key, with every rule asked for that one: F2 is a key as any other.
+    const auto set_key = [](std::uint8_t key) {
+        galaxy::RuntimeSettings settings = galaxy::get_runtime_settings();
+        settings.screenshot_key = key;
+        galaxy::set_runtime_settings(settings);
+    };
+    const auto with_o = [](bool was_down = false, bool modified = false) { return pressed(was_down, modified, 'O'); };
+    set_key('O');
+    expect(with_o() && !pressed(), "O is set: O takes the picture, F2 none");
+    expect(!with_o(true) && !with_o(false, true), "nor O's repeat, nor with a modifier");
+    bound = kept;
+    bound.table(ControlScheme::Keyboard)[GameInput::A][0] = {SourceKind::Key, static_cast<std::uint8_t>(kF2)};
+    set_controls_config(bound);
+    expect(with_o(), "a control on F2 is no matter to O");
+    bound.table(ControlScheme::Keyboard)[GameInput::A][0] = {SourceKind::Key, 'O'};
+    set_controls_config(bound);
+    expect(!with_o(), "a control on O is");
+    set_controls_config(kept);
+    mod_actions::declare({action}, nullptr);  // the mod's default is F2, moved to O above
+    expect(!with_o(), "as is a mod's action on O");
+    mod_actions::declare({}, nullptr);
+    set_key(0u);
+    expect(!pressed() && !with_o() && !pressed(false, false, 0u), "no key set: none takes a picture");
+    set_key(static_cast<std::uint8_t>(kF2));
+    expect(pressed(), "F2 again");
 
     // While CONTROLS waits for a key, F2 is a key to choose.
     using galaxy::render::NativeSettingsInput;
@@ -289,6 +416,69 @@ void the_key() {
     expect(view().rows[row].value == "PRESS AN INPUT", "the row waits: " + view().rows[row].value);
     expect(!pressed(), "no picture while a key is chosen");
     expect(view().rows[row].value != "PRESS AN INPUT", "and F2 was chosen");
+
+    // General's own row for the key: chosen as a binding is, one key in place of the one before, or none.
+    galaxy::render::native_settings_input(NativeSettingsInput::Revert, 0);
+    const std::vector<std::string> pages = view().pages;
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectPage,
+                                          static_cast<int>(std::find(pages.begin(), pages.end(), "GENERAL") - pages.begin()));
+    const auto key_row = [&] {
+        const auto shown = view().rows;
+        return static_cast<std::size_t>(
+            std::find_if(shown.begin(), shown.end(), [](const auto& each) { return each.label == "SCREENSHOT KEY"; }) - shown.begin());
+    };
+    const std::size_t at = key_row();
+    expect(at < view().rows.size() && view().rows[at].inputs && view().rows[at].value == "F2", "General's row shows F2 as a key");
+    if (at >= view().rows.size()) return;
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, static_cast<int>(at));
+    const auto key = [](std::uintptr_t code) {
+        (void)galaxy::render::native_settings_handle_window_key(code, false, static_cast<std::uint32_t>(code));
+        (void)galaxy::render::native_settings_view();
+    };
+    const auto value = [&] { return view().rows[at].value; };
+    key(0x20u);
+    expect(value() == "PRESS AN INPUT", "Space: the row waits: " + value());
+    expect(!pressed(), "the key's own press while the row waits takes no picture");
+    expect(value() == "F2", "F2 stays: " + value());
+    key(0x20u);
+    key('O');
+    expect(value() == "O", "O chosen: " + value());
+    key(0x20u);
+    key(0x70u);  // F1 opens and closes the settings: no key for a picture, nor an answer here
+    expect(value() == "PRESS AN INPUT" && view().open, "F1 is not taken, the row waits on: " + value());
+    key(0xA2u);
+    expect(value() == "O", "Ctrl cannot be the key: " + value());
+    key(0x20u);
+    key(0x1Bu);
+    expect(value() == "O" && view().open, "Escape ends the wait, the key stays and the menu too: " + value());
+    // A click is no key: the row waits on.
+    key(0x20u);
+    expect(!galaxy::render::native_settings_capture_mouse(MouseButton::Left) && value() == "PRESS AN INPUT", "a click is the menu's");
+    key('O');
+    // With a controller the row is walked past, and A on it waits for a key as well.
+    (void)galaxy::render::native_settings_pad_key(0x28u);
+    expect(view().selected == at + 1u, "a controller walks past the row: " + std::to_string(view().selected));
+    (void)galaxy::render::native_settings_pad_key(0x26u);
+    expect(view().selected == at, "and back onto it");
+    (void)galaxy::render::native_settings_pad_key(galaxy::input::settings_pad::kKeyAccept);
+    expect(value() == "PRESS AN INPUT", "A: the row waits: " + value());
+    (void)galaxy::render::native_settings_pad_key(0x1Bu);
+    expect(value() == "O" && view().open, "B ends the wait");
+    // Apply takes effect frames after its press, once the files are written.
+    const auto applied = [&](std::uint8_t wanted) {
+        galaxy::render::native_settings_input(NativeSettingsInput::Apply, 0);
+        for (int waited = 0; waited < 1000 && galaxy::get_runtime_settings().screenshot_key != wanted; waited++) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            (void)view();
+        }
+        return galaxy::get_runtime_settings().screenshot_key == wanted;
+    };
+    expect(applied('O'), "applied: " + std::to_string(galaxy::get_runtime_settings().screenshot_key));
+    key(0x08u);
+    expect(value() == "None", "Backspace: no key: " + value());
+    expect(applied(0u), "applied: none");
+    expect(!pressed() && !with_o(), "and no press takes a picture");
+    set_key(static_cast<std::uint8_t>(kF2));
 }
 }  // namespace
 
@@ -304,11 +494,12 @@ int main(int argc, char** argv) {
     sizes();
     files(root);
     queue_and_notice(root);
+    the_card(root);
     the_key();
-    std::filesystem::remove_all(root, error);
     // As the game ends: the menu shut and the settings' threads joined before the program's statics go.
     galaxy::render::native_settings_input(galaxy::render::NativeSettingsInput::CloseUnseen, 0);
     galaxy::ui::finish_settings_threads(5000);
+    std::filesystem::remove_all(root, error);
     if (failures == 0) std::puts("screenshot: every case holds");
     return failures == 0 ? 0 : 1;
 }

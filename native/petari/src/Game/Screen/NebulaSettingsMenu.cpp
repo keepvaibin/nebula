@@ -3056,7 +3056,8 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
     u32 statusColor = ink().mAccent;
     switch (rView.status) {
     case NEBULA_SETTINGS_STATUS_CAPTURE_KEY:
-        pStatusId = "SettingsCaptureKey";
+        // (A binding on CONTROLS takes one more input; a page's row has one key.)
+        pStatusId = rView.page == rView.controls_page ? "SettingsCaptureKey" : "SettingsCaptureOneKey";
         break;
     case NEBULA_SETTINGS_STATUS_CAPTURE_PAD:
         pStatusId = "SettingsCapturePad";
@@ -3123,6 +3124,9 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         const bool binding = hint == HintBind;
         s32 key = binding ? cControlsKeys[i] : cPageKeys[i];
         const char* pWord = binding ? cControlsWords[i] : cPageWords[i];
+        if (i == 0 && binding && rView.page != rView.controls_page) {
+            pWord = cPageWords[0];  // one key, changed and not added to
+        }
         if (i == 0 && hint == HintNone) {
             key = -1;
             pWord = nullptr;

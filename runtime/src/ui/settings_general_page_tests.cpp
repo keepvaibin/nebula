@@ -23,6 +23,10 @@ public:
     bool focus_offered = false;
     bool discord_offered = true;
     bool saves = false;
+    bool screenshots = false;
+    bool folders = false;
+    std::string screenshot_key = "F2";
+    bool choosing_key = false;
     galaxy::ui::SavesStep step = galaxy::ui::SavesStep::Idle;
     bool replace = false;
     std::string status;
@@ -49,6 +53,10 @@ public:
         state.focus_loss_offered = focus_offered;
         state.discord_offered = discord_offered;
         state.saves_offered = saves;
+        state.screenshots_offered = screenshots;
+        state.folders_open = folders;
+        state.screenshot_key = screenshot_key;
+        state.choosing_screenshot_key = choosing_key;
         state.saves_of_mod = of_mod;
         state.saves_step = step;
         state.saves_replace = replace;
@@ -198,6 +206,34 @@ int main() {
         check(runtime.show_fps == galaxy::ShowFps::RateAndTime, "SHOW FPS ends at FPS + FRAME TIME");
         row(rows, "SHOW FPS").change(render, -9);
         check(runtime.show_fps == galaxy::ShowFps::Off, "SHOW FPS ends at OFF");
+        {
+            const auto place = [&](const char* label) {
+                const auto found = std::find_if(rows.begin(), rows.end(), [label](const auto& r) { return !r.heading && r.label == label; });
+                return static_cast<int>(found - rows.begin());
+            };
+            const auto none = [&](const char* label) { return place(label) == static_cast<int>(rows.size()); };
+            check(none("SCREENSHOT KEY") && none("SCREENSHOTS FOLDER"), "no screenshot rows on a phone or a tablet");
+            host.screenshots = true;
+            rows = galaxy::ui::general_page(runtime, runtime, host);
+            check(place("SCREENSHOT KEY") == place("SHOW FPS") + 1, "the key's row right under SHOW FPS");
+            check(none("SCREENSHOTS FOLDER"), "no folder row where no folder can be opened");
+            host.folders = true;
+            rows = galaxy::ui::general_page(runtime, runtime, host);
+            check(place("SCREENSHOTS FOLDER") == place("SCREENSHOT KEY") + 1, "and the folder's row under it");
+            check(row(rows, "SCREENSHOT KEY").value == "F2" && row(rows, "SCREENSHOT KEY").input && !row(rows, "SCREENSHOT KEY").waiting,
+                  "the key, drawn as a key");
+            host.action = -1;
+            row(rows, "SCREENSHOT KEY").change(render, -1);
+            check(host.action == -1, "a step to the left asks for nothing");
+            row(rows, "SCREENSHOT KEY").change(render, 1);
+            check(host.action == static_cast<int>(galaxy::ui::GeneralPageAction::ChooseScreenshotKey), "the row asks for a key");
+            host.choosing_key = true;
+            rows = galaxy::ui::general_page(runtime, runtime, host);
+            check(row(rows, "SCREENSHOT KEY").waiting, "and waits for it");
+            check(row(rows, "SCREENSHOTS FOLDER").buttons == std::vector<std::string>{"OPEN"}, "the folder's button");
+            row(rows, "SCREENSHOTS FOLDER").press(render, 0);
+            check(host.action == static_cast<int>(galaxy::ui::GeneralPageAction::OpenScreenshotFolder), "opens the folder");
+        }
         row(rows, "IMPORT MIIS").press(render, 0);
         check(host.action == static_cast<int>(galaxy::ui::GeneralPageAction::ImportMiis), "import action");
         row(rows, "MIIS FOLDER").press(render, 0);

@@ -41,6 +41,7 @@
 #include "galaxy/render/host_window.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/screenshot.h"
 #include "galaxy/render_api.h"
 #include "galaxy/runtime_settings.h"
 #include "galaxy/stats.h"
@@ -350,13 +351,15 @@ void mouse_at(NSEvent* event) {
 }
 
 // The system's pointer is hidden while it is over the game's picture and the game has the keyboard: the game draws
-// its own (the star pointer, the menus' hand), as on Windows.
+// its own (the star pointer, the menus' hand), as on Windows. It shows over a screenshot's card, which a click opens and
+// which covers the game's pointer.
 void update_cursor() {
     bool inside = false;
     bool focused = false;
     {
         const std::lock_guard<std::mutex> lock(g_input_mutex);
-        inside = g_input.mouse_inside;
+        inside = g_input.mouse_inside &&
+                 !galaxy::render::screenshot::on_card(static_cast<int>(g_input.finger_x), static_cast<int>(g_input.finger_y));
         focused = g_input.window_focused;
     }
     const bool front = focused && NSApp.active && g_panels.load(std::memory_order_relaxed) == 0 && g_window != nil &&
@@ -1869,6 +1872,19 @@ void pump_events(int timeout_ms) noexcept {
                                   event.type == NSEventTypeOtherMouseDown;
                 const NSInteger number = event.buttonNumber;
                 const unsigned bit = number == 0 ? 0u : number == 1 ? 1u : number == 2 ? 2u : number == 3 ? 3u : 4u;
+                int x = 0;
+                int y = 0;
+                bool here = false;
+                {
+                    const std::lock_guard<std::mutex> lock(g_input_mutex);
+                    x = static_cast<int>(g_input.finger_x);
+                    y = static_cast<int>(g_input.finger_y);
+                    here = event.window == g_window && g_input.mouse_inside && !g_mouse_look_held;
+                }
+                // (A press outside the picture is not on the card, wherever the pointer was last.)
+                if (bit == 0u && (here || !down) && galaxy::render::screenshot_card_click(down, x, y)) {
+                    break;
+                }
                 const std::lock_guard<std::mutex> lock(g_input_mutex);
                 // A press outside the picture (the title bar, another window) is the system's; a release always counts.
                 if (!down || (event.window == g_window && g_input.mouse_inside)) {

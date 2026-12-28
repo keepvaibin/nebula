@@ -265,6 +265,21 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
                         },
                         "SHOWS THE FRAME RATE IN THE TOP-RIGHT CORNER. FRAME TIME ALSO SHOWS HOW LONG EACH FRAME TAKES"});
     }
+    if (state.screenshots_offered) {
+        SettingsRow key{"SCREENSHOT KEY", state.screenshot_key,
+                        [&host](RenderConfig&, int delta) {
+                            if (delta > 0) host.act(GeneralPageAction::ChooseScreenshotKey);
+                        },
+                        "TAKES A PICTURE OF THE GAME. IF A CONTROL OR A MOD USES THE SAME KEY, NO PICTURE IS TAKEN"};
+        key.input = true;
+        key.waiting = state.choosing_screenshot_key;
+        rows.push_back(std::move(key));
+        if (state.folders_open) {
+            rows.push_back(button_row("SCREENSHOTS FOLDER", {"OPEN"},
+                                      [&host](RenderConfig&, unsigned) { host.act(GeneralPageAction::OpenScreenshotFolder); },
+                                      "YOUR SCREENSHOTS ARE SAVED HERE AS PNG FILES"));
+        }
+    }
     if (state.discord_offered) {
         rows.push_back({"DISCORD STATUS", runtime.discord_status ? std::string("ON") : std::string("OFF"),
                         [&draft_runtime](RenderConfig&, int delta) {

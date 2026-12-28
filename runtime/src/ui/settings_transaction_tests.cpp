@@ -1084,7 +1084,7 @@ void pages() {
         std::set<std::string> reached;
         SettingsValues base;
         page_rows("GENERAL", {base}, [&host](SettingsValues& v) { return general_page(v.runtime, v.runtime, host); }, reached);
-        all_reached(Page::General, reached);
+        all_reached(Page::General, reached, {"ScreenshotKey"});  // set by the key pressed (screenshot_tests.cpp)
     }
     {
         // With a colour filter on the page has its strength too; values off their ends move both ways.
