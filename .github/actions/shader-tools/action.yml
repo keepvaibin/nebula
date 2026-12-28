@@ -1,0 +1,35 @@
+name: The Android build's shader tools
+description: >-
+  galaxy_native_spirv and galaxy_utility_spirv for the build machine (Linux), in RUNNER_TEMP/host-tools, which the Android builds take
+  as NEBULA_HOST_TOOLS: SDL's project configured for Linux makes them (platform/sdl/CMakeLists.txt). The same two programs for both
+  of Android's processors, kept under the content of everything they are made from, so the release takes what the check workflow built
+  from the same commit. Needs the repository, the Android dependencies, LLVM (NEBULA_LLVM) and the ffx-vk-shaders artifact in place.
+inputs:
+  build:
+    description: true builds them even when they are kept (a job that goes on using the configured tree RUNNER_TEMP/tools).
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - id: kept
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/host-tools
+        key: host-tools-${{ env.LLVM_VERSION }}-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'platform/sdl/**', 'platform/linux/llvm-toolchain.cmake', 'runtime/**', 'native/include/**', 'tools/dev/**', 'third_party/**', 'tools/fetch_build_deps.sh', '.github/actions/shader-tools/action.yml') }}
+    - if: steps.kept.outputs.cache-hit != 'true' || inputs.build == 'true'
+      uses: ./.github/actions/ffx-sdk
+    - if: steps.kept.outputs.cache-hit != 'true' || inputs.build == 'true'
+      shell: bash
+      run: |
+        cmake -S platform/sdl -B "$RUNNER_TEMP/tools" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          "-DCMAKE_TOOLCHAIN_FILE=$PWD/platform/linux/llvm-toolchain.cmake" "-DNEBULA_DEPS=$RUNNER_TEMP/deps" \
+          "-DNEBULA_FFX_VK_SHADERS=$RUNNER_TEMP/ffx-vk-shaders"
+        cmake --build "$RUNNER_TEMP/tools" --target galaxy_native_spirv galaxy_utility_spirv
+        mkdir -p "$RUNNER_TEMP/host-tools"
+        cp "$RUNNER_TEMP/tools/galaxy_native_spirv" "$RUNNER_TEMP/tools/galaxy_utility_spirv" "$RUNNER_TEMP/host-tools/"
+    - if: steps.kept.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/host-tools
+        key: ${{ steps.kept.outputs.cache-primary-key }}

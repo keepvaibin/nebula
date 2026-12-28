@@ -1,0 +1,19 @@
+name: FidelityFX SDK's archive, fetched
+description: >-
+  The pinned FidelityFX SDK 1.1.4 archive (198 MB), fetched before a configure that wants it (cmake/fidelityfx_vk_shaders.cmake takes
+  the file NEBULA_FFX_SDK_ARCHIVE names). CMake's own download has no floor on its speed: one of GitHub's machines took 20 minutes over
+  it (12-28). tools/pinned_download.sh ends a transfer that slow and starts it again, and holds the file against its SHA-256. Too large
+  to keep in the repository's caches. Needs the repository checked out.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        FFX_SDK_SHA256: 25c46398a656150397597f78d44bf7cb445e9e177dd116b309bbfdf50d50cc9f
+      run: |
+        [ -z "${NEBULA_FFX_SDK_ARCHIVE:-}" ] || exit 0
+        file="$RUNNER_TEMP/ffx-sdk.tar.gz"
+        [ "$RUNNER_OS" != Windows ] || file="$(cygpath -m "$file")"
+        NEBULA_DOWNLOADS= sh tools/pinned_download.sh \
+          "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/archive/refs/tags/v1.1.4.tar.gz" "$FFX_SDK_SHA256" "$file"
+        echo "NEBULA_FFX_SDK_ARCHIVE=$file" >> "$GITHUB_ENV"

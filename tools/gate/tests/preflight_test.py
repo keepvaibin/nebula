@@ -73,10 +73,11 @@ run_here, _, wrong = preflight.tests(TREE)
 check(not wrong and len(run_here) > 60, "the tree's own list: %s, %d tests run" % (wrong, len(run_here)))
 
 
-def waits(text):
-    """What is wrong with a workflow's first job: one that compiles before it, or a job that is not this."""
+def waits(text, first="preflight"):
+    """What is wrong with a workflow's first job (`first`, which runs the preflight): one that compiles before it, or a job that is
+    not this."""
     found = {m.group(1): m.group(2) for m in re.finditer(r"(?ms)^  ([a-z0-9-]+):\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)", text.partition("\njobs:\n")[2])}
-    bad = [] if "run: python3 -X utf8 -I tools/preflight.py\n" in found.get("preflight", "") else ["no job preflight that runs tools/preflight.py"]
+    bad = [] if "run: python3 -X utf8 -I tools/preflight.py\n" in found.get(first, "") else ["no job %s that runs tools/preflight.py" % first]
     needs = {}
     for name, job in found.items():
         line = re.search(r"(?m)^    needs: \[?([^\]\n]*)", job)
@@ -92,17 +93,18 @@ def waits(text):
                 if n not in before:
                     before.add(n)
                     waiting.append(n)
-        if name != "preflight" and "preflight" not in before:
+        if name != first and first not in before:
             bad.append("%s does not wait for the preflight" % name)
     return bad
 
 
-for file in ("check.yml", "release.yml"):
+# The release's preflight is the first step of the job that guards it and makes the draft (release.yml, release).
+for file, job in (("check.yml", "preflight"), ("release.yml", "release")):
     text = (TREE / ".github" / "workflows" / file).read_text(encoding="utf-8").replace("\r\n", "\n")
-    check(not waits(text), "%s: %s" % (file, waits(text)))
-    first = re.search(r"(?m)^    needs: preflight\n", text)
-    check(first and waits(text.replace(first.group(0), "", 1)), "planted: %s with a job that does not wait for it is refused" % file)
-    check(waits(text.replace("tools/preflight.py", "tools/other.py")), "planted: %s without the preflight is refused" % file)
+    check(not waits(text, job), "%s: %s" % (file, waits(text, job)))
+    first = re.search(r"(?m)^    needs: %s\n" % job, text)
+    check(first and waits(text.replace(first.group(0), "", 1), job), "planted: %s with a job that does not wait for it is refused" % file)
+    check(waits(text.replace("tools/preflight.py", "tools/other.py"), job), "planted: %s without the preflight is refused" % file)
 
 if failures:
     print("preflight_test.py: FAILED:\n  " + "\n  ".join(failures))

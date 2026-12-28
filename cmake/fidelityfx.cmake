@@ -12,8 +12,9 @@ if(NOT NEBULA_FSR3)
 endif()
 
 include(FetchContent)
+nebula_fidelityfx_archive(nebula_ffx_archive)
 FetchContent_Declare(fidelityfx_sdk
-    URL https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/archive/refs/tags/v1.1.4.tar.gz
+    URL "${nebula_ffx_archive}"
     URL_HASH SHA256=25c46398a656150397597f78d44bf7cb445e9e177dd116b309bbfdf50d50cc9f
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE SOURCE_SUBDIR "nebula-no-cmake")
 FetchContent_MakeAvailable(fidelityfx_sdk)

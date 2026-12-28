@@ -26,12 +26,14 @@ python -X utf8 -I tools/gate/tests/release_workflow_test.py
   release's archives is run by bash on planted ones: the table's pass; one that is missing, or has other bytes, is refused.
 Exit 0 when every case holds.
 """
+import io
 import os
 import pathlib
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -88,8 +90,9 @@ def tracer_shader_faults(workflow, mac_job, action, join_job=None):
     if not re.search(r"sh platform/apple/build_macos\.sh [^\n]*-R \"\$RUNNER_TEMP/rt-spirv\"", mac):
         bad.append("the Mac app is built without -R")
     if join_job:
-        kept = re.search(r"upload-artifact@[^\n]*\n\s+with:\n\s+name: (mac-part-)\$\{\{ matrix\.processor \}\}\n\s+path: \$\{\{ env\.WORK \}\}/part-\*\n", mac)
-        if not kept or "processor: [arm64, x86_64]\n" not in mac or not re.search(r'build_macos\.sh [^\n]*-a "\$\{\{ matrix\.processor \}\}" [^\n]*-S\n', mac):
+        kept = re.search(r"upload-artifact@[^\n]*\n\s+with:\n\s+name: mac-part-\$\{\{ matrix\.processor \}\}-\$\{\{ matrix\.build \}\}\n\s+path: \$\{\{ env\.WORK \}\}/part-\*\n", mac)
+        if not kept or "processor: [arm64, x86_64]\n" not in mac or "build: [game, host]\n" not in mac or not all(
+                re.search(r'build_macos\.sh [^\n]*-a "\$\{\{ matrix\.processor \}\}" [^\n]*-S -o %s\n' % half, mac) for half in ("game", "host")):
             bad.append("the two halves are not built and kept")
         mac = job(join_job)
         head = mac.split("runs-on")[0]
@@ -400,7 +403,7 @@ def linux_tracer_faults(workflow, action=RT_ACTION):
         match = re.search(r"^  %s:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)" % re.escape(name), workflow, flags=re.S | re.M)
         return match.group(1) if match else ""
 
-    makes, linux, bad = job("rt-spirv-linux"), job("linux"), []
+    makes, linux, bad = job("rt-spirv-linux"), job("linux-part"), []
     head = linux.partition("\n    steps:\n")[0]
     if not re.search(r'compile_rt_shaders\.py spirv "\$dxc" "\$out/rt_shaders_spirv\.h"', action) or not re.search(
             r"uses: \./\.github/actions/rt-spirv\n\s+with:\n\s+system: linux\n", makes):
@@ -651,6 +654,59 @@ code, asked, _ = with_gh(draft_step, "draft")
 check(code == 0 and "release create" not in asked, "the draft step uses a draft that is there: %d %r" % (code, asked))
 code, asked, _ = with_gh(draft_step, "published")
 check(code == 1 and "release create" not in asked, "planted: the draft step refuses a published release: %d %r" % (code, asked))
+
+
+# ---- check.yml's unit tests are built without link-time code generation; the programs players get keep it.
+CHECK = (TREE / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+def ipo_faults(check_yml, release_yml):
+    def job(text, name):
+        match = re.search(r"^  %s:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)" % re.escape(name), text, flags=re.S | re.M)
+        # Without the comments: the next job's stand at the end of this one.
+        return re.sub(r"(?m)^\s*#.*$", "", match.group(1)) if match else ""
+
+    bad = [] if "-DNEBULA_HOST_IPO=OFF " in job(check_yml, "windows-unit") else ["the unit tests are linked with link-time code generation"]
+    for where, text, name in (("check.yml", check_yml, "windows"), ("release.yml", release_yml, "windows-hosts")):
+        if not job(text, name) or "NEBULA_HOST_IPO" in job(text, name):
+            bad.append("%s %s: the programs are not built as shipped" % (where, name))
+    return bad
+
+
+check(not ipo_faults(CHECK, WORKFLOW), str(ipo_faults(CHECK, WORKFLOW)))
+for what, planted in (("unit tests with it", (CHECK.replace(" -DNEBULA_HOST_IPO=OFF", ""), WORKFLOW)),
+                      ("the check's programs without it", (CHECK.replace("-DNEBULA_D3D11=ON `", "-DNEBULA_D3D11=ON -DNEBULA_HOST_IPO=OFF `"), WORKFLOW)),
+                      ("the release's programs without it", (CHECK, WORKFLOW.replace("-DNEBULA_D3D11=ON `", "-DNEBULA_D3D11=ON -DNEBULA_HOST_IPO=OFF `")))):
+    check(planted != (CHECK, WORKFLOW) and ipo_faults(*planted), "planted: %s is refused" % what)
+
+
+# ---- platform/linux/build_linux.sh -o pack: the program folder from the parts' tars, nothing compiled.
+def pack(leave_out=None, script=TREE / "platform" / "linux" / "build_linux.sh"):
+    with tempfile.TemporaryDirectory(prefix="release-pack-") as folder:
+        folder = pathlib.Path(folder)
+        parts = {"host": ["host/nebula", "host/libSDL3.so.0", "cargo/dist/nebula-import", "cargo/dist/libnebula_import.so"],
+                 "game": ["game/libsmg_game_plain.so"], "game-v2": ["game-x86-64-v2/libsmg_game_plain.so"]}
+        (folder / "work").mkdir()
+        for part, names in parts.items():
+            if part == leave_out:
+                continue
+            with tarfile.open(folder / "work" / ("part-%s.tar" % part), "w") as tar:
+                for name in names:
+                    info = tarfile.TarInfo(name)
+                    info.size, info.mode = len(part), 0o755
+                    tar.addfile(info, io.BytesIO(part.encode()))
+        done = subprocess.run([bash(), "-c", 'uname() { echo x86_64; }; python3() { :; }; . "$0"', script.as_posix(),
+                               "-o", "pack", "-n", "-w", (folder / "work").as_posix()], capture_output=True, text=True)
+        made = sorted(p.relative_to(folder / "work" / "bin").as_posix() for p in (folder / "work" / "bin").rglob("*") if p.is_file())
+        return done.returncode, made, done.stderr
+
+
+code, made, said = pack()
+check(code == 0 and made == ["libSDL3.so.0", "libnebula_import.so", "libsmg_game_plain.so", "nebula", "nebula-import",
+                             "x86-64-v2/libsmg_game_plain.so"], "the parts make the program folder: %d %s %s" % (code, made, said[-300:]))
+for part in ("host", "game", "game-v2"):
+    code, made, said = pack(leave_out=part)
+    check(code != 0 and not made and "no " in said, "planted: a program folder without the %s part is refused: %d %s" % (part, code, made))
 
 if failures:
     print("release_workflow_test.py: FAILED:\n  " + "\n  ".join(failures))

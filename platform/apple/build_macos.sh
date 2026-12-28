@@ -5,7 +5,7 @@
 # host, the game module beside it. Nothing of another system's is in the app.
 #
 #   build_macos.sh -t <tools> -w <work folder> [-a "x86_64 arm64"] [-r] [-s <macOS SDK>] [-j <jobs>] [-x <Xcode>]
-#                  [-m <shipped mods>] [-n] [-R <tracer SPIR-V>] [-T] [-S]
+#                  [-m <shipped mods>] [-n] [-R <tracer SPIR-V>] [-T] [-S] [-o host|game]
 #   build_macos.sh -P <folder of parts> -w <work folder> [-a "x86_64 arm64"] [-m <shipped mods>] [-n]
 #
 #   <tools>  holds toolchain/llvm (LLVM 19+), toolchain/libcxx (build_libcxx.sh's output) and deps (the dependency
@@ -29,6 +29,8 @@
 #   -S       the parts alone, no app: what each processor's build makes (the program, the game modules, the Metal libraries and the
 #            shader tables they go with) in <work folder>/part-<processor>. Two Macs then build one processor each, at the same time.
 #            A processor that is not this machine's needs no whole build of this machine's: only its shader tools are built.
+#   -o       with -S, one half of each part, for a machine of its own: host (the program, the Metal libraries, the shader tables)
+#            or game (the game modules). Both halves in one part folder make the whole part.
 #   -P       the app from the parts in this folder (part-x86_64, part-arm64, made with -S from the same commit): nothing is
 #            compiled. Every part -a names must be there, and the parts' shaders must be the same to the byte: a program finds its
 #            Metal functions by their names in the libraries the app carries once.
@@ -52,8 +54,9 @@ rt_spirv=
 rt_test=
 parts_only=
 parts=
+half=
 [ "${NEBULA_MODS:-}" = OFF ] && nomods=1
-while getopts "t:w:a:rs:j:x:m:nR:TSP:" option; do
+while getopts "t:w:a:rs:j:x:m:nR:TSP:o:" option; do
     case "$option" in
     t) tools=$OPTARG ;;
     w) work=$OPTARG ;;
@@ -67,9 +70,15 @@ while getopts "t:w:a:rs:j:x:m:nR:TSP:" option; do
     T) rt_test=1 ;;
     S) parts_only=1 ;;
     P) parts=$OPTARG ;;
+    o) half=$OPTARG ;;
     *) sed -n '6,36p' "$0" >&2; exit 2 ;;
     esac
 done
+case "$half" in
+'') ;;
+host | game) [ -n "$parts_only" ] || { echo "build_macos.sh: -o $half goes with -S" >&2; exit 2; } ;;
+*) echo "build_macos.sh: -o $half: host or game" >&2; exit 2 ;;
+esac
 if [ -z "$work" ] || { [ -z "$tools" ] && [ -z "$parts" ]; } || { [ -n "$parts" ] && [ -n "$parts_only" ]; }; then
     sed -n '6,36p' "$0" >&2
     exit 2
@@ -137,30 +146,36 @@ trap '[ -z "$preparing" ] || kill "$preparing" 2>/dev/null || true' EXIT
 for arch in ${building-$ordered}; do
     mkdir -p "$work/macos-$arch"
     # The host is configured while the game compiles: minutes of one core's work. Its output comes after the game's.
-    (prepare_host "$arch") > "$work/macos-$arch/host-prepare.log" 2>&1 &
-    preparing=$!
+    if [ "$half" != game ]; then
+        (prepare_host "$arch") > "$work/macos-$arch/host-prepare.log" 2>&1 &
+        preparing=$!
+    fi
     set_common "$arch"
     # The players' build: ThinLTO for the game module with the Itanium ABI's profile (native/CMakeLists.txt NEBULA_PGO;
     # ThinLTO alone without it; no ThinLTO where the linker cannot).
     # shellcheck disable=SC2086
-    cmake -S "$root/native" -B "$work/macos-$arch/game" $common -DNEBULA_PGO=ON
+    [ "$half" = host ] || cmake -S "$root/native" -B "$work/macos-$arch/game" $common -DNEBULA_PGO=ON
     # shellcheck disable=SC2086
     # Both game modules: the host loads libsmg_game_plain.dylib unless a mod's code needs the rows (no mod support: the
     # plain one only).
-    if [ -n "$nomods" ]; then
+    if [ "$half" = host ]; then
+        :
+    elif [ -n "$nomods" ]; then
         cmake --build "$work/macos-$arch/game" --target smg_game_plain $jobs
     else
         cmake --build "$work/macos-$arch/game" --target smg_game smg_game_plain $jobs
     fi
     tree="$work/macos-$arch/host"
-    prepared=0
-    wait "$preparing" || prepared=$?
-    preparing=
-    cat "$work/macos-$arch/host-prepare.log"
-    [ "$prepared" = 0 ] || { echo "build_macos.sh: the $arch host could not be prepared (exit $prepared, above)" >&2; exit 1; }
-    # shellcheck disable=SC2086
-    cmake --build "$tree" --target nebula_native $jobs
-    [ "$arch" != "$host_arch" ] || host_built=1
+    if [ "$half" != game ]; then
+        prepared=0
+        wait "$preparing" || prepared=$?
+        preparing=
+        cat "$work/macos-$arch/host-prepare.log"
+        [ "$prepared" = 0 ] || { echo "build_macos.sh: the $arch host could not be prepared (exit $prepared, above)" >&2; exit 1; }
+        # shellcheck disable=SC2086
+        cmake --build "$tree" --target nebula_native $jobs
+        [ "$arch" != "$host_arch" ] || host_built=1
+    fi
     if [ -n "$rt_test" ] && [ "$arch" = "$host_arch" ]; then
         # shellcheck disable=SC2086
         cmake --build "$tree" --target galaxy_rt_mtl_context_tests $jobs
@@ -170,8 +185,12 @@ for arch in ${building-$ordered}; do
     part="$work/part-$arch"
     rm -rf "$part"
     mkdir -p "$part/shaders"
-    cp "$tree/Nebula" "$work/macos-$arch/game/libsmg_game_plain.dylib" "$part/"
-    [ -n "$nomods" ] || cp "$work/macos-$arch/game/libsmg_game.dylib" "$part/"
+    if [ "$half" != host ]; then
+        cp "$work/macos-$arch/game/libsmg_game_plain.dylib" "$part/"
+        [ -n "$nomods" ] || cp "$work/macos-$arch/game/libsmg_game.dylib" "$part/"
+    fi
+    [ "$half" != game ] || continue
+    cp "$tree/Nebula" "$part/"
     for file in programs_2_4.metallib programs_3_0.metallib utility.metallib programs_metal.bin programs_msl.bin utility_msl/utility_msl.bin \
         rt_shaders/rt_shaders_msl.h; do
         [ ! -f "$tree/generated/$file" ] || cp "$tree/generated/$file" "$part/shaders/"

@@ -122,6 +122,7 @@ jobs:
       - uses: ./.github/actions/nasm
       # dxc and fxc as the releases have them, not the runner's own SDK's.
       - uses: ./.github/actions/shader-compilers
+      - uses: ./.github/actions/ffx-sdk
       - name: Repository audit (no game content, build outputs, oversized files or credentials)
         shell: pwsh
         run: |
@@ -162,8 +163,9 @@ jobs:
         with:
           folder: ${{ runner.temp }}\host
 
-  # The Windows unit tests in three parts, each with the programs of its own tests: linking them (link-time code generation, one after
-  # the other) and running them (one at a time: some measure time) took one runner 40 minutes.
+  # The Windows unit tests in three parts, each with the programs of its own tests. Their libraries are built without link-time code
+  # generation (NEBULA_HOST_IPO=OFF): it took the parts 26 to 30 minutes of linking, one program after the other (12-28). The programs
+  # players get keep it (the job above and release.yml).
   windows-unit:
     name: Windows unit tests (${{ matrix.part }} of 3)
     needs: preflight
@@ -184,18 +186,17 @@ jobs:
         uses: ./.github/actions/compiler-cache
         with:
           name: windows-unit-${{ matrix.part }}
-          # What the one job that built the programs and all tests kept, for the first run of the parts (12-27).
-          also: windows
           stages: windows
           size: 1G
       - uses: ./.github/actions/nasm
       - uses: ./.github/actions/shader-compilers
+      - uses: ./.github/actions/ffx-sdk
       - name: Build this part's test programs
         shell: pwsh
         run: |
           . .\tools\enter_msvc_environment.ps1 | Out-Null
           $build = Join-Path $env:RUNNER_TEMP 'host'
-          cmake -S . -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNEBULA_VULKAN=ON -DNEBULA_D3D11=ON `
+          cmake -S . -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNEBULA_VULKAN=ON -DNEBULA_D3D11=ON -DNEBULA_HOST_IPO=OFF `
             "-DGALAXY_DXC=$env:GALAXY_DXC" "-DGALAXY_FXC=$env:GALAXY_FXC" `
             "-DNEBULA_EXTRA_CMAKE=$((Resolve-Path tools/test_driver/test_driver.cmake).Path.Replace('\','/'))"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -265,10 +266,29 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
+      # LumaLink's program is the same for the same pinned commits and Rust: built once, then kept.
+      - id: lumalink
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        with:
+          path: ${{ runner.temp }}/lumalink/target/release/lumalink.exe
+          key: lumalink-exe-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('tools/lumacore/lumalink.commit') }}
+      - if: steps.lumalink.outputs.cache-hit != 'true'
+        uses: ./.github/actions/cargo-cache
+        with:
+          name: lumalink
+          lock: ${{ runner.temp }}/lumalink/Cargo.lock
+      - name: Build LumaLink
+        if: steps.lumalink.outputs.cache-hit != 'true'
+        shell: bash
+        run: cd "$RUNNER_TEMP/lumalink" && cargo build --release --locked -p lumalink
+      - if: steps.lumalink.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        with:
+          path: ${{ runner.temp }}/lumalink/target/release/lumalink.exe
+          key: ${{ steps.lumalink.outputs.cache-primary-key }}
       - name: installer/lumakit/lumakit.luma is LumaLink's LumaKit, as built for this game
         shell: bash
         run: |
-          (cd "$RUNNER_TEMP/lumalink" && cargo build --release --locked -p lumalink)
           game="$RUNNER_TEMP/game"
           self="$RUNNER_TEMP/self"
           mkdir -p "$self"
@@ -294,6 +314,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: ./.github/actions/cargo-cache
+        with:
+          name: nebula
       - name: cargo test
         shell: bash
         run: cargo test --release --locked -p nebula-import -p luma-validate
@@ -408,11 +431,16 @@ jobs:
         uses: ./.github/actions/compiler-cache-save
         with:
           key: ${{ steps.cache.outputs.key }}
-  linux:
-    name: Linux
+  # The Linux build's three parts at the same time: the program with the importer, and the game module for each CPU level.
+  linux-part:
+    name: Linux (${{ matrix.part }})
     needs: [ffx-shaders, rt-spirv-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [host, game, game-v2]
     env:
       NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_REQUIRE_FSR3: 'ON'
@@ -422,8 +450,11 @@ jobs:
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
-          name: linux
-          size: 1536M
+          name: linux-${{ matrix.part }}
+          # What the one job that built all of it kept, for the first run of the parts (12-28).
+          also: linux
+          stages: linux
+          size: 1024M
       - name: Build tools and SDL's system libraries
         run: |
           sudo apt-get update
@@ -432,15 +463,22 @@ jobs:
             libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
             libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
+        if: matrix.part == 'host'
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - if: matrix.part == 'host'
+        uses: ./.github/actions/cargo-cache
+        with:
+          name: nebula
       - name: LLVM
         uses: ./.github/actions/llvm
-      - uses: ./.github/actions/downloads
+      - if: matrix.part == 'host'
+        uses: ./.github/actions/downloads
         with:
           name: deps
           pins: ${{ hashFiles('tools/fetch_build_deps.sh') }}
       - name: Dependencies
+        if: matrix.part == 'host'
         run: sh tools/fetch_build_deps.sh "$RUNNER_TEMP/deps"
       # FSR 3's shader headers, made by the ffx-shaders job (its compiler runs on Windows only).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
@@ -452,17 +490,52 @@ jobs:
         with:
           name: rt-spirv-linux
           path: ${{ runner.temp }}/rt-header
-      - name: Build Nebula
+      - if: matrix.part == 'host'
+        uses: ./.github/actions/ffx-sdk
+      - name: Build this part
         # NEBULA_REQUIRE_FSR3 and NEBULA_REQUIRE_RT are read by the script and by CMake: without the shader headers the build stops.
-        run: sh platform/linux/build_linux.sh -d "$RUNNER_TEMP/deps" -l "$RUNNER_TEMP/llvm" -w "$RUNNER_TEMP/work" -s "$RUNNER_TEMP/ffx-vk-shaders" -r "$RUNNER_TEMP/rt-header"
-      - name: FSR 3 (the program holds it)
-        run: python3 -X utf8 -I tools/check_fsr3_package.py "$RUNNER_TEMP/work/bin/nebula"
+        run: sh platform/linux/build_linux.sh -o "${{ matrix.part }}" -d "$RUNNER_TEMP/deps" -l "$RUNNER_TEMP/llvm" -w "$RUNNER_TEMP/work" -s "$RUNNER_TEMP/ffx-vk-shaders" -r "$RUNNER_TEMP/rt-header"
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != ''
         uses: ./.github/actions/compiler-cache-save
         with:
           key: ${{ steps.cache.outputs.key }}
-          stages-key: ${{ steps.cache.outputs.stages-key }}
+          # The program stages are the host's alone.
+          stages-key: ${{ matrix.part == 'host' && steps.cache.outputs.stages-key || '' }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: part-linux-${{ matrix.part }}
+          path: ${{ runner.temp }}/work/part-${{ matrix.part }}.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  linux:
+    name: Linux
+    needs: linux-part
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NEBULA_REQUIRE_NASM: 'ON'
+      NEBULA_REQUIRE_FSR3: 'ON'
+      NEBULA_REQUIRE_RT: 'ON'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Build tools and SDL's system libraries
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build nasm pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          pattern: part-linux-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/work
+      - name: Join the parts into the program folder
+        run: sh platform/linux/build_linux.sh -o pack -w "$RUNNER_TEMP/work"
+      - name: FSR 3 (the program holds it)
+        run: python3 -X utf8 -I tools/check_fsr3_package.py "$RUNNER_TEMP/work/bin/nebula"
       - name: Start check (Vulkan on Mesa's software renderer, on a virtual display, with the validation layer)
         shell: bash
         run: |
@@ -549,9 +622,9 @@ jobs:
             grep -q "$line" "$d/start.log" || { echo "the start log has no line '$line':"; grep -e '^\[window\]' -e '^start check' "$d/start.log" || true; exit 1; }
           done
 
-  # The two halves of the Mac app at the same time, as release.yml builds them.
+  # The two halves of the Mac app at the same time, and each half's game modules and program too, as release.yml builds them.
   macos-part:
-    name: Mac (${{ matrix.processor }})
+    name: Mac (${{ matrix.processor }}, ${{ matrix.build }})
     needs: rt-spirv
     runs-on: macos-15
     timeout-minutes: 300
@@ -559,6 +632,7 @@ jobs:
       fail-fast: false
       matrix:
         processor: [arm64, x86_64]
+        build: [game, host]
     env:
       NEBULA_REQUIRE_NASM: 'ON'
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -568,9 +642,9 @@ jobs:
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
-          name: macos-${{ matrix.processor }}
-          # What the one job that built both halves kept, for the first run of the two (12-27).
-          also: macos
+          name: macos-${{ matrix.processor }}-${{ matrix.build }}
+          # What the job that built both of a processor's parts kept, for the first run of the two (12-28).
+          also: macos-${{ matrix.processor }}
           stages: macos
           size: 1024M
       - name: Build tools
@@ -612,33 +686,44 @@ jobs:
         with:
           path: ~/nebula-tools/toolchain/libcxx
           key: ${{ steps.libcxx-cache.outputs.cache-primary-key }}
-      - uses: ./.github/actions/downloads
+      - if: matrix.build == 'host'
+        uses: ./.github/actions/cargo-cache
+        with:
+          name: nebula
+      - if: matrix.build == 'host'
+        uses: ./.github/actions/downloads
         with:
           name: deps-apple
           pins: ${{ hashFiles('tools/fetch_build_deps.sh') }}
       - name: Dependencies
+        if: matrix.build == 'host'
         run: sh tools/fetch_build_deps.sh "$TOOLS/deps" apple
       - name: The tracer's shaders (SPIR-V at their Metal places, from the rt-spirv job)
+        if: matrix.build == 'host'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: rt-spirv-metal
           path: ${{ runner.temp }}/rt-spirv
       - name: Build this processor's part
         run: |
-          sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "${{ matrix.processor }}" -R "$RUNNER_TEMP/rt-spirv" -S
-          # The Metal texts this build made of the tracer's shaders: the joined app is held against them.
-          mkdir "$WORK/part-${{ matrix.processor }}/rt-msl"
-          cp "$RUNNER_TEMP"/rt-spirv/*.metal "$WORK/part-${{ matrix.processor }}/rt-msl/"
+          if [ "${{ matrix.build }}" = game ]; then
+            sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "${{ matrix.processor }}" -S -o game
+          else
+            sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "${{ matrix.processor }}" -R "$RUNNER_TEMP/rt-spirv" -S -o host
+            # The Metal texts this build made of the tracer's shaders: the joined app is held against them.
+            mkdir "$WORK/part-${{ matrix.processor }}/rt-msl"
+            cp "$RUNNER_TEMP"/rt-spirv/*.metal "$WORK/part-${{ matrix.processor }}/rt-msl/"
+          fi
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != ''
         uses: ./.github/actions/compiler-cache-save
         with:
           key: ${{ steps.cache.outputs.key }}
           # The program stages are the same for both processors: one of the two keeps them.
-          stages-key: ${{ matrix.processor == 'arm64' && steps.cache.outputs.stages-key || '' }}
+          stages-key: ${{ matrix.processor == 'arm64' && matrix.build == 'host' && steps.cache.outputs.stages-key || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
-          name: mac-part-${{ matrix.processor }}
+          name: mac-part-${{ matrix.processor }}-${{ matrix.build }}
           path: ${{ env.WORK }}/part-*
           retention-days: 1
           if-no-files-found: error
@@ -759,16 +844,13 @@ jobs:
         with:
           name: ffx-vk-shaders
           path: ${{ runner.temp }}/ffx-vk-shaders
-      # galaxy_native_spirv and galaxy_utility_spirv for this machine: SDL's project configured for Linux makes them
-      # (platform/sdl/CMakeLists.txt), and the Android builds take them from NEBULA_HOST_TOOLS.
+      - uses: ./.github/actions/ffx-sdk
+      # galaxy_native_spirv and galaxy_utility_spirv for this machine, which the Android builds take from NEBULA_HOST_TOOLS. x86_64
+      # configures them every time: the SDL host's tests below are built in the same tree.
       - name: Shader tools
-        run: |
-          cmake -S platform/sdl -B "$RUNNER_TEMP/tools" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            "-DCMAKE_TOOLCHAIN_FILE=$PWD/platform/linux/llvm-toolchain.cmake" "-DNEBULA_DEPS=$RUNNER_TEMP/deps" \
-            "-DNEBULA_FFX_VK_SHADERS=$RUNNER_TEMP/ffx-vk-shaders"
-          cmake --build "$RUNNER_TEMP/tools" --target galaxy_native_spirv galaxy_utility_spirv
-          mkdir -p "$RUNNER_TEMP/host-tools"
-          cp "$RUNNER_TEMP/tools/galaxy_native_spirv" "$RUNNER_TEMP/tools/galaxy_utility_spirv" "$RUNNER_TEMP/host-tools/"
+        uses: ./.github/actions/shader-tools
+        with:
+          build: ${{ matrix.abi == 'x86_64' }}
       # The tests beside the SDL host's code (platform/sdl/*_tests.cpp): no other build has them. The files make the list, and each
       # has to be a target and a registered test of its name: one more is run without a word here, one that is lost stops the step.
       - name: The SDL host's own tests

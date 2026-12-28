@@ -4,8 +4,8 @@ python -X utf8 -I tools/gate/tests/release_graph_test.py
 
 - `needs:` and `if:` of every job of .github/workflows/release.yml are read and played through as GitHub does: a release, a
   pre-release (no mod support: the LumaKit check is left out), a dry run, and each of them with each job failing in turn.
-- Everything waits for the source check (preflight), which compiles nothing, and then for the release job; and no package waits for
-  another system's, nor for the LumaKit check: a package job waits for the jobs whose files it packs and no other.
+- Everything waits for the release job, whose first steps are the source check (tools/preflight.py), which compiles nothing, and the
+  guard; and no package waits for another system's, nor for the LumaKit check: a package job waits for the jobs whose files it packs and no other.
 - The Mac app's halves and the Android app's processors are built at the same time, and one that failed leaves no package.
 - A newer dry run ends the older one of its branch; nothing ends a tag's run.
 - A package goes on a release when its own job passed and the LumaKit check passed, or the release has no mod support and it was
@@ -85,10 +85,10 @@ def play(jobs, outputs, failing=()):
 
 # package job -> (its check job, the only jobs it may wait for)
 PACKAGES = {
-    "windows-setup": ("check-windows", {"preflight", "release", "windows-hosts", "windows-game", "windows-importer"}),
-    "linux": ("check-linux", {"preflight", "release", "ffx-shaders", "rt-spirv-linux"}),
-    "macos": ("check-macos", {"preflight", "release", "rt-spirv", "macos-part"}),
-    "android": ("check-android", {"preflight", "release", "ffx-shaders", "android-part"}),
+    "windows-setup": ("check-windows", {"release", "windows-hosts", "windows-game", "windows-importer"}),
+    "linux": ("check-linux", {"release", "ffx-shaders", "rt-spirv-linux", "linux-part"}),
+    "macos": ("check-macos", {"release", "rt-spirv", "macos-part"}),
+    "android": ("check-android", {"release", "ffx-shaders", "android-part"}),
 }
 RELEASE = {"release": {"publish": "true", "mods": "ON", "tag": "v2.1.0"}, "denoiser-plan": {"build": "false"}}
 BETA = {"release": {"publish": "true", "mods": "OFF", "tag": "v2.1.0-beta.1"}, "denoiser-plan": {"build": "true"}}
@@ -106,14 +106,17 @@ def graph_faults(workflow):
             if not {"lumakit", package, "release"} <= set(jobs[checks].needs):
                 bad.append("%s does not wait for its package and the LumaKit check" % checks)
         for name in ("windows-hosts", "windows-game", "windows-importer", "ffx-shaders", "rt-spirv", "rt-spirv-linux"):
-            if before(jobs, name) != {"preflight", "release"}:
-                bad.append("%s could start at once and waits for more than the source check and the release job" % name)
-        if before(jobs, "preflight") or before(jobs, "release") != {"preflight"} or jobs["release"].when:
+            if before(jobs, name) != {"release"}:
+                bad.append("%s could start at once and waits for more than the release job" % name)
+        source = jobs["release"].text.find("run: python3 -X utf8 -I tools/preflight.py\n")
+        if before(jobs, "release") or jobs["release"].when or not 0 <= source < jobs["release"].text.find("gh release create"):
             bad.append("the source check does not come first")
-        for name, legs in (("macos-part", "processor: [arm64, x86_64]"), ("android-part", "abi: [arm64-v8a, x86_64]")):
+        for name, legs in (("macos-part", "processor: [arm64, x86_64]"), ("macos-part", "build: [game, host]"),
+                           ("linux-part", "part: [host, game, game-v2]"), ("windows-hosts", "program: [Nebula, NebulaVk, NebulaD11]"),
+                           ("android-part", "abi: [arm64-v8a, x86_64]")):
             if "        %s\n" % legs not in jobs[name].text or "      fail-fast: false\n" not in jobs[name].text:
-                bad.append("%s does not build both processors at the same time" % name)
-        if before(jobs, "macos-part") - {"preflight", "release", "rt-spirv"} or before(jobs, "android-part") - {"preflight", "release", "ffx-shaders"}:
+                bad.append("%s does not build its parts at the same time" % name)
+        if before(jobs, "macos-part") - {"release", "rt-spirv"} or before(jobs, "android-part") - {"release", "ffx-shaders"}:
             bad.append("a processor's part waits for another build")
         head = workflow.partition("\njobs:\n")[0]
         if ("  group: release-${{ inputs.dry_run && 'dry-run-' || '' }}${{ !inputs.dry_run && inputs.tag || github.ref_name }}\n"
@@ -135,7 +138,7 @@ def graph_faults(workflow):
                         bad.append("%s: %s is not built" % (what, package))
                 if done["release"] == "success" and done["denoiser-check"] == "skipped":
                     bad.append("%s: nobody asks for the denoiser's archives" % what)
-                if done["release"] != "success" and {v for n, v in done.items() if n != "preflight"} - {"failure", "skipped"}:
+                if done["release"] != "success" and set(done.values()) - {"failure", "skipped"}:
                     bad.append("%s: something goes on without the release job" % what)
                 built = outputs["denoiser-plan"]["build"] == "true" and done["denoiser-plan"] == "success"
                 if (done["denoiser-windows"] != "skipped") != built:
@@ -151,10 +154,13 @@ check(not graph_faults(WORKFLOW), "release.yml: %s" % graph_faults(WORKFLOW)[:6]
 KIT = "(needs.lumakit.result == 'success' || (needs.lumakit.result == 'skipped' && needs.release.outputs.mods == 'OFF'))"
 for what, taken, given in (
         ("a Linux package that waits for LumaKit", "needs: [release, ffx-shaders, rt-spirv-linux]", "needs: [release, lumakit, ffx-shaders, rt-spirv-linux]"),
+        ("a Linux build without its x86-64-v2 part", "part: [host, game, game-v2]", "part: [host, game]"),
+        ("Windows programs without one of the three", "program: [Nebula, NebulaVk, NebulaD11]", "program: [Nebula, NebulaVk]"),
+        ("a Mac app without its game modules' half", "build: [game, host]", "build: [host]"),
         ("an Android app that waits for the Windows programs", "    needs: [release, ffx-shaders]\n    runs-on: ubuntu-24.04\n",
          "    needs: [release, ffx-shaders, windows-hosts]\n    runs-on: ubuntu-24.04\n"),
-        ("a release job that does not wait for the source check", "    name: Release\n    needs: preflight\n", "    name: Release\n"),
-        ("a release that goes on after a failed source check", "    name: Release\n    needs: preflight\n", "    name: Release\n    needs: preflight\n    if: ${{ always() }}\n"),
+        ("a release without the source check", "run: python3 -X utf8 -I tools/preflight.py\n", "run: true\n"),
+        ("a release job that runs whatever happened", "    name: Release\n", "    name: Release\n    if: ${{ always() }}\n"),
         ("a Mac app built for one processor", "processor: [arm64, x86_64]", "processor: [arm64]"),
         ("a Mac app put together without its halves", "needs: [release, rt-spirv, macos-part]", "needs: [release, rt-spirv]\n    if: ${{ !cancelled() }}"),
         ("an importer that waits for the programs", "    name: Windows importer\n    needs: release\n", "    name: Windows importer\n    needs: [release, windows-hosts]\n"),
@@ -176,7 +182,7 @@ for what, taken, given in (
 
 # ---- every check, gate and pin of the workflow, where it is: (job, or "actions/<name>"; its text)
 KEPT = (
-    ("preflight", "run: python3 -X utf8 -I tools/preflight.py"),
+    ("release", "run: python3 -X utf8 -I tools/preflight.py"),
     ("release", 'tools/release_guard.py --repo "$GITHUB_REPOSITORY" --commit "$(git rev-parse HEAD)" $only'),
     ("release", '[ "$PUBLISH" = true ] && only='),
     ("release", "is not the version in CMakeLists.txt"),
@@ -190,10 +196,11 @@ KEPT = (
     ("windows-hosts", "python -X utf8 -I tools/windows_shader_compilers.py use $build\n          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"),
     ("windows-hosts", "uses: ./.github/actions/shader-compilers"),
     ("windows-hosts", "level: x86-64-v2"),
+    ("windows-hosts", "cmake --build $build --target $targets"),
     ("windows-hosts", "NEBULA_REQUIRE_NASM: 'ON'"),
     ("windows-hosts", "uses: ./.github/actions/nasm"),
     ("windows-game", "NEBULA_REQUIRE_NASM: 'ON'"),
-    ("linux", "NEBULA_REQUIRE_NASM: 'ON'"),
+    ("linux-part", "NEBULA_REQUIRE_NASM: 'ON'"),
     ("macos-part", "NEBULA_REQUIRE_NASM: 'ON'"),
     ("android-part", "NEBULA_REQUIRE_NASM: 'ON'"),
     ("actions/nasm", '"$NASM_SHA256" "$RUNNER_TEMP/nasm.zip"'),
@@ -215,9 +222,11 @@ KEPT = (
     ("windows-setup", "tools/check_mod_support_package.py"),
     ("windows-setup", "tools/release_manifest.py"),
     ("windows-setup", "-SigningKey ''"),
-    ("linux", "NEBULA_REQUIRE_FSR3: 'ON'"),
-    ("linux", "NEBULA_REQUIRE_RT: 'ON'"),
-    ("linux", "bash tools/diag_endpoint_local.sh"),
+    ("linux-part", "NEBULA_REQUIRE_FSR3: 'ON'"),
+    ("linux-part", "NEBULA_REQUIRE_RT: 'ON'"),
+    ("linux-part", "bash tools/diag_endpoint_local.sh"),
+    ("linux-part", '-s "$RUNNER_TEMP/ffx-vk-shaders" -r "$RUNNER_TEMP/rt-header"'),
+    ("linux", 'platform/linux/build_linux.sh -o pack'),
     ("linux", '"$APPIMAGETOOL_SHA256" "$RUNNER_TEMP/appimagetool"'),
     ("linux", '"$APPIMAGE_RUNTIME_SHA256" "$RUNNER_TEMP/appimage-runtime"'),
     ("linux", 'tools/check_fsr3_package.py "$RUNNER_TEMP"/dist/*.tar.gz'),
@@ -247,8 +256,10 @@ KEPT = (
     ("android", "-Unsigned -ReleaseKey ''"),
     ("android", 'tools/check_fsr3_package.py "$RUNNER_TEMP"/dist/*.apk'),
     ("android", "tools/check_mod_support_package.py"),
-    ("android-part", '"$PWD/platform/linux/llvm-toolchain.cmake" '.replace('"$PWD', "$PWD")),
-    ("android-part", "--target galaxy_native_spirv galaxy_utility_spirv"),
+    ("android-part", "uses: ./.github/actions/shader-tools"),
+    ("actions/shader-tools", '"$PWD/platform/linux/llvm-toolchain.cmake" '.replace('"$PWD', "$PWD")),
+    ("actions/shader-tools", "--target galaxy_native_spirv galaxy_utility_spirv"),
+    ("actions/ffx-sdk", "25c46398a656150397597f78d44bf7cb445e9e177dd116b309bbfdf50d50cc9f"),
     ("denoiser-windows", "tools/nrd_plugin/pack.py selftest"),
     ("denoiser-windows", "ctest --test-dir"),
     ("denoiser", "ctest --test-dir"),

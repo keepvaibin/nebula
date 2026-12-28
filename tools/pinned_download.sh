@@ -31,7 +31,8 @@ if [ -n "$kept" ] && [ -f "$kept" ]; then
     rm -f "$file" "$kept"
 fi
 echo "fetching $url"
-curl -fsSL --retry 3 -o "$file" "$url"
+# A transfer under 1 MB/s for 30 s is ended and started again.
+curl -fsSL --retry 5 --retry-all-errors --speed-limit 1000000 --speed-time 30 -o "$file" "$url"
 got=$(sha256 "$file")
 if [ "$got" != "$want" ]; then
     rm -f "$file"

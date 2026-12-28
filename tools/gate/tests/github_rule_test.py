@@ -55,8 +55,10 @@ REAL_RUN_NAMES = [
     "Linux unit tests", "Mac", "Android (arm64-v8a)", "Android (x86_64)", "Android start check (x86_64 emulator)",
     "FSR 3 shaders (Windows)",
     # From 2026-12-27: the source check, the Mac's halves, the tracer's shaders, and the Windows unit tests in jobs of their own.
-    "Source check", "Mac (arm64)", "Mac (x86_64)", "The tracer's shaders for the Mac build", "The tracer's shaders for the Linux build",
+    "Source check", "Mac (arm64, game)", "Mac (arm64, host)", "Mac (x86_64, game)", "Mac (x86_64, host)", "The tracer's shaders for the Mac build", "The tracer's shaders for the Linux build",
     "Windows unit tests (1 of 3)", "Windows unit tests (2 of 3)", "Windows unit tests (3 of 3)",
+    # From 2026-12-28: the Linux build's parts, and each Mac half's game modules and program.
+    "Linux (host)", "Linux (game)", "Linux (game-v2)",
 ]
 
 COUNTER = [1000]
@@ -451,8 +453,8 @@ class Steps(unittest.TestCase):
         # Every kind of `uses:` step of the workflow, and GitHub's own.
         for name in ("Set up job", "Run ./.github/actions/compiler-cache", "Restore libc++", "Save libc++", "Save the compiler cache",
                      "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"):
-            j = red_at(step(name, 5, "failure"), name="Mac (arm64)")
-            r3, _ = self.rule_of(lambda sha, j=j: [run(4, "gate/x", rest("Mac (arm64)") + [j])], Rerunner())
+            j = red_at(step(name, 5, "failure"), name="Mac (arm64, host)")
+            r3, _ = self.rule_of(lambda sha, j=j: [run(4, "gate/x", rest("Mac (arm64, host)") + [j])], Rerunner())
             self.assertEqual(r3.read().reds, [], "%s is a set-up step" % name)
         # A `run:` step stays red, and so does what the rule cannot tell.
         for j in (red_at(step("Set up job", 1), step("Build Nebula.app", 2, "failure")),
@@ -486,7 +488,7 @@ class Steps(unittest.TestCase):
         mac = steps["Mac"]
         self.assertEqual((mac["Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"], mac["Join them into Nebula.app"], mac["Start check (Metal)"]),
                          ("uses", "run", "run"))
-        half = steps["Mac (x86_64)"]
+        half = steps["Mac (x86_64, host)"]
         self.assertEqual((half["Build this processor's part"], half["Save libc++"], half["Build tools"]), ("run", "uses", "run"))
         self.assertEqual(steps["Android (x86_64)"]["Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"], "uses")
         self.assertEqual(steps["Windows (three renderers)"]["Start check (Direct3D 12, Vulkan and Direct3D 11)"], "run",

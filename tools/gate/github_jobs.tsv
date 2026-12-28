@@ -14,12 +14,17 @@
 job	class
 Source check	must
 Mac	must
-Mac (arm64)	must
-Mac (x86_64)	must
+Mac (arm64, game)	must
+Mac (arm64, host)	must
+Mac (x86_64, game)	must
+Mac (x86_64, host)	must
 The tracer's shaders for the Mac build	must
 The tracer's shaders for the Linux build	must
 FSR 3 shaders (Windows)	must
 Linux	must
+Linux (host)	must
+Linux (game)	must
+Linux (game-v2)	must
 Linux unit tests	must
 Linux sanitizers (address,undefined)	must
 Linux sanitizers (thread)	must

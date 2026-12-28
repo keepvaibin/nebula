@@ -222,8 +222,9 @@ for name in ("release.yml", "check.yml"):
     maker = job_text(text, "ffx-shaders")
     check("runs-on: windows-2022" in maker and "./.github/actions/ffx-vk-shaders" in maker and "name: ffx-vk-shaders" in maker
           and "actions/upload-artifact" in maker, "%s: the ffx-shaders job is a Windows job that makes the headers and uploads them" % name)
-    linux = job_text(text, "linux")
-    head = linux.split("steps:")[0]
+    # The program's part builds with the headers; the job that joins the parts checks it.
+    linux = job_text(text, "linux-part") + job_text(text, "linux")
+    head = job_text(text, "linux-part").split("steps:")[0]
     check("ffx-shaders" in head.split("runs-on")[0] and "NEBULA_REQUIRE_FSR3: 'ON'" in head, "%s: the Linux job needs the shader job and sets NEBULA_REQUIRE_FSR3" % name)
     check("actions/download-artifact" in linux and "name: ffx-vk-shaders" in linux and '-s "$RUNNER_TEMP/ffx-vk-shaders"' in linux,
           "%s: the Linux job takes the artifact and gives the build script -s" % name)

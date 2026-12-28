@@ -3,6 +3,7 @@ description: >-
   Makes FidelityFX's Vulkan shader headers into `folder` (cmake/ffx-vk-shaders): the SDK's shader compiler runs on Windows
   only, so a Windows job makes them and the Linux job of the same run takes them as NEBULA_FFX_VK_SHADERS. The maker is the
   one the Android build runs (cmake/fidelityfx_vk_shaders.cmake). Needs the repository checked out.
+  What a run on main made is kept under the content of all it is made from (as .github/actions/rt-spirv keeps the tracer's).
 inputs:
   folder:
     description: Where the headers are put.
@@ -10,14 +11,24 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/downloads
+    - id: kept
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ inputs.folder }}
+        key: ffx-vk-shaders-${{ hashFiles('cmake/ffx-vk-shaders/**', 'cmake/fidelityfx_vk_shaders.cmake', 'cmake/fidelityfx_vulkan_fixes.cmake', 'cmake/nebula_options.cmake', 'runtime/src/render/vk/ffx_vk_names.h', 'tools/fetch_build_deps.sh', '.github/actions/ffx-vk-shaders/action.yml') }}
+    - if: steps.kept.outputs.cache-hit != 'true'
+      uses: ./.github/actions/downloads
       with:
         name: deps
         pins: ${{ hashFiles('tools/fetch_build_deps.sh') }}
     - name: Vulkan headers
+      if: steps.kept.outputs.cache-hit != 'true'
       shell: bash
       run: sh tools/fetch_build_deps.sh "$RUNNER_TEMP/deps"
+    - if: steps.kept.outputs.cache-hit != 'true'
+      uses: ./.github/actions/ffx-sdk
     - name: The shaders
+      if: steps.kept.outputs.cache-hit != 'true'
       shell: pwsh
       env:
         FOLDER: ${{ inputs.folder }}
@@ -28,6 +39,18 @@ runs:
         $include = $headers.FullName.Replace([string][char]92, '/') + '/include'
         cmake -S cmake/ffx-vk-shaders -B (Join-Path $env:RUNNER_TEMP 'ffx-maker') "-DNEBULA_VULKAN_HEADERS=$include" "-DNEBULA_FFX_OUT=$out"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        if (-not (Test-Path (Join-Path $env:FOLDER 'nebula-luma16.txt'))) { Write-Output "no nebula-luma16.txt in $env:FOLDER"; exit 1 }
-        $size = (Get-ChildItem $env:FOLDER -File | Measure-Object Length -Sum).Sum
-        Write-Output ("{0:N0} bytes in {1} files" -f $size, (Get-ChildItem $env:FOLDER -File).Count)
+    # Made now or taken as kept: whole either way.
+    - name: Every header is there
+      shell: bash
+      env:
+        FOLDER: ${{ inputs.folder }}
+      run: |
+        [ -f "$FOLDER/nebula-luma16.txt" ] || { echo "no nebula-luma16.txt in $FOLDER"; exit 1; }
+        count=$(find "$FOLDER" -maxdepth 1 -type f | wc -l)
+        echo "$count files, $(du -sh "$FOLDER" | cut -f1)"
+        [ "$count" -ge 100 ]
+    - if: steps.kept.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ inputs.folder }}
+        key: ${{ steps.kept.outputs.cache-primary-key }}

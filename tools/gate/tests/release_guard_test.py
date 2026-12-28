@@ -100,11 +100,13 @@ if release_guard is not None:
 text = (TREE / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 jobs = text.split("\njobs:\n", 1)[1]
 names = [l[2:-1] for l in jobs.splitlines() if l.startswith("  ") and not l.startswith("   ") and l.endswith(":")]
-check(names[:2] == ["preflight", "release"] and "tools/release_guard.py" in jobs.split("\n  release:\n")[1].split("\n  %s:\n" % names[2])[0],
-      "release.yml's first job after the source check runs the guard: %s" % names[:3])
-check("tools/preflight.py" in jobs.split("\n  release:\n")[0] and "build" not in "".join(re.findall(r"(?m)^        run: .*$", jobs.split("\n  release:\n")[0])),
-      "the job before it is the source check alone")
-for name in names[2:]:
+first = jobs.split("\n  release:\n")[1].split("\n  %s:\n" % names[1])[0]
+check(names[0] == "release" and "tools/release_guard.py" in first, "release.yml's first job runs the guard: %s" % names[:2])
+# Before the guard in that job: the source check alone (tools/preflight.py), which builds nothing.
+check(0 <= first.find("tools/preflight.py") < first.find("tools/release_guard.py")
+      and "build" not in "".join(re.findall(r"(?m)^        run: .*$", first.split("tools/release_guard.py")[0])),
+      "the step before the guard is the source check alone")
+for name in names[1:]:
     body = jobs.split("\n  %s:\n" % name, 1)[1]
     needs = next((l for l in body.splitlines() if l.startswith("    needs:")), "")
     check("release" in needs.replace("[", " ").replace("]", " ").replace(",", " ").split(),

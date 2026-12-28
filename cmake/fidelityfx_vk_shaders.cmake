@@ -14,11 +14,23 @@ function(nebula_fsr3_left_out reason)
     message(STATUS "FSR 3 left out: ${reason}")
 endfunction()
 
+# Where the SDK's archive is taken from: the file NEBULA_FFX_SDK_ARCHIVE names, when one is there (GitHub's jobs fetch it first, with
+# a floor on the download's speed: .github/actions/ffx-sdk), else GitHub. FetchContent holds either against the SHA-256.
+function(nebula_fidelityfx_archive result)
+    file(TO_CMAKE_PATH "$ENV{NEBULA_FFX_SDK_ARCHIVE}" fetched)
+    if(fetched AND EXISTS "${fetched}")
+        set(${result} "${fetched}" PARENT_SCOPE)
+    else()
+        set(${result} "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/archive/refs/tags/v1.1.4.tar.gz" PARENT_SCOPE)
+    endif()
+endfunction()
+
 # The SDK's source (pinned, checked by SHA-256): its `sdk` folder in `result`.
 function(nebula_fidelityfx_sdk result)
     include(FetchContent)
+    nebula_fidelityfx_archive(archive)
     FetchContent_Declare(fidelityfx_sdk
-        URL https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/archive/refs/tags/v1.1.4.tar.gz
+        URL "${archive}"
         URL_HASH SHA256=25c46398a656150397597f78d44bf7cb445e9e177dd116b309bbfdf50d50cc9f
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE SOURCE_SUBDIR "nebula-no-cmake")
     FetchContent_MakeAvailable(fidelityfx_sdk)
