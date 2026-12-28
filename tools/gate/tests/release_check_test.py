@@ -276,6 +276,52 @@ def page_hashes(folder):
     tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/nebula": sums + b"\0" + TRACER.encode()}))
 
 
+def mac_program(tail, page=None, name=b"dev.nebula.galaxy"):
+    """A Mac program of two pages with its code signature: a header page and `tail`, whose sum stands in the signature (or `page`'s, a lie)."""
+    code = 4096 + len(tail)
+    at = code + -code % 16
+    sums = b"".join(hashlib.sha256(x).digest() for x in (b"", page if page is not None else tail))
+    ident = name + b"\0"
+    directory = struct.pack(">9I4BI", 0xFADE0C02, 64 + len(ident) + len(sums), 0x20400, 2, 64 + len(ident), 64, 0, 2, code, 32, 2, 0, 12, 0) + bytes(20) + ident
+    size = 20 + len(directory) + len(sums)
+    header = struct.pack("<8I", 0xFEEDFACF, 0x0100000C, 0, 2, 1, 16, 0, 0) + struct.pack("<4I", 0x1D, 16, at, size)
+    first = header.ljust(4096, b"\0")
+    return (first + tail).ljust(at, b"\0") + struct.pack(">5I", 0xFADE0CC0, size, 1, 0, 20) + directory + hashlib.sha256(first).digest() + sums[32:]
+
+
+# A page (one 64-bit number) whose sum holds what reads as an e-mail address: found by trying two million.
+SPEAKING_PAGE = struct.pack("<Q", 1999084)
+SPEAKING_SUM = b"Nd_@" + b"W.Rw"
+
+
+def mac_zip(folder, program):
+    """The program inside a zip of a zip-format package, for one processor and (as Nebula-macOS.zip holds it) for two."""
+    with zipfile.ZipFile(folder / "Nebula-macOS.zip", "w", zipfile.ZIP_DEFLATED) as out:
+        out.writestr("Nebula-macOS/one", program)
+        second = 4096 + len(program) + -len(program) % 4096
+        both = struct.pack(">2I", 0xCAFEBABE, 2) + struct.pack(">5I", 0x01000007, 3, 4096, len(program), 12) + struct.pack(">5I", 0x0100000C, 0, second, len(program), 12)
+        out.writestr("Nebula-macOS/Nebula.app/Contents/MacOS/Nebula", both.ljust(4096, b"\0") + program.ljust(second - 4096, b"\0") + program)
+
+
+def speaking_sums(folder):
+    program = mac_program(SPEAKING_PAGE)
+    assert SPEAKING_SUM in program and SPEAKING_SUM not in SPEAKING_PAGE
+    mac_zip(folder, program)
+
+
+def false_sums(folder):
+    """The same entry where the page is another: no sum of it, so a text somebody wrote."""
+    mac_zip(folder, mac_program(b"another page", SPEAKING_PAGE))
+
+
+def address_in_page(folder):
+    mac_zip(folder, mac_program(b"\0written by " + MAIL.encode() + b"\0"))
+
+
+def address_in_signature(folder):
+    mac_zip(folder, mac_program(SPEAKING_PAGE, name=MAIL.encode()))
+
+
 def planted_after_text(folder):
     """The same one-letter name after readable text whose last letter is no ASCII: a sentence, and a finding."""
     # release-check: allow (made up here)
@@ -391,6 +437,10 @@ else:
 case("an assembler's own labels are no e-mail address", assembler_labels, True)
 case("an e-mail address written like one is found", planted_mail_like_label, False, ["files/nebula: e-mail address"])
 case("the sums of a Mac program's pages hold no e-mail address", page_hashes, True)
+case("a Mac program's page sum that reads as an address is none", speaking_sums, True)
+case("an entry that is not its page's sum is read", false_sums, False, ["Nebula-macOS/one: e-mail address", "MacOS/Nebula: e-mail address"])
+case("an address in a Mac program's page is found", address_in_page, False, ["Nebula-macOS/one: e-mail address", "MacOS/Nebula: e-mail address"])
+case("an address in a Mac program's signature is found", address_in_signature, False, ["Nebula-macOS/one: e-mail address", "MacOS/Nebula: e-mail address"])
 case("a one-letter address after readable text is found", planted_after_text, False, ["files/nebula: e-mail address"])
 check(MAIL.encode() not in payload(True) and MAIL.encode() in payload(False),
       "the planted payload shows its address only unpacked; the clean one only in its compressed bytes")

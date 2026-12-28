@@ -22,7 +22,8 @@
 #      prefixes below: GALAXY_TEST_, NEBULA_OPTION_TEST_, NEBULA_TEST_, NEBULA_DEV and others), a Windows or Unix user-profile path (drive:\Users\<name>\, /Users/<name>/, /home/<name>/), an
 #      e-mail address other than a GitHub noreply one (a one-letter name right after a control byte is binary data, such
 #      as a float constant's last byte "@" before a string, and a name right after another "@" is part of a decorated C++
-#      name; a license text's own authors are theirs to name: a file in a
+#      name; the sums of a Mac program's pages in its code signature are left out, each held to its page first; a license
+#      text's own authors are theirs to name: a file in a
 #      licenses folder, or named LICENSE, NOTICE, COPYING or THIRD-PARTY-NOTICES), a MAC address (six hex pairs joined by colons or
 #      hyphens, three hex quads joined by dots, or 12 hex digits after "mac"/"bdaddr"/"bluetooth"), or a personal term from the release key's
 #      private-terms.txt (one per line; kept out of the repository, so no name is ever written here; -NoPrivateTerms
@@ -150,6 +151,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -282,14 +284,27 @@ public static class NebulaReleaseScan
             if (ScanPngText(png, label, o, results)) return;
             stream = new MemoryStream(png);
         }
+        byte[] buffer = new byte[Chunk + Overlap];
+        int ahead = 0, more;
+        while (ahead < 4 && (more = stream.Read(buffer, ahead, 4 - ahead)) > 0) ahead += more;
+        if (ahead == 4 && StartsAsMacProgram(buffer))
+        {
+            MemoryStream whole = new MemoryStream();
+            whole.Write(buffer, 0, ahead);
+            stream.CopyTo(whole);
+            PageSumsAsZeros(whole.GetBuffer(), whole.Length);
+            whole.Position = 0;
+            stream = whole;
+            ahead = 0;
+        }
         Dictionary<string, int> counts = new Dictionary<string, int>();
         bool tracer = o.PackageRules && TracerProgram.IsMatch(label);
-        byte[] buffer = new byte[Chunk + Overlap];
         int carry = 0;
         long baseOffset = 0;
         while (true)
         {
-            int got = 0;
+            int got = ahead;
+            ahead = 0;
             while (carry + got < buffer.Length)
             {
                 int n = stream.Read(buffer, carry + got, buffer.Length - carry - got);
@@ -561,6 +576,91 @@ public static class NebulaReleaseScan
         stream.Position = at;
         return got == 8 && head[0] == 0x89 && head[1] == 0x50 && head[2] == 0x4E && head[3] == 0x47 && head[4] == 0x0D && head[5] == 0x0A
             && head[6] == 0x1A && head[7] == 0x0A;
+    }
+
+    // ---- A Mac program's code signature holds the sum of each of the program's pages: bytes like any others, among which chance puts
+    // what reads as an address (2.0.1's first package: "7_@M.KBMY"). An entry that is its page's sum is read as zeros, as nobody can
+    // write a text into one; an entry that is not, and everything else in the signature, is read like the rest of the file.
+    private static uint Big(byte[] b, long at)
+    {
+        return ((uint)b[at] << 24) | ((uint)b[at + 1] << 16) | ((uint)b[at + 2] << 8) | b[at + 3];
+    }
+
+    private static uint Little(byte[] b, long at)
+    {
+        return ((uint)b[at + 3] << 24) | ((uint)b[at + 2] << 16) | ((uint)b[at + 1] << 8) | b[at];
+    }
+
+    private static bool StartsAsMacProgram(byte[] b)
+    {
+        uint magic = Big(b, 0);  // one processor's program (64 or 32 bits), or several in one file
+        return magic == 0xCFFAEDFE || magic == 0xCEFAEDFE || magic == 0xCAFEBABE || magic == 0xCAFEBABF;
+    }
+
+    private static void PageSumsAsZeros(byte[] b, long length)
+    {
+        uint magic = Big(b, 0);
+        if (magic != 0xCAFEBABE && magic != 0xCAFEBABF)
+        {
+            ProgramSums(b, 0, length, length);
+            return;
+        }
+        bool wide = magic == 0xCAFEBABF;
+        int step = wide ? 32 : 20;
+        if (length < 8) return;
+        uint programs = Big(b, 4);
+        for (long i = 0, at = 8; i < programs && i < 16 && at + step <= length; i++, at += step)
+        {
+            if (wide && (Big(b, at + 8) != 0 || Big(b, at + 16) != 0)) continue;  // past 4 GB: no such file is read here
+            ProgramSums(b, Big(b, at + (wide ? 12 : 8)), Big(b, at + (wide ? 20 : 12)), length);
+        }
+    }
+
+    // One processor's program: its load commands name where the signature lies.
+    private static void ProgramSums(byte[] b, long start, long size, long length)
+    {
+        if (size < 32 || start > length - size) return;
+        uint magic = Big(b, start);
+        if (magic != 0xCFFAEDFE && magic != 0xCEFAEDFE) return;
+        long end = start + size;
+        uint commands = Little(b, start + 16);
+        long at = start + (magic == 0xCFFAEDFE ? 32 : 28);
+        for (uint i = 0; i < commands && at + 16 <= end; i++)
+        {
+            uint bytes = Little(b, at + 4);
+            if (bytes < 8) return;
+            if (Little(b, at) == 0x1D) SignatureSums(b, start, end, start + Little(b, at + 8), Little(b, at + 12));
+            at += bytes;
+        }
+    }
+
+    private static void SignatureSums(byte[] b, long start, long end, long at, long size)
+    {
+        long stop = at + size;
+        if (size < 12 || stop > end || Big(b, at) != 0xFADE0CC0) return;
+        uint parts = Big(b, at + 8);
+        for (long i = 0; i < parts && at + 20 + 8 * i <= stop; i++)
+        {
+            long d = at + Big(b, at + 16 + 8 * i);  // a code directory: the pages' sums by one algorithm
+            if (d + 64 > stop || Big(b, d) != 0xFADE0C02) continue;
+            long sums = d + Big(b, d + 16), limit = Big(b, d + 32);
+            uint pages = Big(b, d + 28);
+            int bytes = b[d + 36], kind = b[d + 37], shift = b[d + 39];
+            if (Big(b, d + 8) >= 0x20300 && Big(b, d + 56) != 0) continue;  // a program past 4 GB
+            if (limit > at - start || shift > 24 || !((kind == 1 && bytes == 20) || (kind == 2 && bytes == 32) || (kind == 3 && bytes == 20) || (kind == 4 && bytes == 48))) continue;
+            long page = shift == 0 ? limit : 1L << shift;
+            using (HashAlgorithm sum = kind == 1 ? (HashAlgorithm)SHA1.Create() : kind == 4 ? (HashAlgorithm)SHA384.Create() : SHA256.Create())
+            {
+                for (long n = 0; n < pages && n * page < limit && sums + (n + 1) * bytes <= stop; n++)
+                {
+                    byte[] own = sum.ComputeHash(b, checked((int)(start + n * page)), checked((int)Math.Min(page, limit - n * page)));
+                    long entry = sums + n * bytes;
+                    int same = 0;
+                    while (same < bytes && own[same] == b[entry + same]) same++;
+                    if (same == bytes) Array.Clear(b, checked((int)entry), bytes);
+                }
+            }
+        }
     }
 
     private static bool ScanPngText(byte[] b, string label, NebulaScanOptions o, List<string> results)
