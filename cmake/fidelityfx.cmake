@@ -54,7 +54,10 @@ target_compile_definitions(nebula_fidelityfx INTERFACE GALAXY_WITH_FSR3=1 GALAXY
 function(nebula_fidelityfx_vulkan headers)
     include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/fidelityfx_vulkan_fixes.cmake")
     nebula_fidelityfx_vulkan_sdk("${nebula_ffx_sdk}" "${CMAKE_BINARY_DIR}/fidelityfx-sdk-vulkan-fixed" fixed_sdk)
-    set(stamp "${CMAKE_BINARY_DIR}/fidelityfx-fg-vk-luma16.built")
+    # Named by the file that changes AMD's text: a build folder from before a change makes the backend again.
+    file(SHA256 "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/fidelityfx_vulkan_fixes.cmake" fixes)
+    string(SUBSTRING "${fixes}" 0 16 fixes)
+    set(stamp "${CMAKE_BINARY_DIR}/fidelityfx-fg-vk-${fixes}.built")
     if(NOT EXISTS "${stamp}")
         message(STATUS "Building the FidelityFX SDK's Vulkan backend")
         set(build "${CMAKE_BINARY_DIR}/fidelityfx-vk-luma16-build")

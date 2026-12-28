@@ -11,6 +11,9 @@ python -X utf8 -I tools/gate/tests/fsr3_build_test.py
   (environment or variable, the variable first) and says so once otherwise; nebula_fidelityfx_android leaves FSR 3 out with its reason
   where the build runs on another system than Windows with no shader headers given (planted SDK folder, no download), and where
   NEBULA_FSR3 is OFF, and stops there in a package build.
+- cmake/fidelityfx_vulkan_fixes.cmake, by cmake alone over a planted copy of the lines it changes: the copy of AMD's Vulkan swap chain
+  names no event; the SDK given stays as it was; with any one of AMD's lines different, gone or there twice the configure stops and
+  names the file.
 - platform/linux/build_linux.sh: a package build without -s stops with the reason before it builds anything; so does a -s folder that
   is not FidelityFX's.
 - The workflows: the Linux job of release.yml and of check.yml needs the ffx-shaders job, takes its artifact, gives the build script
@@ -185,6 +188,43 @@ with tempfile.TemporaryDirectory(prefix="fsr3-build-") as folder:
         wrong.mkdir()
         code, said = configure(linux, *args, "-DNEBULA_FFX_VK_SHADERS=" + wrong.as_posix())
         check(code != 0 and "luma-history fix" in said, "shader headers without nebula-luma16.txt are refused: %s" % said[-300:])
+
+        # ---- AMD's Vulkan swap chain, mended in the private copy. The lines are FidelityFX SDK 1.1.4's.
+        folder = "src/backends/vk/FrameInterpolationSwapchain/FrameInterpolationSwapchainVK"
+        lines = {folder + ".cpp": [
+            '    presentInfo.presentEvent       = CreateEvent(NULL, FALSE, FALSE, TEXT("PresentEvent"));\n',
+            '    presentInfo.interpolationEvent = CreateEvent(NULL, FALSE, TRUE, TEXT("InterpolationEvent"));\n',
+            '    presentInfo.pacerEvent         = CreateEvent(NULL, FALSE, FALSE, TEXT("PacerEvent"));\n']}
+        callback = "include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h"
+
+        def mend(name, changed=None, by=None):
+            """The planted SDK with line `changed` turned into `by`: cmake's exit code, what it said and its private copy."""
+            amd, copy = tmp / (name + "-amd"), tmp / (name + "-copy")
+            for file, texts in {**lines, callback: ["layout (FSR3UPSCALER_BIND_UAV_LUMA_HISTORY, rgba8)\n"]}.items():
+                (amd / file).parent.mkdir(parents=True, exist_ok=True)
+                (amd / file).write_bytes("".join(by if t == changed else t for t in texts).encode())
+            script = tmp / (name + ".cmake")
+            script.write_text('cmake_minimum_required(VERSION 3.24)\ninclude("%s/cmake/fidelityfx_vulkan_fixes.cmake")\n'
+                              'nebula_fidelityfx_vulkan_sdk("%s" "%s" made)\nmessage(STATUS "REACHED ${made}")\n'
+                              % (TREE.as_posix(), amd.as_posix(), copy.as_posix()), encoding="utf-8")
+            done = subprocess.run([cmake, "-P", str(script)], capture_output=True, text=True)
+            return done.returncode, " ".join((done.stdout + done.stderr).split()), amd, copy
+
+        code, said, amd, copy = mend("mended")
+        check(code == 0 and "REACHED" in said, "AMD's own text is mended: %s" % said[-300:])
+        if code == 0:
+            (events,) = ((copy / file).read_text(encoding="utf-8") for file in lines)
+            check(events.count("CreateEvent(") == 3 and events.count(", nullptr);") == 3 and "TEXT(" not in events,
+                  "the swap chain's three events have no names, which another process could ask for: %s" % events)
+            check(all((amd / file).read_bytes().decode() == "".join(texts) for file, texts in lines.items()), "the SDK given stays as it was")
+        number = 0
+        for file, texts in lines.items():
+            for text in texts:
+                for what, by in (("different", text.replace(")", " )").replace(" = VK", " =  VK")), ("gone", ""), ("there twice", text + text)):
+                    number += 1
+                    code, said, _, _ = mend("other%d" % number, text, by)
+                    check(code != 0 and "REACHED" not in said and file in said and "not the one of 1.1.4" in said,
+                          "a line of AMD's %s stops the configure (%s): %s" % (what, text.strip()[:60], said[-200:]))
 
     # ---- the Linux build script
     shell = bash()
