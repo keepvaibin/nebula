@@ -226,6 +226,26 @@ bool the_copy_uses_cover_a_blit() {
     return ok;
 }
 
+// ARM's driver runs the scene's passes inline; every other keeps the held pass.
+bool arm_records_no_secondary_passes() {
+    const auto quirks = [](DriverKind kind) {
+        DeviceIdentity id;
+        id.driver = kind;
+        id.driver_version = {49u, 1u, 0u};
+        return quirks_for(id);
+    };
+    using galaxy::render::vk::scene_pass_held;
+    bool ok = true;
+    ok &= expect(!scene_pass_held(quirks(DriverKind::ArmProprietary), true), "ARM: inline, never held");
+    ok &= expect(galaxy::render::vk::describe(quirks(DriverKind::ArmProprietary)).find("no-secondary-passes") != std::string::npos,
+                 "the log names it");
+    for (const DriverKind other : {DriverKind::NvidiaProprietary, DriverKind::AmdProprietary, DriverKind::QualcommProprietary,
+                                   DriverKind::MesaTurnip, DriverKind::MesaPanVK, DriverKind::SwiftShader, DriverKind::MoltenVK}) {
+        ok &= expect(scene_pass_held(quirks(other), true) && !scene_pass_held(quirks(other), false), "held as the list wants");
+    }
+    return ok;
+}
+
 // The silent GPU fault: one line an incident, after failed reads in a row that follow a good one.
 bool a_silent_gpu_fault_is_told_once() {
     using galaxy::render::vk::GpuFaultWatch;
@@ -273,6 +293,7 @@ bool a_silent_gpu_fault_is_told_once() {
 
 int main() {
     bool ok = true;
+    ok &= arm_records_no_secondary_passes();
     ok &= a_silent_gpu_fault_is_told_once();
     ok &= the_copy_uses_cover_a_blit();
     ok &= the_depth_format_follows_the_driver_and_tracing();

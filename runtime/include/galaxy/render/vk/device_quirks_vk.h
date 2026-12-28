@@ -86,12 +86,20 @@ struct DeviceQuirks {
     // allocated whole would be walked whole at every draw. On the Android emulator, whose SwiftShader runs in the
     // emulator's own process, the first draw froze the whole emulator (N-1075).
     bool bound_tables = false;
+    // ARM's driver: no secondary command buffers in the scene's passes (no held pass, no parallel recording). A precaution
+    // against the black 3D scene some Mali phones showed (r49p1); not shown to be its cause. A scene pass's depth, and with
+    // MSAA its samples, are then stored where a later pass of the list would have let them be dropped.
+    bool no_secondary_passes = false;
 };
 
 [[nodiscard]] DeviceIdentity identify(VkPhysicalDevice physical, bool has_driver_properties);
 [[nodiscard]] DeviceQuirks quirks_for(const DeviceIdentity& identity);
 // The same for a system given (the tests run both): `windows` is whether the program runs on Windows.
 [[nodiscard]] DeviceQuirks quirks_for(const DeviceIdentity& identity, bool windows);
+// Whether a scene pass is held in secondary command buffers where the list `wants` it.
+[[nodiscard]] inline bool scene_pass_held(const DeviceQuirks& quirks, bool wants) noexcept {
+    return wants && !quirks.no_secondary_passes;
+}
 // Whether the scene depth is D24S8, by the quirks and whether the device can ray trace.
 [[nodiscard]] inline bool scene_depth_d24(const DeviceQuirks& quirks, bool can_trace) noexcept {
     return quirks.depth_d24 || (quirks.depth_d24_untraced && !can_trace);

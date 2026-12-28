@@ -639,7 +639,8 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
     // And with MSAA where the list writes the colour whole first: the pass the output scene ends leaves its samples
     // unstored (P-006).
     const bool hold_samples = frame_depth && live_->samples > 1u && scene_color_fresh_ && !samples_kept_;
-    if (!secondary && (hold_depth || hold_samples || scene_records_parallel_) && (!stats_open || vk::Context::get().inherited_queries())) {
+    if (!secondary && vk::scene_pass_held(vk::Context::get().quirks(), hold_depth || hold_samples || scene_records_parallel_) &&
+        (!stats_open || vk::Context::get().inherited_queries())) {
         const VkCommandBuffer held = take_record_commands();
         if (held != VK_NULL_HANDLE) {
             VkCommandBufferInheritanceInfo& inherit = held_pass_.inherit;
@@ -3352,7 +3353,8 @@ void RendererVk::replay_draws(std::uint8_t aux, const gpu::DrawOp* ops, std::siz
 bool RendererVk::parallel_record_begin(const std::uint8_t* chunk_aux, unsigned chunk_count) {
     constexpr unsigned kMaxRecordBuffers = 256u;
     std::vector<RecordCommands>& list = record_commands_[frame_slot_];
-    if (chunk_count == 0u || record_used_[frame_slot_] + chunk_count > kMaxRecordBuffers) {
+    if (chunk_count == 0u || record_used_[frame_slot_] + chunk_count > kMaxRecordBuffers ||
+        vk::Context::get().quirks().no_secondary_passes) {
         return false;
     }
     const VkDevice device = vk::Context::get().device();
