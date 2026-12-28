@@ -363,11 +363,13 @@ When Nebula loads an older `controls_version`, it migrates entries that still ma
 
 ## Screenshots
 
-On Windows, Linux and macOS, press <kbd>F2</kbd> to save a screenshot (on a Mac keyboard you may need <kbd>Fn</kbd>+<kbd>F2</kbd>). It works in play, in menus, while paused and over the Settings menu, and a short **Screenshot saved** line appears at the top of the screen. The line is never part of the picture.
+On Windows, Linux and macOS, press <kbd>F2</kbd> to save a screenshot (on a Mac keyboard you may need <kbd>Fn</kbd>+<kbd>F2</kbd>). It works in play, in menus, while paused and over the Settings menu. A **Screenshot Saved** card with the file's name then rises in the bottom right corner; click it to open the folder. The card is never part of a picture, and it does not appear while a mod hides the whole HUD.
+
+To use another key, open **Settings** > **GENERAL**, choose **Screenshot key** and press the new key. <kbd>Backspace</kbd> on that row leaves screenshots without a key. **Screenshots folder** below it opens the folder with your pictures. The key is saved as `screenshot_key` in `runtime_settings.ini`.
 
 The picture is a PNG at the size of the game's window (the whole screen when full screen), or at the **Internal resolution** where that is larger; its HUD and menus are drawn at that size too. It is always in standard colour (SDR), even with HDR on, and has no black bars. It is saved as `screenshots/nebula-YYYYMMDD-HHMMSS.png` in Nebula's data folder (`%LOCALAPPDATA%\Nebula` on Windows, `~/.local/share/Nebula` on Linux, `~/Library/Application Support/Nebula` on macOS, or the `data` folder of a portable copy).
 
-<kbd>F2</kbd> takes no screenshot while you are choosing a key for a control, while a benchmark runs, or if you have bound <kbd>F2</kbd> to a control or a mod you have turned on uses it: it then does what you bound it to.
+The screenshot key takes no screenshot while you are choosing a key for a control, while a benchmark runs, or if you have bound the same key to a control or a mod you have turned on uses it: it then does what you bound it to.
 
 ## Settings menu
 
@@ -408,7 +410,7 @@ All edits—including audio mix and text speed—remain staged until you select 
 
 ### Pages
 
-The Settings menu contains eight pages: **DISPLAY** (with the HUD's shape, size and margin and the controller battery sign), **GRAPHICS**, **CONTROLS**, **AUDIO**, **GENERAL** (text speed, button icons, language, Discord integration, and Miis), **MODS**, **SYSTEM**, and **ACCESSIBILITY**. Texture packs, texture dumping, and the movies folder are located under **GRAPHICS**. A ninth page, **ADVANCED** (any galaxy and star, the Grand Stars), is a testing tool: it appears only when Nebula is started with `--mod-dev`, never in a normal release.
+The Settings menu contains eight pages: **DISPLAY** (with the HUD's shape, size and margin and the controller battery sign), **GRAPHICS**, **CONTROLS**, **AUDIO**, **GENERAL** (text speed, button icons, the FPS display, the screenshot key and folder, language, Discord integration, and Miis), **MODS**, **SYSTEM**, and **ACCESSIBILITY**. Texture packs, texture dumping, and the movies folder are located under **GRAPHICS**. A ninth page, **ADVANCED** (any galaxy and star, the Grand Stars), is a testing tool: it appears only when Nebula is started with `--mod-dev`, never in a normal release.
 
 ### The ACCESSIBILITY page
 

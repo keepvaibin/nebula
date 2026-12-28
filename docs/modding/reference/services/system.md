@@ -217,9 +217,9 @@ system.screenshot(flags: u32, fn(e: system.PictureEvent)) -> system.Request?
 wait system.screenshot(flags: u32) -> bytes?
 ```
 
-Game thread. The picture has the size the F2 key's screenshot has, and no window frame or system overlay. Returns `LUMA_PENDING` with the request, and a `PICTURE` event follows.
+Game thread. The picture has the size the player's own screenshots have, and no window frame or system overlay. Returns `LUMA_PENDING` with the request, and a `PICTURE` event follows.
 
-With `flags` `LUMA_SYSTEM_SCREENSHOT_SAVE` (1), the picture is also written to the player's screenshots folder, as F2 does, and the game says so on screen. With 0, nothing is written and nothing is said.
+With `flags` `LUMA_SYSTEM_SCREENSHOT_SAVE` (1), the picture is also written to the player's screenshots folder, as the screenshot key does, and the game says so on screen. With 0, nothing is written and nothing is said.
 
 | Status | When |
 |---|---|
