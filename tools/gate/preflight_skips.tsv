@@ -1,0 +1,43 @@
+# The self-tests (tools/gate/tests/<test>_test.py) the first job of check.yml and release.yml leaves out (tools/preflight.py), and why.
+# Every other one runs there. The local gate runs all of them.
+test	why
+agent_tour	reads pictures: needs Pillow or numpy, which the runner has not
+both_paths	reads pictures: needs Pillow or numpy, which the runner has not
+pictures	reads pictures: needs Pillow or numpy, which the runner has not
+pictures_follow	reads pictures: needs Pillow or numpy, which the runner has not
+pictures_new	reads pictures: needs Pillow or numpy, which the runner has not
+pictures_where	reads pictures: needs Pillow or numpy, which the runner has not
+rt_places	reads pictures: needs Pillow or numpy, which the runner has not
+same_runs	reads pictures: needs Pillow or numpy, which the runner has not
+coverage	starts programs or reads folders of the PC the landings run on (C:/Program Files, its live folder)
+gate_levels	starts programs or reads folders of the PC the landings run on (C:/Program Files, its live folder)
+gate_line	starts programs or reads folders of the PC the landings run on (C:/Program Files, its live folder)
+icarus_writer	starts programs or reads folders of the PC the landings run on (C:/Program Files, its live folder)
+machine_ready	starts programs or reads folders of the PC the landings run on (C:/Program Files, its live folder)
+measure_wait	starts programs or reads folders of the PC the landings run on (C:/Program Files, its live folder)
+pgo	starts programs or reads folders of the PC the landings run on (C:/Program Files, its live folder)
+plan_batch	starts programs or reads folders of the PC the landings run on (C:/Program Files, its live folder)
+plan_cards	starts programs or reads folders of the PC the landings run on (C:/Program Files, its live folder)
+plan_handin	starts programs or reads folders of the PC the landings run on (C:/Program Files, its live folder)
+plan_page	starts programs or reads folders of the PC the landings run on (C:/Program Files, its live folder)
+plan_rerun	starts programs or reads folders of the PC the landings run on (C:/Program Files, its live folder)
+selftest_guard	starts programs or reads folders of the PC the landings run on (C:/Program Files, its live folder)
+selftest_parallel	starts programs or reads folders of the PC the landings run on (C:/Program Files, its live folder)
+parse_scripts	asks Windows PowerShell 5.1's own parser; PowerShell 7 takes the planted fault
+code_checks	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+early_stop	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+gate_tour	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+icarus	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+landing	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+landing_tours	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+linux_game_lock	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+long_anchor	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+plan	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+plan_after_trial	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+plan_agents	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+plan_ahead	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+plan_ahead_land	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+plan_mend	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+plan_stack	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+result_kinds	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest
+stress_validate	the PC's own landing queue and step tools, on repositories made for each case: a landing there runs it; with the others of its kind it takes longer than all the rest

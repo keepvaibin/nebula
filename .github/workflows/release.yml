@@ -16,19 +16,26 @@ name: Release
 # A release is built only from a commit main holds whose Check run (check.yml) passed: the first job asks GitHub
 # (tools/release_guard.py) and every package job needs it; a dry run only reports the answer. Each package job ends
 # with the start check check.yml runs, on the package as built (P-023).
+# Before all of them, and before the draft is made, the preflight job (tools/preflight.py) reads what a commit can be refused for without
+# compiling anything: the tracked sources as the release check reads them, and the gate's own tests. It takes about a minute; the
+# packages' release checks then read their packages alone.
+# The Mac app and the Android app are compiled for each processor on a runner of its own, at the same time (macos-part, android-part);
+# the macos and android jobs put the parts together, and check and start the package as before. The Setup's importer is compiled
+# beside the programs (windows-importer).
 # No package job adds to the release. Each keeps its package as the run's artifact, and that package's check job alone puts it
 # on the release (.github/actions/release-check), after tools/release_check.ps1 passed it (private paths and secrets, test
 # switches and test parts, Nintendo file names, the ray tracer in the Windows and Linux programs) and after the LumaKit check
 # passed: a package that was not checked is not handed out.
 # Every package builds from the first minute: none waits for another platform's, nor for the LumaKit check, which holds back
 # only what goes on the release. The Windows Setup waits for the programs and the game module it packs, the Linux and Android
-# builds for the few shader headers only Windows can make (ffx-shaders, rt-spirv-linux), the Mac's for rt-spirv.
+# builds for the few shader headers only Windows can make (ffx-shaders, rt-spirv-linux), the Mac's for rt-spirv. The tracer's
+# shaders are kept by the content of all they are made from (.github/actions/rt-spirv): unchanged, they are not compiled again.
 # The compilers' results, the pinned LLVM and the pinned downloads come from main's caches (.github/actions/compiler-cache,
 # llvm, downloads, cargo-cache): what one gives back is held against its digest, or keyed by the content it was made from. A
 # tag's run reads them and writes none. A dry run on main writes those the check workflow does not (the x86-64-v2 programs, the
 # game module with its profile, LumaLink and the importer), so that the tag's run after it finds them.
 # The Windows Setup, the Linux package and the Mac app hold the ray tracer; its shaders are compiled where the DirectX
-# Shader Compiler runs (the rt-spirv job), and the Linux build stops without them (NEBULA_REQUIRE_RT).
+# Shader Compiler runs (the rt-spirv jobs), and the Linux build stops without them (NEBULA_REQUIRE_RT).
 # Every job that compiles a program sets NEBULA_REQUIRE_NASM: without NASM the movies' decoder would be its slow C functions, and the build
 # stops (cmake/dav1d.cmake, third_party/boringssl.cmake).
 # AMD's FSR 3 is in the Windows, Linux and Android packages: those jobs set NEBULA_REQUIRE_FSR3, so a build that leaves it out stops
@@ -64,9 +71,11 @@ permissions:
   # The guard reads the commit's Check runs.
   actions: read
 
+# A newer dry run ends the older one of its branch at once, so that a mended commit is not held in the line behind a run nobody needs.
+# A tag's run is never ended by another: it adds to a release. The two have lines of their own.
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
+  group: release-${{ inputs.dry_run && 'dry-run-' || '' }}${{ !inputs.dry_run && inputs.tag || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
 
 env:
   LLVM_VERSION: '22.1.6'
@@ -93,8 +102,21 @@ env:
   APPIMAGE_RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 
 jobs:
+  # What a commit can be refused for without compiling anything, before anything is compiled and before the draft is made.
+  preflight:
+    name: Source check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ !inputs.dry_run && inputs.tag || '' }}
+      - name: The sources as the release check reads them, and the gate's own tests
+        run: python3 -X utf8 -I tools/preflight.py
+
   release:
     name: Release
+    needs: preflight
     runs-on: ubuntu-24.04
     outputs:
       publish: ${{ steps.what.outputs.publish }}
@@ -440,9 +462,10 @@ jobs:
             --lumalink "$RUNNER_TEMP/lumalink/target/release/lumalink.exe" --kit "$RUNNER_TEMP/lumalink/lumakit" \
             --names "$self" --verify installer/lumakit/lumakit.luma
 
-  windows-setup:
-    name: Windows Setup
-    needs: [release, windows-hosts, windows-game]
+  # The game importer the Setup packs (Rust): beside the programs' build, not after it.
+  windows-importer:
+    name: Windows importer
+    needs: release
     runs-on: windows-2022
     timeout-minutes: 60
     env:
@@ -463,6 +486,36 @@ jobs:
       - uses: ./.github/actions/cargo-cache
         with:
           name: nebula
+      - name: Build the importer
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          .\installer\build-native-setup.ps1 -Version $env:VERSION -ImporterOnly (Join-Path $env:RUNNER_TEMP 'importer')
+      - name: The compiler cache's hits and misses, kept by a dry run on main
+        if: always() && steps.cache.outputs.key != ''
+        uses: ./.github/actions/compiler-cache-save
+        with:
+          key: ${{ steps.cache.outputs.key }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: windows-importer
+          path: ${{ runner.temp }}/importer
+          retention-days: 7
+          if-no-files-found: error
+
+  windows-setup:
+    name: Windows Setup
+    needs: [release, windows-hosts, windows-game, windows-importer]
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      NEBULA_MODS: ${{ needs.release.outputs.mods }}
+      NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ needs.release.outputs.ref }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: windows-hosts-avx2
@@ -476,6 +529,11 @@ jobs:
           pattern: windows-game-*
           merge-multiple: true
           path: ${{ runner.temp }}/game
+      # From this commit and version, or the Setup's build refuses it.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: windows-importer
+          path: ${{ runner.temp }}/importer
       - name: DirectX Shader Compiler
         uses: ./.github/actions/dxc
       - name: Build the Setup
@@ -499,20 +557,15 @@ jobs:
           Copy-Item -Recurse -Path (Join-Path $temp 'game\bin\*') -Destination $bin -Force
           if ($noMods) {
             # No mod support: no self-description, no LumaKit, no game module with the mod rows (the script reads NEBULA_MODS).
-            .\installer\build-native-setup.ps1 -Version $env:VERSION -Bin $bin -NoMods `
+            .\installer\build-native-setup.ps1 -Version $env:VERSION -Bin $bin -NoMods -Importer (Join-Path $temp 'importer') `
               -Dxc (Join-Path $temp 'dxc') -OutputDirectory (Join-Path $temp 'dist') -SigningKey ''
           } else {
             $shipped = Join-Path $temp 'shipped'
             New-Item -ItemType Directory -Force $shipped | Out-Null
             Copy-Item installer\lumakit\lumakit.luma $shipped
-            .\installer\build-native-setup.ps1 -Version $env:VERSION -Bin $bin -Names (Join-Path $temp 'game\names') `
+            .\installer\build-native-setup.ps1 -Version $env:VERSION -Bin $bin -Names (Join-Path $temp 'game\names') -Importer (Join-Path $temp 'importer') `
               -Dxc (Join-Path $temp 'dxc') -ShippedMods $shipped -OutputDirectory (Join-Path $temp 'dist') -SigningKey ''
           }
-      - name: The compiler cache's hits and misses, kept by a dry run on main
-        if: always() && steps.cache.outputs.key != ''
-        uses: ./.github/actions/compiler-cache-save
-        with:
-          key: ${{ steps.cache.outputs.key }}
       # The programs the Setup packed, from the folder it packed them from (the Setup is built: the Vulkan loader the
       # check puts there is not in it), AVX2 and x86-64-v2, on all three renderers.
       - name: Start check (the packed programs)
@@ -572,7 +625,7 @@ jobs:
           if-no-files-found: error
 
   # The ray tracing of the Mac app and the Linux package: the shaders compiled where the DirectX Shader Compiler runs
-  # (.github/actions/rt-spirv for the Mac; compile_rt_shaders.py with the same compiler for Linux).
+  # (.github/actions/rt-spirv).
   rt-spirv:
     name: The tracer's shaders for the Mac build
     needs: release
@@ -583,6 +636,8 @@ jobs:
         with:
           ref: ${{ needs.release.outputs.ref }}
       - uses: ./.github/actions/rt-spirv
+        with:
+          system: metal
 
   rt-spirv-linux:
     name: The tracer's shaders for the Linux build
@@ -593,18 +648,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
-      - name: DirectX Shader Compiler
-        uses: ./.github/actions/dxc
-      - name: The tracer's shaders (rt_shaders_spirv.h)
-        shell: bash
-        run: |
-          python -X utf8 -I tools/dev/compile_rt_shaders.py spirv "$RUNNER_TEMP/dxc/bin/x64/dxc.exe" "$RUNNER_TEMP/rt-header/rt_shaders_spirv.h"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+      - uses: ./.github/actions/rt-spirv
         with:
-          name: rt-spirv-linux
-          path: ${{ runner.temp }}/rt-header/rt_shaders_spirv.h
-          retention-days: 7
-          if-no-files-found: error
+          system: linux
 
   linux:
     name: Linux package
@@ -812,11 +858,16 @@ jobs:
           retention-days: ${{ needs.release.outputs.publish == 'true' && 1 || 90 }}
           if-no-files-found: error
 
-  macos:
-    name: Mac app
+  # The Mac app's two halves, each on a Mac of its own: compiled at the same time, they take half as long as one after the other.
+  macos-part:
+    name: Mac app (${{ matrix.processor }})
     needs: [release, rt-spirv]
     runs-on: macos-15
     timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        processor: [arm64, x86_64]
     env:
       NEBULA_REQUIRE_NASM: 'ON'
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -830,8 +881,9 @@ jobs:
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
-          name: macos
-          size: 1536M
+          name: macos-${{ matrix.processor }}
+          stages: macos
+          size: 1024M
       - name: Diagnostics address
         shell: bash
         env:
@@ -892,8 +944,48 @@ jobs:
         with:
           name: rt-spirv-metal
           path: ${{ runner.temp }}/rt-spirv
-      - name: Build Nebula.app
+      # The program, the game modules and the Metal libraries of this processor. No mod support (NEBULA_MODS=OFF) is read by the script.
+      - name: Build this processor's part
+        run: sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "${{ matrix.processor }}" -R "$RUNNER_TEMP/rt-spirv" -S
+      - name: The compiler cache's hits and misses
+        if: always() && steps.cache.outputs.key != ''
+        shell: bash
+        run: sccache --show-stats
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: mac-part-${{ matrix.processor }}
+          path: ${{ env.WORK }}/part-*
+          retention-days: 7
+          if-no-files-found: error
+
+  # Both halves in one app, as players get it, and everything the finished app is held to.
+  macos:
+    name: Mac app (universal)
+    needs: [release, rt-spirv, macos-part]
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      NEBULA_MODS: ${{ needs.release.outputs.mods }}
+      NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ needs.release.outputs.ref }}
+      - name: The two halves
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          pattern: mac-part-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/parts
+      # What the app's tracer shaders are held against below.
+      - name: The tracer's shaders (SPIR-V at their Metal places, from the rt-spirv job)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: rt-spirv-metal
+          path: ${{ runner.temp }}/rt-spirv
+      - name: Join them into Nebula.app
         run: |
+          echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
           # No mod support (NEBULA_MODS=OFF, which the script reads): no LumaKit.
           shipped=
           if [ "$NEBULA_MODS" != OFF ]; then
@@ -902,11 +994,7 @@ jobs:
             shipped="-m $RUNNER_TEMP/shipped"
           fi
           # shellcheck disable=SC2086
-          sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "x86_64 arm64" -R "$RUNNER_TEMP/rt-spirv" $shipped
-      - name: The compiler cache's hits and misses
-        if: always() && steps.cache.outputs.key != ''
-        shell: bash
-        run: sccache --show-stats
+          sh platform/apple/build_macos.sh -P "$RUNNER_TEMP/parts" -w "$HOME/nebula-work" -a "x86_64 arm64" $shipped
       - name: Name it and write its manifest
         env:
           VERSION: ${{ needs.release.outputs.version }}
@@ -1015,13 +1103,18 @@ jobs:
 
   # No runner starts the release app; its code is the test app's, which check.yml's emulator job starts (--start-check through
   # tools/lumacore/luma_test_android.py).
-  android:
-    name: Android app
+  android-part:
+    name: Android app (${{ matrix.abi }})
     # On Linux, the NDK's own host, as check.yml builds it (N-1045): no Windows build is waited for. The two shader tools are built
     # here, and FSR 3's Vulkan shaders come from the ffx-shaders job (their compiler runs on Windows only).
     needs: [release, ffx-shaders]
     runs-on: ubuntu-24.04
     timeout-minutes: 300
+    # A runner for each processor, as check.yml has it.
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
     env:
       NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_MODS: ${{ needs.release.outputs.mods }}
@@ -1031,34 +1124,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
-      # Both processors' builds with Gradle's copies, the NDK and the kept objects come to some 25 GB (measured on Ubuntu 24.04).
-      # GitHub promises 14: when the disk has less than 35 free, tools of the runner that nothing here uses go.
-      - name: Room on the disk
-        run: |
-          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
-          echo "$free GB free"
-          if [ "$free" -lt 35 ]; then
-            sudo rm -rf /opt/hostedtoolcache/CodeQL /usr/local/.ghcup /usr/share/swift
-            df -h /
-          fi
-      # Both processors' caches of the check workflow, which builds one in each job; their program stages are the same.
+      # The cache of the check workflow's job for this processor.
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
-          name: android-arm64-v8a
-          also: android-x86_64
-          size: 5120M
+          name: android-${{ matrix.abi }}
+          size: 2560M
       - name: Diagnostics address
         shell: bash
         env:
           NEBULA_DIAG_ENDPOINT: ${{ vars.NEBULA_DIAG_ENDPOINT }}
           NEBULA_DIAG_PUBLIC_KEY: ${{ vars.NEBULA_DIAG_PUBLIC_KEY }}
         run: bash tools/diag_endpoint_local.sh
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6
-        with:
-          distribution: temurin
-          java-version: '17'
-          cache: gradle
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -1106,6 +1183,61 @@ jobs:
           cmake --build "$RUNNER_TEMP/tools" --target galaxy_native_spirv galaxy_utility_spirv
           mkdir -p "$RUNNER_TEMP/host-tools"
           cp "$RUNNER_TEMP/tools/galaxy_native_spirv" "$RUNNER_TEMP/tools/galaxy_utility_spirv" "$RUNNER_TEMP/host-tools/"
+      - name: Build this processor's libraries
+        shell: pwsh
+        run: |
+          # No mod support (NEBULA_MODS=OFF) is read by the script.
+          $temp = $env:RUNNER_TEMP
+          ./platform/android/build_apk.ps1 -Deps (Join-Path $temp 'deps') -Work (Join-Path $temp 'apk') -Abis '${{ matrix.abi }}' `
+            -HostTools (Join-Path $temp 'host-tools') -FfxShaders (Join-Path $temp 'ffx-vk-shaders') -PartsOnly (Join-Path $temp 'parts')
+      - name: The compiler cache's hits and misses, and the disk
+        if: always() && steps.cache.outputs.key != ''
+        shell: bash
+        run: |
+          sccache --show-stats
+          df -h /
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: android-part-${{ matrix.abi }}
+          path: ${{ runner.temp }}/parts
+          retention-days: 7
+          if-no-files-found: error
+
+  # Both processors' libraries in one app, as players get it.
+  android:
+    name: Android app
+    needs: [release, android-part]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NEBULA_MODS: ${{ needs.release.outputs.mods }}
+      NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ needs.release.outputs.ref }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      # Gradle strips the libraries with the NDK's own tool.
+      - name: Android NDK
+        run: |
+          { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ANDROID_NDK" > /dev/null
+          test -f "$ANDROID_HOME/ndk/$ANDROID_NDK/build/cmake/android.toolchain.cmake"
+      - uses: ./.github/actions/downloads
+        with:
+          name: deps-android
+          pins: ${{ hashFiles('tools/fetch_build_deps.sh') }}
+      - name: Dependencies (SDL's Java half and the license texts)
+        run: sh tools/fetch_build_deps.sh "$RUNNER_TEMP/deps" android
+      - name: Both processors' libraries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          pattern: android-part-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/parts
       - name: Build the app
         shell: pwsh
         run: |
@@ -1113,20 +1245,14 @@ jobs:
           if ($env:NEBULA_MODS -eq 'OFF') {
             # No mod support: no LumaKit (the script reads NEBULA_MODS).
             ./platform/android/build_apk.ps1 -Deps (Join-Path $temp 'deps') -Work (Join-Path $temp 'apk') `
-              -HostTools (Join-Path $temp 'host-tools') -FfxShaders (Join-Path $temp 'ffx-vk-shaders') -NoMods -Unsigned -ReleaseKey ''
+              -Parts (Join-Path $temp 'parts') -NoMods -Unsigned -ReleaseKey ''
           } else {
             $shipped = Join-Path $temp 'shipped'
             New-Item -ItemType Directory -Force $shipped | Out-Null
             Copy-Item installer/lumakit/lumakit.luma $shipped
             ./platform/android/build_apk.ps1 -Deps (Join-Path $temp 'deps') -Work (Join-Path $temp 'apk') `
-              -HostTools (Join-Path $temp 'host-tools') -FfxShaders (Join-Path $temp 'ffx-vk-shaders') -ShippedMods $shipped -Unsigned -ReleaseKey ''
+              -Parts (Join-Path $temp 'parts') -ShippedMods $shipped -Unsigned -ReleaseKey ''
           }
-      - name: The compiler cache's hits and misses, and the disk
-        if: always() && steps.cache.outputs.key != ''
-        shell: bash
-        run: |
-          sccache --show-stats
-          df -h /
       - name: Name it
         shell: bash
         env:

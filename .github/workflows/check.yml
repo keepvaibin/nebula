@@ -8,11 +8,14 @@ name: Check
 # docs/plan/gate-runs. The compiler caches (.github/actions/compiler-cache) are restored by every run and saved by main only
 # (compiler-cache-save: what the build used, and only when that changed), as are the pinned LLVM and the pinned downloads
 # (.github/actions/llvm, downloads), which are held against their digests each time. The release reads them.
+# The preflight job comes before every other: what a commit can be refused for without compiling anything (tools/preflight.py), in about
+# a minute. The two halves of the Mac app, and the Windows unit tests, are built on runners of their own at the same time.
 # The jobs that build the programs set NEBULA_REQUIRE_NASM: without NASM the movies' decoder would be its slow C functions, and the build
 # stops (cmake/dav1d.cmake). The sanitizer jobs go without it on purpose: a sanitizer sees into the C functions, not into assembly.
 # AMD's FSR 3 is in the Windows, Linux and Android programs: those jobs set NEBULA_REQUIRE_FSR3, so a build that leaves it out stops
 # (cmake/fidelityfx_vk_shaders.cmake). Its shader compiler runs on Windows only: the ffx-shaders job makes the headers and the Linux
-# job takes them (.github/actions/ffx-vk-shaders).
+# job takes them (.github/actions/ffx-vk-shaders). The tracer's shaders for the Mac and for Linux come the same way (rt-spirv,
+# rt-spirv-linux), so that both build here what release.yml packs; unchanged ones are not compiled again (.github/actions/rt-spirv).
 on:
   push:
     branches: [main, 'gate/**']
@@ -42,11 +45,26 @@ env:
   # NASM for Windows, the release PC's version (.github/actions/nasm); the digest is the one Scoop's and vcpkg's lists have for that file.
   NASM_VERSION: '2.16.03'
   NASM_SHA256: 3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6
+  # The DirectX Shader Compiler of release.yml, for the tracer's shaders (.github/actions/rt-spirv).
+  DXC_RELEASE: v1.9.2609
+  DXC_ARCHIVE: dxc_2026_09_29.zip
+  DXC_SHA256: ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1
 
 jobs:
+  # What a commit can be refused for without compiling anything, before anything is compiled.
+  preflight:
+    name: Source check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: The sources as the release check reads them, and the gate's own tests
+        run: python3 -X utf8 -I tools/preflight.py
+
   # FidelityFX's Vulkan shader headers, for the Linux job (the SDK's shader compiler runs on Windows only). Every run, a candidate too.
   ffx-shaders:
     name: FSR 3 shaders (Windows)
+    needs: preflight
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -61,8 +79,31 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  rt-spirv:
+    name: The tracer's shaders for the Mac build
+    needs: preflight
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: ./.github/actions/rt-spirv
+        with:
+          system: metal
+
+  rt-spirv-linux:
+    name: The tracer's shaders for the Linux build
+    needs: preflight
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: ./.github/actions/rt-spirv
+        with:
+          system: linux
+
   windows:
-    name: Windows (three renderers, unit tests)
+    name: Windows (three renderers)
+    needs: preflight
     # Main and a start by hand, not a candidate (file 04, 8): this machine builds and tests Windows and Android itself, and a
     # landing reads only the jobs of the class must.
     if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
@@ -86,7 +127,8 @@ jobs:
         run: |
           ./tools/audit_repo.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build Nebula, NebulaVk, NebulaD11 and the unit tests
+      # Everything the default build makes but the unit tests' programs: the windows-unit jobs build those.
+      - name: Build Nebula, NebulaVk, NebulaD11 and the tools
         shell: pwsh
         run: |
           . .\tools\enter_msvc_environment.ps1 | Out-Null
@@ -97,19 +139,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 -I tools/windows_shader_compilers.py use $build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build $build
+          python -X utf8 -I tools/ci_unit_parts.py programs $build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The tests that read these programs.
+          python -X utf8 -I tools/ci_unit_parts.py check $build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Each program loads on Windows 7 SP1 x64 as it ships: no DLL or function it imports at load time is one Windows 7
       # lacks (the Visual C++ runtime, which Setup installs beside it, said as such). Setup's build checks all it packs.
       - name: Windows 7 imports (Nebula, NebulaVk, NebulaD11)
         shell: bash
         run: python -X utf8 -I tools/check_win7_imports.py "$RUNNER_TEMP/host/Nebula.exe" "$RUNNER_TEMP/host/NebulaVk.exe" "$RUNNER_TEMP/host/NebulaD11.exe"
-      - name: Unit tests
-        shell: pwsh
-        run: |
-          . .\tools\enter_msvc_environment.ps1 | Out-Null
-          ctest --test-dir (Join-Path $env:RUNNER_TEMP 'host') --output-on-failure --timeout 600
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != ''
         uses: ./.github/actions/compiler-cache-save
@@ -123,8 +162,62 @@ jobs:
         with:
           folder: ${{ runner.temp }}\host
 
+  # The Windows unit tests in three parts, each with the programs of its own tests: linking them (link-time code generation, one after
+  # the other) and running them (one at a time: some measure time) took one runner 40 minutes.
+  windows-unit:
+    name: Windows unit tests (${{ matrix.part }} of 3)
+    needs: preflight
+    # Main and a start by hand, as the job above.
+    if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+    runs-on: windows-2022
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    env:
+      NEBULA_REQUIRE_NASM: 'ON'
+      NEBULA_REQUIRE_FSR3: 'ON'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - id: cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          name: windows-unit-${{ matrix.part }}
+          # What the one job that built the programs and all tests kept, for the first run of the parts (12-27).
+          also: windows
+          stages: windows
+          size: 1G
+      - uses: ./.github/actions/nasm
+      - uses: ./.github/actions/shader-compilers
+      - name: Build this part's test programs
+        shell: pwsh
+        run: |
+          . .\tools\enter_msvc_environment.ps1 | Out-Null
+          $build = Join-Path $env:RUNNER_TEMP 'host'
+          cmake -S . -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNEBULA_VULKAN=ON -DNEBULA_D3D11=ON `
+            "-DGALAXY_DXC=$env:GALAXY_DXC" "-DGALAXY_FXC=$env:GALAXY_FXC" `
+            "-DNEBULA_EXTRA_CMAKE=$((Resolve-Path tools/test_driver/test_driver.cmake).Path.Replace('\','/'))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 -I tools/windows_shader_compilers.py use $build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 -I tools/ci_unit_parts.py build $build ${{ matrix.part }} 3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          . .\tools\enter_msvc_environment.ps1 | Out-Null
+          python -X utf8 -I tools/ci_unit_parts.py test (Join-Path $env:RUNNER_TEMP 'host') ${{ matrix.part }} 3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Save the compiler cache
+        if: always() && steps.cache.outputs.key != ''
+        uses: ./.github/actions/compiler-cache-save
+        with:
+          key: ${{ steps.cache.outputs.key }}
+
   windows-game:
     name: Windows game modules
+    needs: preflight
     # Main and a start by hand, not a candidate (file 04, 8): this machine builds and tests Windows and Android itself, and a
     # landing reads only the jobs of the class must.
     if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
@@ -138,7 +231,7 @@ jobs:
         uses: ./.github/actions/compiler-cache
         with:
           name: windows-game
-          size: 640M
+          size: 1G
       - uses: ./.github/actions/nasm
       - name: LLVM
         uses: ./.github/actions/llvm
@@ -188,6 +281,7 @@ jobs:
 
   rust:
     name: Rust tests (${{ matrix.os }})
+    needs: preflight
     strategy:
       fail-fast: false
       matrix:
@@ -206,6 +300,7 @@ jobs:
 
   linux-unit:
     name: Linux unit tests
+    needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -262,6 +357,7 @@ jobs:
   # recovery), so ctest fails. The tour under the sanitizers runs in the local gate.
   linux-sanitizers:
     name: Linux sanitizers (${{ matrix.sanitize }})
+    needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -314,12 +410,13 @@ jobs:
           key: ${{ steps.cache.outputs.key }}
   linux:
     name: Linux
-    needs: ffx-shaders
+    needs: [ffx-shaders, rt-spirv-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
       NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_REQUIRE_FSR3: 'ON'
+      NEBULA_REQUIRE_RT: 'ON'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - id: cache
@@ -350,9 +447,14 @@ jobs:
         with:
           name: ffx-vk-shaders
           path: ${{ runner.temp }}/ffx-vk-shaders
+      # The tracer's SPIR-V, made by the rt-spirv-linux job.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: rt-spirv-linux
+          path: ${{ runner.temp }}/rt-header
       - name: Build Nebula
-        # NEBULA_REQUIRE_FSR3 is read by the script and by CMake: without the shader headers the build stops.
-        run: sh platform/linux/build_linux.sh -d "$RUNNER_TEMP/deps" -l "$RUNNER_TEMP/llvm" -w "$RUNNER_TEMP/work" -s "$RUNNER_TEMP/ffx-vk-shaders"
+        # NEBULA_REQUIRE_FSR3 and NEBULA_REQUIRE_RT are read by the script and by CMake: without the shader headers the build stops.
+        run: sh platform/linux/build_linux.sh -d "$RUNNER_TEMP/deps" -l "$RUNNER_TEMP/llvm" -w "$RUNNER_TEMP/work" -s "$RUNNER_TEMP/ffx-vk-shaders" -r "$RUNNER_TEMP/rt-header"
       - name: FSR 3 (the program holds it)
         run: python3 -X utf8 -I tools/check_fsr3_package.py "$RUNNER_TEMP/work/bin/nebula"
       - name: Save the compiler cache
@@ -447,10 +549,16 @@ jobs:
             grep -q "$line" "$d/start.log" || { echo "the start log has no line '$line':"; grep -e '^\[window\]' -e '^start check' "$d/start.log" || true; exit 1; }
           done
 
-  macos:
-    name: Mac
+  # The two halves of the Mac app at the same time, as release.yml builds them.
+  macos-part:
+    name: Mac (${{ matrix.processor }})
+    needs: rt-spirv
     runs-on: macos-15
     timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        processor: [arm64, x86_64]
     env:
       NEBULA_REQUIRE_NASM: 'ON'
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -460,8 +568,11 @@ jobs:
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
-          name: macos
-          size: 1536M
+          name: macos-${{ matrix.processor }}
+          # What the one job that built both halves kept, for the first run of the two (12-27).
+          also: macos
+          stages: macos
+          size: 1024M
       - name: Build tools
         run: |
           echo "TOOLS=$HOME/nebula-tools" >> "$GITHUB_ENV"
@@ -507,17 +618,51 @@ jobs:
           pins: ${{ hashFiles('tools/fetch_build_deps.sh') }}
       - name: Dependencies
         run: sh tools/fetch_build_deps.sh "$TOOLS/deps" apple
-      - name: Build Nebula.app
-        run: |
-          mkdir -p "$RUNNER_TEMP/shipped"
-          cp installer/lumakit/lumakit.luma "$RUNNER_TEMP/shipped/"
-          sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "x86_64 arm64" -m "$RUNNER_TEMP/shipped"
+      - name: The tracer's shaders (SPIR-V at their Metal places, from the rt-spirv job)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: rt-spirv-metal
+          path: ${{ runner.temp }}/rt-spirv
+      - name: Build this processor's part
+        run: sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "${{ matrix.processor }}" -R "$RUNNER_TEMP/rt-spirv" -S
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != ''
         uses: ./.github/actions/compiler-cache-save
         with:
           key: ${{ steps.cache.outputs.key }}
-          stages-key: ${{ steps.cache.outputs.stages-key }}
+          # The program stages are the same for both processors: one of the two keeps them.
+          stages-key: ${{ matrix.processor == 'arm64' && steps.cache.outputs.stages-key || '' }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: mac-part-${{ matrix.processor }}
+          path: ${{ env.WORK }}/part-*
+          retention-days: 1
+          if-no-files-found: error
+
+  macos:
+    name: Mac
+    needs: [rt-spirv, macos-part]
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: The two halves
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          pattern: mac-part-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/parts
+      - name: The tracer's shaders (what the app's are held against below)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: rt-spirv-metal
+          path: ${{ runner.temp }}/rt-spirv
+      - name: Join them into Nebula.app
+        run: |
+          echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/shipped"
+          cp installer/lumakit/lumakit.luma "$RUNNER_TEMP/shipped/"
+          sh platform/apple/build_macos.sh -P "$RUNNER_TEMP/parts" -w "$HOME/nebula-work" -a "x86_64 arm64" -m "$RUNNER_TEMP/shipped"
       # The renderer's own shaders come from the app's utility.metallib (P-065): its start takes every one from there and
       # compiles none from its text (utility_library_mtl.mm logs each such compile and the count).
       - name: Start check (Metal)
@@ -543,7 +688,7 @@ jobs:
         timeout-minutes: 5
         run: |
           sh platform/apple/check_module.sh "$WORK/Nebula.app" "$RUNNER_TEMP/module-check"
-          python3 -X utf8 -I tools/check_macos_app.py "$WORK/Nebula.app" --mods
+          python3 -X utf8 -I tools/check_macos_app.py "$WORK/Nebula.app" --mods --rt-msl "$RUNNER_TEMP/rt-spirv"
 
   android:
     name: Android (${{ matrix.abi }})

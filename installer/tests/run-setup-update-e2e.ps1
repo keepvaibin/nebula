@@ -8,7 +8,6 @@ param([Parameter(Mandatory = $true)][string]$Setup, [Parameter(Mandatory = $true
       [Parameter(Mandatory = $true)][string]$Source, [Parameter(Mandatory = $true)][string]$Work, [switch]$StartCheck)
 $ErrorActionPreference = 'Stop'
 $base = $Work
-$source = $Source
 $root = Join-Path $base 'Nebula'
 $setupLocalAppData = Join-Path $base 'setup-localappdata'
 $data = Join-Path $setupLocalAppData 'Nebula'

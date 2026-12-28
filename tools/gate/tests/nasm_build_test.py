@@ -40,6 +40,8 @@ def faults(text):
     bad, seen = [], 0
     for name, job in jobs(text).items():
         lines = "\n".join(line for line in job.split("\n") if not line.lstrip().startswith("#"))
+        # build_macos.sh -P and build_apk.ps1 -Parts put finished parts together: nothing is compiled.
+        lines = re.sub(r"build_macos\.sh -P |build_apk\.ps1 (?:[^\n]*`\n)*[^\n]*-Parts ", "", lines)
         if not COMPILES.search(lines) or "sanitizers" in name:
             continue
         seen += 1
@@ -51,7 +53,7 @@ def faults(text):
     return bad, seen
 
 
-for file, least in (("check.yml", 6), ("release.yml", 5)):
+for file, least in (("check.yml", 7), ("release.yml", 5)):
     text = (TREE / ".github" / "workflows" / file).read_text(encoding="utf-8").replace("\r\n", "\n")
     bad, seen = faults(text)
     check(not bad, "%s: %s" % (file, bad))
@@ -71,6 +73,9 @@ if cmake:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         tmp = pathlib.Path(folder)
 
+        # Elsewhere than on Windows cmake wants its build program found, and nothing is on this PATH.
+        MAKE = [] if sys.platform == "win32" else ["-DCMAKE_MAKE_PROGRAM=%s" % (shutil.which("make") or shutil.which("ninja"))]
+
         def configure(rule, **env):
             """What cmake says of a project that includes the rule, on a PC with no NASM where the rule looks for one."""
             top = pathlib.Path(tempfile.mkdtemp(dir=tmp))
@@ -79,7 +84,7 @@ if cmake:
                 "set(CMAKE_FIND_USE_CMAKE_SYSTEM_PATH FALSE)\ninclude(\"%s/%s\")\n" % (TREE.as_posix(), rule), encoding="utf-8")
             full = {k: v for k, v in os.environ.items() if k.upper() not in ("NEBULA_REQUIRE_NASM", "PATH", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMW6432")}
             full.update({"PATH": str(tmp), "LOCALAPPDATA": str(tmp), "ProgramFiles": str(tmp), "ProgramW6432": str(tmp)}, **env)
-            done = subprocess.run([cmake, "-S", str(top), "-B", str(top / "build")], env=full, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            done = subprocess.run([cmake, "-S", str(top), "-B", str(top / "build"), *MAKE], env=full, capture_output=True, text=True, encoding="utf-8", errors="replace")
             return done.returncode, " ".join((done.stdout + done.stderr).split())
 
         rules = [("cmake/dav1d.cmake", "are not built, its C functions decode AV1 movies", "kernels need NASM 2.14 or later")]

@@ -20,7 +20,7 @@ python -X utf8 -I tools/gate/tests/release_workflow_test.py
 - The Linux package holds the ray tracer: the rt-spirv-linux job makes its shaders, the Linux job waits, builds with -r and
   NEBULA_REQUIRE_RT, and build_linux.sh stops before it builds anything when the tracer's shaders are not there.
 - The Mac app holds the tracer's shaders (release.yml and apple.yml): the rt-spirv job compiles them on Windows
-  (.github/actions/rt-spirv), the Mac job waits for it, builds with -R on its artifact and has check_macos_app.py look for every
+  (.github/actions/rt-spirv), the Mac jobs wait for it, build with -R on its artifact and have check_macos_app.py look for every
   one in the program. Each link of that is taken away in turn, which must be refused.
 - The denoiser jobs build, test and keep the plug-in's three archives and add nothing to the release. The step that looks at the
   release's archives is run by bash on planted ones: the table's pass; one that is missing, or has other bytes, is refused.
@@ -65,8 +65,9 @@ def job_text(job):
     return match.group(1) if match else ""
 
 
-def tracer_shader_faults(workflow, mac_job, action):
-    """What keeps the Mac app of `workflow` from having the tracer's shaders."""
+def tracer_shader_faults(workflow, mac_job, action, join_job=None):
+    """What keeps the Mac app of `workflow` from having the tracer's shaders. join_job: the job that puts the app together from what mac_job
+    compiled, where that is not one job."""
     def job(name):
         match = re.search(r"^  %s:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)" % re.escape(name), workflow, flags=re.S | re.M)
         return match.group(1) if match else ""
@@ -78,14 +79,25 @@ def tracer_shader_faults(workflow, mac_job, action):
     if not re.search(r"needs: (?:rt-spirv|\[[^\]]*\brt-spirv\b[^\]]*\])", head) or (
             "if:" in head and "needs.rt-spirv.result == 'success'" not in head):
         bad.append("the Mac job does not wait for the shaders")
-    if not re.search(r"translate_rt_shaders_msl\.py bound [^\n]*dxc\.exe\" \"\$out\"", action) or "bound.tsv" not in action or "*.spv" not in action:
+    if not re.search(r"translate_rt_shaders_msl\.py bound \"\$dxc\" \"\$out\"", action) or 'dxc="$RUNNER_TEMP/dxc/bin/x64/dxc.exe"' not in action or "bound.tsv" not in action or "*.spv" not in action:
         bad.append("the action does not compile the shaders")
     artifact = re.search(r"upload-artifact@.*?\n\s+name: (\S+)", action, re.S)
-    if artifact is None or not re.search(r"download-artifact@[^\n]*\n\s+with:\n\s+name: %s\n\s+path: \$\{\{ runner\.temp \}\}/rt-spirv\n"
-                                         % re.escape(artifact.group(1)), mac):
+    takes = r"download-artifact@[^\n]*\n\s+with:\n\s+name: rt-spirv-metal\n\s+path: \$\{\{ runner\.temp \}\}/rt-spirv\n"
+    if artifact is None or artifact.group(1) != "rt-spirv-${{" or "default: metal\n" not in action or "system: linux" in makes or not re.search(takes, mac):
         bad.append("the Mac job does not take the shaders' artifact")
     if not re.search(r"sh platform/apple/build_macos\.sh [^\n]*-R \"\$RUNNER_TEMP/rt-spirv\"", mac):
         bad.append("the Mac app is built without -R")
+    if join_job:
+        kept = re.search(r"upload-artifact@[^\n]*\n\s+with:\n\s+name: (mac-part-)\$\{\{ matrix\.processor \}\}\n\s+path: \$\{\{ env\.WORK \}\}/part-\*\n", mac)
+        if not kept or "processor: [arm64, x86_64]\n" not in mac or not re.search(r'build_macos\.sh [^\n]*-a "\$\{\{ matrix\.processor \}\}" [^\n]*-S\n', mac):
+            bad.append("the two halves are not built and kept")
+        mac = job(join_job)
+        head = mac.split("runs-on")[0]
+        if mac_job not in re.findall(r"[\w-]+", (re.search(r"needs: (.*)", head) or ["", ""])[1]) or "if:" in head:
+            bad.append("the app is put together without waiting for its halves")
+        if not re.search(r"pattern: mac-part-\*\n\s+merge-multiple: true\n\s+path: \$\{\{ runner\.temp \}\}/parts\n", mac) or not re.search(takes, mac) or (
+                not re.search(r'build_macos\.sh -P "\$RUNNER_TEMP/parts" [^\n]*-a "x86_64 arm64"', mac)):
+            bad.append("the app is not put together from the two halves")
     if not re.search(r"check_macos_app\.py [^\n]*--rt-msl \"\$RUNNER_TEMP/rt-spirv\"", mac):
         bad.append("nothing looks for the shaders in the app")
     if not all(re.search(r"^  DXC_%s: \S+$" % name, workflow, re.M) for name in ("RELEASE", "ARCHIVE", "SHA256")):
@@ -150,7 +162,7 @@ with tempfile.TemporaryDirectory(prefix="release-workflow-") as folder:
     check(code != 0, "a dry run's version of another project version is refused: %s" % said)
 
     # ---- the jobs
-    for job in ("windows-hosts", "windows-game", "windows-setup", "linux", "macos", "android"):
+    for job in ("windows-hosts", "windows-game", "windows-importer", "windows-setup", "linux", "macos-part", "macos", "android-part", "android"):
         text = job_text(job)
         check("NEBULA_MODS: ${{ needs.release.outputs.mods }}" in text and "NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}" in text,
               "the %s job takes the mod switch and the version's label from the release job" % job)
@@ -164,28 +176,31 @@ with tempfile.TemporaryDirectory(prefix="release-workflow-") as folder:
 
     # ---- the Mac job takes the compiler check.yml pins; the Linux start check runs the validation layer; the notes hold measured
     # numbers, not placeholders
-    macos = job_text("macos")
+    macos = job_text("macos-part")
     check("brew install llvm" not in macos and "uses: ./.github/actions/llvm\n        with:\n          folder: ~/nebula-tools/toolchain/llvm\n" in macos,
           "the Mac job takes the pinned compiler of check.yml, not Homebrew's newest")
     check("runs-on: macos-15-intel" in job_text("macos-intel"), "the Intel Mac's start check runs on an Intel Mac")
     # The tracer's shaders in the Mac app, and each link of the way there taken away.
     action = (TREE / ".github" / "actions" / "rt-spirv" / "action.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
     apple = (TREE / ".github" / "workflows" / "apple.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
-    for name, workflow, job in (("release.yml", WORKFLOW, "macos"), ("apple.yml", apple, "apple")):
-        check(not tracer_shader_faults(workflow, job, action), "%s: %s" % (name, tracer_shader_faults(workflow, job, action)))
+    checked = (TREE / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
+    for name, workflow, job, join in (("release.yml", WORKFLOW, "macos-part", "macos"), ("check.yml", checked, "macos-part", "macos"), ("apple.yml", apple, "apple", None)):
+        check(not tracer_shader_faults(workflow, job, action, join), "%s: %s" % (name, tracer_shader_faults(workflow, job, action, join)))
         for what, taken, given in (
                 ("the job's Windows runner", "runs-on: windows-latest", "runs-on: macos-15"),
                 ("the wait for the shaders", ", rt-spirv]" if name == "release.yml" else "needs: rt-spirv\n", "]" if name == "release.yml" else "\n"),
                 ("the artifact", "name: rt-spirv-metal", "name: rt-spirv"),
+                *([("one of the two halves", "processor: [arm64, x86_64]", "processor: [arm64]"), ("the halves kept", "name: mac-part-", "name: part-"),
+                   ("the join's wait", "rt-spirv, macos-part]", "rt-spirv]"), ("the halves put together", '-P "$RUNNER_TEMP/parts"', '-P "$RUNNER_TEMP/none"')] if join else []),
                 ("-R", ' -R "$RUNNER_TEMP/rt-spirv"', ""),
                 ("the look for them in the app", ' --rt-msl "$RUNNER_TEMP/rt-spirv"', ""),
                 ("the compiler's pin", "  DXC_SHA256: ", "  DXC_SUM: ")):
             planted = workflow.replace(taken, given)
-            check(planted != workflow and tracer_shader_faults(planted, job, action), "planted: %s without %s is refused" % (name, what))
+            check(planted != workflow and tracer_shader_faults(planted, job, action, join), "planted: %s without %s is refused" % (name, what))
     planted = WORKFLOW.replace("    needs: [release, rt-spirv]\n", "    needs: [release, rt-spirv]\n    if: ${{ !cancelled() }}\n")
-    check(planted != WORKFLOW and tracer_shader_faults(planted, "macos", action), "planted: a Mac job that goes on after a failed rt-spirv job is refused")
+    check(planted != WORKFLOW and tracer_shader_faults(planted, "macos-part", action, "macos"), "planted: a Mac job that goes on after a failed rt-spirv job is refused")
     planted = action.replace("translate_rt_shaders_msl.py bound", "translate_rt_shaders_msl.py selftest")
-    check(planted != action and tracer_shader_faults(WORKFLOW, "macos", planted), "planted: an action that compiles nothing is refused")
+    check(planted != action and tracer_shader_faults(WORKFLOW, "macos-part", planted, "macos"), "planted: an action that compiles nothing is refused")
     linux = job_text("linux")
     check("--gpu-validation 1" in linux and "vulkan-validationlayers" in linux and "VK-LIVE-ERR" in linux,
           "the Linux start check runs the validation layer and fails on its errors")
@@ -338,7 +353,7 @@ def release_faults(workflow, action=CHECK_ACTION):
     download = [i for i, s in enumerate(all_steps) if "actions/download-artifact@" in s and "pattern: ${{ inputs.package }}*" in s
                 and "merge-multiple: true" in s and "path: ${{ runner.temp }}/dist\n" in s]
     checked = [i for i, s in enumerate(all_steps) if re.search(
-        r"\.\\tools\\release_check\.ps1 -Path \(Join-Path \$env:RUNNER_TEMP 'dist'\) -SkipDefender -NoPrivateTerms\n\s+exit \$LASTEXITCODE\n", s)
+        r"\.\\tools\\release_check\.ps1 -Path \(Join-Path \$env:RUNNER_TEMP 'dist'\) -SkipDefender -NoPrivateTerms -SkipSource\n\s+exit \$LASTEXITCODE\n", s)
         and not re.search(r"(?m)^\s+if:", s) and "shell: powershell" in s]
     uploads = [i for i, s in enumerate(all_steps) if "tools/release_upload.sh" in s]
     if len(download) != 1:
@@ -377,16 +392,20 @@ for what, taken, given in (
 
 
 # The Linux package's ray tracer, and each link of the way there taken away.
-def linux_tracer_faults(workflow):
+RT_ACTION = (TREE / ".github" / "actions" / "rt-spirv" / "action.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+def linux_tracer_faults(workflow, action=RT_ACTION):
     def job(name):
         match = re.search(r"^  %s:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)" % re.escape(name), workflow, flags=re.S | re.M)
         return match.group(1) if match else ""
 
     makes, linux, bad = job("rt-spirv-linux"), job("linux"), []
     head = linux.partition("\n    steps:\n")[0]
-    if not re.search(r'compile_rt_shaders\.py spirv "\$RUNNER_TEMP/dxc/bin/x64/dxc\.exe" "\$RUNNER_TEMP/rt-header/rt_shaders_spirv\.h"', makes):
+    if not re.search(r'compile_rt_shaders\.py spirv "\$dxc" "\$out/rt_shaders_spirv\.h"', action) or not re.search(
+            r"uses: \./\.github/actions/rt-spirv\n\s+with:\n\s+system: linux\n", makes):
         bad.append("nothing makes the tracer's shaders for Linux")
-    if "name: rt-spirv-linux\n" not in makes:
+    if "name: rt-spirv-${{ inputs.system }}\n" not in action or "/rt-spirv/rt_shaders_spirv.h\n" not in action:
         bad.append("they are not kept")
     if not re.search(r"needs: \[[^\]]*\brt-spirv-linux\b[^\]]*\]", head) or "\n    if:" in head:
         bad.append("the Linux job does not wait for them")
@@ -401,7 +420,7 @@ def linux_tracer_faults(workflow):
 
 check(not linux_tracer_faults(WORKFLOW), "release.yml: %s" % linux_tracer_faults(WORKFLOW))
 for what, taken, given in (
-        ("the shaders' compile", "compile_rt_shaders.py spirv", "compile_rt_shaders.py query"),
+        ("the shaders' own job", "          system: linux\n", "          system: metal\n"),
         ("the wait for them", "needs: [release, ffx-shaders, rt-spirv-linux]", "needs: [release, ffx-shaders]"),
         ("their success", "    needs: [release, ffx-shaders, rt-spirv-linux]\n",
          "    needs: [release, ffx-shaders, rt-spirv-linux]\n    if: ${{ !cancelled() }}\n"),
@@ -410,6 +429,31 @@ for what, taken, given in (
         ("-r", ' -r "$RUNNER_TEMP/rt-header"', "")):
     planted = WORKFLOW.replace(taken, given)
     check(planted != WORKFLOW and linux_tracer_faults(planted), "planted: a Linux package without %s is refused" % what)
+planted = RT_ACTION.replace("compile_rt_shaders.py spirv", "compile_rt_shaders.py query")
+check(planted != RT_ACTION and linux_tracer_faults(WORKFLOW, planted), "planted: a Linux package without the shaders' compile is refused")
+
+
+def kept_shader_faults(action):
+    """What lets a build take tracer shaders that were made from something else than its own sources."""
+    bad = []
+    key = re.search(r"(?m)^        key: (rt-spirv-.*)$", action)
+    if not key or "${{ inputs.system }}" not in key.group(1) or "${{ env.DXC_SHA256 }}" not in key.group(1) or not {
+            "'runtime/**'", "'tools/dev/**'", "'.github/actions/rt-spirv/action.yml'"} <= set(re.findall(r"'[^']*'", key.group(1))):
+        bad.append("the key leaves out something they are made from")
+    if "restore-keys" in action:
+        bad.append("shaders of another key are taken")
+    whole = [s for s in re.split(r"(?m)^    - ", action) if s.startswith("name: Every shader is there")]
+    if len(whole) != 1 or "if:" in whole[0].partition("run:")[0] or '[ "$shaders" -gt 0 ] && [ "$shaders" -eq "$compiled" ]' not in whole[0]:
+        bad.append("kept shaders are not counted")
+    return bad
+
+
+check(not kept_shader_faults(RT_ACTION), "the rt-spirv action: %s" % kept_shader_faults(RT_ACTION))
+for what, taken, given in (("the sources in the key", "'runtime/**', ", ""), ("the compiler in the key", "-${{ env.DXC_SHA256 }}", ""),
+                           ("the count", "    - name: Every shader is there\n", "    - name: Every shader is there\n      if: steps.kept.outputs.cache-hit != 'true'\n"),
+                           ("an exact key", "    - name: DirectX Shader Compiler\n", "        restore-keys: rt-spirv-\n    - name: DirectX Shader Compiler\n")):
+    planted = RT_ACTION.replace(taken, given, 1)
+    check(planted != RT_ACTION and kept_shader_faults(planted), "planted: kept shaders without %s are refused" % what)
 
 
 def linux_build(require, **more):

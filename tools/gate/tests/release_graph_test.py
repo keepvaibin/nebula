@@ -4,8 +4,10 @@ python -X utf8 -I tools/gate/tests/release_graph_test.py
 
 - `needs:` and `if:` of every job of .github/workflows/release.yml are read and played through as GitHub does: a release, a
   pre-release (no mod support: the LumaKit check is left out), a dry run, and each of them with each job failing in turn.
-- No package waits for another system's, nor for the LumaKit check: a package job waits for the jobs whose files it packs and
-  no other.
+- Everything waits for the source check (preflight), which compiles nothing, and then for the release job; and no package waits for
+  another system's, nor for the LumaKit check: a package job waits for the jobs whose files it packs and no other.
+- The Mac app's halves and the Android app's processors are built at the same time, and one that failed leaves no package.
+- A newer dry run ends the older one of its branch; nothing ends a tag's run.
 - A package goes on a release when its own job passed and the LumaKit check passed, or the release has no mod support and it was
   left out; whatever else failed. A LumaKit check that failed, or was left out because the game module failed, holds all four.
 - What the release was checked with before the jobs were taken apart (12-26) is still there: KEPT names each check, gate and pin
@@ -83,10 +85,10 @@ def play(jobs, outputs, failing=()):
 
 # package job -> (its check job, the only jobs it may wait for)
 PACKAGES = {
-    "windows-setup": ("check-windows", {"release", "windows-hosts", "windows-game"}),
-    "linux": ("check-linux", {"release", "ffx-shaders", "rt-spirv-linux"}),
-    "macos": ("check-macos", {"release", "rt-spirv"}),
-    "android": ("check-android", {"release", "ffx-shaders"}),
+    "windows-setup": ("check-windows", {"preflight", "release", "windows-hosts", "windows-game", "windows-importer"}),
+    "linux": ("check-linux", {"preflight", "release", "ffx-shaders", "rt-spirv-linux"}),
+    "macos": ("check-macos", {"preflight", "release", "rt-spirv", "macos-part"}),
+    "android": ("check-android", {"preflight", "release", "ffx-shaders", "android-part"}),
 }
 RELEASE = {"release": {"publish": "true", "mods": "ON", "tag": "v2.1.0"}, "denoiser-plan": {"build": "false"}}
 BETA = {"release": {"publish": "true", "mods": "OFF", "tag": "v2.1.0-beta.1"}, "denoiser-plan": {"build": "true"}}
@@ -103,8 +105,20 @@ def graph_faults(workflow):
                 bad.append("%s waits for %s" % (package, ", ".join(sorted(more))))
             if not {"lumakit", package, "release"} <= set(jobs[checks].needs):
                 bad.append("%s does not wait for its package and the LumaKit check" % checks)
-        if before(jobs, "windows-hosts") | before(jobs, "windows-game") | before(jobs, "ffx-shaders") | before(jobs, "rt-spirv") != {"release"}:
-            bad.append("a job that could start at once waits for more than the release job")
+        for name in ("windows-hosts", "windows-game", "windows-importer", "ffx-shaders", "rt-spirv", "rt-spirv-linux"):
+            if before(jobs, name) != {"preflight", "release"}:
+                bad.append("%s could start at once and waits for more than the source check and the release job" % name)
+        if before(jobs, "preflight") or before(jobs, "release") != {"preflight"} or jobs["release"].when:
+            bad.append("the source check does not come first")
+        for name, legs in (("macos-part", "processor: [arm64, x86_64]"), ("android-part", "abi: [arm64-v8a, x86_64]")):
+            if "        %s\n" % legs not in jobs[name].text or "      fail-fast: false\n" not in jobs[name].text:
+                bad.append("%s does not build both processors at the same time" % name)
+        if before(jobs, "macos-part") - {"preflight", "release", "rt-spirv"} or before(jobs, "android-part") - {"preflight", "release", "ffx-shaders"}:
+            bad.append("a processor's part waits for another build")
+        head = workflow.partition("\njobs:\n")[0]
+        if ("  group: release-${{ inputs.dry_run && 'dry-run-' || '' }}${{ !inputs.dry_run && inputs.tag || github.ref_name }}\n"
+                "  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}\n") not in head:
+            bad.append("a run waits behind one nobody needs, or a tag's run can be ended")
         for kind, outputs in (("a release", RELEASE), ("a pre-release", BETA), ("a dry run", DRY)):
             mods = outputs["release"]["mods"] == "ON"
             for failing in [()] + [(name,) for name in jobs]:
@@ -121,7 +135,7 @@ def graph_faults(workflow):
                         bad.append("%s: %s is not built" % (what, package))
                 if done["release"] == "success" and done["denoiser-check"] == "skipped":
                     bad.append("%s: nobody asks for the denoiser's archives" % what)
-                if done["release"] != "success" and set(done.values()) != {"failure", "skipped"}:
+                if done["release"] != "success" and {v for n, v in done.items() if n != "preflight"} - {"failure", "skipped"}:
                     bad.append("%s: something goes on without the release job" % what)
                 built = outputs["denoiser-plan"]["build"] == "true" and done["denoiser-plan"] == "success"
                 if (done["denoiser-windows"] != "skipped") != built:
@@ -139,6 +153,13 @@ for what, taken, given in (
         ("a Linux package that waits for LumaKit", "needs: [release, ffx-shaders, rt-spirv-linux]", "needs: [release, lumakit, ffx-shaders, rt-spirv-linux]"),
         ("an Android app that waits for the Windows programs", "    needs: [release, ffx-shaders]\n    runs-on: ubuntu-24.04\n",
          "    needs: [release, ffx-shaders, windows-hosts]\n    runs-on: ubuntu-24.04\n"),
+        ("a release job that does not wait for the source check", "    name: Release\n    needs: preflight\n", "    name: Release\n"),
+        ("a release that goes on after a failed source check", "    name: Release\n    needs: preflight\n", "    name: Release\n    needs: preflight\n    if: ${{ always() }}\n"),
+        ("a Mac app built for one processor", "processor: [arm64, x86_64]", "processor: [arm64]"),
+        ("a Mac app put together without its halves", "needs: [release, rt-spirv, macos-part]", "needs: [release, rt-spirv]\n    if: ${{ !cancelled() }}"),
+        ("an importer that waits for the programs", "    name: Windows importer\n    needs: release\n", "    name: Windows importer\n    needs: [release, windows-hosts]\n"),
+        ("a tag's run that another ends", "github.event_name == 'workflow_dispatch' && inputs.dry_run }}", "true }}"),
+        ("a dry run held behind an old one", "  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}", "  cancel-in-progress: false"),
         ("an upload with a LumaKit check that was left out by a failure", KIT, "(needs.lumakit.result == 'success' || needs.lumakit.result == 'skipped')"),
         ("an upload with a failed LumaKit check", " && " + KIT, ""),
         ("a pre-release nothing of goes up", KIT, "needs.lumakit.result == 'success'"),
@@ -155,6 +176,7 @@ for what, taken, given in (
 
 # ---- every check, gate and pin of the workflow, where it is: (job, or "actions/<name>"; its text)
 KEPT = (
+    ("preflight", "run: python3 -X utf8 -I tools/preflight.py"),
     ("release", 'tools/release_guard.py --repo "$GITHUB_REPOSITORY" --commit "$(git rev-parse HEAD)" $only'),
     ("release", '[ "$PUBLISH" = true ] && only='),
     ("release", "is not the version in CMakeLists.txt"),
@@ -172,8 +194,8 @@ KEPT = (
     ("windows-hosts", "uses: ./.github/actions/nasm"),
     ("windows-game", "NEBULA_REQUIRE_NASM: 'ON'"),
     ("linux", "NEBULA_REQUIRE_NASM: 'ON'"),
-    ("macos", "NEBULA_REQUIRE_NASM: 'ON'"),
-    ("android", "NEBULA_REQUIRE_NASM: 'ON'"),
+    ("macos-part", "NEBULA_REQUIRE_NASM: 'ON'"),
+    ("android-part", "NEBULA_REQUIRE_NASM: 'ON'"),
     ("actions/nasm", '"$NASM_SHA256" "$RUNNER_TEMP/nasm.zip"'),
     ("windows-game", "-Pgo -Llvm $llvm"),
     ("windows-game", "python -X utf8 -I tools/gate/pgo.py check $log"),
@@ -183,6 +205,8 @@ KEPT = (
     ("lumakit", "--verify installer/lumakit/lumakit.luma"),
     ("lumakit", "tools/lumacore/lumalink.commit"),
     ("lumakit", "cargo build --release --locked -p lumalink"),
+    ("windows-importer", "-ImporterOnly (Join-Path $env:RUNNER_TEMP 'importer')"),
+    ("windows-setup", "-Importer (Join-Path $temp 'importer')"),
     ("windows-setup", "uses: ./.github/actions/start-check-windows"),
     ("windows-setup", "programs: Nebula NebulaVk NebulaD11 Nebula-x86-64-v2 NebulaVk-x86-64-v2 NebulaD11-x86-64-v2"),
     ("windows-setup", ".\\installer\\tests\\run-setup-ci.ps1"),
@@ -205,8 +229,11 @@ KEPT = (
     ("linux", "APPIMAGE_EXTRACT_AND_RUN=1"),
     ("linux", "tools/check_mod_support_package.py"),
     ("linux", "tools/release_manifest.py"),
-    ("macos", "bash tools/diag_endpoint_local.sh"),
-    ("macos", 'echo "$LLVM_SHA256_SOURCE  $RUNNER_TEMP/llvm-project.tar.xz" | shasum -a 256 -c -'),
+    ("macos-part", "bash tools/diag_endpoint_local.sh"),
+    ("macos-part", 'echo "$LLVM_SHA256_SOURCE  $RUNNER_TEMP/llvm-project.tar.xz" | shasum -a 256 -c -'),
+    ("macos-part", "uses: ./.github/actions/llvm"),
+    ("macos-part", '-R "$RUNNER_TEMP/rt-spirv" -S'),
+    ("macos", '-P "$RUNNER_TEMP/parts"'),
     ("macos", "tools/check_macos_app.py"),
     ("macos", "- name: Start check (the app as unpacked, Metal)"),
     ("macos", "sh platform/apple/check_module.sh"),
@@ -215,18 +242,20 @@ KEPT = (
     ("macos", "tools/release_manifest.py"),
     ("macos-intel", "--start-check 300"),
     ("macos-intel", "sh platform/apple/check_module.sh"),
-    ("android", "NEBULA_REQUIRE_FSR3: 'ON'"),
-    ("android", "bash tools/diag_endpoint_local.sh"),
+    ("android-part", "NEBULA_REQUIRE_FSR3: 'ON'"),
+    ("android-part", "bash tools/diag_endpoint_local.sh"),
     ("android", "-Unsigned -ReleaseKey ''"),
     ("android", 'tools/check_fsr3_package.py "$RUNNER_TEMP"/dist/*.apk'),
     ("android", "tools/check_mod_support_package.py"),
-    ("android", '"$PWD/platform/linux/llvm-toolchain.cmake" '.replace('"$PWD', "$PWD")),
-    ("android", "--target galaxy_native_spirv galaxy_utility_spirv"),
+    ("android-part", '"$PWD/platform/linux/llvm-toolchain.cmake" '.replace('"$PWD', "$PWD")),
+    ("android-part", "--target galaxy_native_spirv galaxy_utility_spirv"),
     ("denoiser-windows", "tools/nrd_plugin/pack.py selftest"),
     ("denoiser-windows", "ctest --test-dir"),
     ("denoiser", "ctest --test-dir"),
     ("denoiser-check", 'tools/nrd_plugin/pack.py check "$RUNNER_TEMP/asked"'),
     ("actions/release-check", ".\\tools\\release_check.ps1 -Path"),
+    ("actions/release-check", "-SkipDefender -NoPrivateTerms -SkipSource\n        exit $LASTEXITCODE"),
+    ("actions/compiler-cache-save", 'tools/ci_cache.py closing "$RUNNER_TEMP" "${{ job.status }}"'),
     ("actions/release-check", 'bash tools/release_upload.sh "$TAG" "${files[@]}"'),
     ("actions/llvm", 'tools/llvm_toolchain.py get "$RUNNER_TEMP/llvm"'),
     ("actions/llvm", '" = "$LLVM_VERSION"'),

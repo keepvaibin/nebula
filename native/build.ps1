@@ -27,7 +27,7 @@ $ninja = (Get-Command ninja -ErrorAction SilentlyContinue).Source
 if (-not $ninja) { $ninja = Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe" }
 if (-not (Test-Path -LiteralPath $ninja)) { throw "Ninja was not found" }
 # CMake reads these into its own files: forward slashes.
-$llvm = $Llvm.Replace("\", "/").TrimEnd("/")
+$Llvm = $Llvm.Replace("\", "/").TrimEnd("/")
 if (-not (Test-Path -LiteralPath "$llvm/clang++.exe")) { throw "No clang++.exe in $Llvm" }
 $src = $PSScriptRoot.Replace("\", "/")
 $Petari = $Petari.Replace("\", "/")

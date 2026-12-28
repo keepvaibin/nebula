@@ -216,3 +216,11 @@ endif()
 add_custom_target(nebula_apple_programs_msl_file DEPENDS "${nebula_apple_programs_blob}")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/metal.cmake")
+# The tools a build for another processor runs (NEBULA_HOST_TOOLS), without the rest of this one: build_macos.sh -S.
+if(nebula_apple_builds_tools)
+    add_custom_target(nebula_apple_host_tools DEPENDS nebula_apple_native_spirv nebula_apple_utility_spirv
+        nebula_apple_programs_msl nebula_apple_utility_msl)
+    if(TARGET nebula_apple_spirv_cross)
+        add_dependencies(nebula_apple_host_tools nebula_apple_spirv_cross)
+    endif()
+endif()

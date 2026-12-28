@@ -1,6 +1,7 @@
 name: Release check, then the release
 description: >-
-  One package's artifact through tools/release_check.ps1, and only then onto the draft release (tools/release_upload.sh). Nothing else
+  One package's artifact through tools/release_check.ps1 (the package alone: the run's first job read the sources, with the same script,
+  before anything was built), and only then onto the draft release (tools/release_upload.sh). Nothing else
   of the release workflow adds to a release. What was checked is also written down by its SHA-256, in the artifact checked-<package>,
   which the release PC holds the release's files against before it signs (tools/release_finish.py). Windows only.
 inputs:
@@ -27,7 +28,7 @@ runs:
     - name: Release check
       shell: powershell
       run: |
-        .\tools\release_check.ps1 -Path (Join-Path $env:RUNNER_TEMP 'dist') -SkipDefender -NoPrivateTerms
+        .\tools\release_check.ps1 -Path (Join-Path $env:RUNNER_TEMP 'dist') -SkipDefender -NoPrivateTerms -SkipSource
         exit $LASTEXITCODE
     - name: What was checked
       shell: bash

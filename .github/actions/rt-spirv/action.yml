@@ -1,28 +1,79 @@
-# The tracer's shaders for the Mac app (platform/apple/build_macos.sh -R). A Mac has no dxc: a Windows runner compiles every tracer
-# shader to SPIR-V with each register at its Metal place (tools/dev/translate_rt_shaders_msl.py bound), and the Mac job turns that
-# into MSL, which Apple's compiler checks. The workflow's env names the DXC archive and its SHA-256 (release.yml, apple.yml).
-name: The tracer's SPIR-V for Metal
-description: Compiles the ray tracer's shaders to SPIR-V at their Metal places and keeps them as the artifact rt-spirv-metal
+# The tracer's shaders for a system whose build machine has no DirectX Shader Compiler: the Mac app (platform/apple/build_macos.sh -R) and
+# the Linux package (platform/linux/build_linux.sh -r). A Windows runner compiles every tracer shader to SPIR-V: for the Mac with each
+# register at its Metal place (tools/dev/translate_rt_shaders_msl.py bound), which the Mac job turns into MSL and Apple's compiler
+# checks; for Linux as the header the renderer holds (tools/dev/compile_rt_shaders.py spirv). The workflow's env names the DXC archive and
+# its SHA-256 (check.yml, release.yml, apple.yml).
+# What a run on main made is kept under the content of everything it was made from: the whole runtime folder, where every shader and
+# every file one can include lies, the scripts that compile them, this file, and the compiler's digest. Any other byte there, and they
+# are compiled again.
+name: The tracer's SPIR-V
+description: Compiles the ray tracer's shaders to SPIR-V, or takes them as made from the same content, and keeps them as an artifact
+inputs:
+  system:
+    description: metal (the artifact rt-spirv-metal) or linux (the artifact rt-spirv-linux).
+    required: false
+    default: metal
 runs:
   using: composite
   steps:
+    - id: kept
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/rt-spirv
+        key: rt-spirv-${{ inputs.system }}-${{ env.DXC_SHA256 }}-${{ hashFiles('runtime/**', 'tools/dev/**', 'tools/pinned_download.sh', '.github/actions/rt-spirv/action.yml') }}
     - name: DirectX Shader Compiler
+      if: steps.kept.outputs.cache-hit != 'true'
       uses: ./.github/actions/dxc
     - name: Compile the tracer's shaders
+      if: steps.kept.outputs.cache-hit != 'true'
       shell: bash
+      env:
+        SYSTEM: ${{ inputs.system }}
       run: |
         out="$RUNNER_TEMP/rt-spirv"
-        python -X utf8 -I tools/dev/translate_rt_shaders_msl.py bound "$RUNNER_TEMP/dxc/bin/x64/dxc.exe" "$out"
-        # A whole run leaves the list; every shader in it has its SPIR-V.
-        shaders=$(($(wc -l < "$out/bound.tsv") - 1))
-        compiled=$(find "$out" -maxdepth 1 -name '*.spv' -size +0 | wc -l)
-        echo "$shaders shaders in bound.tsv, $compiled of them compiled"
-        [ "$shaders" -gt 0 ] && [ "$shaders" -eq "$compiled" ]
+        dxc="$RUNNER_TEMP/dxc/bin/x64/dxc.exe"
+        case "$SYSTEM" in
+        metal)
+          python -X utf8 -I tools/dev/translate_rt_shaders_msl.py bound "$dxc" "$out"
+          # Only the list and the shaders: they are what the artifact holds.
+          find "$out" -maxdepth 1 -type f ! -name '*.spv' ! -name bound.tsv -delete
+          ;;
+        linux)
+          python -X utf8 -I tools/dev/compile_rt_shaders.py spirv "$dxc" "$out/rt_shaders_spirv.h"
+          # Only the header.
+          rm -r "$out/rt_shaders_spirv_objects" "$out/rt_shaders_spirv.h.d"
+          ;;
+        *) echo "rt-spirv: no system '$SYSTEM'"; exit 1 ;;
+        esac
+    # Made now or taken as kept: whole either way.
+    - name: Every shader is there
+      shell: bash
+      env:
+        SYSTEM: ${{ inputs.system }}
+      run: |
+        out="$RUNNER_TEMP/rt-spirv"
+        if [ "$SYSTEM" = metal ]; then
+          # A whole run leaves the list; every shader in it has its SPIR-V.
+          shaders=$(($(wc -l < "$out/bound.tsv") - 1))
+          compiled=$(find "$out" -maxdepth 1 -name '*.spv' -size +0 | wc -l)
+          echo "$shaders shaders in bound.tsv, $compiled of them compiled"
+          [ "$shaders" -gt 0 ] && [ "$shaders" -eq "$compiled" ]
+        else
+          # The generator writes the header last, and only when every shader compiled.
+          tail -n 1 "$out/rt_shaders_spirv.h"
+          [ "$(wc -c < "$out/rt_shaders_spirv.h")" -gt 1000000 ]
+        fi
+    - if: steps.kept.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/rt-spirv
+        key: ${{ steps.kept.outputs.cache-primary-key }}
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
       with:
-        name: rt-spirv-metal
+        name: rt-spirv-${{ inputs.system }}
         path: |
           ${{ runner.temp }}/rt-spirv/bound.tsv
           ${{ runner.temp }}/rt-spirv/*.spv
+          ${{ runner.temp }}/rt-spirv/rt_shaders_spirv.h
         retention-days: 7
         if-no-files-found: error

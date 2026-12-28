@@ -32,16 +32,22 @@
 #   The environment variable NEBULA_VERSION_SUFFIX (-beta.<n>) gives the version its pre-release label (cmake/nebula_options.cmake).
 #                 [-Unsigned: Nebula-unsigned.apk, a release build with no signature (and no .sig), which
 #                  installer/sign-release.ps1 signs with the release key; the release workflow builds this]
+#                 [-PartsOnly <folder>: no app: step 1 alone, each ABI's libraries laid in <folder>/<ABI>. Two machines then build one
+#                  ABI each, at the same time]
+#                 [-Parts <folder>: the app from what -PartsOnly laid there, from the same commit: nothing native is compiled, and
+#                  -HostTools and -FfxShaders are not needed. Every ABI -Abis names has to be there, whole]
 #                 [-UnitTests: also the launcher's JVM tests (app/src/test), in the same Gradle run]
 #   A release publishes the two as Nebula-Android.apk and Nebula-Android.apk.sig (a beta: Nebula-Beta-Android.apk).
 param(
     [Parameter(Mandatory = $true)][string]$Deps,
     [Parameter(Mandatory = $true)][string]$Work,
-    [Parameter(Mandatory = $true)][string]$HostTools,
+    [string]$HostTools = "",
     [string]$SeedTool = "",
     [string]$Signing = "",
     [string]$Abis = "arm64-v8a,x86_64",
     [string]$FfxShaders = "",
+    [string]$PartsOnly = "",
+    [string]$Parts = "",
     [switch]$Debuggable,
     # Settings > ADVANCED (any galaxy, the Grand Stars) in every run: test builds only, never a release.
     [switch]$TestTools,
@@ -74,6 +80,10 @@ if ($NoMods) {
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 # A test build is its own app (dev.nebula.galaxy.test, app/build.gradle.kts): only a debuggable build gets that id, so
 # a harness build that is not debuggable would replace the player's game.
+if ($HostTools -eq "" -and $Parts -eq "") { throw "-HostTools is needed (or -Parts, whose libraries are built already)" }
+if (($Parts -ne "" -or $PartsOnly -ne "") -and ($Harness -ne "" -or ($Parts -ne "" -and $PartsOnly -ne ""))) {
+    throw "-Parts, -PartsOnly and -Harness exclude each other"
+}
 if ($Harness -ne "" -and -not $Debuggable) { throw "-Harness needs -Debuggable: a test build is its own app beside the game" }
 $android = Join-Path $root "platform/android"
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($onWindows) { Join-Path $env:LOCALAPPDATA "Android/Sdk" } else { Join-Path $userFolder "Android/Sdk" }
@@ -150,7 +160,37 @@ function Clear-OtherApiBuild([string]$Folder) {
 function Set-ApiStamp([string]$Folder) {
     Set-Content -Encoding ascii -NoNewline -Path (Join-Path $Folder "nebula-android-api.txt") -Value "$minimumApi"
 }
-foreach ($abi in $Abis -split ",") {
+# Every library of an ABI's folder in the app, and nothing else.
+function Get-LibraryNames([string]$Abi) {
+    $names = @("libsmg_game_plain.so", "libmain.so", "libSDL3.so", "libnebula_import.so")
+    if ($rowsModule) { $names += "libsmg_game.so" }
+    if (-not $NoMods) { $names += "libnebula_mods.so" }
+    # libadrenotools' hooks for an imported Vulkan driver (arm64 only; platform/sdl/CMakeLists.txt).
+    if ($Abi -eq "arm64-v8a") { $names += "libhook_impl.so", "libmain_hook.so" }
+    return $names
+}
+$commit = "$(& git -C $root rev-parse HEAD)".Trim()
+if ($Parts) {
+    foreach ($abi in $Abis -split ",") {
+        "== $abi, built already"
+        $from = Join-Path $Parts $abi
+        $is = "$(Get-Content -Raw -ErrorAction SilentlyContinue -LiteralPath (Join-Path $from 'part.txt'))".Trim()
+        if ($is -ne "$commit$($env:NEBULA_VERSION_SUFFIX)") { throw "$from is of '$is', not of this commit ('$commit$($env:NEBULA_VERSION_SUFFIX)')" }
+        $dest = Join-Path $jni $abi
+        if (Test-Path -LiteralPath $dest) { Remove-Item -Recurse -Force -LiteralPath $dest }
+        New-Item -ItemType Directory -Force $dest | Out-Null
+        foreach ($name in Get-LibraryNames $abi) { Copy-Item -LiteralPath (Join-Path $from $name) -Destination $dest }
+        if ($rowsModule) {
+            $facts = Join-Path $from "smg_game.luma-placement.json"
+            if ($placementFacts -and (Get-FileHash -LiteralPath $facts).Hash -ne (Get-FileHash -LiteralPath $placementFacts).Hash) {
+                throw "The ABIs' placement facts differ: $facts, $placementFacts"
+            }
+            $placementFacts = $facts
+        }
+    }
+}
+$nativeAbis = if ($Parts) { @() } else { $Abis -split "," }
+foreach ($abi in $nativeAbis) {
     $triple = @{ "arm64-v8a" = "aarch64-linux-android"; "x86_64" = "x86_64-linux-android" }[$abi]
     if (-not $triple) { throw "unknown ABI $abi" }
     "== $abi"
@@ -201,7 +241,6 @@ foreach ($abi in $Abis -split ",") {
     if ($rowsModule -and -not $placementFacts) { $placementFacts = "$module/smg_game.luma-placement.json" }
     if (-not $NoMods) { $built += "$hostBuild/libnebula_mods.so" }
     Copy-Item $built $dest -Force
-    # libadrenotools' hooks for an imported Vulkan driver (arm64 only; platform/sdl/CMakeLists.txt).
     if ($abi -eq "arm64-v8a") {
         Copy-Item "$hostBuild/adrenotools/src/hook/libhook_impl.so", "$hostBuild/adrenotools/src/hook/libmain_hook.so" $dest -Force
     }
@@ -237,6 +276,19 @@ foreach ($abi in $Abis -split ",") {
         Copy-Item "$module/luma_types/luma_types.json", "$module/luma_types/luma_functions.json", `
             "$module/luma_types/luma_numbers.json", "$module/smg_game.luma-placement.json" $testNames -Force
     }
+}
+
+if ($PartsOnly) {
+    foreach ($abi in $Abis -split ",") {
+        $to = Join-Path $PartsOnly $abi
+        if (Test-Path -LiteralPath $to) { Remove-Item -Recurse -Force -LiteralPath $to }
+        New-Item -ItemType Directory -Force $to | Out-Null
+        foreach ($name in Get-LibraryNames $abi) { Copy-Item -LiteralPath (Join-Path $jni "$abi/$name") -Destination $to }
+        if ($rowsModule) { Copy-Item -LiteralPath $placementFacts -Destination $to }
+        Set-Content -Encoding ascii -Path (Join-Path $to "part.txt") -Value "$commit$($env:NEBULA_VERSION_SUFFIX)"
+        "part: $to ($(@(Get-ChildItem -LiteralPath $to).Count) files)"
+    }
+    return
 }
 
 # The game's placement facts (GameFiles.lumaFacts): the same for every ABI, from the game's source.
@@ -295,11 +347,11 @@ $texts = [ordered]@{
     "Apache-2.0.txt" = @("$Deps/Vulkan-Headers-vulkan-sdk-1.4.350.1/LICENSES/Apache-2.0.txt")
 }
 foreach ($name in $texts.Keys) {
-    $parts = foreach ($file in $texts[$name]) {
+    $pieces = foreach ($file in $texts[$name]) {
         if (-not (Test-Path $file)) { throw "license text missing: $file" }
         [IO.File]::ReadAllText($file)
     }
-    [IO.File]::WriteAllText((Join-Path $licenses $name), ($parts -join "`n`n"), [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $licenses $name), ($pieces -join "`n`n"), [Text.UTF8Encoding]::new($false))
 }
 
 # Every activity method the native code calls by name (platform/sdl: call_activity("name"), ActivityCall{"name", ...})

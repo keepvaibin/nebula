@@ -6,9 +6,12 @@ signatures. The keys and the private terms never leave that PC.
 ## Before the tag
 
 1. The release notes are in `.github/release-notes/<version>.md`, the version is in `CMakeLists.txt`.
-2. The commit is on `main` and its [Check](../.github/workflows/check.yml) run is green. The release refuses any other commit.
-3. Run the [Release](../.github/workflows/release.yml) workflow by hand on `main` with **dry run**. It builds and checks
-   everything and uploads nothing. A run on `main` is also what fills the caches a tag reads; a tag's own run writes none.
+2. `python -X utf8 tools/preflight.py` passes. It is what both workflows run first: the release check's scan of the sources and the tests of
+   the release's own tools. Nothing is compiled before it passed.
+3. The commit is on `main` and its [Check](../.github/workflows/check.yml) run is green. The release refuses any other commit.
+4. Run the [Release](../.github/workflows/release.yml) workflow by hand on `main` with **dry run**. It builds and checks
+   everything and uploads nothing. A run on `main` is also what fills the caches a tag reads; a tag's own run writes none. A newer dry run of the same branch ends
+   the older one. Nothing ends a tag's run.
 
 ## The release
 
@@ -43,10 +46,16 @@ with the SHA-256 it has on the PC, or it is not uploaded.
 | --- | --- |
 | A pre-release (`-beta.N`) | No mod support, so the LumaKit check is left out. The other checks stay. An out-of-date speed profile is told, not judged. |
 | A dry run | Builds and checks all, makes no release. |
+| The source check fails | Nothing is built. |
 | LumaKit's check fails | Nothing goes on the draft. |
 | One package fails | The others go on the draft. `release_finish.py` signs nothing until the whole run is green. |
 | The tag's run a second time | The draft is kept, its files are replaced, old signatures are taken away. |
 | The release is published | Nothing can be added to it any more. Make a new version. |
+
+The Mac app and the Android app are built one processor to a machine and joined (`platform/apple/build_macos.sh -S` and `-P`,
+`platform/android/build_apk.ps1 -PartsOnly` and `-Parts`), and Setup's importer is built while the programs are
+(`installer/build-native-setup.ps1 -ImporterOnly` and `-Importer`). Without those options each script builds the whole package on
+one PC, as before.
 
 The ray tracing denoiser plug-in is built only when something that goes into it changed since the release its archives are on
 (`tools/denoiser_plan.py`). The archives players download are fetched and checked in every run. **Rebuild denoiser** in the workflow's

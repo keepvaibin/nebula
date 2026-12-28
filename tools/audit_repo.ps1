@@ -56,7 +56,8 @@ foreach ($RelativePath in $TrackedFiles) {
         continue
     }
 
-    $File = Get-Item -LiteralPath $FullPath
+    # -Force: on Linux a name that begins with a dot is a hidden file, which Get-Item passes over without it.
+    $File = Get-Item -LiteralPath $FullPath -Force
     # The shader-cache seed is DXBC that Nebula generates.
     if ($RelativePath -like 'installer/shadercache-seed/*') {
         if ($File.Length -gt 16MB) { $Failures.Add("Shader-cache seed larger than 16 MiB: $($File.FullName)") }

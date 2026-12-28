@@ -34,21 +34,27 @@ saves and the settings and installs this version (installer\native\setup_engine.
   -ShippedMods  a folder of the .luma files that come with the game (LumaKit, from LumaLink's `lumalink build` and
           `lumalink pack` of its lumakit folder): installed as luma\mods, where the game installs them into the
           player's mods folder at start
+  -ImporterOnly  no Setup: only the game importer (nebula-import.exe, nebula_import.dll), into this folder, with importer.txt beside it
+          that says which commit and version it is. Only -Version goes with it
+  -Importer  the folder an -ImporterOnly run of the same commit and version made: Setup packs that importer and Rust is not needed. Two
+          machines then build at the same time what is minutes of work each (.github/workflows/release.yml)
   -AuthenticodeCert  the SHA-1 thumbprint of a code-signing certificate in this PC's store (installer\authenticode.ps1):
           every program and library in the payload that has no valid signature yet, the install root's Nebula.exe and
           Setup itself are signed with it, before the payload is packed and before the release-key signature, so
           Windows Smart App Control runs them (it refuses unsigned ones it does not know: error 4551)
   -TimestampServer  the RFC 3161 time-stamp server the Authenticode signatures use (the certificate authority's)
 
-Requires Git, Python, Rust (stable, MSVC target) and Visual Studio 2022 with the C++ tools. Cargo builds into
+Requires Git, Python, Rust (stable, MSVC target; not with -Importer) and Visual Studio 2022 with the C++ tools. Cargo builds into
 CARGO_TARGET_DIR when it is set, else target\ in this tree.
 #>
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Setup')]
 param(
     [Parameter(Mandatory = $true)][string]$Version,
-    [Parameter(Mandatory = $true)][string]$Bin,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Setup')][string]$Bin,
     [string]$Names = '',
-    [Parameter(Mandatory = $true)][string]$Dxc,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Setup')][string]$Dxc,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Importer')][string]$ImporterOnly,
+    [Parameter(ParameterSetName = 'Setup')][string]$Importer = '',
     [string]$ShippedMods = '',
     [switch]$NoMods,
     [string]$OutputDirectory = '',
@@ -64,7 +70,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($env:NEBULA_MODS -eq 'OFF') { $NoMods = $true }
-if (-not $NoMods -and (-not $Names -or -not $ShippedMods)) { throw '-Names and -ShippedMods are needed (or -NoMods)' }
+if (-not $ImporterOnly -and -not $NoMods -and (-not $Names -or -not $ShippedMods)) { throw '-Names and -ShippedMods are needed (or -NoMods)' }
 $installer = Split-Path -Parent $PSCommandPath
 $repo = Split-Path -Parent $installer
 $native = Join-Path $installer 'native'
@@ -73,6 +79,7 @@ if ($AuthenticodeCert) { [void](Get-AuthenticodeCertificate $AuthenticodeCert); 
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repo 'dist' }
 if (-not $SetupName) { $SetupName = if ($Version -match '-beta\.') { 'Nebula-Beta-Setup.exe' } else { 'Nebula-Setup.exe' } }
 if ($Version -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') { throw "The version must be MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta.N: $Version" }
+$numericVersion = (($Version -replace '-.*$', '') + '.0.0.0').Split('.')[0..3] -join '.'
 $work = Join-Path ([IO.Path]::GetTempPath()) ('nebula-native-' + [Guid]::NewGuid().ToString('N'))
 $gen = Join-Path $work 'gen'
 $obj = Join-Path $work 'obj'
@@ -130,10 +137,52 @@ END
     return $res
 }
 
+# nebula-import with the C runtime linked in (Setup runs it on PCs without the Visual C++ runtime) and its file
+# details: the program (Setup's import and cook) and the library (the game cooks mods' files with it).
+$importerFiles = 'nebula-import.exe', 'nebula_import.dll'
+function Build-Importer([string]$To) {
+    $importRes = Write-Resources 'nebula-import' 'Nebula game importer' 'nebula-import.exe' $false
+    $cookRes = Write-Resources 'nebula_import' 'Nebula game importer library' 'nebula_import.dll' $false @() 2
+    $cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
+    if (-not (Test-Path -LiteralPath $cargo)) { $cargo = 'cargo' }
+    Push-Location $repo
+    # Cargo reports progress on stderr.
+    $ErrorActionPreference = 'Continue'
+    try {
+        # The source paths they keep (panic texts) name no build machine's folders.
+        $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+        $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
+        $flags = @('-Ctarget-feature=+crt-static') + (@(@($cargoHome, 'cargo'), @($rustupHome, 'rustup'), @($repo, 'nebula')) |
+            ForEach-Object { "--remap-path-prefix=$($_[0])=$($_[1])" })
+        $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
+        & $cargo rustc --profile dist --locked -p nebula-import --bin nebula-import -- "-Clink-arg=$importRes"
+        if ($LASTEXITCODE -ne 0) { throw "cargo failed with exit code $LASTEXITCODE" }
+        & $cargo rustc --profile dist --locked -p nebula-import --lib -- "-Clink-arg=$cookRes"
+        if ($LASTEXITCODE -ne 0) { throw "cargo failed with exit code $LASTEXITCODE" }
+    } finally {
+        Remove-Item Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue
+        $ErrorActionPreference = 'Stop'
+        Pop-Location
+    }
+    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'target' }
+    foreach ($name in $importerFiles) { Copy-Item -LiteralPath (Join-Path $targetDir "dist\$name") -Destination (Join-Path $To $name) }
+}
+
 try {
+    $commit = (& git -C $repo rev-parse HEAD).Trim()
+    if ($ImporterOnly) {
+        . (Join-Path $repo 'tools\enter_msvc_environment.ps1')
+        New-Item -ItemType Directory -Force $ImporterOnly | Out-Null
+        Build-Importer $ImporterOnly
+        [IO.File]::WriteAllText((Join-Path $ImporterOnly 'importer.txt'), "$commit $Version`n", $utf8)
+        return
+    }
+    if ($Importer) {
+        $is = (Get-Content -LiteralPath (Join-Path $Importer 'importer.txt') -Raw).Trim()
+        if ($is -ne "$commit $Version") { throw "The importer in $Importer is of '$is', not of '$commit $Version'" }
+    }
     # Every platform's release items (permissions, usage texts, file and link associations) are in the tree.
     Invoke-Checked python @((Join-Path $repo 'tools\check_platform_items.py'), $repo)
-    $commit = (& git -C $repo rev-parse HEAD).Trim()
     if ((& git -C $repo status --porcelain).Length -ne 0) { Write-Warning 'The tree has uncommitted changes; the package records HEAD.' }
     foreach ($name in 'bin\x64\dxc.exe', 'bin\x64\dxcompiler.dll', 'bin\x64\dxil.dll', 'LICENSE-MS.txt', 'LICENCE-MIT.txt', 'LICENSE-LLVM.txt') {
         if (-not (Test-Path -LiteralPath (Join-Path $Dxc $name))) { throw "The compiler folder has no $name" }
@@ -221,15 +270,14 @@ try {
     }
 
     # build_info.h: what Setup and the install root's Nebula.exe know of this release.
-    $numericVersion = (($Version -replace '-.*$', '') + '.0.0.0').Split('.')[0..3] -join '.'
     $publicKey = (Get-Content -LiteralPath (Join-Path $installer 'release-public-key.xml') -Raw).Trim()
     # The store version the importer writes and the game reads (one file for all of them).
     $storeVersion = [uint32](Get-Content -LiteralPath (Join-Path $repo 'runtime\include\galaxy\store_version.inc') -Raw).Trim()
     # The free room an import needs: COOKED_GAME and its 256 MiB to spare (ROOM_NEEDED), as the importer asks it.
-    $importer = Get-Content -LiteralPath (Join-Path $repo 'crates\nebula-import\src\lib.rs') -Raw
-    if ($importer -notmatch 'pub const COOKED_GAME: u64 = ([0-9_]+);') { throw 'nebula-import names no COOKED_GAME' }
+    $importerSource = Get-Content -LiteralPath (Join-Path $repo 'crates\nebula-import\src\lib.rs') -Raw
+    if ($importerSource -notmatch 'pub const COOKED_GAME: u64 = ([0-9_]+);') { throw 'nebula-import names no COOKED_GAME' }
     $roomNeeded = [long]$Matches[1].Replace('_', '')
-    if ($importer -notmatch 'pub const ROOM_NEEDED: u64 = COOKED_GAME \+ \(256 << 20\);') { throw 'ROOM_NEEDED is not COOKED_GAME and 256 MiB' }
+    if ($importerSource -notmatch 'pub const ROOM_NEEDED: u64 = COOKED_GAME \+ \(256 << 20\);') { throw 'ROOM_NEEDED is not COOKED_GAME and 256 MiB' }
     $roomNeeded += 256MB
     [IO.File]::WriteAllText((Join-Path $gen 'build_info.h'), @"
 #pragma once
@@ -267,34 +315,11 @@ inline constexpr long long kRoomNeeded = $roomNeeded;
     }
     foreach ($file in $crtFiles) { Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $app $file.Name) }
 
-    # nebula-import with the C runtime linked in (Setup runs it on PCs without the Visual C++ runtime) and its file
-    # details: the program (Setup's import and cook) and the library (the game cooks mods' files with it).
-    $importRes = Write-Resources 'nebula-import' 'Nebula game importer' 'nebula-import.exe' $false
-    $cookRes = Write-Resources 'nebula_import' 'Nebula game importer library' 'nebula_import.dll' $false @() 2
-    $cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
-    if (-not (Test-Path -LiteralPath $cargo)) { $cargo = 'cargo' }
-    Push-Location $repo
-    # Cargo reports progress on stderr.
-    $ErrorActionPreference = 'Continue'
-    try {
-        # The source paths they keep (panic texts) name no build machine's folders.
-        $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
-        $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
-        $flags = @('-Ctarget-feature=+crt-static') + (@(@($cargoHome, 'cargo'), @($rustupHome, 'rustup'), @($repo, 'nebula')) |
-            ForEach-Object { "--remap-path-prefix=$($_[0])=$($_[1])" })
-        $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
-        & $cargo rustc --profile dist --locked -p nebula-import --bin nebula-import -- "-Clink-arg=$importRes"
-        if ($LASTEXITCODE -ne 0) { throw "cargo failed with exit code $LASTEXITCODE" }
-        & $cargo rustc --profile dist --locked -p nebula-import --lib -- "-Clink-arg=$cookRes"
-        if ($LASTEXITCODE -ne 0) { throw "cargo failed with exit code $LASTEXITCODE" }
-    } finally {
-        Remove-Item Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue
-        $ErrorActionPreference = 'Stop'
-        Pop-Location
+    if ($Importer) {
+        foreach ($name in $importerFiles) { Copy-Item -LiteralPath (Join-Path $Importer $name) -Destination (Join-Path $app $name) }
+    } else {
+        Build-Importer $app
     }
-    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'target' }
-    Copy-Item -LiteralPath (Join-Path $targetDir 'dist\nebula-import.exe') -Destination (Join-Path $app 'nebula-import.exe')
-    Copy-Item -LiteralPath (Join-Path $targetDir 'dist\nebula_import.dll') -Destination (Join-Path $app 'nebula_import.dll')
     # What LumaLink matches this Nebula by (luma\target.json) and what it serves (luma\capabilities.json), read from the
     # luma folder's own self-description and services list by the importer just built.
     if (-not $NoMods) {

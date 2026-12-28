@@ -216,10 +216,14 @@ with tempfile.TemporaryDirectory(prefix="pinned-tools-") as root:
 
     # ---- tools/ci_cache.py opened, closing
     BIG = 1000
-    for case, kept, used, new, worth, left in (
+    # Behind GitHub's word for how the job ended: a cancelled one keeps nothing, a failed one drops nothing (the entry half a build used was
+    # what the next run found, 12-27).
+    for case, kept, used, new, worth, left, *ended in (
             ("a build of nothing new", 20, 20, 0, False, 20), ("a build with much new", 20, 20, 5, True, 25), ("a build with one file new", 40, 40, 1, False, 41),
             ("much that no build uses", 20, 10, 0, True, 10), ("the first build", 0, 0, 6, True, 6), ("a build that compiled nothing", 20, 0, 0, False, 20),
-            ("no build at all", 0, 0, 0, False, 0)):
+            ("no build at all", 0, 0, 0, False, 0),
+            ("a cancelled build that used half", 20, 10, 5, False, 25, "cancelled"), ("a cancelled first build", 0, 0, 6, False, 6, "cancelled"),
+            ("a failed build that used half", 20, 10, 0, False, 20, "failure"), ("a failed build with much new", 20, 10, 5, True, 25, "failure")):
         temp = pathlib.Path(tempfile.mkdtemp(dir=root))
         cache = temp / "sccache"
         for i in range(kept):
@@ -234,9 +238,10 @@ with tempfile.TemporaryDirectory(prefix="pinned-tools-") as root:
             (cache / "b").mkdir(parents=True, exist_ok=True)
             (cache / "b" / ("n%d" % i)).write_bytes(b"x" * BIG)
             os.utime(cache / "b" / ("n%d" % i), (mark, mark))
-        done, said = quiet(ci_cache.closing, temp)
+        done, said = quiet(ci_cache.closing, temp, *(ended or ["success"]))
         have = sum(1 for p in cache.rglob("*") if p.is_file()) if cache.is_dir() else 0
         check(isinstance(done, tuple) and done[0] == worth and have == left, "the compiler cache after %s: %r, %d files: %s" % (case, done, have, said))
+        check(isinstance(quiet(ci_cache.closing, temp, "")[0], SystemExit), "planted: a job that does not say how it ended is refused")
 
     # ---- tools/fetch_commit.sh, on a repository of this test's own
     clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}

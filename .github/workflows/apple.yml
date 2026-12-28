@@ -76,7 +76,9 @@ jobs:
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
-          name: macos
+          name: macos-arm64
+          also: macos-x86_64
+          stages: macos
           size: 1536M
       - name: Build tools
         run: |

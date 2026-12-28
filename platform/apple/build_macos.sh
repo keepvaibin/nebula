@@ -5,13 +5,14 @@
 # host, the game module beside it. Nothing of another system's is in the app.
 #
 #   build_macos.sh -t <tools> -w <work folder> [-a "x86_64 arm64"] [-r] [-s <macOS SDK>] [-j <jobs>] [-x <Xcode>]
-#                  [-m <shipped mods>] [-n] [-R <tracer SPIR-V>] [-T]
+#                  [-m <shipped mods>] [-n] [-R <tracer SPIR-V>] [-T] [-S]
+#   build_macos.sh -P <folder of parts> -w <work folder> [-a "x86_64 arm64"] [-m <shipped mods>] [-n]
 #
 #   <tools>  holds toolchain/llvm (LLVM 19+), toolchain/libcxx (build_libcxx.sh's output) and deps (the dependency
 #            checkouts platform/apple/CMakeLists.txt names). cmake, ninja and cargo are taken from PATH.
 #   -a       the processors to build for (default: this machine's). Two make a universal app, which runs on Intel
-#            Macs and on Apple silicon. The build machine's own comes first: its build makes the shader tools and the
-#            shaders, which the other one takes.
+#            Macs and on Apple silicon. The build machine's own comes first: its build makes the shader tools, which the other
+#            one runs.
 #   -j       how many compiles run at once (default: the build tool's own choice).
 #   -x       an Xcode's Contents/Developer folder, for its Metal compiler, when it is not the machine's selected one:
 #            the programs are then compiled into the app's Metal libraries.
@@ -25,6 +26,12 @@
 #            turns it into the tracer's MSL (SPIRV-Cross, then Apple's compiler over every shader): the app traces on a
 #            Mac that can (macOS 14, Apple silicon or a GPU with ray tracing). Without it, or a dxc with SPIR-V code
 #            generation on the PATH (the Vulkan SDK's), the app holds no tracer shaders and ray tracing does not start.
+#   -S       the parts alone, no app: what each processor's build makes (the program, the game modules, the Metal libraries and the
+#            shader tables they go with) in <work folder>/part-<processor>. Two Macs then build one processor each, at the same time.
+#            A processor that is not this machine's needs no whole build of this machine's: only its shader tools are built.
+#   -P       the app from the parts in this folder (part-x86_64, part-arm64, made with -S from the same commit): nothing is
+#            compiled. Every part -a names must be there, and the parts' shaders must be the same to the byte: a program finds its
+#            Metal functions by their names in the libraries the app carries once.
 #   -T       after the build, the tests on this Mac's GPU: the tracer's (galaxy_rt_mtl_context_tests: every pass and water
 #            program made, none refused, a program run and timed on the GPU); a failure stops the build.
 set -eu
@@ -43,8 +50,10 @@ shipped=
 nomods=
 rt_spirv=
 rt_test=
+parts_only=
+parts=
 [ "${NEBULA_MODS:-}" = OFF ] && nomods=1
-while getopts "t:w:a:rs:j:x:m:nR:T" option; do
+while getopts "t:w:a:rs:j:x:m:nR:TSP:" option; do
     case "$option" in
     t) tools=$OPTARG ;;
     w) work=$OPTARG ;;
@@ -56,11 +65,13 @@ while getopts "t:w:a:rs:j:x:m:nR:T" option; do
     n) nomods=1 ;;
     R) rt_spirv=$OPTARG ;;
     T) rt_test=1 ;;
-    *) sed -n '6,30p' "$0" >&2; exit 2 ;;
+    S) parts_only=1 ;;
+    P) parts=$OPTARG ;;
+    *) sed -n '6,36p' "$0" >&2; exit 2 ;;
     esac
 done
-if [ -z "$tools" ] || [ -z "$work" ]; then
-    sed -n '6,30p' "$0" >&2
+if [ -z "$work" ] || { [ -z "$tools" ] && [ -z "$parts" ]; } || { [ -n "$parts" ] && [ -n "$parts_only" ]; }; then
+    sed -n '6,36p' "$0" >&2
     exit 2
 fi
 rt_option=
@@ -78,7 +89,7 @@ if [ -n "$shipped" ] && ! ls "$shipped"/*.luma > /dev/null 2>&1; then
     echo "the shipped mods folder has no .luma file: $shipped" >&2
     exit 2
 fi
-[ -n "$sdk" ] || sdk=$(xcrun --sdk macosx --show-sdk-path)
+[ -n "$sdk" ] || [ -n "$parts" ] || sdk=$(xcrun --sdk macosx --show-sdk-path)
 
 host_arch=$(uname -m)
 # The build machine's own processor first.
@@ -95,9 +106,40 @@ cargo_home=${CARGO_HOME:-$HOME/.cargo}
 rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
 export RUSTFLAGS="--remap-path-prefix=$cargo_home=cargo --remap-path-prefix=$rustup_home=rustup --remap-path-prefix=$root=nebula"
 
-host_tree=
-for arch in $ordered; do
-    common="-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$here/toolchain.cmake -DNEBULA_APPLE_LLVM=$tools/toolchain/llvm -DNEBULA_APPLE_LIBCXX=$tools/toolchain/libcxx -DNEBULA_APPLE_PLATFORM=macos -DNEBULA_APPLE_ARCH=$arch -DNEBULA_APPLE_SDK=$sdk"
+# A build for one processor: `common` is what every CMake project of it takes.
+set_common() {
+    common="-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$here/toolchain.cmake -DNEBULA_APPLE_LLVM=$tools/toolchain/llvm -DNEBULA_APPLE_LIBCXX=$tools/toolchain/libcxx -DNEBULA_APPLE_PLATFORM=macos -DNEBULA_APPLE_ARCH=$1 -DNEBULA_APPLE_SDK=$sdk"
+}
+
+# The host's build tree for one processor, configured. This machine's own makes the shader tools (host-tools in it); another
+# processor's runs them, so they are built first when no whole build of this machine's came before it.
+prepare_host() {
+    set_common "$1"
+    if [ "$1" = "$host_arch" ]; then
+        # shellcheck disable=SC2086
+        cmake -S "$here" -B "$work/macos-$1/host" $common "-DNEBULA_DEPS=$tools/deps" "-DNEBULA_METAL_DEVELOPER_DIR=$xcode" $rt_option
+        return
+    fi
+    if [ -z "$host_built" ]; then
+        (prepare_host "$host_arch")
+        # shellcheck disable=SC2086
+        cmake --build "$work/macos-$host_arch/host" --target nebula_apple_host_tools $jobs
+    fi
+    # shellcheck disable=SC2086
+    cmake -S "$here" -B "$work/macos-$1/host" $common "-DNEBULA_DEPS=$tools/deps" \
+        "-DNEBULA_HOST_TOOLS=$work/macos-$host_arch/host/host-tools" "-DNEBULA_METAL_DEVELOPER_DIR=$xcode" $rt_option
+}
+
+host_built=
+preparing=
+trap '[ -z "$preparing" ] || kill "$preparing" 2>/dev/null || true' EXIT
+[ -z "$parts" ] || building=
+for arch in ${building-$ordered}; do
+    mkdir -p "$work/macos-$arch"
+    # The host is configured while the game compiles: minutes of one core's work. Its output comes after the game's.
+    (prepare_host "$arch") > "$work/macos-$arch/host-prepare.log" 2>&1 &
+    preparing=$!
+    set_common "$arch"
     # The players' build: ThinLTO for the game module with the Itanium ABI's profile (native/CMakeLists.txt NEBULA_PGO;
     # ThinLTO alone without it; no ThinLTO where the linker cannot).
     # shellcheck disable=SC2086
@@ -111,71 +153,80 @@ for arch in $ordered; do
         cmake --build "$work/macos-$arch/game" --target smg_game smg_game_plain $jobs
     fi
     tree="$work/macos-$arch/host"
-    if [ "$arch" = "$host_arch" ]; then
-        # shellcheck disable=SC2086
-        cmake -S "$here" -B "$tree" $common "-DNEBULA_DEPS=$tools/deps" "-DNEBULA_METAL_DEVELOPER_DIR=$xcode" $rt_option
-        host_tree=$tree
-    else
-        if [ -z "$host_tree" ]; then
-            echo "a build for $arch on a $host_arch machine needs the $host_arch build too (-a \"$host_arch $arch\"): it makes the shader tools" >&2
-            exit 2
-        fi
-        # The shaders are the same for every processor: the other build's are taken as they are (as new as its own
-        # tools left them), so they are not compiled a second time.
-        mkdir -p "$tree/sdl/generated" "$tree/generated"
-        cp -Rp "$host_tree/sdl/generated/." "$tree/sdl/generated/"
-        cp -Rp "$host_tree/generated/." "$tree/generated/"
-        # shellcheck disable=SC2086
-        cmake -S "$here" -B "$tree" $common "-DNEBULA_DEPS=$tools/deps" "-DNEBULA_HOST_TOOLS=$host_tree/host-tools" \
-            "-DNEBULA_METAL_DEVELOPER_DIR=$xcode" $rt_option
-    fi
+    prepared=0
+    wait "$preparing" || prepared=$?
+    preparing=
+    cat "$work/macos-$arch/host-prepare.log"
+    [ "$prepared" = 0 ] || { echo "build_macos.sh: the $arch host could not be prepared (exit $prepared, above)" >&2; exit 1; }
     # shellcheck disable=SC2086
     cmake --build "$tree" --target nebula_native $jobs
+    [ "$arch" != "$host_arch" ] || host_built=1
     if [ -n "$rt_test" ] && [ "$arch" = "$host_arch" ]; then
         # shellcheck disable=SC2086
         cmake --build "$tree" --target galaxy_rt_mtl_context_tests $jobs
         "$tree/galaxy_rt_mtl_context_tests"
     fi
+    # Its part: what the app takes of this build, and in shaders/ what has to be the same in every part.
+    part="$work/part-$arch"
+    rm -rf "$part"
+    mkdir -p "$part/shaders"
+    cp "$tree/Nebula" "$work/macos-$arch/game/libsmg_game_plain.dylib" "$part/"
+    [ -n "$nomods" ] || cp "$work/macos-$arch/game/libsmg_game.dylib" "$part/"
+    for file in programs_2_4.metallib programs_3_0.metallib utility.metallib programs_metal.bin programs_msl.bin utility_msl/utility_msl.bin \
+        rt_shaders/rt_shaders_msl.h; do
+        [ ! -f "$tree/generated/$file" ] || cp "$tree/generated/$file" "$part/shaders/"
+    done
 done
+if [ -n "$parts_only" ]; then
+    for arch in $ordered; do echo "$work/part-$arch"; done
+    exit 0
+fi
 
 # The app: the program, and in Contents/Frameworks the game module.
 app="$work/Nebula.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
-# shellcheck disable=SC2086
-set -- $ordered
-if [ $# -gt 1 ]; then
-    programs=
-    modules=
-    plains=
-    for arch in $ordered; do
-        programs="$programs $work/macos-$arch/host/Nebula"
-        modules="$modules $work/macos-$arch/game/libsmg_game.dylib"
-        plains="$plains $work/macos-$arch/game/libsmg_game_plain.dylib"
+[ -n "$parts" ] || parts=$work
+first=
+for arch in $ordered; do
+    part="$parts/part-$arch"
+    for file in Nebula libsmg_game_plain.dylib $([ -n "$nomods" ] || echo libsmg_game.dylib); do
+        [ -f "$part/$file" ] || { echo "build_macos.sh: the $arch part has no $file: $part" >&2; exit 1; }
+        [ "$(lipo -archs "$part/$file")" = "$arch" ] || { echo "build_macos.sh: $part/$file is not for $arch: $(lipo -archs "$part/$file")" >&2; exit 1; }
     done
-    # shellcheck disable=SC2086
-    lipo -create $programs -output "$app/Contents/MacOS/Nebula"
-    if [ -z "$nomods" ]; then
-        # shellcheck disable=SC2086
-        lipo -create $modules -output "$app/Contents/Frameworks/libsmg_game.dylib"
+    # Two parts were made from the same commit with the same Metal compiler, or the second program asks for functions the libraries
+    # do not have under those names.
+    if [ -z "$first" ]; then
+        first=$part
+    elif ! diff -r "$first/shaders" "$part/shaders" > /dev/null; then
+        echo "build_macos.sh: the parts' shaders differ: they are not from one commit and one Metal compiler" >&2
+        diff -rq "$first/shaders" "$part/shaders" >&2 || true
+        exit 1
     fi
+done
+# One file for every processor of the app, this machine's first.
+join() {
+    files=
+    for arch in $ordered; do files="$files $parts/part-$arch/$1"; done
     # shellcheck disable=SC2086
-    lipo -create $plains -output "$app/Contents/Frameworks/libsmg_game_plain.dylib"
-else
-    cp "$work/macos-$1/host/Nebula" "$app/Contents/MacOS/Nebula"
-    [ -n "$nomods" ] || cp "$work/macos-$1/game/libsmg_game.dylib" "$app/Contents/Frameworks/libsmg_game.dylib"
-    cp "$work/macos-$1/game/libsmg_game_plain.dylib" "$app/Contents/Frameworks/libsmg_game_plain.dylib"
-fi
+    set -- "$2" $files
+    # shellcheck disable=SC2086
+    if [ $# -gt 2 ]; then lipo -create $files -output "$1"; else cp "$2" "$1"; fi
+    chmod 755 "$1"  # a part that came through a zip has lost it
+}
+join Nebula "$app/Contents/MacOS/Nebula"
+[ -n "$nomods" ] || join libsmg_game.dylib "$app/Contents/Frameworks/libsmg_game.dylib"
+join libsmg_game_plain.dylib "$app/Contents/Frameworks/libsmg_game_plain.dylib"
 
 # The debug map names the build machine's object files: out, before the signature. The symbol table stays (a crash report
 # reads it).
 strip -S "$app/Contents/MacOS/Nebula" "$app/Contents/Frameworks/"*.dylib
 
 # The programs' and the renderer's own Metal libraries, when the build machine had Apple's compiler to make them (the
-# same for every processor: the first build's).
+# same for every processor: held against each other above).
 for library in programs_2_4.metallib programs_3_0.metallib utility.metallib; do
-    if [ -f "$host_tree/generated/$library" ]; then
-        cp "$host_tree/generated/$library" "$app/Contents/Resources/$library"
+    if [ -f "$first/shaders/$library" ]; then
+        cp "$first/shaders/$library" "$app/Contents/Resources/$library"
     fi
 done
 

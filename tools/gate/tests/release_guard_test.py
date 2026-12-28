@@ -10,11 +10,13 @@ tools/release_guard.judge with GitHub's answers made up:
 - a green run that left jobs out (a landing's candidate on gate/**, without Windows and Android) releases nothing, whether
   main's own run failed, still runs or is not there (D-08);
 - a failed question to GitHub refuses, naming it.
-And release.yml: its first job runs the guard, and every package job needs that job.
+And release.yml: only the source check (preflight, which compiles nothing) comes before the job that runs the guard, and every package job
+needs that job.
 Exit 0 when every case holds.
 """
 import json
 import pathlib
+import re
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -75,7 +77,7 @@ if release_guard is not None:
     check(judge("o/r", "a" * 40, asker("ahead", [("completed", "success"), ("completed", "cancelled")])) is None, "a cancelled run after it changes nothing")
     why = judge("o/r", "a" * 40, asker("ahead", [("completed", "success"), ("completed", "failure")]))
     check(why is not None and "completed/failure" in why, "a newer red run is not hidden by an older green one: %s" % why)
-    check(len(LEFT_OUT) == 5, "the jobs a candidate leaves out: %s" % LEFT_OUT)
+    check(len(LEFT_OUT) == 8, "the jobs a candidate leaves out: %s" % LEFT_OUT)
     candidate = ("completed", "success", "gate/x")
     why = judge("o/r", "a" * 40, asker("identical", [candidate]))
     check(why is not None and "Windows game modules did not run" in why, "a candidate's green run alone: refused: %s" % why)
@@ -98,9 +100,11 @@ if release_guard is not None:
 text = (TREE / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 jobs = text.split("\njobs:\n", 1)[1]
 names = [l[2:-1] for l in jobs.splitlines() if l.startswith("  ") and not l.startswith("   ") and l.endswith(":")]
-check("tools/release_guard.py" in jobs.split("\n  %s:\n" % names[1])[0] if len(names) > 1 else False,
-      "release.yml's first job runs the guard")
-for name in names[1:]:
+check(names[:2] == ["preflight", "release"] and "tools/release_guard.py" in jobs.split("\n  release:\n")[1].split("\n  %s:\n" % names[2])[0],
+      "release.yml's first job after the source check runs the guard: %s" % names[:3])
+check("tools/preflight.py" in jobs.split("\n  release:\n")[0] and "build" not in "".join(re.findall(r"(?m)^        run: .*$", jobs.split("\n  release:\n")[0])),
+      "the job before it is the source check alone")
+for name in names[2:]:
     body = jobs.split("\n  %s:\n" % name, 1)[1]
     needs = next((l for l in body.splitlines() if l.startswith("    needs:")), "")
     check("release" in needs.replace("[", " ").replace("]", " ").replace(",", " ").split(),

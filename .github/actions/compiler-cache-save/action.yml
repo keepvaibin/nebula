@@ -2,7 +2,8 @@ name: Compiler cache, saved
 description: >-
   The end of a job that used the compiler-cache action: its hits and misses, and on main the cache as this build used it, when it is
   something else than the entry that is kept already (tools/ci_cache.py closing). The caller says `if: always() &&
-  steps.cache.outputs.key != ''`, so that a failed build's objects are kept too.
+  steps.cache.outputs.key != ''`, so that a failed build's objects are kept too: beside what was kept before, not in its place. A job
+  that was cancelled keeps nothing: a build ended half-way used half of the entry, and the next run would find only that half.
 inputs:
   key:
     description: The compiler-cache step's output `key`.
@@ -23,7 +24,7 @@ runs:
         sccache --stop-server > /dev/null || true
         python=python3
         [ "$RUNNER_OS" != Windows ] || python=python
-        "$python" -X utf8 -I tools/ci_cache.py closing "$RUNNER_TEMP"
+        "$python" -X utf8 -I tools/ci_cache.py closing "$RUNNER_TEMP" "${{ job.status }}"
     - if: always() && github.ref == 'refs/heads/main' && steps.close.outputs.worth == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
       with:

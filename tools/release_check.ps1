@@ -1,4 +1,5 @@
-# release_check.ps1 -Path <folder> [-Installer <file>...] [-Allow <file>] [-RequireSigned] [-SkipDefender] [-NoPrivateTerms] [-NotSignedYet] [-ReleaseNotes <file>...]
+# release_check.ps1 -Path <folder> [-Installer <file>...] [-Allow <file>] [-RequireSigned] [-SkipDefender] [-SkipSource] [-NoPrivateTerms] [-NotSignedYet] [-ReleaseNotes <file>...]
+# release_check.ps1 -SourceOnly [-NoPrivateTerms]
 # The gate every release folder passes before it is published: release.yml runs it on every package before it puts it on
 # the release, and installer/sign-release.ps1 runs it on the release's packages before it signs any. It checks, and exits 1
 # listing each failure:
@@ -34,7 +35,10 @@
 #      The same personal-detail checks (paths, e-mail, MAC, private terms; not the environment names, which the test tools hold
 #      on purpose) run over every text file git tracks in this repository, except third_party/ and docs/licenses/ (their authors'
 #      details). There a path, e-mail or MAC finding is let through when its line or the line above it says
-#      "release-check: allow": a test's made-up text, marked where it is written. -SkipSource leaves the tracked files out.
+#      "release-check: allow": a test's made-up text, marked where it is written.
+#      The sources (1 and these files) are checked alone, with no package, by -SourceOnly, in Windows PowerShell and in PowerShell 7 on any
+#      system: the first job of check.yml and release.yml (tools/preflight.py), before anything is compiled. -SkipSource
+#      leaves them out: release.yml's package checks, which run only after that job passed on the same commit.
 #      An .exe with a PAYLOAD resource (Nebula Setup's zip of what it installs), named by -Installer or lying in -Path, is an
 #      installer: its entries are unpacked and checked as shipped files by 2, 3 and 5, its own bytes are read with the
 #      payload's left out (read as zeros), and its .sig is held to 4's rule. A file both in -Path and named by -Installer
@@ -61,6 +65,7 @@ param(
     [switch]$RequireSigned,
     [switch]$SkipDefender,
     [switch]$SkipSource,
+    [switch]$SourceOnly,
     [switch]$NoPrivateTerms,
     [switch]$NotSignedYet
 )
@@ -89,7 +94,8 @@ foreach ($page in $ReleaseNotes) {
         if ($rows -eq 0) { $failures.Add("$name line $($i + 1): an empty table") }
     }
 }
-if (-not $Path) {
+if ($SourceOnly -and ($Path -or $SkipSource -or $Installer.Count)) { Write-Output "release_check: -SourceOnly checks the sources and nothing else"; exit 1 }
+if (-not $Path -and -not $SourceOnly) {
     if (-not $ReleaseNotes.Count) { $failures.Add("nothing to check: give -Path or -ReleaseNotes") }
     if ($failures.Count -ne 0) {
         Write-Output "release_check: $($failures.Count) failure(s) in the release notes"
@@ -101,23 +107,23 @@ if (-not $Path) {
 }
 
 # ---- 1. One build ------------------------------------------------------------------------------------------------------
-foreach ($folder in @("native", "runtime", "platform")) {
+foreach ($folder in @($(if (-not $SkipSource) { "native", "runtime", "platform" }))) {
     $root = Join-Path $repo $folder
     if (-not (Test-Path -LiteralPath $root)) { $failures.Add("$folder is missing"); continue }
     # Filtered by Where-Object: Windows PowerShell 5.1 ignores -Include together with -LiteralPath and lists every file.
     foreach ($source in Get-ChildItem -LiteralPath $root -Recurse -File |
                         Where-Object { $_.Extension -in ".cpp", ".h", ".hpp", ".c", ".inc", ".mm", ".kt", ".java" }) {
-        if ($source.BaseName -like "*_tests" -or $source.FullName -like "*\third_party\*") { continue }
-        $text = [IO.File]::ReadAllText($source.FullName)
         $relative = $source.FullName.Substring($repo.Length + 1)
+        if ($source.BaseName -like "*_tests" -or $relative -match '(^|[\\/])third_party[\\/]') { continue }
+        $text = [IO.File]::ReadAllText($source.FullName)
         foreach ($name in @("NEBULA_DEV", "NEBULA_RELEASE", "NEBULA_OPTION_TEST_", "tools/test_driver")) {
             if ($text.Contains($name)) { $failures.Add("$relative names ${name}: a release and a test run use the same source") }
         }
     }
 }
-foreach ($cmake in Get-ChildItem -LiteralPath $repo -Recurse -File |
+foreach ($cmake in $(if (-not $SkipSource) { Get-ChildItem -LiteralPath $repo -Recurse -File |
                    Where-Object { ($_.Name -eq "CMakeLists.txt" -or $_.Extension -eq ".cmake") -and
-                                  $_.FullName -notlike "*\third_party\*" -and $_.FullName -notlike "*\build*" }) {
+                                  $_.FullName.Substring($repo.Length) -notmatch '[\\/](third_party[\\/]|build)' } })) {
     $text = [IO.File]::ReadAllText($cmake.FullName)
     if ($text -match 'NEBULA_DEV|NEBULA_RELEASE') {
         $failures.Add("$($cmake.FullName.Substring($repo.Length + 1)) defines a build kind: there is one build")
@@ -129,7 +135,7 @@ $prefixes = @("GALAXY_TEST_", "NEBULA_OPTION_TEST_", "NEBULA_TEST_", "NEBULA_DEV
               "GALAXY_PRESENT_SNAPSHOT", "GALAXY_INTERP_SNAPSHOT", "GALAXY_AUDIO_WAV", "GALAXY_HIDE_WINDOW",
               "GALAXY_BOOT_FAST", "GALAXY_PROFILE_GAME", "GALAXY_INSPECT_", "GALAXY_CRASH_DUMP_DIR", "GALAXY_VK_")
 $terms = New-Object System.Collections.Generic.List[string]
-$privateTerms = Join-Path $env:USERPROFILE ".nebula-release-key\private-terms.txt"
+$privateTerms = Join-Path "$(if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME })" (Join-Path ".nebula-release-key" "private-terms.txt")
 if ($NoPrivateTerms) {
     $notes.Add("the personal terms were not checked here (-NoPrivateTerms): installer/sign-release.ps1 checks them before it signs")
 } elseif (Test-Path -LiteralPath $privateTerms) {
@@ -233,6 +239,29 @@ public static class NebulaReleaseScan
         if (fault != null) results.Add(fault);
     }
 
+    // Many files at once, on every processor; the findings come in the files' order.
+    public static List<string> ScanFiles(string[] paths, string[] labels, NebulaScanOptions options)
+    {
+        var found = new List<string>[paths.Length];
+        // The largest first and one at a time to each processor, so that none of them is started last.
+        var order = new List<KeyValuePair<long, int>>();
+        for (int i = 0; i < paths.Length; i++) order.Add(new KeyValuePair<long, int>(-new FileInfo(paths[i]).Length, i));
+        order.Sort((x, y) => x.Key != y.Key ? x.Key.CompareTo(y.Key) : x.Value.CompareTo(y.Value));
+        int next = -1;
+        System.Threading.Tasks.Parallel.For(0, Environment.ProcessorCount, worker =>
+        {
+            int at;
+            while ((at = System.Threading.Interlocked.Increment(ref next)) < order.Count)
+            {
+                int i = order[at].Value;
+                found[i] = ScanFile(paths[i], labels[i], options);
+            }
+        });
+        var all = new List<string>();
+        foreach (List<string> one in found) all.AddRange(one);
+        return all;
+    }
+
     public static List<string> ScanFile(string path, string label, NebulaScanOptions options)
     {
         List<string> results = new List<string>();
@@ -284,7 +313,8 @@ public static class NebulaReleaseScan
             if (ScanPngText(png, label, o, results)) return;
             stream = new MemoryStream(png);
         }
-        byte[] buffer = new byte[Chunk + Overlap];
+        // No longer than the file and one byte (which shows its end): thousands of small sources need no 8 MiB each.
+        byte[] buffer = new byte[stream.CanSeek ? (int)Math.Max(4096, Math.Min(Chunk + Overlap, stream.Length - stream.Position + 1)) : Chunk + Overlap];
         int ahead = 0, more;
         while (ahead < 4 && (more = stream.Read(buffer, ahead, 4 - ahead)) > 0) ahead += more;
         if (ahead == 4 && StartsAsMacProgram(buffer))
@@ -884,7 +914,11 @@ public static class NebulaReleaseScan
 }
 '@
 if (-not ('NebulaReleaseScan' -as [type])) {
-    Add-Type -TypeDefinition $scanner -ReferencedAssemblies "System.IO.Compression"
+    # Windows PowerShell adds .NET's own assemblies by itself; PowerShell 7 has them taken apart and takes only the ones that are named.
+    $assemblies = if ($PSVersionTable.PSVersion.Major -lt 6) { @("System.IO.Compression") } else {
+        @("System.IO.Compression", "System.Collections", "System.Linq", "System.Memory", "System.Runtime", "System.Security.Cryptography",
+          "System.Text.RegularExpressions", "System.Threading", "System.Threading.Tasks.Parallel", "netstandard") }
+    Add-Type -TypeDefinition $scanner -ReferencedAssemblies $assemblies
 }
 $options = New-Object NebulaScanOptions
 $options.Prefixes = [string[]]$prefixes
@@ -894,14 +928,14 @@ $options.PackageRules = $true
 
 # ---- 2b. The files git tracks --------------------------------------------------------------------------------------------
 if ($SkipSource) {
-    $notes.Add("tracked files were not scanned (-SkipSource)")
+    $notes.Add("the sources were not checked here (-SkipSource): -SourceOnly checks them")
 } else {
     $sourceOptions = New-Object NebulaScanOptions
     $sourceOptions.Terms = $options.Terms
     $sourceOptions.Allow = $options.Allow
     $sourceOptions.LineMarkers = $true
-    $gitExe = Join-Path $env:ProgramFiles "Git\cmd\git.exe"
-    if (-not (Test-Path -LiteralPath $gitExe)) {
+    $gitExe = if ($env:ProgramFiles) { Join-Path $env:ProgramFiles "Git\cmd\git.exe" } else { "" }
+    if ($gitExe -eq "" -or -not (Test-Path -LiteralPath $gitExe)) {
         $found = Get-Command git -ErrorAction SilentlyContinue
         $gitExe = if ($null -ne $found) { $found.Source } else { "" }
     }
@@ -914,17 +948,32 @@ if ($SkipSource) {
         } else {
             $vendored = 0
             $unread = 0
+            $read = New-Object System.Collections.Generic.List[string]
+            $names = New-Object System.Collections.Generic.List[string]
             $binaryName = '\.(png|jpe?g|gif|ico|webp|ttf|otf|woff2?|zip|7z|gz|bin|dds|ktx2?|mp4|ogg|wav|jar|aar|dll|exe|lib|a|so|pdf)$'
             foreach ($relative in $tracked) {
                 if ($relative -like "third_party/*" -or $relative -like "docs/licenses/*" -or $relative -match $binaryName) { $vendored++; continue }
                 $full = Join-Path $repo $relative
                 if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { $unread++; continue }
-                foreach ($finding in [NebulaReleaseScan]::ScanFile($full, "source " + $relative, $sourceOptions)) { $failures.Add($finding) }
+                $read.Add($full); $names.Add("source " + $relative)
             }
+            foreach ($finding in [NebulaReleaseScan]::ScanFiles($read.ToArray(), $names.ToArray(), $sourceOptions)) { $failures.Add($finding) }
+            if ($read.Count -eq 0) { $failures.Add("not one tracked file was read") }
             if ($vendored -ne 0) { $notes.Add("$vendored tracked files (third_party/, docs/licenses/, binary pictures, fonts and archives) were not scanned: they hold their authors' details or arbitrary bytes") }
             if ($unread -ne 0) { $notes.Add("$unread tracked paths could not be opened (deleted in the tree, or a name outside the console code page)") }
         }
     }
+}
+
+if ($SourceOnly) {
+    foreach ($note in $notes) { Write-Output "release_check: note: $note" }
+    if ($failures.Count -ne 0) {
+        Write-Output "release_check: $($failures.Count) failure(s) in the sources"
+        $failures | ForEach-Object { Write-Output "  $_" }
+        exit 1
+    }
+    Write-Output "release_check: the sources passed ($($read.Count) tracked files read: one build, no user paths, e-mail or MAC addresses$(if (-not $NoPrivateTerms) { ' or personal terms' }))"
+    exit 0
 }
 
 $root = (Resolve-Path -LiteralPath $Path).Path

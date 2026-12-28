@@ -275,8 +275,8 @@ class Rule(unittest.TestCase):
                         "the wait prints what it reads: %s" % shown)
 
     def test_nightly_changes_nothing(self):
-        jobs = green("Windows (three renderers, unit tests)", "Windows game modules") + [
-            job("Windows (three renderers, unit tests)", conclusion="failure"), job("Windows game modules", "in_progress")]
+        jobs = green("Windows (three renderers)", "Windows game modules") + [
+            job("Windows (three renderers)", conclusion="failure"), job("Windows game modules", "in_progress")]
         world = World(runs_of(jobs))
         code, lines, _ = drive(self, world)
         self.assertEqual((code, world.moved, world.slept, world.reruns), (0, [SHA], 0, []), "\n".join(lines))

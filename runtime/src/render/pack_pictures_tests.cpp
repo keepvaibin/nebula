@@ -255,7 +255,16 @@ void test_changed_in_play(const std::filesystem::path& root) {
         };
         for (std::size_t at = 0; at < changes.size(); ++at) {
             const Change& change = changes[at];
-            if (change.gone >= 0) std::filesystem::remove_all(folder(static_cast<std::uint32_t>(change.gone)));
+            // Windows refuses a file a loader has open at that moment: asked again until the whole folder is gone.
+            if (change.gone >= 0) {
+                const std::filesystem::path gone = folder(static_cast<std::uint32_t>(change.gone));
+                expect(galaxy::test_wait([&gone] {
+                           std::error_code error;
+                           std::filesystem::remove_all(gone, error);
+                           return !std::filesystem::exists(gone, error) && !error;
+                       }),
+                       "changed in play: a pack's folder is deleted");
+            }
             if (at + 1u == changes.size()) write_pack(1u);
             settings.packs.clear();
             std::vector<int> want(kNames, -1);
