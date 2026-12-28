@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-12-28 11:10. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-12-28 11:36. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 167 of 173 (97%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -548,7 +548,7 @@ No tool was mended.
 - 2026-12-17 D-28: Compressed shader programs (locked decision 6.1, miniz in runtime/src/render) are waived for v2: shader programs ship as they are built (because the owner's sign-off of 2026-12-17 (UNIFIED-DIRECTIVE-2026-12-17, item 4) waives the optional extra)
 - 2026-12-17 D-28: BC6H sky transcoding (locked decision 6.3) is waived for v2 (because the owner's sign-off of 2026-12-17 waives it; Agent 2's retirement of the dead sky (A-002, C-02) takes its place)
 
-## Checks changed during the run (536)
+## Checks changed during the run (549)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -1086,6 +1086,19 @@ No tool was mended.
 - 2026-12-27 v2.0.1 tools/gate/tests/github_rule_test.py: the jobs' new names (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
 - 2026-12-27 v2.0.1 tools/gate/tests/github_after_test.py: the nightly jobs are named one by one, was a count of three (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
 - 2026-12-27 v2.0.1 tools/gate/tests/gate_github_test.py: the Windows job's new name (allowed by the user, 2026-12-27 (order on the build times and a source check before every build))
+- 2026-12-28 v2.0.2 tools/gate/tests/fsr3_build_test.py: the Linux job is read in its two parts, the program's and the packing one (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 tools/gate/tests/github_rule_test.py: the jobs' new names (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 tools/gate/tests/preflight_test.py: the job that runs the source check is given for each workflow: release.yml runs it as the first step of its release job (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 tools/gate/tests/release_graph_test.py: the jobs and what they wait for as they are now: the Linux and Mac parts, the source check inside the release job (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 tools/gate/tests/release_guard_test.py: the source check is the step before the guard in the same job, was the job before it (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 tools/gate/tests/release_workflow_test.py: the Mac parts by processor and half, the Linux header in the part that compiles (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 tools/gate/tests/release_check_source_test.py: the scanner's file is one more the check needs (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 tools/gate/tests/release_finish_test.py: the stand-in for gh takes a time limit (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 tools/gate/tests/sign_release_test.py: the stand-ins take the cached downloads and the digests of the checked run (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 .github/workflows/check.yml: the Linux and Mac builds are split into parts on runners of their own, the shader tools come from an action (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 .github/workflows/release.yml: the source check is the first step of the release job; the Windows programs, the Linux package and the Mac app are built in parts (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 tools/gate/github_jobs.tsv: the Mac jobs by processor and half, and the Linux parts, all "must" (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 tools/release_scan.py: new: the release check's scanner in Python, in the place of the C# one in release_check.ps1 (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
 
 ## Tool faults
 
