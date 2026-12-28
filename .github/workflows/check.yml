@@ -624,7 +624,11 @@ jobs:
           name: rt-spirv-metal
           path: ${{ runner.temp }}/rt-spirv
       - name: Build this processor's part
-        run: sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "${{ matrix.processor }}" -R "$RUNNER_TEMP/rt-spirv" -S
+        run: |
+          sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "${{ matrix.processor }}" -R "$RUNNER_TEMP/rt-spirv" -S
+          # The Metal texts this build made of the tracer's shaders: the joined app is held against them.
+          mkdir "$WORK/part-${{ matrix.processor }}/rt-msl"
+          cp "$RUNNER_TEMP"/rt-spirv/*.metal "$WORK/part-${{ matrix.processor }}/rt-msl/"
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != ''
         uses: ./.github/actions/compiler-cache-save
@@ -659,6 +663,7 @@ jobs:
           path: ${{ runner.temp }}/rt-spirv
       - name: Join them into Nebula.app
         run: |
+          cp "$RUNNER_TEMP"/parts/part-arm64/rt-msl/*.metal "$RUNNER_TEMP/rt-spirv/"
           echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/shipped"
           cp installer/lumakit/lumakit.luma "$RUNNER_TEMP/shipped/"
