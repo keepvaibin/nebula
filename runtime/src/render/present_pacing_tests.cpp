@@ -14,6 +14,7 @@
 #include "galaxy/render/frame_schedule.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/present_in_flight.h"
+#include "galaxy/render/present_rate.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/variable_refresh.h"
 
@@ -981,6 +982,43 @@ void test_full_slots() {
     }
 }
 
+// What the FPS counter says with frame generation: every picture on the screen, not the game's own presents alone (the
+// counter stayed at 60 where the screen showed 120, 180 or 240 with DLSS, and 120 with AMD's).
+struct Shown { double presents, shown; };
+Shown shown_after(double seconds, double presents_hz, unsigned (*pictures)(int present, double at)) {
+    constexpr std::int64_t kTicks = 10'000'000;
+    galaxy::render::PresentRate rate;
+    const int count = static_cast<int>(seconds * presents_hz);
+    for (int i = 0; i <= count; ++i) {
+        const double at = i / presents_hz;
+        (void)rate.note(1 + static_cast<std::int64_t>(at * kTicks), kTicks, pictures(i, at));
+    }
+    return {rate.presents_hz(), rate.shown_hz()};
+}
+void test_shown_rate() {
+    using galaxy::render::pictures_per_present;
+    const auto near = [](double a, double b) { return std::abs(a - b) < 0.75; };
+    check(pictures_per_present(false, true, false, 4u) == 1u, "generation off: one picture a present, whatever the library last said");
+    check(pictures_per_present(true, false, false, 4u) == 1u && pictures_per_present(true, false, true, 1u) == 1u, "a menu or a load: one picture a present at once");
+    check(pictures_per_present(true, true, true, 1u) == 2u, "AMD's frame generation shows two");
+    check(pictures_per_present(true, true, false, 0u) == 1u, "a library that reports none showed the game's own");
+    Shown s = shown_after(3.2, 60.0, [](int, double) { return pictures_per_present(true, true, false, 2u); });
+    check(near(s.presents, 60.0) && near(s.shown, 120.0), "2x: " + figure(s.shown));
+    s = shown_after(3.2, 60.0, [](int, double) { return pictures_per_present(true, true, false, 3u); });
+    check(near(s.shown, 180.0), "3x: " + figure(s.shown));
+    s = shown_after(3.2, 60.0, [](int, double) { return pictures_per_present(true, true, false, 4u); });
+    check(near(s.shown, 240.0), "4x: " + figure(s.shown));
+    s = shown_after(3.2, 60.0, [](int, double) { return pictures_per_present(true, true, true, 1u); });
+    check(near(s.shown, 120.0), "AMD's: " + figure(s.shown));
+    s = shown_after(3.2, 60.0, [](int i, double) { return pictures_per_present(true, true, false, i % 2 == 0 ? 2u : 3u); });
+    check(near(s.shown, 150.0), "dynamic, two and three by turns: " + figure(s.shown));
+    s = shown_after(3.2, 144.0, [](int, double) { return pictures_per_present(false, true, false, 4u); });
+    check(near(s.presents, 144.0) && near(s.shown, 144.0), "off, with the game's own in-between pictures: " + figure(s.shown));
+    // Generation begins half way through a second: that second holds 30 presents of one picture and 30 of two, never 60 of two.
+    s = shown_after(1.01, 60.0, [](int, double at) { return pictures_per_present(true, at >= 0.5, false, 2u); });
+    check(s.shown > 85.0 && s.shown < 95.0, "a second in which generation starts: " + figure(s.shown));
+}
+
 }  // namespace
 
 int main() {
@@ -994,6 +1032,7 @@ int main() {
     test_present_wait();
     test_held_longer();
     test_full_slots();
+    test_shown_rate();
     if (failures == 0) std::printf("present pacing: every check passed\n");
     return failures == 0 ? 0 : 1;
 }

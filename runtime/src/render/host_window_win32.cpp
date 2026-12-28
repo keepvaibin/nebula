@@ -1870,11 +1870,7 @@ UpscalerCaps upscaler_caps() noexcept {
     caps.frame_generation = streamline::frame_generation_supported();
     caps.frame_generation_dynamic = streamline::frame_generation_dynamic();
     caps.frame_generation_max = streamline::frame_generation_max();
-    caps.frames_presented = streamline::frames_presented();
     caps.fsr_frame_generation = fsr_frame_generation_compiled();
-    if (get_render_config().frame_generation == 2u) {
-        caps.frames_presented = frame_generation_running() && frame_generation_allowed() ? 2u : 1u;
-    }
 #endif
     return caps;
 }

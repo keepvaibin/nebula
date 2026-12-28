@@ -148,6 +148,11 @@ namespace galaxy::render {
 namespace host_window {
 
 std::atomic<double> measured_present_hz{0.0};
+std::atomic<double> measured_shown_hz{0.0};
+void note_present_rate(const PresentRate& rate) noexcept {
+    measured_present_hz.store(rate.presents_hz(), std::memory_order_relaxed);
+    measured_shown_hz.store(rate.shown_hz(), std::memory_order_relaxed);
+}
 std::atomic<std::int32_t> pointer_wheel{0};
 std::atomic<float> mod_mouse_x{0.0f};
 std::atomic<float> mod_mouse_y{0.0f};
@@ -2332,8 +2337,7 @@ public:
         state.folders_open = host_window::folders_open();
         state.device = {device_unified_memory(), state.output_size.second, static_cast<double>(settings_refresh_hz(render)),
                         static_cast<render::RefreshKind>(render::g_refresh_kind.load(std::memory_order_relaxed))};
-        state.measured_fps = host_window::measured_present_hz.load(std::memory_order_relaxed) *
-                             (frame_generation_running() ? static_cast<double>(host_window::upscaler_caps().frames_presented) : 1.0);
+        state.measured_fps = host_window::shown_hz();
         state.frame_rates = settings_frame_rate_caps(render, true);
         state.target_missed = g_target_missed.load(std::memory_order_relaxed);
         // The renderer's readiness is the applied setting's: said only while the draft still asks for ray tracing.

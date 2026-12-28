@@ -2477,7 +2477,7 @@ bool live_state(LiveState& out) {
             const std::uint64_t newest = g_recent[(g_recent_count - 1u) % kRecentPictures];
             const auto now = static_cast<std::uint64_t>(steady_ns());
             out.times = g_live.read(now, fine_scale());
-            const double presented = render::host_window::measured_present_hz.load(std::memory_order_relaxed);
+            const double presented = render::host_window::shown_hz();
             if (now >= newest && now - newest < static_cast<std::uint64_t>(kRateWindowNs) && presented > 0.0) {
                 out.fps_tenths = static_cast<std::uint32_t>(std::llround(std::min(presented, 1e8) * 10.0));
             }

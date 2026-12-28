@@ -1383,7 +1383,7 @@ private:
     // The display's rate is read again twice a second on the clock, whatever the present rate (an unlimited one presents
     // thousands a second).
     galaxy::ClockInterval display_refresh_{500, true};
-    std::int64_t measured_present_window_qpc_ = 0;
+    PresentRate present_rate_;
     std::int64_t swap_present_qpc_ = 0;   // every present's (last_present_qpc)
     // VK_KHR_present_id / present_wait: the id of each present on a FIFO swap chain (rising for the renderer's life), and the
     // last one and the one before it that went in on this swap chain (0: none, nothing to wait for); present_swapchain_image
@@ -1415,7 +1415,6 @@ private:
     // present shown at once out of its turn (FIFO relaxed), whose time is off the vblanks.
     std::int64_t present_stamp_qpc_ = 0;
     std::uint64_t relaxed_present_id_ = 0;
-    std::uint64_t measured_present_count_ = 0;
 
     // Persistent tables and dropped target slots' colour inputs come back to these once the frame slot that retired them
     // passes its fence (retire_ring_).

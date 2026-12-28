@@ -51,6 +51,7 @@
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/upscaler_status.h"
 #include "galaxy/render/frame_schedule.h"
+#include "galaxy/render/present_rate.h"
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/window_owner.h"
 #include "galaxy/render_api.h"
@@ -1306,8 +1307,7 @@ private:
     std::array<bool, kFramesInFlight> frame_scene_drawn_{};
     std::array<bool, kFramesInFlight> frame_generated_{};
     std::atomic<double> measured_present_hz_{0.0};
-    std::int64_t measured_present_window_qpc_ = 0;
-    std::uint32_t measured_present_count_ = 0;
+    PresentRate present_rate_;
     // Render target 1 bound next to the scene target (0 none, 1 the motion target, 2 the reactive mask).
     std::uint8_t bound_rt_aux_ = 0;
     Microsoft::WRL::ComPtr<ID3D12Resource> reactive_target_;

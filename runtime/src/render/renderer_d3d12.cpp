@@ -4482,19 +4482,10 @@ void RendererD3D12::present_to_swap_chain() {
         LARGE_INTEGER now{};
         QueryPerformanceCounter(&now);
         swap_present_qpc_ = now.QuadPart;
-        ++measured_present_count_;
-        if (measured_present_window_qpc_ == 0) {
-            measured_present_window_qpc_ = now.QuadPart;
-            measured_present_count_ = 0u;
-        } else if (qpc_frequency_.QuadPart > 0 &&
-                   now.QuadPart - measured_present_window_qpc_ >= qpc_frequency_.QuadPart) {
-            const double hz = static_cast<double>(measured_present_count_) *
-                static_cast<double>(qpc_frequency_.QuadPart) /
-                static_cast<double>(now.QuadPart - measured_present_window_qpc_);
-            measured_present_hz_.store(hz, std::memory_order_relaxed);
-            host_window::measured_present_hz.store(hz, std::memory_order_relaxed);
-            measured_present_window_qpc_ = now.QuadPart;
-            measured_present_count_ = 0u;
+        if (present_rate_.note(now.QuadPart, qpc_frequency_.QuadPart,
+                               pictures_per_present(generating, frame_generation_allowed(), fsr_swap_chain_, streamline::frames_presented()))) {
+            measured_present_hz_.store(present_rate_.presents_hz(), std::memory_order_relaxed);
+            host_window::note_present_rate(present_rate_);
         }
     }
     if (collect_present_telemetry) {

@@ -954,9 +954,8 @@ private:
     bool variable_refresh_ = false;
     RefreshAnswer refresh_answer_;
     galaxy::ClockInterval display_refresh_{500, true};  // refresh_display_rate twice a second on the clock
-    std::int64_t measured_present_window_qpc_ = 0;
+    PresentRate present_rate_;
     std::int64_t swap_present_qpc_ = 0;
-    std::uint64_t measured_present_count_ = 0;
     std::uint64_t window_size_refused_ms_ = 0;
     PresentPacer present_pacer_;
     mtl::GpuCapture gpu_capture_;  // WP-A2: one frame as a GPU trace when asked

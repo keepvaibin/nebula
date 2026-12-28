@@ -4858,7 +4858,7 @@ uint32_t svc_option(void*, uint32_t what) {
 #endif
     case NEBULA_OPTION_PRESENT_RATE: {
 #if defined(NEBULA_HOST_RENDERER)
-        const double hz = galaxy::render::host_window::measured_present_hz.load(std::memory_order_relaxed);
+        const double hz = galaxy::render::host_window::shown_hz();
         return hz > 0.0 && hz < 1.0e6 ? static_cast<uint32_t>(hz * 100.0 + 0.5) : 0u;
 #else
         return 0u;

@@ -1020,17 +1020,9 @@ std::uint64_t RendererMtl::end_frame(bool present_swap_chain, SubmissionCallback
             stats_.pace_wait_max_ms = std::max(stats_.pace_wait_max_ms, pace_wait_ms);
         }
         // Presents per second over the last second (the FRAME RATE row).
-        ++measured_present_count_;
-        if (measured_present_window_qpc_ == 0) {
-            measured_present_window_qpc_ = present_end;
-            measured_present_count_ = 0u;
-        } else if (present_end - measured_present_window_qpc_ >= galaxy::qpc_frequency()) {
-            const double hz = static_cast<double>(measured_present_count_) * static_cast<double>(galaxy::qpc_frequency()) /
-                              static_cast<double>(present_end - measured_present_window_qpc_);
-            measured_present_hz_.store(hz, std::memory_order_relaxed);
-            host_window::measured_present_hz.store(hz, std::memory_order_relaxed);
-            measured_present_window_qpc_ = present_end;
-            measured_present_count_ = 0u;
+        if (present_rate_.note(present_end, galaxy::qpc_frequency(), 1u)) {
+            measured_present_hz_.store(present_rate_.presents_hz(), std::memory_order_relaxed);
+            host_window::note_present_rate(present_rate_);
         }
         report_present_stats();
         if (!window_shown_ && window_ != nullptr && !host_window::hidden_window_mode_enabled()) {

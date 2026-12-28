@@ -736,8 +736,7 @@ private:
     galaxy::ClockInterval budget_warning_{10'000, true};  // a scale over the video-memory budget: one line in ten seconds
     unsigned latency_timeouts_ = 0u;
     std::int64_t swap_present_qpc_ = 0;
-    std::int64_t measured_present_window_qpc_ = 0;
-    std::uint64_t measured_present_count_ = 0;
+    PresentRate present_rate_;
     struct PresentStats {
         std::int64_t window_start_qpc = 0;
         std::int64_t last_present_qpc = 0;
