@@ -271,6 +271,7 @@ unit/windows	galaxy_switch_controller_tests
 unit/windows	galaxy_temporal_continuity_tests
 unit/windows	galaxy_temporal_hold_tests
 unit/windows	galaxy_test_data_paths_tests
+unit/windows	galaxy_test_own_folder_tests
 unit/windows	galaxy_test_wait_tests
 unit/windows	galaxy_text_check
 unit/windows	galaxy_text_prose_tests

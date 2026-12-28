@@ -3,14 +3,15 @@
 # libraries they link are cmake/runtime_libs.cmake's; the archive libraries and BoringSSL come from the including build.
 #
 # galaxy_test(name SOURCES ... [LIBS ...] [ARGS ...]): an executable from SOURCES linked with LIBS, registered with
-# ctest (run with ARGS). The tests compile warning-free with every warning the compiler gives an error.
+# ctest (run with ARGS). The tests compile warning-free with every warning the compiler gives an error. Each has a data
+# folder of its own (test_own_folder.cpp): none can write over the settings and saves of whoever runs it.
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/runtime_libs.cmake")
 
 enable_testing()
 function(galaxy_test name)
     cmake_parse_arguments(arg "" "" "SOURCES;LIBS;ARGS" ${ARGN})
-    add_executable(${name} ${arg_SOURCES})
+    add_executable(${name} "${galaxy_root}/runtime/src/test_own_folder.cpp" ${arg_SOURCES})
     target_include_directories(${name} PRIVATE "${galaxy_root}/runtime/include")
     target_compile_features(${name} PRIVATE cxx_std_20)
     target_link_libraries(${name} PRIVATE galaxy_runtime_abi ${arg_LIBS})
@@ -29,6 +30,7 @@ set(render_src "${galaxy_rt}/render")
 
 # The unit tests' wait for another thread (galaxy/test_wait.h): the event itself, a deadline that only reports (N-1073).
 galaxy_test(galaxy_test_wait_tests SOURCES ${rt}/test_wait_tests.cpp)
+galaxy_test(galaxy_test_own_folder_tests SOURCES ${rt}/test_own_folder_tests.cpp)
 if(NOT WIN32 AND NOT ANDROID)
     # The fatal signal's report (platform/sdl/crash_log.cpp): signal-safe, and written for a stack overflow (P-017, P-280).
     galaxy_test(galaxy_crash_log_tests SOURCES "${galaxy_root}/platform/sdl/crash_log_tests.cpp"

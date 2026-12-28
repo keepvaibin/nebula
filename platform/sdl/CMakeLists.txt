@@ -329,7 +329,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_custom_target(nebula_sdl_tests)
     function(galaxy_test name)
         cmake_parse_arguments(arg "" "" "SOURCES;LIBS;ARGS" ${ARGN})
-        add_executable(${name} EXCLUDE_FROM_ALL ${arg_SOURCES})
+        add_executable(${name} EXCLUDE_FROM_ALL "${nebula_root}/runtime/src/test_own_folder.cpp" ${arg_SOURCES})
         # A Vulkan build's tests (nebula_vulkan_deps: NEBULA_GPU_VULKAN, the headers), with the game's headers.
         target_include_directories(${name} PRIVATE "${nebula_root}/runtime/include" "${nebula_root}/native/include")
         target_compile_features(${name} PRIVATE cxx_std_20)
