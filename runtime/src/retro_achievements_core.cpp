@@ -12,6 +12,11 @@ extern "C" {
 #include "../../third_party/rcheevos/src/rc_client_internal.h"
 #include "../../third_party/rcheevos/src/rcheevos/rc_internal.h"
 }
+// Its rc_compat.h takes a C++ file for C89 off Windows, and gives these names to stand-ins only its own C89 build has.
+#undef snprintf
+#undef strncasecmp
+#undef strcasecmp
+#undef strdup
 
 #include <algorithm>
 #include <cstdio>
