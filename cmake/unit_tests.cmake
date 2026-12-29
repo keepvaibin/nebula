@@ -31,8 +31,23 @@ function(galaxy_test name)
         find_package(Threads REQUIRED)
         target_link_libraries(${name} PRIVATE Threads::Threads)
     endif()
-    add_test(NAME ${name} COMMAND ${name} ${arg_ARGS})
+    add_test(NAME ${name} COMMAND ${name} ${arg_ARGS} ${${name}_ARGS})
 endfunction()
+
+# The settings' walk from rows to files waits for the disk after every change: five minutes in one process on GitHub's
+# runners. Its two walks are parts of their own, which tools/ci_unit_parts.py runs side by side; the test of the program's
+# own name (CMakeLists.txt) runs the rest, and the last one refuses a list of parts that is not the whole.
+if(TARGET galaxy_render)
+    set(galaxy_settings_transaction_tests_ARGS rest)
+    set(settings_parts rest)
+    foreach(walk values pairs)
+        foreach(part RANGE 1 4)
+            add_test(NAME galaxy_settings_transaction_${walk}_${part}_tests COMMAND galaxy_settings_transaction_tests ${walk} ${part} 4)
+            list(APPEND settings_parts ${walk} ${part} 4)
+        endforeach()
+    endforeach()
+    add_test(NAME galaxy_settings_transaction_parts_tests COMMAND galaxy_settings_transaction_tests parts ${settings_parts})
+endif()
 
 set(rt "${galaxy_rt}")
 set(render_src "${galaxy_rt}/render")
