@@ -160,6 +160,19 @@ void LinkStarts() {
     whole(L"nebula://my_mod-2/", L"nebula://my_mod-2", "a browser's closing slash is taken off");
     whole(L"NEBULA://Kit", L"nebula://Kit", "the scheme in capitals");
     whole(L"nebula://" + wstring(64, L'a'), L"nebula://" + wstring(64, L'a'), "a name of 64");
+    whole(L"nebula:https://gamebanana.com/mmdl/1234567", L"nebula:https://gamebanana.com/mmdl/1234567", "GameBanana's 1-Click");
+    whole(L"nebula:https://gamebanana.com/mmdl/1234567,Mod,54321", L"nebula:https://gamebanana.com/mmdl/1234567",
+          "GameBanana's 1-Click with its type and item");
+    whole(L"nebula:https://github.com/keepvaibin/NebulaFreeCam/releases/download/v1.0.0/nebula-free-cam-1.0.0.luma",
+          L"nebula:https://github.com/keepvaibin/NebulaFreeCam/releases/download/v1.0.0/nebula-free-cam-1.0.0.luma", "a mod of our own releases");
+    nothing(L"nebula:http://gamebanana.com/mmdl/1234567", "a download without https");
+    nothing(L"nebula:https://gamebanana.com.evil.example/mmdl/1234567", "a host that only begins like GameBanana");
+    nothing(L"nebula:https://gamebanana.com@evil.example/mmdl/1234567", "a user name that looks like a host");
+    nothing(L"nebula:https://gamebanana.com/mmdl/../dl/1234567", "a path that climbs");
+    nothing(L"nebula:https://gamebanana.com/mmdl/1234567\" --extension C:\\a.dll \"", "a download, then a quote that adds an option");
+    nothing(L"nebula:https://github.com/someone/mod/releases/download/v1/mod.luma", "another account's release");
+    nothing(L"nebula:\\\\evil\\share\\mod.luma", "a UNC path as the download");
+    nothing(L"nebula:file:///C:/mod.luma", "a file address");
     nothing(L"nebula:x\" --extension \"\\\\evil\\share\\a.dll", "a quote that adds an option loading a library from another computer");
     nothing(L"nebula:x\" --extension C:\\a.dll \"", "a quote that adds an option");
     nothing(L"nebula:\" --mod-dev C:\\mods\\evil \"", "no name, then an option");

@@ -1,5 +1,7 @@
 #include "common.h"
 
+#include "galaxy/mod_link.h"
+
 #include <bcrypt.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -385,6 +387,15 @@ std::vector<wstring> StarterArguments(std::vector<wstring> passed) {
     if (!link) return passed;
     // More words than the one are what a link added by closing its quotes.
     if (passed.size() != 2 || !isLink(passed[1])) return {};
+    // GameBanana's 1-Click and Nebula's own releases (galaxy/mod_link.h): written again from the parts that were read.
+    if (std::all_of(passed[1].begin(), passed[1].end(), [](wchar_t c) { return c > L' ' && c < 0x7F; })) {
+        std::string given;
+        for (const wchar_t c : passed[1]) given += static_cast<char>(c);
+        if (const auto web = galaxy::mod_link::parse(given)) {
+            const std::string handed = galaxy::mod_link::canonical(*web);
+            return {L"--import", wstring(handed.begin(), handed.end())};
+        }
+    }
     wstring name = passed[1].substr(kScheme);
     if (name.starts_with(L"//")) name.erase(0, 2);
     if (name.ends_with(L'/')) name.pop_back();

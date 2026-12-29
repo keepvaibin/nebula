@@ -34,6 +34,7 @@ constexpr int kOptTimeoutMs = 155, kOptConnectTimeoutMs = 156, kOptLowSpeedLimit
 constexpr int kOptResumeFromLarge = 30116;
 constexpr int kOptPost = 47, kOptPostFields = 10015, kOptPostFieldSizeLarge = 30120, kOptProtocols = 181;
 constexpr int kInfoResponseCode = 0x200000 + 2;
+constexpr int kInfoRedirectUrl = 0x100000 + 31;
 constexpr long kGlobalDefault = 3;  // CURL_GLOBAL_SSL | CURL_GLOBAL_WIN32
 constexpr long kProtoHttps = 2;
 
@@ -80,12 +81,24 @@ struct Sink {
     bool over = false;
     const std::atomic_bool* cancel = nullptr;
     const std::function<void(std::uint64_t)>* progress = nullptr;
+    // fetch: each redirect is a request of its own. A redirect's own body is read and left, so that curl names its address.
+    bool by_hand = false;
+    std::uint64_t left = 0;
+    std::string next;
 };
 
 std::size_t write_body(char* data, std::size_t size, std::size_t count, void* user) {
     auto* sink = static_cast<Sink*>(user);
     const std::size_t bytes = size * count;
     if (sink->cancel != nullptr && sink->cancel->load(std::memory_order_relaxed)) return 0;
+    if (sink->by_hand && !sink->placed) {
+        long status = 0;
+        curl().getinfo(static_cast<CurlHandle*>(sink->handle), kInfoResponseCode, &status);
+        if (status >= 300 && status < 400) {
+            sink->left += bytes;
+            return sink->left <= 256u * 1024u ? bytes : 0;
+        }
+    }
     if (sink->file != nullptr && !sink->placed) {
         sink->placed = true;
         long status = 0;
@@ -155,11 +168,12 @@ int perform(const std::string& url, Sink& sink, long long resume_from, int timeo
     if (!c.loaded) return -1;
     CurlHandle* handle = c.init();
     if (handle == nullptr) return -1;
-    CurlList* headers = c.slist_append(nullptr, "Accept: application/vnd.github+json");
+    CurlList* headers = c.slist_append(nullptr, sink.by_hand ? "Accept: */*" : "Accept: application/vnd.github+json");
     c.setopt(handle, kOptUrl, url.c_str());
     c.setopt(handle, kOptUserAgent, "Nebula");
     c.setopt(handle, kOptHttpHeader, headers);
-    c.setopt(handle, kOptFollowLocation, 1L);
+    c.setopt(handle, kOptFollowLocation, sink.by_hand ? 0L : 1L);
+    if (sink.by_hand) c.setopt(handle, kOptProtocols, kProtoHttps);
     c.setopt(handle, kOptMaxRedirs, 6L);
     c.setopt(handle, kOptRedirProtocols, kProtoHttps);  // a redirect never leaves HTTPS
     c.setopt(handle, kOptNoSignal, 1L);
@@ -181,6 +195,8 @@ int perform(const std::string& url, Sink& sink, long long resume_from, int timeo
     const int result = c.perform(handle);
     long status = 0;
     c.getinfo(handle, kInfoResponseCode, &status);
+    const char* next = nullptr;
+    if (sink.by_hand && c.getinfo(handle, kInfoRedirectUrl, &next) == 0 && next != nullptr) sink.next = next;
     c.cleanup(handle);
     c.slist_free(headers);
     if (sink.over) return -2;
@@ -225,6 +241,37 @@ public:
         sink.cancel = &cancel;
         sink.progress = &progress;
         int status = perform(url, sink, static_cast<long long>(have), 15000);
+        if (std::fflush(out) != 0) status = -1;
+        std::fclose(out);
+        return status;
+    }
+
+    int fetch(const std::string& url, const std::filesystem::path& file, std::uint64_t max_bytes,
+              const std::function<bool(const std::string&)>& allowed, const std::atomic_bool& cancel,
+              const std::function<void(std::uint64_t)>& progress) override {
+        std::FILE* out = std::fopen(file.c_str(), "wb");
+        if (out == nullptr) return -1;
+        std::string at = url;
+        int status = -1;
+        for (int hop = 0; hop <= 6; ++hop) {
+            Sink sink;
+            sink.file = out;
+            sink.limit = max_bytes;
+            sink.cancel = &cancel;
+            sink.progress = &progress;
+            sink.by_hand = true;
+            status = perform(at, sink, 0, 15000);
+            if (status < 300 || status >= 400) break;
+            if (sink.next.empty() || hop == 6) {
+                status = -1;
+                break;
+            }
+            if (!allowed(sink.next)) {
+                status = kRedirectRefused;
+                break;
+            }
+            at = sink.next;
+        }
         if (std::fflush(out) != 0) status = -1;
         std::fclose(out);
         return status;

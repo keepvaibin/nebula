@@ -73,7 +73,8 @@ int check(Route route, bool say) {
                     const bool looks = screen == SettingsScreen::ModPage || screen == SettingsScreen::ModLog;
                     const bool asks = screen == SettingsScreen::ModOffer || screen == SettingsScreen::ModInstall ||
                                       screen == SettingsScreen::ModCrash || screen == SettingsScreen::ModCommon ||
-                                      screen == SettingsScreen::ModConsent || screen == SettingsScreen::ModStack;
+                                      screen == SettingsScreen::ModConsent || screen == SettingsScreen::ModStack ||
+                                      screen == SettingsScreen::ModLink || screen == SettingsScreen::ModFetch;
                     const bool busy = screen == SettingsScreen::ModImporting || screen == SettingsScreen::SaveWriting;
                     const bool result = screen == SettingsScreen::ModImportResult;
                     if (key == SettingsKey::F1) {
@@ -155,8 +156,11 @@ int check_looks(bool say) {
     }
     if (!same(look(SettingsScreen::ModOffer).footer_word, "NO")) fail("an offer: NO", 1u);
     for (const SettingsScreen s : {SettingsScreen::ModInstall, SettingsScreen::ModCrash, SettingsScreen::ModCommon, SettingsScreen::ModConsent,
-                                   SettingsScreen::ModStack}) {
+                                   SettingsScreen::ModStack, SettingsScreen::ModLink}) {
         if (look(s).footer != SettingsFooter::Back || !same(look(s).footer_word, "NOT NOW")) fail("a question: NOT NOW", static_cast<unsigned>(s));
+    }
+    if (look(SettingsScreen::ModFetch).footer != SettingsFooter::Back || !same(look(SettingsScreen::ModFetch).footer_word, "CANCEL")) {
+        fail("a download: CANCEL", static_cast<unsigned>(SettingsScreen::ModFetch));
     }
     if (!look(SettingsScreen::ModPage).named || look(SettingsScreen::ModLog).named) fail("a mod's page is named, the log is not", 8u);
     if (look(SettingsScreen::ModImporting).footer != SettingsFooter::None || look(SettingsScreen::SaveWriting).footer != SettingsFooter::None) {

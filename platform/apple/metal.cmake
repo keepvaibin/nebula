@@ -394,6 +394,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     target_sources(nebula_native PRIVATE "${nebula_root}/runtime/src/update/update.cpp"
         "${nebula_root}/runtime/src/update/update_crypto.cpp" "${nebula_root}/runtime/src/update/update_probe_posix.cpp"
         "${nebula_root}/runtime/src/connectivity.cpp" "${nebula_root}/runtime/src/vendor_download.cpp"
+        "${nebula_root}/runtime/src/mod_fetch.cpp"
         ${nebula_apple_update_objc})
     set_source_files_properties(${nebula_apple_update_objc} TARGET_DIRECTORY nebula_native PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_compile_definitions(nebula_native PRIVATE NEBULA_UPDATE_CHECK=1)

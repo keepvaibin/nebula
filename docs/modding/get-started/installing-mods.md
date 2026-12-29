@@ -30,6 +30,14 @@ You install and manage mods directly inside Nebula on the **Mods** page in **Set
 4. Adjust any mod-specific options, then select **Apply**.
 5. Restart Nebula. Mods are prepared during startup, so changes take effect after restarting.
 
+An archive can hold one `.luma` file, or one unpacked mod folder with its `luma.json`, at the top or inside other folders. Notes and pictures beside the mod are fine and are not installed. Nebula refuses an archive that holds more than one mod, or other files such as programs next to the mod, and tells you which ones.
+
+## Installing with one click
+
+On Windows, macOS, and Linux, a **1-Click Install** link on GameBanana can open Nebula directly. Nebula shows the site and the file, and downloads nothing until you select **Install**. The download then goes through the same checks as a file you import yourself, and a mod with code still asks for your permission.
+
+Nebula only downloads from GameBanana and from the releases of Nebula's own GitHub repositories. It ignores links to any other site.
+
 ## Mods with code
 
 Some mods execute native code with full access to your device, just like Nebula itself. Only enable code mods from authors you trust.

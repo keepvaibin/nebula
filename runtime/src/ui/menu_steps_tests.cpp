@@ -135,7 +135,7 @@ void places() {
     for (unsigned tab = 0u; tab < kSettingsTabCount; ++tab) names.insert(menu_place({}, true, tab));
     names.insert(menu_place({}, false, 0u));
     expect(names.count("page") == 0u && menu_place({}, true, kSettingsTabAccessibility) == "accessibility", "every page by its name");
-    expect(names.size() == 11u + 12u + kSettingsTabCount + 1u && names.count("") == 0u && names.count("none") == 0u, "every place has a name of its own");
+    expect(names.size() == 11u + 14u + kSettingsTabCount + 1u && names.count("") == 0u && names.count("none") == 0u, "every place has a name of its own");
     expect(menu_place({SettingsWindow::ModQuestion, SettingsScreen::ModPage}, true, 5u) == "mod_question", "a question hides its screen");
 }
 }  // namespace

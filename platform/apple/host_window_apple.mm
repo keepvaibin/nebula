@@ -1144,6 +1144,9 @@ void files_opened(NSArray<NSURL*>* urls) {
     for (NSURL* url in urls) {
         if (url.isFileURL && url.fileSystemRepresentation != nullptr) {
             files.emplace_back(url.fileSystemRepresentation);
+        } else if ([url.scheme.lowercaseString isEqualToString:@"nebula"] && url.absoluteString.UTF8String != nullptr) {
+            // A nebula: link (Info.plist's scheme): no file, it goes as it was given (native_settings.cpp reads it).
+            files.emplace_back(url.absoluteString.UTF8String);
         }
     }
     if (files.empty()) {

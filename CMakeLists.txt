@@ -250,6 +250,7 @@ add_library(galaxy_native_host STATIC
     runtime/src/texture_categories.cpp
     runtime/src/dolphin_pack.cpp
     runtime/src/mod_import.cpp
+    runtime/src/mod_fetch.cpp
     runtime/src/vendor_download.cpp
     runtime/src/connectivity.cpp
     runtime/src/diag_report.cpp
@@ -763,7 +764,7 @@ if(MSVC)
 endif()
 galaxy_test(galaxy_setup_helpers_tests SOURCES installer/native/setup_helpers_tests.cpp installer/native/common.cpp
     installer/native/archive.cpp LIBS nebula_setup_test_miniz bcrypt shell32 ole32 advapi32 winhttp)
-target_include_directories(galaxy_setup_helpers_tests PRIVATE installer/native "${setup_test_gen}")
+target_include_directories(galaxy_setup_helpers_tests PRIVATE installer/native runtime/include "${setup_test_gen}")
 target_compile_definitions(galaxy_setup_helpers_tests PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
 target_compile_options(galaxy_setup_helpers_tests PRIVATE /utf-8 /Zc:__cplusplus)
 # Setup's engine, installing, updating, restoring and uninstalling on throwaway folders (D-02, D-03): three programs, each with a package of
@@ -839,7 +840,7 @@ inline constexpr long long kRoomNeeded = @setup_room@;
             target_compile_options(${setup_program} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/permissive-> /EHsc)
             add_dependencies(galaxy_setup_engine_tests ${setup_program})
         endif()
-        target_include_directories(${setup_program} PRIVATE "${setup_gen}" installer/native)
+        target_include_directories(${setup_program} PRIVATE "${setup_gen}" installer/native runtime/include)
         target_compile_definitions(${setup_program} PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
         target_compile_options(${setup_program} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>)
     endforeach()

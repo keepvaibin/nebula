@@ -56,7 +56,9 @@
 #include "galaxy/mii_import.h"
 #include "galaxy/guarded_steps.h"
 #include "galaxy/ui/background_read.h"
+#include "galaxy/mod_fetch.h"
 #include "galaxy/mod_import.h"
+#include "galaxy/mod_link.h"
 #include "galaxy/mod_consent.h"
 #include "galaxy/luma_mods_service.h"
 #include "galaxy/mod_log.h"
@@ -3762,6 +3764,44 @@ struct StackAsk {
 };
 std::optional<StackAsk> s_stack_ask;
 
+// A one-click link (galaxy/mod_link.h): the player is asked before anything is requested, then the file is downloaded and
+// imported as one they opened. The first one stays: a page that sends another cannot change what a press answers.
+struct LinkAsk {
+    galaxy::mod_link::Link link;
+    bool fetching = false;  // allowed: the download runs (s_link_cancel stops it)
+    bool focus = true;      // as HostAsk's
+};
+std::optional<LinkAsk> s_link_ask;
+// Whether this system's Nebula downloads what a link names: where the update check's HTTPS is (not on Android and iOS).
+#if defined(_WIN32) || defined(NEBULA_UPDATE_CHECK)
+#define GALAXY_LINKS_INSTALL 1
+constexpr bool kLinksInstall = true;
+#else
+constexpr bool kLinksInstall = false;
+#endif
+std::atomic<bool> s_link_cancel{false};
+std::atomic<std::uint64_t> s_link_bytes{0};
+// The downloaded file, removed once its import is over (kept while the result page offers INSTALL THE OLDER VERSION). Under
+// s_mod_import_mutex.
+std::filesystem::path s_link_file;
+
+// With s_ask_mutex held: whether the link's screen shows. It waits for an import and its result.
+bool link_ask_shows_locked() {
+    return s_link_ask && !s_import_page_open.load(std::memory_order_acquire) && !s_mod_import_busy.load(std::memory_order_acquire) &&
+           !s_mod_dialog_open.load(std::memory_order_acquire);
+}
+
+void drop_link_file() {
+    std::filesystem::path file;
+    {
+        const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
+        file.swap(s_link_file);
+    }
+#if defined(GALAXY_LINKS_INSTALL)
+    if (!file.empty()) galaxy::mods::drop_fetched(file);
+#endif
+}
+
 // With s_ask_mutex held: the install request's answer, its screen closed.
 void answer_install_locked(std::int32_t status) {
     if (!s_install_ask) return;
@@ -3802,7 +3842,7 @@ void answer_host_locked(std::int32_t status) {
 bool request_screen_up() {
     const std::lock_guard<std::mutex> lock(s_ask_mutex);
     return s_offer_ask.has_value() || s_host_ask.has_value() || s_stack_ask.has_value() ||
-           (s_install_ask && !s_install_ask->importing);
+           (s_install_ask && !s_install_ask->importing) || link_ask_shows_locked();
 }
 
 // Escape, B, NO or the menu closed: an unanswered request is the player's no. An import already running answers by
@@ -3813,6 +3853,11 @@ void deny_asks() {
     answer_offer_locked(LUMA_E_DENIED, 0u);
     answer_host_locked(LUMA_E_DENIED);
     answer_stack_locked(LUMA_E_DENIED);
+    if (s_link_ask && s_link_ask->fetching) {
+        s_link_cancel.store(true, std::memory_order_release);  // its thread closes the screen
+    } else {
+        s_link_ask.reset();
+    }
 }
 
 // The import thread's end: an install request's import answers it by its outcome (J-SM2: it starts at the next start).
@@ -4189,6 +4234,14 @@ ImportOutcome import_one(const std::filesystem::path& source, const std::filesys
         }
         one.findings.push_back({false, 0u, one.source, std::move(text), 0u, 0u});
     }
+    if (result.ok && result.programs != 0u) {
+        std::string names;
+        for (const std::string& name : result.program_names) names += (names.empty() ? "" : ", ") + name;
+        if (result.programs > result.program_names.size()) names += ", ...";
+        std::string text = galaxy::modlog::row_words("Mods.ProgramsLeftOut", one.title, {{"names", names}});
+        if (text.empty()) text = "Programs in this archive were left out: " + names;
+        one.findings.push_back({false, 0u, one.source, std::move(text), 0u, 0u});
+    }
     if (result.older) one.older = source;
     if (result.ok && !result.already && !result.id.empty()) {
         if (const std::optional<galaxy::luma::Manifest> manifest = galaxy::luma::read_manifest(folder / result.id)) {
@@ -4253,6 +4306,15 @@ bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string pro
                     s_mod_import_message = added ? message + ". MODS APPLY WHEN NEBULA RESTARTS" : message;
                     s_import_outcomes = std::move(outcomes);
                 },
+                [] {
+                    // A downloaded file is not needed any more, unless the page offers to install that older version.
+                    bool wanted = false;
+                    {
+                        const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
+                        for (const ImportOutcome& one : s_import_outcomes) wanted = wanted || (!s_link_file.empty() && one.older == s_link_file);
+                    }
+                    if (!wanted) drop_link_file();
+                },
                 // Its facts once the module's words are there (a takes_over line is a row of its table): an import at the
                 // start (Open with, --import) runs before the game module's log is found.
                 [] { galaxy::modlog::after_begin(write_import_facts); },
@@ -4276,6 +4338,75 @@ bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string pro
         s_mod_import_busy.store(false, std::memory_order_release);
     }
     return started;
+}
+
+// The link's file downloaded, then imported as one the player opened; the result page says what came of it.
+void fetch_link(const galaxy::mod_link::Link& link) {
+    galaxy::mods::Fetched fetched;
+#if defined(GALAXY_LINKS_INSTALL)
+    try {
+        fetched = galaxy::mods::fetch_mod(link, galaxy::mods::mods_folder(), s_link_cancel,
+                                          [](std::uint64_t bytes) { s_link_bytes.store(bytes, std::memory_order_relaxed); });
+    } catch (const std::exception&) {
+        fetched.message = "THE IMPORT FAILED";
+    }
+#endif
+    const auto close = [] {
+        const std::lock_guard<std::mutex> lock(s_ask_mutex);
+        s_link_ask.reset();
+    };
+    if (!fetched.file.empty()) {
+        // A file opened meanwhile is imported first.
+        while (s_mod_import_busy.load(std::memory_order_acquire) && !s_link_cancel.load(std::memory_order_acquire)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        {
+            const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
+            s_link_file = fetched.file;
+        }
+        const bool started = !s_link_cancel.load(std::memory_order_acquire) && run_mod_imports({fetched.file});
+        if (!started) drop_link_file();
+        close();
+        return;
+    }
+    if (!s_link_cancel.load(std::memory_order_acquire) || fetched.message != "THE DOWNLOAD WAS STOPPED") {
+        ImportOutcome one;
+        one.source = link.file;
+        one.title = link.host;
+        one.outcome = "FAILED";
+        one.message = fetched.message;
+        const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
+        s_mod_import_value = "FAILED";
+        s_mod_import_message = one.message;
+        s_import_outcomes.clear();
+        s_import_outcomes.push_back(std::move(one));
+        s_import_page_open.store(true, std::memory_order_release);
+    } else {
+        const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
+        s_mod_import_message = fetched.message;
+    }
+    close();
+}
+
+// INSTALL on the link's question.
+void allow_link() {
+    galaxy::mod_link::Link link;
+    {
+        const std::lock_guard<std::mutex> lock(s_ask_mutex);
+        if (!s_link_ask || s_link_ask->fetching) return;
+        s_link_ask->fetching = true;
+        s_link_ask->focus = true;
+        link = s_link_ask->link;
+        s_link_cancel.store(false, std::memory_order_release);
+        s_link_bytes.store(0u, std::memory_order_relaxed);
+    }
+    const bool started = galaxy::guarded_step("the mod download", [&] {
+        std::thread([link, run = s_writers.begin()] { galaxy::guarded_step("a mod download", [&] { fetch_link(link); }); }).detach();
+    });
+    if (!started) {
+        const std::lock_guard<std::mutex> lock(s_ask_mutex);
+        s_link_ask.reset();
+    }
 }
 
 // The picker for archives or folders (the game keeps running).
@@ -6220,6 +6351,49 @@ std::vector<SettingsRow> host_page_locked() {
     return rows;
 }
 
+// A one-click link's screen: where the file comes from and its name, then INSTALL / NOT NOW; while it downloads, how much of
+// it is there, and CANCEL. With s_ask_mutex held.
+std::vector<SettingsRow> link_page_locked() {
+    LinkAsk& ask = *s_link_ask;
+    std::vector<SettingsRow> rows;
+    SettingsRow who{ask.fetching ? std::string("DOWNLOADING") : galaxy::modlog::row_words("Mods.LinkAsks", {}, {}), {}, nullptr, {}, true};
+    if (!ask.fetching) who.names = 1u;
+    rows.push_back(std::move(who));
+    SettingsRow server{"SERVER", ask.link.host, nullptr, {}};
+    server.names = 2u;
+    rows.push_back(std::move(server));
+    SettingsRow file{"FILE", mods_ui_text(ask.link.file, 120u), nullptr, {}};
+    file.names = 2u;
+    rows.push_back(std::move(file));
+    if (ask.fetching) {
+        char size[32];
+        std::snprintf(size, sizeof(size), "%.1f MB", static_cast<double>(s_link_bytes.load(std::memory_order_relaxed)) / 1048576.0);
+        SettingsRow so_far{"DOWNLOADED", size, nullptr, {}};
+        so_far.names = 2u;
+        rows.push_back(std::move(so_far));
+        rows.push_back(button_row({}, {"CANCEL"}, [](RenderConfig&, unsigned) { s_link_cancel.store(true, std::memory_order_release); }, {}));
+    } else {
+        SettingsRow buttons = button_row(
+            {}, {"INSTALL", "NOT NOW"},
+            [](RenderConfig&, unsigned button) {
+                if (button == 0u) {
+                    allow_link();
+                    return;
+                }
+                const std::lock_guard<std::mutex> lock(s_ask_mutex);
+                if (s_link_ask && !s_link_ask->fetching) s_link_ask.reset();
+            },
+            galaxy::modlog::row_words("Mods.LinkAsksSeen", {}, {}));
+        buttons.names |= 4u;
+        rows.push_back(std::move(buttons));
+    }
+    if (std::exchange(ask.focus, false)) {
+        s_native_settings_row.store(static_cast<unsigned>(rows.size() - 1u), std::memory_order_relaxed);
+        select_settings_button(ask.fetching ? 0u : 1u);
+    }
+    return rows;
+}
+
 // APPLY AND RESTART: the proposal written as the player's list, the lists in memory made it too (a write of them later
 // keeps it), and Nebula started again. Not written: the list is as it was, and the asker hears it.
 void apply_stack_ask() {
@@ -6321,7 +6495,7 @@ bool screens_screen_up() {
     }
     {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
-        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask) return true;
+        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask || s_link_ask) return true;
     }
     const std::lock_guard<std::mutex> lock(s_mods_mutex);
     const bool on_mods = s_native_settings_visible.load(std::memory_order_relaxed) &&
@@ -6338,6 +6512,7 @@ ui::SettingsScreen mods_screen() {
         if (s_host_ask) return Screen::ModInstall;  // the same kind of question: ALLOW or NOT NOW
         if (s_stack_ask) return Screen::ModStack;
         if (s_install_ask && !s_install_ask->importing) return Screen::ModInstall;
+        if (link_ask_shows_locked()) return s_link_ask->fetching ? Screen::ModFetch : Screen::ModLink;
     }
     if (s_import_page_open.load(std::memory_order_acquire)) return Screen::ModImportResult;
     {
@@ -6394,6 +6569,8 @@ void cancel_screen(ui::SettingsScreen screen) {
     switch (screen) {
     case ui::SettingsScreen::ModOffer:
     case ui::SettingsScreen::ModStack:
+    case ui::SettingsScreen::ModLink:
+    case ui::SettingsScreen::ModFetch:
     case ui::SettingsScreen::ModInstall: deny_asks(); break;
     case ui::SettingsScreen::ModCrash: answer_crash(CrashAnswer::Closed); break;
     case ui::SettingsScreen::ModCommon: answer_common(CommonAnswer::Closed); break;
@@ -6483,13 +6660,13 @@ std::int32_t screens_ask_install(const std::filesystem::path& file, std::string_
     if (screens_screen_up()) return LUMA_E_BUSY;
     {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
-        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask) return LUMA_E_BUSY;
+        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask || s_link_ask) return LUMA_E_BUSY;
     }
     // The file's manifest and the installed mod of its id, read before the screen shows (the import reads it again).
     galaxy::mods::ImportPeek peek = galaxy::mods::peek_import(file, galaxy::mods::mods_folder());
     {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
-        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask) return LUMA_E_BUSY;
+        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask || s_link_ask) return LUMA_E_BUSY;
         s_install_ask = InstallAsk{file, std::string(asker), std::move(done), false, std::move(peek)};
     }
     open_request_screen(2u);  // the buttons (who, file, buttons; the versions line under them)
@@ -6510,7 +6687,7 @@ std::int32_t screens_ask_offer(const galaxy::mods::OfferFacts& facts, std::strin
     if (screens_screen_up()) return LUMA_E_BUSY;
     {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
-        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask) return LUMA_E_BUSY;
+        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask || s_link_ask) return LUMA_E_BUSY;
         s_offer_ask = OfferAsk{facts, std::string(asker), std::move(done), 0u};
     }
     open_request_screen(3u);  // file 1 (title, offered, heading, files)
@@ -6560,7 +6737,7 @@ std::int32_t screens_ask_stack(std::string_view proposal, std::string_view asker
     if (!plan.changes_anything()) return LUMA_E_EXISTS;
     {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
-        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask) return LUMA_E_BUSY;
+        if (s_install_ask || s_offer_ask || s_host_ask || s_stack_ask || s_link_ask) return LUMA_E_BUSY;
         s_stack_ask = StackAsk{std::string(asker), std::move(done), std::move(plan), std::move(now), true};
     }
     open_request_screen(0u);  // then to the buttons, their row known once the page is made (focus)
@@ -6792,6 +6969,12 @@ std::vector<SettingsRow> mods_page_rows(const RenderConfig&) {
             modscreen_facts_locked(s_install_ask->asker, "install", rows.data(), rows.size());
             return rows;
         }
+        if (link_ask_shows_locked()) {
+            const bool fetching = s_link_ask->fetching;
+            rows = link_page_locked();
+            modscreen_facts_locked("link", fetching ? "download" : "link", rows.data(), rows.size());
+            return rows;
+        }
     }
     // An import's result first: a mod it added that runs code is asked about after it.
     if (s_import_page_open.load(std::memory_order_acquire)) {
@@ -6926,6 +7109,7 @@ void close_import_page(const RenderConfig& render) {
         }
     }
     s_import_page_open.store(false, std::memory_order_release);
+    if (!s_mod_import_busy.load(std::memory_order_acquire)) drop_link_file();
     select_mods_row(render, id.empty() ? std::string("buttons") : "mod:" + id);
 }
 
@@ -9509,6 +9693,7 @@ struct DroppedFiles {
     std::vector<std::filesystem::path> mods;
     std::vector<std::filesystem::path> miis;
     bool link = false;
+    std::optional<galaxy::mod_link::Link> install;  // a one-click link: asked about before anything is downloaded
 };
 
 DroppedFiles sort_dropped_files(std::vector<std::filesystem::path> files) {
@@ -9516,7 +9701,16 @@ DroppedFiles sort_dropped_files(std::vector<std::filesystem::path> files) {
     const std::string code = galaxy::save_transfer::game_code();  // empty without a save folder: no save import
     for (std::filesystem::path& path : files) {
         std::error_code error;
-        if (const std::string given = galaxy::path_text(path); galaxy::launch_payload::is_link(given)) {
+        if (const std::string given = galaxy::path_text(path); galaxy::mod_link::names_a_web_address(given)) {
+            // A one-click install (galaxy/mod_link.h): one of the addresses Nebula knows, or nothing. No mod hears of it.
+            std::optional<galaxy::mod_link::Link> link = galaxy::mod_link::parse(given);
+            if (link && kLinksInstall) {
+                if (!sorted.install) sorted.install = std::move(link);
+            } else {
+                std::cerr << "[mods] a link was refused: not a download Nebula takes\n";
+            }
+            continue;
+        } else if (galaxy::launch_payload::is_link(given)) {
             // Kept for a mod (system.take_launch_payload); a link also opens MODS, an --invite opens nothing.
             (void)galaxy::launch_payload::keep(given);
             if (given.rfind(galaxy::launch_payload::kInvitePrefix, 0) != 0) sorted.link = true;
@@ -9566,7 +9760,18 @@ void route_dropped_files(std::vector<std::filesystem::path> files) {
     std::vector<std::filesystem::path>& miis = sorted.miis;
     // A program with no mod support takes no mod: its files and links are left (no MODS page to show them on).
     if (!::galaxy::mod_support()) mods.clear();
-    const bool link = sorted.link && ::galaxy::mod_support();
+    if (!::galaxy::mod_support()) sorted.install.reset();
+    bool asks = false;
+    if (sorted.install) {
+        const std::lock_guard<std::mutex> lock(s_ask_mutex);
+        if (!s_link_ask) {
+            s_link_ask = LinkAsk{std::move(*sorted.install)};
+        } else {
+            std::cerr << "[mods] a link was left: another one is being asked about\n";
+        }
+        asks = true;
+    }
+    const bool link = (sorted.link && ::galaxy::mod_support()) || asks;
     if (sorted.save) {
         if (sorted.more_saves != 0u) {
             std::cerr << "[settings] save import (dropped): " << sorted.more_saves << " more saves left out\n";

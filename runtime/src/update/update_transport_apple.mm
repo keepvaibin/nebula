@@ -27,6 +27,9 @@ using galaxy::update::detail::Transport;
 @property(nonatomic) NSInteger errorCode;  // NSURLErrorDomain's, when the task ended with one
 @property(nonatomic) const std::atomic_bool* cancel;
 @property(nonatomic) const std::function<void(std::uint64_t)>* progress;
+@property(nonatomic) const std::function<bool(const std::string&)>* allowed;  // fetch: asked about each redirect's address
+@property(nonatomic) BOOL refused;                                             // it said no
+@property(nonatomic) int redirects;
 @property(nonatomic, strong) dispatch_semaphore_t done;
 @end
 
@@ -89,6 +92,15 @@ using galaxy::update::detail::Transport;
     (void)session;
     (void)task;
     (void)response;
+    if (self.allowed != nullptr) {
+        const char* next = request.URL.absoluteString.UTF8String;
+        self.redirects += 1;
+        if (self.redirects > 6 || next == nullptr || ![request.URL.scheme isEqualToString:@"https"] || !(*self.allowed)(next)) {
+            self.refused = YES;
+            completion(nil);
+            return;
+        }
+    }
     // A redirect never leaves HTTPS (GitHub's assets redirect to its storage over HTTPS).
     completion(!self.noRedirect && [request.URL.scheme isEqualToString:@"https"] ? request : nil);
 }
@@ -116,7 +128,8 @@ int run(NSString* address, NebulaUpdateReceiver* receiver, std::uint64_t resume_
         NSURLSessionConfiguration* configuration = [NSURLSessionConfiguration ephemeralSessionConfiguration];
         configuration.timeoutIntervalForRequest = download ? 30.0 : timeout_ms / 1000.0;  // a download: until it stalls 30 s
         if (!download) configuration.timeoutIntervalForResource = timeout_ms / 1000.0;
-        configuration.HTTPAdditionalHeaders = @{@"User-Agent" : @"Nebula", @"Accept" : @"application/vnd.github+json"};
+        configuration.HTTPAdditionalHeaders =
+            @{@"User-Agent" : @"Nebula", @"Accept" : receiver.allowed != nullptr ? @"*/*" : @"application/vnd.github+json"};
         receiver.done = dispatch_semaphore_create(0);
         NSURLSession* session = [NSURLSession sessionWithConfiguration:configuration delegate:receiver delegateQueue:nil];
         NSMutableURLRequest* request = [NSMutableURLRequest requestWithURL:url];
@@ -135,6 +148,7 @@ int run(NSString* address, NebulaUpdateReceiver* receiver, std::uint64_t resume_
         dispatch_semaphore_wait(receiver.done, DISPATCH_TIME_FOREVER);
         [session finishTasksAndInvalidate];
         if (receiver.over) return -2;
+        if (receiver.refused) return kRedirectRefused;
         if (receiver.status == 0) return -1;
         if (receiver.failed && receiver.status >= 200 && receiver.status < 300) return -1;  // cut off mid-body
         return static_cast<int>(receiver.status);
@@ -223,6 +237,23 @@ public:
         receiver.cancel = &cancel;
         receiver.progress = &progress;
         int status = run([NSString stringWithUTF8String:url.c_str()], receiver, have, 15000, true);
+        if (std::fflush(out) != 0) status = -1;
+        std::fclose(out);
+        return status;
+    }
+
+    int fetch(const std::string& url, const std::filesystem::path& file, std::uint64_t max_bytes,
+              const std::function<bool(const std::string&)>& allowed, const std::atomic_bool& cancel,
+              const std::function<void(std::uint64_t)>& progress) override {
+        std::FILE* out = std::fopen(file.c_str(), "wb");
+        if (out == nullptr) return -1;
+        NebulaUpdateReceiver* receiver = [[NebulaUpdateReceiver alloc] init];
+        receiver.file = out;
+        receiver.limit = max_bytes;
+        receiver.cancel = &cancel;
+        receiver.progress = &progress;
+        receiver.allowed = &allowed;
+        int status = run([NSString stringWithUTF8String:url.c_str()], receiver, 0, 15000, true);
         if (std::fflush(out) != 0) status = -1;
         std::fclose(out);
         return status;
