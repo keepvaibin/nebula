@@ -1037,6 +1037,17 @@ private:
     // without a present in it (frame_schedule.h StillSlots).
     [[nodiscard]] bool overlay_idle_presents() const noexcept;
     StillSlots overlay_slots_;
+    // The last picture again while no new one comes, on a display that shows a present where it lands (frame_schedule.h
+    // SteadyHold, GitHub #154): whether it may be held now, and whether a load or the start is under way.
+    [[nodiscard]] bool may_hold_picture() const;
+    [[nodiscard]] static bool picture_load_under_way() noexcept;
+    // The time between two pictures the settings ask for (the hold's shortest).
+    [[nodiscard]] std::int64_t held_picture_period() const;
+    // The last picture, black or not, presented again.
+    void hold_picture_on_thread();
+    SteadyHold steady_hold_{galaxy::qpc_frequency()};
+    unsigned held_pictures_ = 0u;  // presented again since the last picture of the game's own
+    unsigned hold_lines_ = 0u;
     // Presents by the vblanks since the one before (0, 1, 2, 3 or more), against the display's vblank grid, and the
     // range of the time from a present's slot (the moment it shows) to the vblank that shows it.
     std::array<std::uint64_t, 4> interp_vblank_steps_{};

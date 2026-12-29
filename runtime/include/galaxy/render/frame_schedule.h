@@ -172,6 +172,68 @@ private:
     std::int64_t present_ = 0;  // the last present as the slot before was done
 };
 
+// The last picture held at a level rate while no new one comes (GitHub #154). A variable refresh display refreshes as the
+// presents come: a start or a scene change that stops them lets the panel fall to the bottom of its range and back, which
+// its brightness shows as a flicker. Where the display shows a present where it lands (ScheduleDisplay::
+// shows_when_presented), the last picture is presented again at the rate the pictures before it had: while a scene loads
+// from a picture and a quarter past its time, in play only after a stall of a tenth of a second, so a picture that is merely late
+// is not preceded by a repeat. Out of a load the hold ends after five seconds: a game paused behind another program is
+// not drawn again for ever.
+class SteadyHold {
+public:
+    // `frequency`: the clock's ticks a second.
+    explicit SteadyHold(std::int64_t frequency) noexcept : frequency_(frequency), interval_(frequency / 60), least_(frequency / 60) {}
+    // The shortest time between two of the pictures the settings ask for. The held rate is never above it: pictures
+    // that come bunched after a stall say nothing of the rate.
+    void set_least(std::int64_t period) noexcept { least_ = std::max(period, frequency_ / 1000); }
+    // The renderer's last present (0: none). One not seen before is a picture of the game's own.
+    void shown(std::int64_t present) noexcept {
+        if (present == 0 || present == seen_) return;
+        // A gap past a 24th of a second is a stall, not the pictures' rate.
+        if (const std::int64_t gap = present - before_; before_ != 0 && gap > 0 && gap <= frequency_ / 24) {
+            interval_ += (gap - interval_) / 8;
+        }
+        seen_ = before_ = last_ = present;
+        holding_ = false;
+    }
+    // When the last picture is due again; 0: there is none.
+    [[nodiscard]] std::int64_t due(bool loading) const noexcept {
+        if (last_ == 0) return 0;
+        if (holding_) return !loading && last_ - from_ >= 5 * frequency_ ? 0 : last_ + interval();
+        // Past twice the time, so pictures at half the settings' rate (a movie's 30) are not filled between.
+        const std::int64_t first = 2 * interval() + interval() / 4;
+        return last_ + (loading ? first : std::max(first, frequency_ / 10));
+    }
+    // The picture due at due() was presented again, or could not be, at `now`; `present`: the renderer's last present
+    // after it. The next one keeps the grid unless it is a whole interval behind.
+    void repeated(bool loading, std::int64_t now, std::int64_t present) noexcept {
+        const std::int64_t at = due(loading);
+        last_ = holding_ && now - at < interval() ? at : now;
+        if (!holding_) from_ = last_;
+        holding_ = true;
+        seen_ = present;
+        before_ = 0;
+    }
+    // No hold is possible now (a sequence plays, the window is out of sight, a fixed display): the next picture starts again.
+    void leave() noexcept {
+        last_ = before_ = 0;
+        holding_ = false;
+    }
+    [[nodiscard]] bool holding() const noexcept { return holding_; }
+    // The time held between presents: the mean between the last pictures, or set_least's where that is longer.
+    [[nodiscard]] std::int64_t interval() const noexcept { return std::max({interval_, least_, frequency_ / 1000}); }
+
+private:
+    std::int64_t frequency_;
+    std::int64_t interval_;
+    std::int64_t least_;
+    std::int64_t seen_ = 0;    // the renderer's last present taken
+    std::int64_t before_ = 0;  // the game picture before, for the interval (0 after a hold)
+    std::int64_t last_ = 0;    // the present the next one is measured from
+    std::int64_t from_ = 0;    // the first of the presents held
+    bool holding_ = false;
+};
+
 struct ScheduleSettings {
     double present_rate = 0.0;
     bool vsync = false;

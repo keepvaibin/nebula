@@ -3340,6 +3340,7 @@ void RendererD3D12::recreate_swap_chain(bool fsr) {
         fsr_generation_.destroy(swap_chain_.Get());
     }
     std::fill(std::begin(fsr_generation_refused_), std::end(fsr_generation_refused_), 0u);
+    std::cerr << "[Renderer] the swap chain is made again: AMD's frame generation " << (fsr ? "on" : "off") << '\n';
     BOOL fullscreen = FALSE;
     if (SUCCEEDED(swap_chain_->GetFullscreenState(&fullscreen, nullptr)) && fullscreen) {
         (void)swap_chain_->SetFullscreenState(FALSE, nullptr);
@@ -3423,8 +3424,9 @@ void RendererD3D12::resize_swap_chain(UINT new_width, UINT new_height, bool forc
 
     host_window::backbuffer_width = new_width;
     host_window::backbuffer_height = new_height;
-    // The frame-latency wait gates on the previous buffers' present history.
-    if (trace_present_stats_enabled()) {
+    // A swap chain made or resized in play is seen (a variable refresh display flickers at it): the log says when.
+    if (static unsigned said = 0u; said < 32u || trace_present_stats_enabled()) {
+        ++said;
         std::cerr << "[Renderer] resized backbuffer to " << new_width << "x"
                   << new_height << '\n';
     }

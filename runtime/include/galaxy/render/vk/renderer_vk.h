@@ -278,6 +278,9 @@ public:
     [[nodiscard]] bool layer_window() const noexcept { return layer_window_; }
     void begin_layer_window();
     [[nodiscard]] std::int64_t last_present_qpc() const noexcept { return swap_present_qpc_; }
+    // The next present is not held a picture from the last one: that one was the last picture shown again
+    // (frame_schedule.h SteadyHold), and a rate held from it would delay the game's pictures for as long as they keep it.
+    void forget_present_pace() noexcept { present_pacer_.reset(); }
     // The 3D scene in a wide target while `wanted` (the enhanced lighting), its camera at the end (scene_camera_vk.h).
     bool begin_wide_scene(bool wanted, const SceneClearValues* initial_clear = nullptr);
     void end_wide_scene();

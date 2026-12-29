@@ -568,6 +568,9 @@ public:
 
     // When the swap chain last took a present (QPC; 0 none).
     [[nodiscard]] std::int64_t last_present_qpc() const noexcept { return swap_present_qpc_; }
+    // The next present is not held a picture from the last one: that one was the last picture shown again
+    // (frame_schedule.h SteadyHold), and a rate held from it would delay the game's pictures for as long as they keep it.
+    void forget_present_pace() noexcept { present_pacer_.reset(); }
     [[nodiscard]] std::uint64_t frame_index() const noexcept { return frame_index_; }
 
 // The next present is a game frame shown without frames between while interpolating (a movie, no scene):

@@ -2241,6 +2241,119 @@ void test_arbiter_returns_by_trial() {
 // Proofs 1 and 5 (P-318, P-019): pictures that cost the render thread more than their slot, and a device near its heat
 // limit, lower dynamic resolution's share of the slot; k stays (nothing switches to 60 by itself). A calm, cool device
 // lets the share come back by trial. Ten seconds late with nothing left to lower is the missed target the settings say.
+// GitHub #154: the last picture held at a level rate while no new one comes. `gaps`: the time from each picture of the
+// game's own to the next; returns the times between the presents, the game's and the held ones.
+std::vector<double> held_presents(SteadyHold& hold, const std::vector<double>& gaps_ms, bool loading) {
+    const std::int64_t tick = kFrequency / 1000;
+    std::vector<double> out;
+    std::int64_t game = kFrequency;  // the game's next picture
+    std::int64_t last = 0;
+    const auto present = [&](std::int64_t at) {
+        if (last != 0) out.push_back(static_cast<double>(at - last) / static_cast<double>(tick));
+        last = at;
+    };
+    hold.shown(game);
+    present(game);
+    for (const double gap : gaps_ms) {
+        game += static_cast<std::int64_t>(gap * static_cast<double>(tick));
+        for (std::int64_t due = hold.due(loading); due != 0 && due < game; due = hold.due(loading)) {
+            present(due);
+            hold.repeated(loading, due, due);
+        }
+        present(game);
+        hold.shown(game);
+    }
+    return out;
+}
+
+void test_steady_hold() {
+    const double step = 1000.0 / 60.0;
+    const auto most = [](const std::vector<double>& v) { return *std::max_element(v.begin(), v.end()); };
+    const auto least = [](const std::vector<double>& v) { return *std::min_element(v.begin(), v.end()); };
+    {
+        // Healthy play, and a late picture now and then: nothing is added.
+        SteadyHold hold(kFrequency);
+        std::vector<double> gaps;
+        for (int i = 0; i < 600; ++i) gaps.push_back(i % 50 == 49 ? 60.0 : i % 2 == 0 ? step - 1.0 : step + 1.0);
+        const std::vector<double> out = held_presents(hold, gaps, false);
+        check(out.size() == gaps.size(), "play: no picture is presented again, late ones too");
+        SteadyHold loads(kFrequency);
+        gaps.assign(600, step);
+        for (std::size_t i = 0; i < gaps.size(); i += 2) gaps[i] += 3.0, gaps[i + 1] -= 3.0;
+        check(held_presents(loads, gaps, true).size() == gaps.size(), "a load with its pictures on time: none added");
+    }
+    {
+        // A load that stops the pictures for half a second and more, three times.
+        SteadyHold hold(kFrequency);
+        std::vector<double> gaps(60, step);
+        for (const double stall : {500.0, 120.0, 1400.0}) {
+            gaps.push_back(stall);
+            gaps.insert(gaps.end(), 30, step);
+        }
+        const std::vector<double> out = held_presents(hold, gaps, true);
+        check(most(out) <= 2.25 * step + 0.1, "a load: no two presents further apart than two pictures and a quarter");
+        check(out.size() > gaps.size() + 100, "a load: the last picture is presented again through it");
+        check(!hold.holding(), "the game's picture ends the hold");
+        std::size_t level = 0;
+        for (const double gap : out) level += std::abs(gap - step) < 0.1 ? 1u : 0u;
+        check(level * 100 >= out.size() * 95, "a load: the presents keep the pictures' own rate");
+    }
+    {
+        // In play only a stall of a tenth of a second is filled, at the pictures' rate from there.
+        SteadyHold hold(kFrequency);
+        std::vector<double> gaps(60, step);
+        gaps.push_back(400.0);
+        gaps.insert(gaps.end(), 10, step);
+        const std::vector<double> out = held_presents(hold, gaps, false);
+        check(most(out) <= 100.1, "play: a stall is filled after a tenth of a second");
+        check(out.size() > gaps.size() + 10, "play: and stays filled until the next picture");
+    }
+    {
+        // A game that stops in play (paused behind another program) is held five seconds; a load as long as it takes.
+        SteadyHold paused(kFrequency);
+        const std::vector<double> gaps{step, step, 20000.0, step};
+        const std::size_t play = held_presents(paused, gaps, false).size() - gaps.size();
+        check(play >= 290u && play <= 305u, "play: a stopped game is held for five seconds, then left");
+        SteadyHold load(kFrequency);
+        check(held_presents(load, gaps, true).size() - gaps.size() > 1100u, "a load of 20 s is held throughout");
+    }
+    {
+        // Pictures at 30 a second (a movie's) and at 240: the hold takes their rate and adds nothing between them.
+        SteadyHold movie(kFrequency);
+        const std::vector<double> at30(300, 1000.0 / 30.0);
+        check(held_presents(movie, at30, true).size() == at30.size(), "30 pictures a second in a load: none added");
+        SteadyHold fast(kFrequency);
+        fast.set_least(kFrequency / 240);
+        std::vector<double> at240(600, 1000.0 / 240.0);
+        at240.push_back(300.0);
+        const std::vector<double> out = held_presents(fast, at240, true);
+        check(out.size() > at240.size() + 60 && most(out) <= 2.25 * 1000.0 / 240.0 + 0.1 && least(out) > 0.0,
+              "240 pictures a second: held at 240");
+    }
+    {
+        // Pictures bunched after stalls (the steps catching up) do not raise the held rate past the settings'.
+        SteadyHold hold(kFrequency);
+        std::vector<double> gaps;
+        for (int i = 0; i < 40; ++i) gaps.insert(gaps.end(), {200.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5});
+        const std::vector<double> out = held_presents(hold, gaps, true);
+        const std::size_t added = out.size() - gaps.size();
+        check(added <= 40u * static_cast<std::size_t>(200.0 / step), "bunched pictures: held at the settings' rate, no faster");
+        check(added >= 40u * 9u, "bunched pictures: the stalls are still filled");
+    }
+    {
+        // A present that was not made (covered window, the pipelines' gate) moves the next one on: no spinning.
+        SteadyHold hold(kFrequency);
+        hold.shown(kFrequency);
+        const std::int64_t due = hold.due(true);
+        hold.repeated(true, due, kFrequency);
+        check(hold.due(true) >= due + kFrequency / 1000, "a present not made: the next one is a picture later");
+        hold.leave();
+        check(hold.due(true) == 0, "left: nothing is due");
+        hold.shown(kFrequency);
+        check(hold.due(true) == 0, "the same present seen again is not a new picture");
+    }
+}
+
 void test_arbiter_pressure() {
     const std::vector<std::int64_t> steady{kFrequency / 500};
     SimDisplay display = display_at(120.0, true);
@@ -3443,6 +3556,7 @@ int main() {
     test_arbiter_resolution_first();
     test_arbiter_returns_by_trial();
     test_arbiter_pressure();
+    test_steady_hold();
     test_arbiter_pictures_alone();
     test_black_pictures_are_presented();
     test_own_work();

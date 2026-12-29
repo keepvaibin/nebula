@@ -1064,6 +1064,39 @@ bool RenderCore::overlay_idle_presents() const noexcept {
            (schedule_.unbounded() || (schedule_.still_period() > 0 && schedule_.still_period() * 61 < frequency));
 }
 
+bool RenderCore::may_hold_picture() const {
+    // Frame generation makes pictures between any two presents, the benchmark counts them, and a test's fixed steps have no
+    // real time.
+    return schedule_view_.shows_when_presented() && !galaxy::bench::running() && !frame_generation_running() &&
+           (galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) == 0u;
+}
+
+bool RenderCore::picture_load_under_way() noexcept {
+    // Not told (-1) is the start: the game has run no step yet. The present gate is out of play before the first picture
+    // of a scene (the start's preparation screen, where the pipeline workers hold the game up) and while a load waits
+    // for its pipelines.
+    return g_scene_loading.load(std::memory_order_relaxed) != 0 || g_screen_covered.load(std::memory_order_relaxed) == 1 ||
+           g_load_end_pending.load(std::memory_order_relaxed) == 1 || !core::gPresentGate.in_play();
+}
+
+std::int64_t RenderCore::held_picture_period() const {
+    double rate = schedule_view_.settings().present_rate;
+    double cap = 0.0;
+    (void)schedule_view_.variable_refresh(cap);
+    if (!std::isfinite(rate)) rate = renderer_.display_refresh_hz();
+    if (cap > 1.0) rate = std::min(rate, cap);
+    return rate > 1.0 ? std::llround(static_cast<double>(galaxy::qpc_frequency()) / rate) : 0;
+}
+
+void RenderCore::hold_picture_on_thread() {
+    if (black_shown_) {
+        black_shown_ = false;
+        (void)present_black_picture(false);
+    } else {
+        present_cached_display_on_thread(false, false, last_presented_slot_.load(std::memory_order_relaxed));
+    }
+}
+
 // Render thread: the last part of the wait to a present slot (at most about 2 ms, after the coarse wait), ended on the
 // slot's moment: a timer woken late would present the picture late for the moment it shows. Where the display holds
 // the picture to the time its present asks (FRAME-MODEL 2.16 target 4), the timer's lateness only takes from the
@@ -1899,6 +1932,7 @@ void RenderCore::render_loop() {
         FrameChunk chunk;
         bool have_chunk = false;
         bool overlay_idle = false;
+        bool hold_due = false;
         {
             std::unique_lock<std::mutex> lock(queue_mutex_);
             // Draining for a stop, out of sight or behind another window: queued frames present without generated frames.
@@ -1911,6 +1945,23 @@ void RenderCore::render_loop() {
                 overlay_slots_.leave();
             } else {
                 overlay_slots_.enter(galaxy::qpc_now(), schedule_.still_period(), renderer_.last_present_qpc());
+            }
+            const bool loading = picture_load_under_way();
+            std::int64_t hold_at = 0;
+            if (!hidden && !stop_render_thread_ && !overlay_idle && !schedule_.busy() && may_hold_picture()) {
+                const std::int64_t present = renderer_.last_present_qpc();
+                const bool was_holding = steady_hold_.holding();
+                steady_hold_.set_least(held_picture_period());
+                steady_hold_.shown(present);
+                if (was_holding && !steady_hold_.holding()) {
+                    if (const unsigned held = std::exchange(held_pictures_, 0u); held != 0u && ++hold_lines_ <= 64u) {
+                        std::fprintf(stderr, "[present] the last picture was held for %u presents while no new one came\n", held);
+                    }
+                }
+                hold_at = steady_hold_.due(loading);
+            } else {
+                steady_hold_.leave();
+                held_pictures_ = 0u;
             }
             if (schedule_.busy() && frame_queue_.empty() && !stop_render_thread_) {
                 // Coarse and interruptible to about 1.5 ms before the slot
@@ -1943,6 +1994,23 @@ void RenderCore::render_loop() {
                     interp_wait_until(due, false);
                     lock.lock();
                 }
+            } else if (hold_at != 0 && frame_queue_.empty() && !stop_render_thread_) {
+                const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::GameWait);
+                static const std::int64_t frequency = galaxy::qpc_frequency();
+                const std::int64_t from = galaxy::qpc_now();
+                const std::int64_t remaining_us = (hold_at - from) * 1'000'000 / frequency;
+                if (remaining_us > 2000) {
+                    queue_cv_.wait_for(lock, std::chrono::microseconds(remaining_us - 1500), [this] {
+                        return stop_render_thread_ || !frame_queue_.empty() || pictures_finish_asked_.load(std::memory_order_relaxed);
+                    });
+                } else if (remaining_us > 0) {
+                    lock.unlock();
+                    interp_wait_until(hold_at, false);
+                    lock.lock();
+                }
+                game_waited_ticks_ += static_cast<std::uint64_t>(std::max<std::int64_t>(0, galaxy::qpc_now() - from));
+                // Still nothing from the game, and its time has come.
+                hold_due = frame_queue_.empty() && !stop_render_thread_ && galaxy::qpc_now() >= hold_at;
             } else {
                 const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::GameWait);
                 const std::int64_t from = galaxy::qpc_now();
@@ -2020,12 +2088,15 @@ void RenderCore::render_loop() {
         }
 
         // A present of the latest picture again is work too (a chunk's began as it was taken).
-        if (!have_chunk && overlay_idle) {
+        if (!have_chunk && (overlay_idle || hold_due)) {
             render_work_begins();
         }
         try {
             if (have_chunk) {
                 queue_space_cv_.notify_all();
+                if (steady_hold_.holding()) {
+                    renderer_.forget_present_pace();
+                }
                 if (chunk.list != nullptr) {
                     // Its pictures are fitted with the shape it was built for (a present of the newest keeps that one's).
                     ::galaxy::g_drawn_aspect_word.store(chunk.aspect_word, std::memory_order_release);
@@ -2062,6 +2133,12 @@ void RenderCore::render_loop() {
                         overlay_slots_.presented(renderer_.last_present_qpc());
                     }
                 }
+            } else if (hold_due) {
+                const bool loading = picture_load_under_way();
+                const std::int64_t now = galaxy::qpc_now();
+                hold_picture_on_thread();
+                steady_hold_.repeated(loading, now, renderer_.last_present_qpc());
+                ++held_pictures_;
             }
         } catch (...) {
             std::lock_guard<std::mutex> lock(queue_mutex_);
