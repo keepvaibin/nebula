@@ -268,7 +268,7 @@ jobs:
           # One cache for each program, under the names check.yml's Windows jobs write; what the one job of the three kept is read first.
           name: ${{ format('{0}-{1}', matrix.cache, matrix.program) }}
           also: ${{ matrix.cache }}
-          stages: windows
+          stages: windows-${{ matrix.program }}
           size: 1024M
       - uses: ./.github/actions/nasm
       # dxc and fxc by their SHA-256: GitHub's own Windows SDK made other DXIL than the PC the releases are tested on.
@@ -371,6 +371,7 @@ jobs:
       - uses: ./.github/actions/luma-cache
         with:
           name: windows
+          leg: ${{ matrix.level }}
       - uses: ./.github/actions/nasm
       - name: LLVM
         uses: ./.github/actions/llvm
@@ -831,6 +832,7 @@ jobs:
         uses: ./.github/actions/luma-cache
         with:
           name: linux
+          leg: ${{ matrix.part }}
       - name: Build this game module
         if: matrix.part != 'host'
         run: sh platform/linux/build_linux.sh -o "${{ matrix.part }}" -l "$RUNNER_TEMP/llvm" -w "$RUNNER_TEMP/work"
@@ -1136,12 +1138,24 @@ jobs:
         uses: ./.github/actions/luma-cache
         with:
           name: macos
+          leg: ${{ matrix.processor }}
       - name: The tracer's shaders (SPIR-V at their Metal places, from the rt-spirv job)
         if: matrix.build == 'host'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: rt-spirv-metal
           path: ${{ runner.temp }}/rt-spirv
+      # The Metal libraries, each kept by the content it is compiled from (cmake/metal_kept.cmake). Read here, kept by check.yml.
+      - if: matrix.build == 'host'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        with:
+          path: ${{ runner.temp }}/metal-prebuilt
+          key: metal-prebuilt-none
+          restore-keys: metal-prebuilt-
+      - if: matrix.build == 'host'
+        run: |
+          mkdir -p "$RUNNER_TEMP/metal-prebuilt"
+          echo "NEBULA_METAL_PREBUILT=$RUNNER_TEMP/metal-prebuilt" >> "$GITHUB_ENV"
       # This processor's game modules, or its program and Metal libraries. No mod support (NEBULA_MODS=OFF) is read by the script.
       - name: Build this processor's part
         run: |
@@ -1416,6 +1430,7 @@ jobs:
         uses: ./.github/actions/luma-cache
         with:
           name: android
+          leg: ${{ matrix.abi }}
       - name: Build this processor's libraries
         shell: pwsh
         run: |

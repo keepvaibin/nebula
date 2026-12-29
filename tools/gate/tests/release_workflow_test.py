@@ -722,6 +722,28 @@ for what, planted in (("unit tests with it", (CHECK.replace(" -DNEBULA_HOST_IPO=
     check(planted != (CHECK, WORKFLOW) and ipo_faults(*planted), "planted: %s is refused" % what)
 
 
+# ---- what the check keeps under a name, the release asks for under the same: another name is an entry nobody writes.
+def kept_names(workflow):
+    return set(re.findall(r"actions/luma-cache\n        with:\n          name: (\w+)\n          leg: \$\{\{ matrix\.(\w+) \}\}\n", workflow))
+
+
+def name_faults(workflow):
+    bad = [] if kept_names(workflow) == kept_names(CHECK) and len(kept_names(CHECK)) == 4 else ["luma-cache: %s, the check keeps %s" % (
+        sorted(kept_names(workflow)), sorted(kept_names(CHECK)))]
+    for line in ("stages: windows-${{ matrix.program }}\n", "restore-keys: metal-prebuilt-\n"):
+        if line not in workflow or line not in CHECK:
+            bad.append("%s is not in both workflows" % line.strip())
+    return bad
+
+
+check(not name_faults(WORKFLOW), "release.yml: %s" % name_faults(WORKFLOW))
+for what, taken, given in (("another leg", "          leg: ${{ matrix.abi }}\n", ""),
+                           ("one entry for three renderers", "stages: windows-${{ matrix.program }}", "stages: windows"),
+                           ("the Mac's libraries compiled again", "restore-keys: metal-prebuilt-", "restore-keys: metal-")):
+    planted = WORKFLOW.replace(taken, given, 1)
+    check(planted != WORKFLOW and name_faults(planted), "planted: %s is refused" % what)
+
+
 # ---- a command piped into tee fails its step, every download gives up on a stalled server, no figures fail a job.
 def step_faults(workflow):
     bad = []
