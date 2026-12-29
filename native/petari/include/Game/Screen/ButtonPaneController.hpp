@@ -15,6 +15,7 @@ public:
     ButtonPaneController(LayoutActor* pHost, const char* pPaneName, const char* pBoundingPaneName, u32 animIndex, bool);
 
     void update();
+    void addStanding() const;  // the screenshot's card stands clear of it (NebulaScreenshotToast); each frame it shows
     void appear();
     void disappear();
     bool trySelect();

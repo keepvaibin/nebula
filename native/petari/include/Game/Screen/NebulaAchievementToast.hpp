@@ -53,22 +53,92 @@ private:
 
 // The player's last screenshot (NebulaHostServices::screenshot_notice) on a card as the achievement's: a camera, that it
 // was saved and the file's name, and on a computer that a click opens the folder. Over everything else the screen shows,
-// the settings menu too, and above the achievement's card while that one is up. No screenshot has it in it (the host holds
-// it back), and with the game's whole HUD hidden by a mod (ui.set_vanilla_hud_visible) none is shown, then or later.
+// the settings menu too, and in the bottom-right corner above what stands there (standOn): the achievement's card, the
+// title's version, the coins and Star Bits, a menu's buttons. No screenshot has it in it (the host holds it back), and with
+// the game's whole HUD hidden by a mod (ui.set_vanilla_hud_visible) none is shown, then or later.
 namespace NebulaScreenshotToast {
     void init();    // GameSystem: once, with the system's screens
     void update();  // GameSystem: each frame, whatever holds the scene
     void draw();    // GameSystem::draw, last
 
+    // A place on the screen in the canvas's units: across from the screen's middle, up from its lower edge.
+    struct Box {
+        f32 mLeft;
+        f32 mBottom;
+        f32 mRight;
+        f32 mTop;
+    };
+    // What a scene shows where the card may stand, told by its owner each frame it shows (a held scene's stay as they are).
+    // `air`: how far what is seen of it stays under the pane's upper edge.
+    void addStanding(const Box& rBox);
+    void addStanding(const Ui::Pane* pPane, f32 air = 0.0f);  // as it is drawn, with the panes under it
+    void clearStanding();                     // GameSystem: before the scene's step
+
+    // What the card stands on: the lowest height (0 the screen's edge, or `least`, the top of the achievement's card) over
+    // which a card `height` tall between `left` and `right` keeps `margin` from every box. What is higher than the card
+    // reaches is not in its way. 0 or `least` again when the screen has no such place.
+    inline f32 standOn(const Box* pBoxes, s32 num, f32 left, f32 right, f32 height, f32 margin, f32 screenHeight, f32 least) {
+        const f32 side = margin * 0.5f;
+        f32 floor = least;
+        for (s32 i = 0; i < num;) {
+            const Box& rBox = pBoxes[i];
+            if (rBox.mTop > floor && rBox.mBottom < floor + margin + height + side && rBox.mRight > left - side && rBox.mLeft < right + side) {
+                floor = rBox.mTop;
+                i = 0;
+            } else {
+                i++;
+            }
+        }
+        return floor + margin + height <= screenHeight ? floor : least;
+    }
+
+    // The height a thing that swings up and down as it waits is taken at: its highest so far (`held`, 0 before it waits).
+    inline f32 holdTop(f32 held, f32 top, bool waits) {
+        return waits && held > top ? held : top;
+    }
+
     // The card's lower edge over the screen's: `rise` 0 just under it, 1 `margin` over what it stands on, the screen's edge
-    // or the top of the achievement's card (`lift` over 0), and never over that card.
+    // or the top of what is in the corner (`lift` over 0), and never over that.
     inline f32 lowerEdge(f32 rise, f32 height, f32 margin, f32 lift) {
         const f32 edge = lift - height + rise * (height + margin);
         return lift > 0.0f && edge < lift ? lift : edge;
     }
-    // The next frame's `lift` with the achievement's card's top at `top`: up with it at once, down after it softly.
-    inline f32 follow(f32 lift, f32 top) {
+    // The next frame's `lift` on its way to `top`: softly up and down, but never under `least`, the achievement's card's top.
+    inline f32 follow(f32 lift, f32 top, f32 least) {
         const f32 next = lift + (top - lift) * 0.25f;
-        return next - top < 0.5f ? top : next;
+        const f32 off = next - top;
+        const f32 at = off < 0.5f && off > -0.5f ? top : next;
+        return at < least ? least : at;
+    }
+
+    // The card's measures before its scale: its size, the camera's middle and the lines' left side across from the card's
+    // middle, and each line's capitals' top up from it.
+    const s32 cLinesMost = 3;
+    struct Plan {
+        f32 mWidth;
+        f32 mHeight;
+        f32 mCamera;
+        f32 mText;
+        f32 mTop[cLinesMost];
+    };
+    // `num` lines, their capitals `pCapitals` high, the longest `widest` with its shadow, beside a camera: `gap` between a
+    // line's foot and the next one's capitals, `beside` between the camera and the lines, `edge` round it all. The lines'
+    // middle, from the first one's capitals to the last one's foot, and the camera's are the card's.
+    inline Plan plan(const f32* pCapitals, s32 num, f32 widest, f32 cameraWidth, f32 cameraHeight, f32 edge, f32 gap, f32 beside) {
+        Plan made = {};
+        f32 block = 0.0f;
+        for (s32 i = 0; i < num; i++) {
+            block += (i > 0 ? gap : 0.0f) + pCapitals[i];
+        }
+        made.mWidth = edge + cameraWidth + beside + widest + edge;
+        made.mHeight = edge + (block > cameraHeight ? block : cameraHeight) + edge;
+        made.mCamera = -made.mWidth * 0.5f + edge + cameraWidth * 0.5f;
+        made.mText = -made.mWidth * 0.5f + edge + cameraWidth + beside;
+        f32 top = block * 0.5f;
+        for (s32 i = 0; i < num; i++) {
+            made.mTop[i] = top;
+            top -= pCapitals[i] + gap;
+        }
+        return made;
     }
 }  // namespace NebulaScreenshotToast

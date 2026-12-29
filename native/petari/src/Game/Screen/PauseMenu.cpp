@@ -1,6 +1,7 @@
 #include "Game/Screen/PauseMenu.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Screen/ButtonPaneController.hpp"
+#include "Game/Screen/NebulaAchievementToast.hpp"
 #include "Game/Screen/LuigiLetter.hpp"
 #include "Game/Screen/SysInfoWindow.hpp"
 #include "Game/System/GalaxyStatusAccessor.hpp"
@@ -194,14 +195,21 @@ void PauseMenu::kill() {
 
 void PauseMenu::control() {
     mUpperButton->update();
+    mUpperButton->addStanding();
 
     if (mLowerButton != nullptr) {
         mLowerButton->update();
+        mLowerButton->addStanding();
     }
 
     if (mLetterButton != nullptr) {
         mLetterButton->update();
+        mLetterButton->addStanding();
     }
+
+    const f32 air = 3.3f;  // a line's, over the coin and the Star Bit in it
+    NebulaScreenshotToast::addStanding(MR::getPane(this, "Coin"), air);
+    NebulaScreenshotToast::addStanding(MR::getPane(this, "Piece"), air);
 
     mStageTitleOffset.y = 39.0f;
 }

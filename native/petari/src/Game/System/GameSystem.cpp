@@ -394,6 +394,7 @@ void GameSystem::updateSceneController() {
             mSystemWipeHolder->movement();
         }
 
+        NebulaScreenshotToast::clearStanding();
         luma::time::beginStep(mSceneController->isFirstUpdateSceneNerveNormal());  // the world step counted, the mods' step handlers
         mSceneController->updateScene();
     }

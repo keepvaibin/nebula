@@ -51,6 +51,7 @@ void GalaxyConfirmLayout::requestMovementOn() {
 
 void GalaxyConfirmLayout::control() {
     mPaneCtrl->update();
+    mPaneCtrl->addStanding();
 }
 
 void GalaxyConfirmLayout::exeSelecting() {

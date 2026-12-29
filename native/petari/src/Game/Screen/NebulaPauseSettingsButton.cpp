@@ -76,6 +76,7 @@ void NebulaPauseSettingsButton::makeRoom(LayoutActor* pPauseMenu) {
 
 void NebulaPauseSettingsButton::control() {
     mButton->update();
+    mButton->addStanding();
 }
 
 void NebulaPauseSettingsButton::show() {

@@ -1,4 +1,5 @@
 #include "Game/Screen/ButtonPaneController.hpp"
+#include "Game/Screen/NebulaAchievementToast.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Screen/LayoutActor.hpp"
 #include "Game/Screen/LayoutManager.hpp"
@@ -44,6 +45,12 @@ void ButtonPaneController::update() {
     }
 
     mIsPointing = false;
+}
+
+void ButtonPaneController::addStanding() const {
+    if (mIsActive && !isHidden() && mBoundingPane != nullptr) {
+        NebulaScreenshotToast::addStanding(mBoundingPane);
+    }
 }
 
 void ButtonPaneController::appear() {

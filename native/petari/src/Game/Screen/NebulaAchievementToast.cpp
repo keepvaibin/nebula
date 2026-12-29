@@ -3,8 +3,13 @@
 
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Screen/GameSceneLayoutHolder.hpp"
+#include "Game/Screen/CoinCounter.hpp"
+#include "Game/Screen/CounterLayoutController.hpp"
 #include "Game/Screen/LayoutManager.hpp"
+#include "Game/Screen/NebulaPaneKit.hpp"
+#include "Game/Screen/NebulaSettingsMenu.hpp"
 #include "Game/Screen/NebulaUi.hpp"
+#include "Game/Screen/StarPieceCounter.hpp"
 #include "Game/System/Arenas.hpp"
 #include "Game/System/LayoutHolder.hpp"
 #include "Game/System/LumaModLog.hpp"
@@ -429,10 +434,25 @@ f32 NebulaAchievementToast::getTop() const {
 }
 
 namespace {
-    const f32 cSmall = 0.75f;     // the size tag 0 (CustomTagProcessor::exeFontSizeGroup), which the boxes do not measure
-    const f32 cHintSize = 17.0f;  // the line that names the click, under the card's text
-    const f32 cHintGap = 5.0f;
+    // The screenshot's card, in its own units before its scale: its lines' text sizes (the heading, the file's name and what a
+    // click does), the longest a line runs before its text gets smaller, the space round it all, between its lines and between
+    // the camera and them. Its widest form ends right of the pause menu's and the HOME Menu's buttons at every shape.
+    const f32 cLineSizes[NebulaScreenshotToast::cLinesMost] = {28.0f, 22.0f, 17.0f};
+    const f32 cLineMost = 224.0f;
+    const f32 cEdge = 20.0f;
+    const f32 cLineGap = 12.0f;
+    const f32 cBeside = 14.0f;
+    // The window's file is this much wider than what is seen of it on each side, on the canvas: the two cards are `cMargin`
+    // and two of these apart, and the card is as far from all else it stands on.
+    const f32 cRim = 2.9f;
+    // The counters' pictures end this far over the coin and the Star Bit in them.
+    const f32 cCounterAir = 3.3f;
     const u32 cHintColor = 0xB9CCF2FFu;
+    // The camera's ink in its 60 x 60 (drawCamera), without its shadow.
+    const f32 cCameraLeft = 2.0f;
+    const f32 cCameraRight = 58.0f;
+    const f32 cCameraTop = 5.5f;
+    const f32 cCameraFoot = 52.5f;
 
     // The camera, in shapes (Ui::IconInk), as wide as the achievements' icons are tall: a white body with a blue band, its
     // finder and button on top, a flash, and the lens with the light on it.
@@ -500,10 +520,155 @@ namespace {
         return &sCamera.mGlyph;
     }
 
+    // One line of the card: the game's information window's text and its shadow, copied, so that each line stands where its
+    // letters put it.
+    struct Line {
+        Ui::TextBox* mBoxes[2];  // its shadow (null: the window's file has none) and its text
+        Vec3f mDrop;     // the shadow's place from the text, for the size the window has it at
+        f32 mAuthored;   // that size
+        f32 mSpace;      // and its space between two letters
+        f32 mCapital;    // its band's height as set (readBand)
+        f32 mWidth;      // its ink with the shadow's
+        f32 mLeft;       // its ink from the box's left
+        f32 mTop;        // its band's top from the box's
+    };
+
+    // How high and how low a line's letters reach in the font's cells, the same for every line of its script: a capital's top
+    // and foot, or a full Japanese, Chinese or Korean character's, which is taller.
+    bool readBand(const Ui::Font* pFont, const char16_t* pWords, f32* pTop, f32* pFoot) {
+        char16_t model = u'H';
+        for (const char16_t* p = pWords; *p != 0; p++) {
+            if (*p >= 0xAC00 && *p < 0xD7A4) {
+                model = 0xD55C;
+            } else if (*p >= 0x3040 && *p < 0xA000) {
+                model = 0x4FDD;
+            }
+        }
+        f32 left, right;
+        return NebulaUi::glyphInkBox(pFont, model, &left, pTop, &right, pFoot) || NebulaUi::glyphInkBox(pFont, u'H', &left, pTop, &right, pFoot);
+    }
+
+    // Where a line's ink is in its box: across by its first and last letters, down by its script's band (readBand), one
+    // measure for every text, so that no letter with a tail or a mark moves the card's lines.
+    void measureLine(Line& rLine, const char16_t* pWords, f32 size) {
+        const f32 scale = size / rLine.mAuthored;
+        for (Ui::TextBox* pBox : rLine.mBoxes) {
+            if (pBox == nullptr) {
+                continue;
+            }
+            pBox->SetFontSize(Ui::Size(size * NebulaUi::cFontAspect, size));
+            pBox->mCharSpace = rLine.mSpace * scale;
+            pBox->mBasePosition = 0;
+            pBox->SetTextPositionH(0);
+            pBox->SetTextPositionV(0);
+            pBox->mSize = Ui::Size(2000.0f, 400.0f);
+        }
+        const Ui::Rect rect = rLine.mBoxes[1]->GetTextDrawRect();
+        const Ui::Font* const pFont = rLine.mBoxes[1]->mpFont;
+        const f32 across = pFont != nullptr && pFont->GetWidth() > 0 ? rLine.mBoxes[1]->mFontSize.width / pFont->GetWidth() : 0.0f;
+        const f32 down = pFont != nullptr && pFont->GetHeight() > 0 ? rLine.mBoxes[1]->mFontSize.height / pFont->GetHeight() : 0.0f;
+        rLine.mTop = rect.top + size * NebulaUi::cCapTop;
+        rLine.mCapital = size * NebulaUi::cCapHeight;
+        f32 before = 0.0f;
+        f32 after = 0.0f;
+        f32 left, top, right, foot;
+        if (pFont != nullptr && readBand(pFont, pWords, &top, &foot)) {
+            rLine.mTop = rect.top + (pFont->GetAscent() - pFont->GetBaselinePos() + top) * down;
+            rLine.mCapital = (foot - top) * down;
+            bool first = true;
+            Ui::CharStrmReader reader(&Ui::CharStrmReader::ReadNextCharUTF16);
+            reader.Set(pWords);
+            for (Ui::CharCode code = reader.Next(); code != 0; code = reader.Next()) {
+                if (!NebulaUi::glyphInkBox(pFont, code, &left, &top, &right, &foot)) {
+                    continue;
+                }
+                const Ui::GlyphWidths widths = pFont->GetCharWidths(code);
+                if (first) {
+                    before = (widths.left + left) * across;
+                    first = false;
+                }
+                after = (widths.charWidth - widths.left - right) * across;
+            }
+        }
+        const f32 drop = rLine.mBoxes[0] != nullptr && rLine.mDrop.x > 0.0f ? rLine.mDrop.x * scale : 0.0f;
+        rLine.mLeft = rect.left + before;
+        rLine.mWidth = rect.right - rect.left - before - after + drop;
+    }
+
+    // A line's ink put to begin at (x, y), its capitals' top.
+    void placeLine(const Line& rLine, f32 x, f32 y) {
+        const Vec3f at(x - rLine.mLeft, y + rLine.mTop, 0.0f);
+        rLine.mBoxes[1]->mTranslate = at;
+        if (rLine.mBoxes[0] != nullptr) {
+            const f32 scale = rLine.mBoxes[1]->mFontSize.height / rLine.mAuthored;
+            rLine.mBoxes[0]->mTranslate = Vec3f(at.x + rLine.mDrop.x * scale, at.y + rLine.mDrop.y * scale, 0.0f);
+        }
+    }
+
+    // What stands in the corner (NebulaScreenshotToast::addStanding), room for more than the game shows at once.
+    const s32 cStandingMost = 24;
+    NebulaScreenshotToast::Box sStanding[cStandingMost];
+    s32 sStandingNum;
+
+    void addBox(NebulaScreenshotToast::Box* pBoxes, s32* pNum, const NebulaScreenshotToast::Box& rBox) {
+        if (*pNum < cStandingMost && rBox.mRight > rBox.mLeft && rBox.mTop > rBox.mBottom) {
+            pBoxes[(*pNum)++] = rBox;
+        }
+    }
+
+    // A pane and what is drawn under it, joined to *pBox (its right not over its left: none yet). A text by its lines.
+    void joinPane(const Ui::Pane* pPane, bool alone, f32 canvasHeight, NebulaScreenshotToast::Box* pBox) {
+        if (!alone && !pPane->IsVisible()) {
+            return;
+        }
+        const bool drawn = pPane->mKind == UiPaneKind_Picture || pPane->mKind == UiPaneKind_TextBox || pPane->mKind == UiPaneKind_Window;
+        if (drawn || alone) {
+            Ui::Rect rect;
+            if (const Ui::TextBox* const pText = Ui::PaneCast< Ui::TextBox >(pPane)) {
+                rect = pText->GetTextDrawRect();
+            } else {
+                const Vec2f from = pPane->GetVtxPos();
+                rect = Ui::Rect(from.x, from.y, from.x + pPane->GetDrawSize().width, from.y + pPane->GetDrawSize().height);
+            }
+            const Mtx34f& rPlace = pPane->mGlbMtx;
+            const f32 left = rPlace.mMtx[0][3] + rPlace.mMtx[0][0] * rect.left;
+            const f32 right = rPlace.mMtx[0][3] + rPlace.mMtx[0][0] * rect.right;
+            const f32 top = rPlace.mMtx[1][3] - rPlace.mMtx[1][1] * rect.top + canvasHeight * 0.5f;
+            const f32 bottom = rPlace.mMtx[1][3] - rPlace.mMtx[1][1] * rect.bottom + canvasHeight * 0.5f;
+            if (pBox->mRight <= pBox->mLeft) {
+                *pBox = NebulaScreenshotToast::Box{left, bottom, right, top};
+            } else {
+                pBox->mLeft = left < pBox->mLeft ? left : pBox->mLeft;
+                pBox->mRight = right > pBox->mRight ? right : pBox->mRight;
+                pBox->mBottom = bottom < pBox->mBottom ? bottom : pBox->mBottom;
+                pBox->mTop = top > pBox->mTop ? top : pBox->mTop;
+            }
+        }
+        for (const Ui::Pane* pChild : pPane->GetChildList()) {
+            joinPane(pChild, false, canvasHeight, pBox);
+        }
+    }
+
+    // A counter's box while it shows; its top the highest since it stands still (`rHeld`).
+    template < class Counter >
+    bool readCounter(const Counter* pCounter, f32 canvasHeight, f32& rHeld, NebulaScreenshotToast::Box* pBox) {
+        *pBox = NebulaScreenshotToast::Box{};
+        if (pCounter == nullptr || MR::isDead(pCounter) || MR::isHiddenLayout(pCounter)) {
+            rHeld = 0.0f;
+            return false;
+        }
+        joinPane(pCounter->getLayoutManager()->mLayout->mpRootPane, false, canvasHeight, pBox);
+        pBox->mTop -= cCounterAir;
+        rHeld = NebulaScreenshotToast::holdTop(rHeld, pBox->mTop, pCounter->isWait());
+        pBox->mTop = rHeld;
+        return true;
+    }
+
     class ScreenshotCard : public LayoutActor {
     public:
-        ScreenshotCard() : LayoutActor("NebulaScreenshotToast", true), mParts(), mStep(StepIdle), mFrame(0), mTaken(0), mOpens(false),
-                           mWidth(0.0f), mHeight(0.0f), mRise(0.0f), mFrom(1.0f), mLift(0.0f) {
+        ScreenshotCard() : LayoutActor("NebulaScreenshotToast", true), mParts(), mLines(), mStep(StepIdle), mFrame(0), mTaken(0), mOpens(false),
+                           mWidth(0.0f), mHeight(0.0f), mRise(0.0f), mFrom(1.0f), mLift(0.0f), mCoinTop(0.0f),
+                           mStarBitTop(0.0f) {
         }
 
         virtual void init(const TableIter& /*rIter*/) override {
@@ -511,9 +676,11 @@ namespace {
             if (mParts.mToast == nullptr) {
                 return;
             }
-            // The upper window's text is the hint's here, on the card beside its text.
-            mParts.mIcon->RemoveChild(mParts.mGlyph);
-            mParts.mToast->AppendChild(mParts.mGlyph);
+            mParts.mGlyph->SetVisible(false);
+            if (!makeLines()) {
+                mParts.mToast = nullptr;  // (a mod's file without the window's text)
+                return;
+            }
             const Ui::TexMap none;
             Ui::Picture* const pCamera = mParts.mIcon->GetLayout()->NewPane< Ui::Picture >(none);
             pCamera->SetName("NebulaIconPic");
@@ -522,6 +689,7 @@ namespace {
             }
             pCamera->SetInfluencedAlpha(true);
             pCamera->mSize = Ui::Size(cIconSize, cIconSize);
+            pCamera->mTranslate = Vec3f(cIconSize * 0.5f - (cCameraLeft + cCameraRight) * 0.5f, (cCameraTop + cCameraFoot) * 0.5f - cIconSize * 0.5f, 0.0f);
             pCamera->mpGlyph = cameraGlyph();
             mParts.mIcon->AppendChild(pCamera);
             LayoutActor::appear();
@@ -550,8 +718,7 @@ namespace {
             if (mStep == StepIdle) {
                 return;
             }
-            const NebulaAchievementToast* const pOther = MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder) ? MR::getGameSceneLayoutHolder()->mAchievementToast : nullptr;
-            mLift = NebulaScreenshotToast::follow(mLift, pOther != nullptr ? pOther->getTop() : 0.0f);
+            stand();
             if ((notice.flags & NEBULA_SCREENSHOT_OPENED) != 0 && mStep != StepFall) {
                 leave();
             }
@@ -618,11 +785,68 @@ namespace {
         }
 
     private:
-        void scaleFont(f32 scale) {
+        // Three lines, each a copy of the window's text and of its shadow (in the played language's boxes), over the window.
+        bool makeLines() {
+            LayoutManager* const pManager = getLayoutManager();
+            if (!mKit.init(pManager->mLayoutHolder, "InformationWindow", pManager->mLayout)) {
+                return false;
+            }
+            const Ui::TextBox* pText = nullptr;
+            const Ui::TextBox* pShadow = nullptr;
             for (Ui::Pane* pChild : mParts.mText->GetChildList()) {
-                if (Ui::TextBox* const pText = asTextBox(pChild)) {
-                    pText->SetFontSize(Ui::Size(pText->mFontSize.width * scale, pText->mFontSize.height * scale));
+                const Ui::TextBox* const pBox = asTextBox(pChild);
+                if (pBox != nullptr && pBox->IsVisible()) {
+                    (MR::isEqualStringPrefix(pBox->mName, "Inf") ? pText : pShadow) = pBox;
                 }
+            }
+            if (pText == nullptr) {
+                return false;
+            }
+            mParts.mText->SetVisible(false);
+            for (s32 i = 0; i < NebulaScreenshotToast::cLinesMost; i++) {
+                Line& rLine = mLines[i];
+                // (The names' first letters say to the text's tags which is the shadow: LayoutCoreUtil::initTextBoxPane.)
+                char name[16];
+                nebula_snprintf(name, sizeof(name), "ShaShot%d", static_cast< int >(i));
+                rLine.mBoxes[0] = pShadow != nullptr ? mKit.makeText(pShadow->mName, name, cLineRoom) : nullptr;
+                nebula_snprintf(name, sizeof(name), "InfShot%d", static_cast< int >(i));
+                rLine.mBoxes[1] = mKit.makeText(pText->mName, name, cLineRoom);
+                if (rLine.mBoxes[1] == nullptr) {
+                    return false;
+                }
+                for (Ui::TextBox* pBox : rLine.mBoxes) {
+                    if (pBox != nullptr) {
+                        pBox->SetInfluencedAlpha(true);
+                        mParts.mToast->AppendChild(pBox);
+                    }
+                }
+                rLine.mAuthored = pText->mFontSize.height;
+                rLine.mSpace = pText->mCharSpace;
+                if (pShadow != nullptr) {
+                    rLine.mDrop = Vec3f(pShadow->mTranslate.x - pText->mTranslate.x, pShadow->mTranslate.y - pText->mTranslate.y, 0.0f);
+                }
+            }
+            NebulaUi::setTextColor(mLines[2].mBoxes[1], cHintColor, cHintColor);
+            return true;
+        }
+
+        // A line's words; `gold`: in the colour of the achievements' heading. One longer than a card's line is set smaller.
+        void setLine(s32 index, const char16_t* pWords, bool gold) {
+            Line& rLine = mLines[index];
+            TextRunBuffer text;
+            if (gold) {
+                const u16 colour = 4 << 8;
+                text.addTag(MessageTagGroup_System, 0, &colour, 1);
+            }
+            text.addUnits(pWords);
+            for (Ui::TextBox* pBox : rLine.mBoxes) {
+                if (pBox != nullptr) {
+                    NebulaUi::setText(pBox, text.view());
+                }
+            }
+            measureLine(rLine, pWords, cLineSizes[index]);
+            if (rLine.mWidth > cLineMost) {
+                measureLine(rLine, pWords, cLineSizes[index] * cLineMost / rLine.mWidth);
             }
         }
 
@@ -631,66 +855,54 @@ namespace {
             mOpens = (rNotice.flags & NEBULA_SCREENSHOT_FOLDER) != 0;
             MR::Text16 words;
             NebulaUi::getText(words, saved ? "Screenshot.Saved" : "Screenshot.Failed");
-            TextRunBuffer heading;
-            addSizeAndColor(heading, 1, 4);
-            heading.addUnits(words.c_str());
-            TextRunBuffer line;
+            setLine(0, words.c_str(), true);
             if (saved) {
                 // (The file's name is Nebula's own: letters, digits and signs of ASCII.)
-                for (const char* pName = rNotice.file; *pName != 0; pName++) {
-                    line.addCode(static_cast< u8 >(*pName));
+                char16_t name[sizeof(rNotice.file)];
+                u32 length = 0;
+                for (const char* pName = rNotice.file; *pName != 0 && length + 1 < sizeof(rNotice.file); pName++) {
+                    name[length++] = static_cast< u8 >(*pName);
                 }
+                name[length] = 0;
+                setLine(1, name, false);
             } else {
                 NebulaUi::getText(words, "Screenshot.NoFile");
-                line.addUnits(words.c_str());
+                setLine(1, words.c_str(), false);
             }
-            TextRunBuffer text;
-            text.addRuns(heading.view());
-            text.addCode(u'\n');
-            addSizeAndColor(text, 0, 0);
-            text.addRuns(line.view());
-
-            // Each line measured alone, the second at its own size (its letters are smaller, the space between them is not);
-            // then both together, for the height.
-            f32 headingWidth, lineWidth, textWidth, textHeight;
-            MR::setTextBoxMessageRecursive(this, "ConfirmC", heading.view());
-            fitText(mParts.mText, 0.0f, cLineSpace, &headingWidth, &textHeight);
-            MR::setTextBoxMessageRecursive(this, "ConfirmC", line.view());
-            scaleFont(cSmall);
-            fitText(mParts.mText, 0.0f, cLineSpace, &lineWidth, &textHeight);
-            scaleFont(1.0f / cSmall);
-            MR::setTextBoxMessageRecursive(this, "ConfirmC", text.view());
-            fitText(mParts.mText, 0.0f, cLineSpace, &textWidth, &textHeight);
-            textWidth = headingWidth > lineWidth ? headingWidth : lineWidth;
-            const f32 linesHeight = textHeight;
-            f32 hintWidth = 0.0f;
-            mParts.mGlyph->SetVisible(mOpens);
+            const s32 num = mOpens ? 3 : 2;
             if (mOpens) {
                 NebulaUi::getText(words, "Screenshot.OpenFolder");
-                TextRunBuffer hint;
-                hint.addUnits(words.c_str());
-                MR::setTextBoxMessageRecursive(this, "ConfirmU", hint.view());
-                f32 hintHeight;
-                fitText(mParts.mGlyph, cHintSize, 0.0f, &hintWidth, &hintHeight);
-                for (Ui::Pane* pChild : mParts.mGlyph->GetChildList()) {
-                    if (asTextBox(pChild) != nullptr && MR::isEqualStringPrefix(pChild->mName, "Inf")) {
-                        NebulaUi::setTextColor(asTextBox(pChild), cHintColor, cHintColor);
-                    }
-                }
-                textHeight += cHintGap + hintHeight;
+                setLine(2, words.c_str(), false);
             }
-            // A long line (some languages) narrows the text, as an achievement's name does.
-            const f32 widest = textWidth > hintWidth ? textWidth : hintWidth;
-            const f32 textScale = widest > cTextMax ? cTextMax / widest : 1.0f;
-            mParts.mText->mScale = Vec2f(textScale, 1.0f);
-            mParts.mGlyph->mScale = Vec2f(textScale, 1.0f);
-            fitWindow(mParts, cIconSize, cIconSize, widest * textScale, textHeight, &mWidth, &mHeight);
-            mParts.mGlyph->mTranslate = Vec3f(mParts.mText->mTranslate.x, mParts.mText->mTranslate.y - linesHeight - cHintGap, 0.0f);
+
+            f32 capitals[NebulaScreenshotToast::cLinesMost];
+            f32 widest = 0.0f;
+            for (s32 i = 0; i < num; i++) {
+                capitals[i] = mLines[i].mCapital;
+                widest = mLines[i].mWidth > widest ? mLines[i].mWidth : widest;
+            }
+            const NebulaScreenshotToast::Plan plan =
+                NebulaScreenshotToast::plan(capitals, num, widest, cCameraRight - cCameraLeft, cCameraFoot - cCameraTop, cEdge, cLineGap, cBeside);
+            mWidth = plan.mWidth;
+            mHeight = plan.mHeight;
+            mParts.mWindow->mSize = Ui::Size(mWidth, mHeight);
+            mParts.mWindow->mTranslate = Vec3f(0.0f, 0.0f, 0.0f);
+            mParts.mIcon->mTranslate = Vec3f(plan.mCamera, 0.0f, 0.0f);
+            mParts.mToast->mScale = Vec2f(cScale, cScale);
+            for (s32 i = 0; i < NebulaScreenshotToast::cLinesMost; i++) {
+                const bool shown = i < num;
+                if (shown) {
+                    placeLine(mLines[i], plan.mText, plan.mTop[i]);
+                }
+                mLines[i].mBoxes[1]->SetVisible(shown);
+                if (mLines[i].mBoxes[0] != nullptr) {
+                    mLines[i].mBoxes[0]->SetVisible(shown);
+                }
+            }
 
             mStep = StepRise;
             mFrame = 0;
             mRise = 0.0f;
-            mLift = 0.0f;
             mParts.mIcon->mScale = Vec2f(0.0f, 0.0f);
             mParts.mToast->SetVisible(true);
             if (luma::modlog::facts()) {
@@ -714,6 +926,48 @@ namespace {
             mParts.mToast->SetVisible(false);
             const NebulaHostServices* const pHost = nebula_host();
             (void)pHost->screenshot_card(pHost->user, nullptr, 0);
+        }
+
+        // What it stands on (NebulaScreenshotToast::standOn), and its way there while that changes.
+        void stand() {
+            f32 canvasWidth, canvasHeight;
+            NebulaUi::readScreen(&canvasWidth, &canvasHeight);
+            NebulaScreenshotToast::Box boxes[cStandingMost];
+            s32 num = 0;
+            // What the menu's window covers is out of sight; its own buttons are in sight.
+            NebulaScreenshotToast::Box window;
+            const bool covered = NebulaSettingsMenu::getWindow(&window);
+            const auto add = [&](const NebulaScreenshotToast::Box& rBox) {
+                if (!covered || rBox.mLeft < window.mLeft || rBox.mRight > window.mRight || rBox.mBottom < window.mBottom || rBox.mTop > window.mTop) {
+                    addBox(boxes, &num, rBox);
+                }
+            };
+            for (s32 i = 0; i < sStandingNum; i++) {
+                add(sStanding[i]);
+            }
+            f32 other = 0.0f;
+            if (MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder)) {
+                const GameSceneLayoutHolder* const pHolder = MR::getGameSceneLayoutHolder();
+                other = pHolder->mAchievementToast != nullptr ? pHolder->mAchievementToast->getTop() : 0.0f;
+                if (const CounterLayoutController* const pCounters = pHolder->mCounterLayoutCtrl) {
+                    NebulaScreenshotToast::Box counter;
+                    if (readCounter(pCounters->mCoinCounter, canvasHeight, mCoinTop, &counter)) {
+                        add(counter);
+                    }
+                    if (readCounter(pCounters->mStarPieceCounter, canvasHeight, mStarBitTop, &counter)) {
+                        add(counter);
+                    }
+                }
+            }
+            if (covered) {
+                num += NebulaSettingsMenu::getButtons(boxes + num, cStandingMost - num);
+            }
+            for (s32 i = 0; i < num; i++) {
+                boxes[i].mTop += cRim;
+            }
+            const f32 right = canvasWidth * 0.5f - cMargin;
+            const f32 top = NebulaScreenshotToast::standOn(boxes, num, right - mWidth * cScale, right, mHeight * cScale, cMargin, canvasHeight, other);
+            mLift = mStep == StepRise && mFrame == 0 ? top : NebulaScreenshotToast::follow(mLift, top, other);
         }
 
         // As the achievement's (NebulaAchievementToast::place), from the lower edge.
@@ -743,7 +997,11 @@ namespace {
             rSides[3] = y + halfHeight;
         }
 
+        static const u32 cLineRoom = 192;
+
         Parts mParts;
+        NebulaPaneKit mKit;
+        Line mLines[NebulaScreenshotToast::cLinesMost];
         s32 mStep;
         s32 mFrame;
         u32 mTaken;  // the last notice shown, or passed over with the HUD hidden
@@ -752,7 +1010,9 @@ namespace {
         f32 mHeight;
         f32 mRise;
         f32 mFrom;  // where its fall began
-        f32 mLift;  // the achievement's card's top, under it
+        f32 mLift;  // the top of what it stands on
+        f32 mCoinTop;  // the counters' highest while they wait
+        f32 mStarBitTop;
     };
 
     ScreenshotCard* sScreenshotCard = nullptr;
@@ -775,5 +1035,25 @@ namespace NebulaScreenshotToast {
         if (sScreenshotCard != nullptr) {
             sScreenshotCard->drawOnTop();
         }
+    }
+
+    void addStanding(const Box& rBox) {
+        addBox(sStanding, &sStandingNum, rBox);
+    }
+
+    void addStanding(const Ui::Pane* pPane, f32 air) {
+        if (pPane == nullptr) {
+            return;
+        }
+        f32 canvasWidth, canvasHeight;
+        NebulaUi::readScreen(&canvasWidth, &canvasHeight);
+        Box box = {};
+        joinPane(pPane, true, canvasHeight, &box);
+        box.mTop -= air;
+        addStanding(box);
+    }
+
+    void clearStanding() {
+        sStandingNum = 0;
     }
 }  // namespace NebulaScreenshotToast

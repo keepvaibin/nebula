@@ -1616,6 +1616,8 @@ public:
     void checkFit(const NebulaSettingsView& rView, u32* pCut, u32* pOver);
     void endFitCheck(const NebulaSettingsView& rView);
     bool isOpenFully() const { return mOpen >= 1.0f && !mClosing; }
+    bool getWindow(NebulaScreenshotToast::Box* pBox) const;
+    s32 getButtons(NebulaScreenshotToast::Box* pBoxes, s32 most) const;
     bool isHome() const { return mHome; }
     bool isPointerHidden() const { return mPointerHidden; }
 
@@ -2987,13 +2989,28 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         rRow.mLabelWidth = rRow.mLabelLine.mFullWidth;
         rRow.mRule->SetVisible(heading);
         rRow.mFrame->SetVisible(!heading && !(hasButtons(&rData) && rData.label[0] == '\0'));
-        rRow.mValue->SetVisible(!heading && !hasButtons(&rData));
+        const bool key = !heading && NebulaRowButtons::isKey((rData.flags & NEBULA_SETTINGS_ROW_BINDING) != 0, rView.page == rView.controls_page);
+        rRow.mValue->SetVisible(!heading && !hasButtons(&rData) && !key);
         rRow.mValueWidth = 0.0f;
         rRow.mValueLine.mFullWidth = 0.0f;
         rRow.mValueLine.mWidth = 0.0f;
         rRow.mMark->SetVisible(!heading && (rData.flags & NEBULA_SETTINGS_ROW_CHANGED) != 0);
         rRow.mButtonCount = 0;
         rRow.mButtonsVersion++;
+        const auto addWord = [&](const MR::Text16& rWord, bool off) {
+            RowButton& rButton = addRowButton(rRow);
+            rButton.mOff = off;
+            const u32 units = static_cast< u32 >(MR::textLength(rWord.c_str())) + 1;
+            MR::copyText(rButton.mWord.room(units), rWord.c_str(), units);
+            // A button's text is the same font at cRowButtonSize (makeChip; useRowChip measures it the same way).
+            rButton.mWordWidth = richBox(this, rWord.c_str(), units - 1, cRowButtonSize);
+        };
+        if (key) {
+            // The key's name whole (one of them is '-'), none, or that the row waits for one.
+            translateLine(text, rData.value, (rData.flags & NEBULA_SETTINGS_ROW_NAME) != 0);
+            addWord(text, (rData.flags & NEBULA_SETTINGS_ROW_OFF) != 0);
+            continue;
+        }
         if (hasButtons(&rData)) {
             // Their words, '|' between them, each as a value in the played language ('-' before one: unavailable).
             const char* pWord = rData.value;
@@ -3007,12 +3024,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
                 const MR::FormattedName word("%.*s", static_cast< int >(length), pWord);
                 MR::Text16 translated;
                 translateLine(translated, word.c_str(), false);
-                RowButton& rButton = addRowButton(rRow);
-                rButton.mOff = off;
-                const u32 units = static_cast< u32 >(MR::textLength(translated.c_str())) + 1;
-                MR::copyText(rButton.mWord.room(units), translated.c_str(), units);
-                // A button's text is the same font at cRowButtonSize (makeChip; useRowChip measures it the same way).
-                rButton.mWordWidth = richBox(this, translated.c_str(), units - 1, cRowButtonSize);
+                addWord(translated, off);
                 pWord = pEnd != nullptr ? pEnd + 1 : pWord + length;
             }
             continue;
@@ -5531,6 +5543,38 @@ void NebulaSettingsScreen::placeChip(Chip& rChip, f32 x, f32 y, f32 width, f32 h
     rChip.mLayers[LayerShine]->SetAlpha(rChip.mFocusLevel * 0.7f);
 }
 
+bool NebulaSettingsScreen::getWindow(NebulaScreenshotToast::Box* pBox) const {
+    if (!mBuilt || mOpen <= 0.0f || mClosing) {
+        return false;
+    }
+    const Ui::Size& rSize = (mHome ? mQuestionPanel : mPanel)->mSize;
+    const f32 middle = mHeight * 0.5f;
+    *pBox = NebulaScreenshotToast::Box{-rSize.width * 0.5f * mZoom, (middle - rSize.height * 0.5f) * mZoom, rSize.width * 0.5f * mZoom,
+                                       (middle + rSize.height * 0.5f) * mZoom};
+    return true;
+}
+
+s32 NebulaSettingsScreen::getButtons(NebulaScreenshotToast::Box* pBoxes, s32 most) const {
+    s32 num = 0;
+    const auto add = [&](const Button& rButton) {
+        const Chip& rChip = rButton.mChip;
+        if (num < most && rChip.mRoot->IsVisible()) {
+            const f32 y = mHeight * 0.5f + rChip.mRoot->mTranslate.y;
+            pBoxes[num++] = NebulaScreenshotToast::Box{(rChip.mX - rChip.mWidth * 0.5f) * mZoom, (y - rChip.mHeight * 0.5f) * mZoom,
+                                                       (rChip.mX + rChip.mWidth * 0.5f) * mZoom, (y + rChip.mHeight * 0.5f) * mZoom};
+        }
+    };
+    if (!mHome && mPage->IsVisible()) {
+        for (s32 i = 0; i < FooterNum; i++) {
+            add(mFooter[i]);
+        }
+    }
+    for (s32 i = 0; i < mChoiceCount && mQuestion->IsVisible(); i++) {
+        add(mChoices[i]);
+    }
+    return num;
+}
+
 // A row's own button `width` x `height` centred on (x, y): a box with the rows' corners over its darker edge (a knob:
 // round). Focused, it grows a little, its face whitens and its ring darkens; unavailable, it is grey.
 void NebulaSettingsScreen::placeRowBox(RowChip& rPooled, f32 x, f32 y, f32 width, f32 height, f32 radius, bool focused, bool off) {
@@ -6014,6 +6058,9 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
                 rPooled.mChip.mRoot->mpMove = &mKnobMove;
             }
         }
+        // A key's button stays lit while it waits for the next key, wherever the pointer is.
+        const bool key = NebulaRowButtons::isKey((rData.flags & NEBULA_SETTINGS_ROW_BINDING) != 0, rView.page == rView.controls_page);
+        const bool waits = key && row == static_cast< s32 >(rView.selected) && rView.status == NEBULA_SETTINGS_STATUS_CAPTURE_KEY;
         f32 x = mRight - cRowCardInset;
         for (s32 b = rRow.mButtonCount - 1; b >= 0; b--) {
             RowChip* pButton = useRowChip(i, b, rRow.mButtonsVersion, rRow.mButtons[b].mWord.mItems);
@@ -6029,9 +6076,12 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
             rRow.mButtons[b].mWidth = width;
             const bool focused = (row == static_cast< s32 >(rView.selected) && b == static_cast< s32 >(rView.selected_button) &&
                                   !mPointerMode) ||
-                                 (row == mHoverRow && b == mHoverRowButton);
+                                 (row == mHoverRow && b == mHoverRowButton) || waits;
             const bool off = rRow.mButtons[b].mOff;
             placeRowBox(rPooled, x, y, width, mRowButton, cRowButtonRadius, focused && !off, off);
+            if (key) {
+                rChip.mRoot->mTranslate.x -= NebulaRowButtons::stepBack(width, rChip.mRoot->mScale.x);
+            }
             setTextColor(rChip.mText, off ? ink().mButtonOffText : ink().mButtonText, off ? ink().mButtonOffText : ink().mButtonText);
             rChip.mText->mTranslate = Vec3f(0.0f, textCentre(0.0f, cRowButtonSize), 0.0f);
             x -= width * 0.5f + cRowButtonGap;
@@ -7239,6 +7289,14 @@ namespace NebulaSettingsMenu {
 
     bool isSceneLive() {
         return sView.scene_live != 0;
+    }
+
+    bool getWindow(NebulaScreenshotToast::Box* pBox) {
+        return sScreen != nullptr && sScreen->getWindow(pBox);
+    }
+
+    s32 getButtons(NebulaScreenshotToast::Box* pBoxes, s32 most) {
+        return sScreen != nullptr ? sScreen->getButtons(pBoxes, most) : 0;
     }
 
     bool isShown() {

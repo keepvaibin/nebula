@@ -10,9 +10,21 @@ namespace NebulaRowButtons {
     const float cGap = 8.0f;        // between two buttons
     const float cLabelGap = 24.0f;  // between the label and the first button, as between a label and its value
 
+    // Whether a row's value stands on a button of its own though the host sends a plain value: a key the row changes (the
+    // screenshot's). A row of the CONTROLS page is a list of inputs, not a button.
+    inline bool isKey(bool binding, bool controlsPage) {
+        return binding && !controlsPage;
+    }
+
     // A button for a word `word` wide.
     inline float width(float word) {
         return word + cPads > cLeast ? word + cPads : cLeast;
+    }
+
+    // How far a chosen button `width` wide, grown to `grow` from its middle, steps back from the row's end, so that it ends
+    // where the least wide one does there and not on the row's ring.
+    inline float stepBack(float width, float grow) {
+        return (width - cLeast) * 0.5f * (grow - 1.0f);
     }
 
     // The buttons' span from the row's end so far, `span`, with one more button for a word `word` wide.

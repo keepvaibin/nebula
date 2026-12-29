@@ -1,5 +1,6 @@
 #include "Game/Screen/TitleSequenceProduct.hpp"
 #include "Game/Screen/LayoutManager.hpp"
+#include "Game/Screen/NebulaAchievementToast.hpp"
 #include "Game/Screen/NebulaLauncher.hpp"
 #include "Game/Screen/NebulaPaneKit.hpp"
 #include "Game/Screen/NebulaUi.hpp"
@@ -185,6 +186,11 @@ void TitleSequenceProduct::setVersionText() {
 
 // The label's place at the screen's bottom right (the screen's shape may change) and its opacity toward `target`.
 void TitleSequenceProduct::stepVersion(f32 target) {
+    // The prompt's last word reaches the screenshot's card's place in the longer languages.
+    const Ui::TextBox* const pPrompt = Ui::PaneCast< Ui::TextBox >(MR::getPane(mPressStartLayout, "TxtStart"));
+    if (pPrompt != nullptr && !MR::isDead(mPressStartLayout)) {
+        NebulaScreenshotToast::addStanding(pPrompt, pPrompt->mFontSize.height * NebulaUi::cCapTop);
+    }
     if (mVersionLayout == nullptr) {
         return;
     }
@@ -210,6 +216,10 @@ void TitleSequenceProduct::stepVersion(f32 target) {
     const f32 capsMiddle = -screenHeight * 0.5f + cVersionBottom + cVersionSize * NebulaUi::cCapHeight * 0.5f;
     mVersionText->mTranslate = Vec3f(screenWidth * 0.5f - cVersionRight, NebulaUi::textCentre(capsMiddle, cVersionSize), 0.0f);
     mVersionRoot->SetAlpha(mVersionAlpha * cVersionOpacity);
+    const Ui::Rect line = mVersionText->GetTextDrawRect();
+    const f32 right = screenWidth * 0.5f - cVersionRight;
+    NebulaScreenshotToast::addStanding(NebulaScreenshotToast::Box{right - (line.right - line.left), cVersionBottom, right,
+                                                                  cVersionBottom + cVersionSize * NebulaUi::cCapHeight});
 }
 
 void TitleSequenceProduct::exeBgmPrepare() {

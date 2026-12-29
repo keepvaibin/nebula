@@ -126,6 +126,7 @@ void GalaxyMapSelectButton::exeBetweenMapToListFadein() {
 
 void GalaxyMapSelectButton::control() {
     mPaneCtrl->update();
+    mPaneCtrl->addStanding();
 
     if (mPaneCtrl->isPointingTrigger()) {
         MR::startSystemSE("SE_SY_GALAMAP_CURSOR_ON");

@@ -104,6 +104,7 @@ void FileSelectButton::control() {
         }
 
         mButtonCtrl[i]->update();
+        mButtonCtrl[i]->addStanding();
     }
 
     if (mButtonCtrl[4]->isPointing()) {

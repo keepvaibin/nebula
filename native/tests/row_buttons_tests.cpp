@@ -30,6 +30,19 @@ int main() {
     expect(width(10.0f) == cLeast && width(60.0f) == 100.0f, "a button is its word and pads wide, at least cLeast");
     expect(labelRoom(16.0f, 900.0f, 0.0f, 4000.0f) == 4000.0f, "a row without buttons keeps its room");
 
+    expect(isKey(true, false), "the screenshot's key stands on a button, as the OPEN under it");
+    expect(!isKey(true, true) && !isKey(false, false), "a control's inputs and a plain value do not");
+
+    // Chosen, every button ends as far over its place as the least wide one does.
+    {
+        bool ends = true;
+        for (float w = cLeast; w <= 300.0f; w += 7.0f) {
+            const float over = w * 0.5f * 1.05f - stepBack(w, 1.05f) - w * 0.5f;
+            ends = ends && over - cLeast * 0.5f * 0.05f < 0.001f && cLeast * 0.5f * 0.05f - over < 0.001f;
+        }
+        expect(ends, "a wide button chosen ends where a narrow one does, not on the row's ring");
+    }
+
     // One OPEN on a Log row: the label ends 24 before it.
     {
         const float span = more(0.0f, 50.0f);
