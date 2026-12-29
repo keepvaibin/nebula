@@ -32,6 +32,11 @@
 // picture before it waits in the queue, a start before the slot waits for the moment from which a present reaches the
 // slot (slot_due), so no picture is shown early. Its lead is at most the queue's depth above its least
 // (present_slots.h), the most the queue lets a picture wait for its refresh.
+//
+// Gliding (glides()). Where a picture is shown when presented (a variable display, a tearing swap chain) and the slots are
+// not vblanks, no picture has a refresh to be even against. The slots then keep only the cap: a picture that starts late
+// is drawn for the moment it starts, and no rung of generated pictures is taken for the card's time, so the rate is what
+// the card makes. On vblanks nothing of this applies: whole slots a step, as before.
 
 #include "galaxy/game_step.h"
 #include "galaxy/render/present_slots.h"
@@ -187,6 +192,14 @@ public:
     [[nodiscard]] virtual bool variable_refresh(double& cap) const {
         cap = 0.0;
         return false;
+    }
+    // A picture is shown when it is presented, at any interval: a variable display, or a tearing swap chain (VSync off) on
+    // a display not known to be fixed. RenderCore leaves out Android's variable refresh, which lands pictures on the
+    // panel's vsync grid, and the presents' proof, which holds them to its own rate. The schedule then glides where its
+    // slots are not vblanks: see FrameSchedule::glides.
+    [[nodiscard]] virtual bool shows_when_presented() const {
+        double cap = 0.0;
+        return variable_refresh(cap);
     }
     // A generated picture's GPU time in milliseconds as the renderer estimates it (a scene's walk); 0 when unknown.
     [[nodiscard]] virtual double generated_gpu_ms() const = 0;
@@ -409,6 +422,11 @@ public:
     // The pictures have missed their slots for a sustained time with the resolution at its floor: the settings say so.
     [[nodiscard]] bool target_missed() const noexcept { return arbiter_.missed; }
     [[nodiscard]] double game_fps() const noexcept { return cadence_fps_; }
+    // Pictures shown when presented (ScheduleDisplay::shows_when_presented): the slots are only the soonest one may come. One
+    // that starts later is drawn for the moment it starts, and the arbiter's GPU fit takes no rung of generated pictures
+    // (it stops them only where not even one a step fits). The rate is then what the card makes, at any value under the
+    // cap, instead of 60 times a whole number.
+    [[nodiscard]] bool glides() const noexcept { return glides_; }
     [[nodiscard]] std::int64_t delay_qpc() const noexcept { return delay_qpc_; }
     [[nodiscard]] std::uint64_t serial() const noexcept { return serial_; }
     // The counts since the last take; the step delay's maximum and the counts start over.
@@ -517,6 +535,9 @@ private:
     static constexpr unsigned kBehindSequences = 8u;
     unsigned behind_ = 0u;
     bool unbounded_ = false;
+    bool glides_ = false;  // glides(), as the sequence began
+    // The most t a gliding sequence's frame is still shown at, after pictures of it: half a step past its own moment.
+    static constexpr double kGlideFrameLate = 1.5;
 
     // The display model's lead (display_lead), its rule, and the references' part that follows it.
     std::int64_t display_lead_ = 0;

@@ -418,6 +418,7 @@ void FrameSchedule::begin_waiting(std::int64_t now) {
     sequence_ = std::exchange(waiting_, ScheduleSequence{});
     const std::int64_t arrival = sequence_.frame_qpc;
     old_path_ = display_.old_governors();
+    glides_ = !on_vblanks && !old_path_ && display_.shows_when_presented();
     sequence_.generated = old_path_ ? gpu_governor(rate, sequence_.stopping, now) : arbiter(rate, sequence_.stopping, now);
     if (on_vblanks) {
         fit_rate_to_vblanks();  // a rate the governors lowered
@@ -530,6 +531,10 @@ void FrameSchedule::begin_waiting(std::int64_t now) {
             due += ((slot_due_ - slot_period_ - due) / slot_period_ + 1) * slot_period_;
         }
         slot_due_ = due;
+    }
+    // Gliding, the last picture may have been drawn off the reference's slots: the next still comes no sooner than the cap.
+    if (glides_ && !unbounded_ && last_slot_ != 0 && slot_due_ < last_slot_ + slot_period_ - slot_period_ / 8) {
+        slot_due_ = last_slot_ + slot_period_;
     }
     // With no generated pictures there is no interval to interpolate. A reference slightly in the future must not hold
     // the only picture back while a busy queue replaces it with another sequence.
@@ -742,7 +747,9 @@ unsigned FrameSchedule::arbiter(double& rate, bool stopping, std::int64_t now) {
         return 0u;
     }
     // A benchmark shows as many generated pictures as the GPU makes (render_config.h apply_benchmark_presenting).
-    const unsigned generated = display_.benchmark() ? most : std::min(most, arbiter_.cap);
+    // Gliding, the count bounds nothing that the card's time does not: a lower rung would only lower the slots' rate.
+    const unsigned fit = glides_ && arbiter_.cap != 0u ? kNoLimit : arbiter_.cap;
+    const unsigned generated = display_.benchmark() ? most : std::min(most, fit);
     if (generated >= configured) {
         return configured;
     }
@@ -839,13 +846,15 @@ void FrameSchedule::judge_window(unsigned most, std::int64_t now) {
                               : 1.0;
     const double at_floor = gpu_ms * std::min(shrink, 1.0);
     const double extra = display_.temporal_upscaling() ? 2.0 : 1.0;
+    // Gliding, the pictures a step are as many as the card makes: only whether one fits is asked.
     const auto fits = [&](unsigned k) {
-        return !(gpu_ms > 0.0) || (static_cast<double>(k) + extra) * at_floor <= 0.9 * 1000.0 / kGameStepRate;
+        const unsigned asked = glides_ ? std::min(k, 1u) : k;
+        return !(gpu_ms > 0.0) || (static_cast<double>(asked) + extra) * at_floor <= 0.9 * 1000.0 / kGameStepRate;
     };
     // A trial of a higher k ends: kept when its window kept its slots and its GPU time, read under the load it made,
     // fits; else undone and the next try twice as far off.
     if (a.trial_until != 0 && now >= a.trial_until) {
-        if ((late || !fits(running)) && a.trial_from != kUnboundedGeneratedFrames) {
+        if (((late && !glides_) || !fits(running)) && a.trial_from != kUnboundedGeneratedFrames) {
             a.cap = a.trial_from;
             a.backoff_s = std::min<std::int64_t>(a.backoff_s * 2, 64);
             a.settle_until = now + 2 * frequency;
@@ -1270,6 +1279,14 @@ SchedulePicture FrameSchedule::next(std::int64_t now, bool flush) {
             }
         }
     }
+    // Gliding, a picture that starts after its slot is drawn for now: it is shown when it is ready, so its t is that
+    // moment's, and the next slot is a period on. A wake a tenth of a millisecond late keeps the slot.
+    if (glides_ && !flush && !unbounded_ && slot_period_ > 0 && now - slot_due_ > frequency_ / 10000) {
+        const std::int64_t missed = (now - slot_due_) / slot_period_;
+        counts_.late_slots += static_cast<std::uint64_t>(missed);
+        arbiter_.late += static_cast<std::uint64_t>(missed);
+        slot_due_ = now;
+    }
     // With no slot clock (an unlimited rate) the picture shows the moment it is drawn for.
     const std::int64_t slot = unbounded_ ? now : slot_due_;
     if (waiting_.active) {
@@ -1285,8 +1302,13 @@ SchedulePicture FrameSchedule::next(std::int64_t now, bool flush) {
             reference = first_tick_from(slot, slot_period_, reference);
         }
         const double playing_t = t_at(slot, sequence_.frame_qpc, sequence_.lead);
-        const bool edge_slot = sequence_.active && sequence_.nearest && playing_t >= frame_edge() &&
-                               playing_t < 1.0 + sequence_.lead;
+        // Gliding, pictures come further apart than a slot and can step over t = 1. A sequence with pictures shown still
+        // shows its frame, up to half a step past it: replaced, the frame would be walked unseen, as long as a picture,
+        // and nothing shown for twice that.
+        const bool edge_slot =
+            sequence_.active && playing_t >= frame_edge() &&
+            ((sequence_.nearest && playing_t < 1.0 + sequence_.lead) ||
+             (glides_ && sequence_.next != 0u && playing_t < kGlideFrameLate));
         // A playing sequence with no generated pictures shows nothing before its frame: replaced at its slot it is never
         // seen. Its frame shows first, and the waiting one begins at the next slot. Replaced, a slot clock on the frames'
         // own anchor (begin_waiting) whose ticks fall after the next list's reference replaced every sequence unseen

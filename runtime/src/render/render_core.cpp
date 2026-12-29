@@ -898,6 +898,23 @@ bool RenderCore::ScheduleView::variable_refresh(double& cap) const {
     return variable;
 }
 
+// A variable display, or a tearing queue (VSync off), where the display shows a present where it lands: the game cannot
+// tell there whether the display is variable (the presents' proof needs VSync), and needs not, unless it proved it fixed
+// before. Not while the proof holds the presents, and not on Android, whose variable refresh still lands each picture on
+// the panel's vsync grid.
+bool RenderCore::ScheduleView::shows_when_presented() const {
+#if defined(__ANDROID__)
+    return false;
+#else
+    if (g_refresh_probe_hz.load(std::memory_order_relaxed) > 1.0) {
+        return false;
+    }
+    return g_variable_refresh.load(std::memory_order_relaxed) ||
+           (!pictures_on_refreshes(core_.renderer_.swap_queue()) &&
+            static_cast<RefreshKind>(g_refresh_kind.load(std::memory_order_relaxed)) != RefreshKind::kFixed);
+#endif
+}
+
 double RenderCore::ScheduleView::generated_gpu_ms() const {
     return core_.renderer_.interpolation_gpu_cost_ms();
 }
