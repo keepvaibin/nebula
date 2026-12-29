@@ -7,7 +7,8 @@
 # The tracer's shader bytes are made here, at build (tools/dev/compile_rt_shaders.py, every shader under -WX): the
 # DXIL by the dxc that compiles the programs (GALAXY_DXC), the SPIR-V by a dxc with SPIR-V code generation
 # (galaxy_rt_spirv_dxc below). A build that names a folder of its own (GALAXY_RT_SHADER_DIR_DXIL / _SPIRV, holding
-# rt_shaders_dxil.h / rt_shaders_spirv.h) uses that instead. Without the bytes rt_shaders.cpp holds none and no back end
+# rt_shaders_dxil.h / rt_shaders_spirv.h and their stamps) uses that instead; one that does not fit the sources stops
+# the configure (cmake/rt_ready_headers.cmake). Without the bytes rt_shaders.cpp holds none and no back end
 # starts: the Vulkan renderer once shipped so, every pass refused on the device while its test passed, so a Vulkan build
 # with no SPIR-V compiler now warns at configure and galaxy_rt_vk_context_tests fails on any ray-tracing device.
 
@@ -91,6 +92,14 @@ function(galaxy_rt_shader_header output dxc)
 endfunction()
 set(galaxy_rt_made_dxil FALSE)
 set(galaxy_rt_made_spirv FALSE)
+# Headers made elsewhere (the release workflow makes each once and every program job takes it): only when they fit.
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/rt_ready_headers.cmake")
+if(TARGET galaxy_render AND GALAXY_RT_SHADER_DIR_DXIL)
+    nebula_rt_ready_headers(dxil "${GALAXY_RT_SHADER_DIR_DXIL}" "${CMAKE_CURRENT_SOURCE_DIR}" ${galaxy_rt_shader_inputs})
+endif()
+if(TARGET galaxy_render_vk AND GALAXY_RT_SHADER_DIR_SPIRV)
+    nebula_rt_ready_headers(spirv "${GALAXY_RT_SHADER_DIR_SPIRV}" "${CMAKE_CURRENT_SOURCE_DIR}" ${galaxy_rt_shader_inputs})
+endif()
 if(TARGET galaxy_render AND NOT GALAXY_RT_SHADER_DIR_DXIL AND GALAXY_DXC)
     galaxy_rt_shader_header(dxil "${GALAXY_DXC}")
     set(GALAXY_RT_SHADER_DIR_DXIL "${galaxy_rt_generated}")

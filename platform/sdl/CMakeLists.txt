@@ -381,9 +381,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_definitions(galaxy_render_vk PUBLIC NEBULA_RT_HOST=1)  # its headers ask for it: one answer in the whole program
     target_link_libraries(galaxy_render_vk PRIVATE ${CMAKE_DL_LIBS})  # rt_game_bridge.cpp finds the game module's record
     if(GALAXY_RT_SHADER_DIR_SPIRV)
-        if(NOT EXISTS "${GALAXY_RT_SHADER_DIR_SPIRV}/rt_shaders_spirv.h")
-            message(FATAL_ERROR "GALAXY_RT_SHADER_DIR_SPIRV (${GALAXY_RT_SHADER_DIR_SPIRV}) holds no rt_shaders_spirv.h")
-        endif()
+        include("${nebula_root}/cmake/rt_ready_headers.cmake")
+        nebula_rt_ready_headers(spirv "${GALAXY_RT_SHADER_DIR_SPIRV}" "${nebula_root}")
         target_include_directories(galaxy_render_vk PRIVATE "${GALAXY_RT_SHADER_DIR_SPIRV}")
         target_compile_definitions(galaxy_render_vk PRIVATE GALAXY_RT_SPIRV=1)
     elseif(NEBULA_REQUIRE_RT OR "$ENV{NEBULA_REQUIRE_RT}" MATCHES "^(ON|on|1|TRUE|true|YES|yes|Y|y)$")

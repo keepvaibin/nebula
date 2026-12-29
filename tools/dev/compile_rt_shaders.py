@@ -5,6 +5,10 @@
 Each shader is kept by content in OUT's folder (shader_cache.py): a build compiles the ones whose own sources changed.
 compile_rt_shaders.py dev dxil|spirv DXC OUT.bin writes the table as dev/rt_shaders.bin instead, which a program started
 with --diagnostics reads in place of its linked shaders (no link for a shader edit; the `extra` rows stay the linked ones).
+Beside OUT.h it writes OUT.h.stamp: what the header was made from (every file a shader reads, the list, these two
+scripts) and the header's own hash. compile_rt_shaders.py stamp dxil|spirv FOLDER holds a ready header in FOLDER against
+this tree by it (cmake/rt_ready_headers.cmake: a build given headers made elsewhere takes them only when they fit);
+compile_rt_shaders.py stamp --write dxil|spirv FOLDER writes the stamp of a header that is there.
 compile_rt_shaders.py includes dxil|spirv DXC OUT.h checks that no shader reads a file its key leaves out (dxc -M).
 
 runtime/shaders/rt/shaders.tsv lists them (name, file, entry, use). The rows whose use is `table` are the shader table, in
@@ -41,6 +45,7 @@ layer's pass (g_pass.x 1) with rings placed (g_pass.y 1); rt_same_surface's faci
 normal's own packing (the largest step between neighbouring cells of rt_pack_normal's octahedral grid, recomputed here) and is never
 under 0.95; and the shaders'
 constants are the CPU's that the tests hold them to (rt_offset.h, height_displace.h, vis_buffer.h)."""
+import hashlib
 import os
 import re
 import subprocess
@@ -462,7 +467,54 @@ def dev_file(table):
     return b"NBRTSH01" + struct.pack("<I", len(table)) + b"".join(places) + b"".join(parts)
 
 
+def stamp_of(backend, header):
+    """What OUT.h.stamp says of a header made from this tree. Line ends are not part of a source's text here: a header
+    made on a checkout with one kind fits a checkout with the other."""
+    units, sources = units_of(backend, rows_of(os.path.join(SOURCES, "shaders.tsv")), "", "")
+    read = {os.path.join(SOURCES, "shaders.tsv"), os.path.abspath(__file__), os.path.abspath(shader_cache.__file__)}
+    for unit in units:
+        read.update(sources.closure(unit[1])[0])
+    made = hashlib.sha256()
+    for name, path in sorted((os.path.relpath(os.path.abspath(p), ROOT).replace("\\", "/"), p) for p in read):
+        with open(path, "rb") as f:
+            text = f.read().replace(b"\r\n", b"\n")
+        made.update(("%s %d\n" % (name, len(text))).encode() + text)
+    with open(header, "rb") as f:
+        bytes_ = f.read()
+    return "nebula-rt-header 1\nbackend %s\nnonce %s\nsources %s\nheader %s\n" % (
+        backend, os.environ.get("RT_SHADER_NONCE", ""), made.hexdigest(), hashlib.sha256(bytes_).hexdigest())
+
+
+def stamp(args):
+    write = args[:1] == ["--write"]
+    args = args[1:] if write else args
+    if len(args) != 2 or args[0] not in ("dxil", "spirv"):
+        sys.stderr.write("compile_rt_shaders.py stamp [--write] dxil|spirv FOLDER\n")
+        return 2
+    header = os.path.join(args[1], "rt_shaders_%s.h" % args[0])
+    if not os.path.isfile(header):
+        sys.stderr.write("%s is not there\n" % header)
+        return 1
+    wanted = stamp_of(args[0], header)
+    if write:
+        shader_cache.write_if_changed(header + ".stamp", wanted.encode())
+        return 0
+    try:
+        with open(header + ".stamp", "rb") as f:
+            said = f.read().decode("utf-8", "replace").replace("\r\n", "\n")
+    except OSError:
+        sys.stderr.write("%s has no stamp beside it: nothing says what it was made from\n" % header)
+        return 1
+    if said != wanted:
+        lines = [a.split(" ")[0] for a, b in zip(wanted.split("\n"), said.split("\n")) if a != b] or ["form"]
+        sys.stderr.write("%s does not fit this tree (%s differs): make it again from these sources\n" % (header, ", ".join(lines)))
+        return 1
+    return 0
+
+
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "stamp":
+        return stamp(sys.argv[2:])
     if len(sys.argv) >= 3 and sys.argv[1] == "query":
         return check_query(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
     if len(sys.argv) >= 3 and sys.argv[1] == "gate":
@@ -538,6 +590,7 @@ def main():
         lines.append("    {nullptr, nullptr, 0u},")
     lines.append("};")
     shader_cache.write_if_changed(out, ("\n".join(lines) + "\n").encode())
+    shader_cache.write_if_changed(out + ".stamp", stamp_of(backend, out).encode())
     shader_cache.write_depfile(out + ".d", out, [path for unit in units for path in sources.closure(unit[1])[0]])
     print("%s: %s" % (backend, said))
     return 0
