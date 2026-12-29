@@ -53,9 +53,20 @@ runs:
           echo "SCCACHE_IDLE_TIMEOUT=0"
           echo "CMAKE_C_COMPILER_LAUNCHER=sccache"
           echo "CMAKE_CXX_COMPILER_LAUNCHER=sccache"
+          # Apple's Metal host and its libraries are Objective-C and Objective-C++: without these two every one was compiled again.
+          echo "CMAKE_OBJC_COMPILER_LAUNCHER=sccache"
+          echo "CMAKE_OBJCXX_COMPILER_LAUNCHER=sccache"
           echo "RUSTC_WRAPPER=sccache"
           echo "NEBULA_PROGRAM_STAGES=$(cd "$RUNNER_TEMP" && pwd -W 2>/dev/null || pwd)/program-stages"
         } >> "$GITHUB_ENV"
+    # Another job's first, this one's own on top, and only then is it noted what was there (tools/ci_cache.py opened): what a
+    # build takes of the other's counts as kept, and what it does not take goes like the rest.
+    - if: inputs.also != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/sccache
+        key: sccache-${{ inputs.also }}-${{ runner.os }}-${{ github.sha }}
+        restore-keys: sccache-${{ inputs.also }}-${{ runner.os }}-
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
       with:
         path: ${{ runner.temp }}/sccache
@@ -71,9 +82,3 @@ runs:
         python=python3
         [ "$RUNNER_OS" != Windows ] || python=python
         "$python" -X utf8 -I tools/ci_cache.py opened "$RUNNER_TEMP"
-    - if: inputs.also != ''
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
-      with:
-        path: ${{ runner.temp }}/sccache
-        key: sccache-${{ inputs.also }}-${{ runner.os }}-${{ github.sha }}
-        restore-keys: sccache-${{ inputs.also }}-${{ runner.os }}-

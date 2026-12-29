@@ -227,7 +227,10 @@ with tempfile.TemporaryDirectory(prefix="pinned-tools-") as root:
             ("much that no build uses", 20, 10, 0, True, 10), ("the first build", 0, 0, 6, True, 6), ("a build that compiled nothing", 20, 0, 0, False, 20),
             ("no build at all", 0, 0, 0, False, 0),
             ("a cancelled build that used half", 20, 10, 5, False, 25, "cancelled"), ("a cancelled first build", 0, 0, 6, False, 6, "cancelled"),
-            ("a failed build that used half", 20, 10, 0, False, 20, "failure"), ("a failed build with much new", 20, 10, 5, True, 25, "failure")):
+            ("a failed build that used half", 20, 10, 0, False, 20, "failure"), ("a failed build with much new", 20, 10, 5, True, 25, "failure"),
+            # Another compiler or version in every command: not one kept file is used, and the new ones must be saved (order 13).
+            ("a build of misses alone", 20, 0, 6, True, 26), ("a failed build of misses alone", 20, 0, 6, True, 26, "failure"),
+            ("a cancelled build of misses alone", 20, 0, 6, False, 26, "cancelled")):
         temp = pathlib.Path(tempfile.mkdtemp(dir=root))
         cache = temp / "sccache"
         for i in range(kept):
@@ -246,6 +249,42 @@ with tempfile.TemporaryDirectory(prefix="pinned-tools-") as root:
         have = sum(1 for p in cache.rglob("*") if p.is_file()) if cache.is_dir() else 0
         check(isinstance(done, tuple) and done[0] == worth and have == left, "the compiler cache after %s: %r, %d files: %s" % (case, done, have, said))
         check(isinstance(quiet(ci_cache.closing, temp, "")[0], SystemExit), "planted: a job that does not say how it ended is refused")
+
+    # The run after the save of a build of misses alone: it hits what was new, and what no build reads any more goes.
+    temp = pathlib.Path(tempfile.mkdtemp(dir=root))
+    for name in ["old%d" % i for i in range(20)] + ["new%d" % i for i in range(6)]:
+        (temp / "sccache" / "a").mkdir(parents=True, exist_ok=True)
+        (temp / "sccache" / "a" / name).write_bytes(b"x" * BIG)
+        os.utime(temp / "sccache" / "a" / name, (1e9, 1e9))
+    quiet(ci_cache.opened, temp)
+    mark = (temp / "ci-cache-opened").stat().st_mtime + 1
+    for i in range(6):
+        os.utime(temp / "sccache" / "a" / ("new%d" % i), (mark, mark))
+    done, said = quiet(ci_cache.closing, temp, "success")
+    check(done[0] is True and sorted(p.name for p in (temp / "sccache").rglob("*") if p.is_file()) == ["new%d" % i for i in range(6)],
+          "after a save of misses alone the hits drop the old: %r: %s" % (done, said))
+
+    # ---- tools/ci_cache.py luma-opened, luma-closing
+    for case, kept, taken, new, worth, left, *ended in (
+            ("a build of nothing new", 20, 20, 0, False, 20), ("a build with much new", 20, 20, 5, True, 25),
+            ("much that no build takes", 20, 10, 0, True, 10), ("a build of misses alone", 20, 0, 6, True, 26),
+            ("the first build", 0, 0, 6, True, 6), ("a job that generated nothing", 20, 0, 0, False, 20),
+            ("a failed build that took half", 20, 10, 0, False, 20, "failure"), ("a cancelled build", 20, 10, 5, False, 25, "cancelled")):
+        temp = pathlib.Path(tempfile.mkdtemp(dir=root))
+        cache = temp / "luma-cache" / "ab" / "abcd"
+        cache.mkdir(parents=True)
+        for i in range(kept):
+            (cache / ("k%d.entry" % i)).write_bytes(b"x" * BIG)
+            os.utime(cache / ("k%d.entry" % i), (1e9, 1e9))
+        quiet(ci_cache.luma_opened, temp)
+        mark = (temp / "ci-cache-luma-opened").stat().st_mtime + 1
+        for name in ["k%d" % i for i in range(taken)] + ["n%d" % i for i in range(new)]:
+            if name.startswith("n"):
+                (cache / (name + ".entry")).write_bytes(b"x" * BIG)
+            os.utime(cache / (name + ".entry"), (mark, mark))
+        done, said = quiet(ci_cache.luma_closing, temp, *(ended or ["success"]))
+        have = sum(1 for p in cache.iterdir())
+        check(done == worth and have == left, "the row generator's cache after %s: %r, %d files: %s" % (case, done, have, said))
 
     # ---- tools/fetch_commit.sh, on a repository of this test's own
     clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}

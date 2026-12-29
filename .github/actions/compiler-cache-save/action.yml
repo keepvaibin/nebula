@@ -19,7 +19,9 @@ runs:
       if: always()
       shell: bash
       run: |
-        sccache --show-stats
+        # The figures are for reading: a server that is gone must not fail the job or keep its cache from being saved. On Windows the
+        # build's own step prints them and stops the server (the runner ends a step's processes with the step).
+        sccache --show-stats || true
         # Nothing is written to the folder from here on; a later compile in this job starts the server again.
         sccache --stop-server > /dev/null || true
         python=python3
