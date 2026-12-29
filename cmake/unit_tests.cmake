@@ -169,6 +169,9 @@ if(WIN32)
     galaxy_test(galaxy_controller_hid_tests SOURCES ${rt}/controller_hid_tests.cpp ${rt}/controller_hid.cpp ${rt}/switch2_ble_win.cpp
         ${rt}/input/rumble_route.cpp ${rt}/audio_device_wasapi.cpp
         LIBS galaxy_runtime_settings galaxy_native_input galaxy_audio_mixer cfgmgr32 hid ole32 setupapi windowsapp winusb Xinput9_1_0)
+    # It measures the reader's thread and the sound's in milliseconds, so it has the machine to itself: beside 15 other tests it once
+    # failed on a full PC (12-28).
+    set_tests_properties(galaxy_controller_hid_tests PROPERTIES RUN_SERIAL TRUE)
 else()
     galaxy_test(galaxy_controller_hid_tests SOURCES ${rt}/controller_hid_tests.cpp LIBS galaxy_native_input)
 endif()
