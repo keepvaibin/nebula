@@ -174,7 +174,10 @@ with tempfile.TemporaryDirectory(prefix="pinned-tools-") as root:
     # ---- tools/pinned_download.sh
     stand_in = root / "stand-in-curl"
     stand_in.mkdir()
-    (stand_in / "curl").write_text('#!/bin/sh\necho x >> "$COUNT"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && { cp "$GIVEN" "$2"; exit 0; }; shift; done; exit 1\n',
+    (stand_in / "curl").write_text('#!/bin/sh\necho x >> "$COUNT"\n'
+                                   # A slow network: no transfer reaches 1 MB/s, and part of the file is left behind.
+                                   'case "$SLOW $*" in "1 "*"--speed-limit 1000000 "*) while [ "$1" != -o ]; do shift; done; echo part > "$2"; exit 28 ;; esac\n'
+                                   'while [ $# -gt 0 ]; do [ "$1" = -o ] && { cp "$GIVEN" "$2"; exit 0; }; shift; done; exit 1\n',
                                    encoding="utf-8", newline="\n")
     (stand_in / "curl").chmod(0o755)
     keeps, given, count, out = root / "downloads", root / "given", root / "count", root / "out.bin"
@@ -183,14 +186,15 @@ with tempfile.TemporaryDirectory(prefix="pinned-tools-") as root:
     for case, held, network, pin, fetches, right in (
             ("nothing kept", None, b"the file", want, 1, True), ("kept as pinned", b"the file", b"none", want, 0, True),
             ("kept and damaged", b"the fill", b"the file", want, 1, True), ("another file from the network", None, b"a page", want, 1, False),
-            ("both wrong", b"the fill", b"a page", want, 1, False), ("a digest that is none", None, b"the file", "latest", 0, False)):
+            ("both wrong", b"the fill", b"a page", want, 1, False), ("a digest that is none", None, b"the file", "latest", 0, False),
+            ("a slow network", None, b"the file", want, 2, True), ("a slow network and another file", None, b"a page", want, 2, False)):
         for old in (keeps / want, out, count):
             old.unlink(missing_ok=True)
         out.write_bytes(b"left from before")
         if held is not None:
             (keeps / want).write_bytes(held)
         given.write_bytes(network)
-        env = dict(os.environ, NEBULA_DOWNLOADS=keeps.as_posix(), GIVEN=given.as_posix(), COUNT=count.as_posix(), STAND_IN=str(stand_in))
+        env = dict(os.environ, NEBULA_DOWNLOADS=keeps.as_posix(), GIVEN=given.as_posix(), COUNT=count.as_posix(), STAND_IN=str(stand_in), SLOW="1" if case.startswith("a slow") else "0")
         guard = ('PATH="$(cygpath -u "$STAND_IN" 2>/dev/null || echo "$STAND_IN"):$PATH"; '
                  'case "$(command -v curl)" in */stand-in-curl/curl) ;; *) echo "the stand-in curl is not the one found"; exit 99 ;; esac; ')
         done = subprocess.run([bash(), "-c", guard + 'sh "$0" "$@"', (TREE / "tools" / "pinned_download.sh").as_posix(), "https://x.test/file", pin, out.as_posix()],

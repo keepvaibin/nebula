@@ -31,8 +31,10 @@ if [ -n "$kept" ] && [ -f "$kept" ]; then
     rm -f "$file" "$kept"
 fi
 echo "fetching $url"
-# A transfer under 1 MB/s for 30 s is ended and started again.
-curl -fsSL --retry 5 --retry-all-errors --speed-limit 1000000 --speed-time 30 -o "$file" "$url"
+# A transfer under 1 MB/s for 30 s is ended and started again: most often the next one is fast. After three such the network
+# itself is slow (one of GitHub's machines, 12-28), and the file is fetched at whatever speed there is.
+curl -fsSL --retry 2 --retry-all-errors --speed-limit 1000000 --speed-time 30 -o "$file" "$url" ||
+    curl -fsSL --retry 5 --retry-all-errors --speed-limit 1000 --speed-time 60 -o "$file" "$url"
 got=$(sha256 "$file")
 if [ "$got" != "$want" ]; then
     rm -f "$file"
