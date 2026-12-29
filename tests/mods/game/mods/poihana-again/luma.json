@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "poihana-again",
+  "name": "poihana-again",
+  "version": "1.0.0",
+  "summary": "poihana-again (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

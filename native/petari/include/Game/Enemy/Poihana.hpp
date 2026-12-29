@@ -53,6 +53,7 @@ public:
     void exePointerSwoon();
     void endPointerSwoon();
 
+    bool canStartBind(const HitSensor* pSender) const;
     bool tryToStartBind(HitSensor* pSender);
     void updateBindActorMtx();
     void endBind();

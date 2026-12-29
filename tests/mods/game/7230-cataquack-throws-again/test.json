@@ -1,0 +1,82 @@
+{
+  "harness": 1,
+  "name": "7230-cataquack-throws-again",
+  "about": "Gold Leaf's Cataquack is under Mario again while its throw still plays and he is in the air: each time it throws him at once. In 2.0.2 the second time took him and never let him go.",
+  "proves": [
+    "kernel.hook.before",
+    "kernel.hook.after",
+    "kernel.field",
+    "services.inspect"
+  ],
+  "mods": [
+    "../mods/poihana-again"
+  ],
+  "stage": {
+    "name": "ReverseKingdomGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7630
+      ]
+    },
+    {
+      "at": 205,
+      "hold": [
+        "A"
+      ],
+      "frames": 8
+    },
+    {
+      "at": 500,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7631
+      ]
+    },
+    {
+      "at": 515,
+      "picture": "after"
+    },
+    {
+      "at": 520,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7633
+      ]
+    },
+    {
+      "at": 530,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.poihana-again.cataquacks",
+      "at_least": 1
+    },
+    {
+      "fact": "mod.poihana-again.throws",
+      "at_least": 2,
+      "when": "last"
+    },
+    {
+      "fact": "mod.poihana-again.longest",
+      "at_most": 8
+    },
+    {
+      "fact": "mod.poihana-again.held",
+      "is": 0
+    }
+  ]
+}

@@ -642,16 +642,20 @@ bool Poihana::receiveOtherMsg(u32 msg, HitSensor* pSender, HitSensor* pReceiver)
         }
 
         if (!MR::isOnGroundPlayer()) {
-            if (!tryToStartBind(pSender)) {
+            if (!canStartBind(pSender)) {
                 return false;
             }
 
+            // The nerve first, the hold after it: during a throw, setNerve ends that throw at once, and its end lets go of
+            // whom it holds. Mario taken before it would be let go of before his rush began, and no throw would free him.
             setNerve(GET_NERVE(Poihana, PoihanaNrvShootUp));
-            return true;
+            return tryToStartBind(pSender);
         }
 
         if (isNerve(GET_NERVE(Poihana, PoihanaNrvShootUp))) {
-            if (getNerveStep() >= ::sBindOnTiming) {
+            // Only while this throw's launch is still to come (exeShootUp at sBindOffTiming). A trample turns the binder
+            // on again earlier than sBindOnTiming, and whoever is taken then would hang there with nothing to throw him.
+            if (getNerveStep() > ::sBindOffTiming) {
                 return false;
             }
 
@@ -672,13 +676,12 @@ bool Poihana::receiveOtherMsg(u32 msg, HitSensor* pSender, HitSensor* pReceiver)
     return false;
 }
 
-bool Poihana::tryToStartBind(HitSensor* pSender) {
-    if (mBindedActor != nullptr) {
-        return false;
-    }
+bool Poihana::canStartBind(const HitSensor* pSender) const {
+    return mBindedActor == nullptr && !MR::isInWater(pSender->mHost, Vec3f(0.0f, 0.0f, 0.0f));
+}
 
-    LiveActor* pBindedActor = pSender->mHost;
-    if (MR::isInWater(pBindedActor, Vec3f(0.0f, 0.0f, 0.0f))) {
+bool Poihana::tryToStartBind(HitSensor* pSender) {
+    if (!canStartBind(pSender)) {
         return false;
     }
 
