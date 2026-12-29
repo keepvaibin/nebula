@@ -456,8 +456,45 @@ void stick_pointer_never_shakes() {
     }
 }
 
+// GitHub 140: a still mouse's pointer stays put on every sample while a controller's stick rests a little past its
+// dead zone, as through the seconds of a flight between planets; a deliberate push still takes the pointer.
+void resting_stick_leaves_a_still_mouse() {
+    auto config = default_controls_config();
+    for (const auto scheme : {ControlScheme::Xbox, ControlScheme::PlayStation, ControlScheme::Generic}) {
+        config.tune(scheme).gyro_pointer = false;
+        LiveControlsEngine engine; Host host;
+        LivePad pad; pad.sample.connected = true; pad.sample.scheme = scheme; pad.device_slot = 0;
+        LiveControlsFrame frame{config}; frame.pads = std::span(&pad, 1); frame.use_pads = true;
+        frame.use_keyboard = true; frame.allow_absolute_pointer = true; frame.window_focused = true;
+        host.state.polled = true; host.state.absolute_valid = true; host.state.inside_client = true;
+        host.state.projected = {0.4f, 0.2f, true}; host.state.raw_motion = true;
+        auto result = engine.sample(frame, host);
+        check(result.pointer_owner == PointerSource::Mouse && result.input.pointer_x == 0.4f, "the moved mouse has the pointer");
+        host.state.raw_motion = false;
+        // Samples reach the engine past their dead zone already (host_input.cpp): this is just past it.
+        const float rest = 0.10f;
+        for (int i = 0; i < 360; ++i) {
+            pad.sample.axes[2] = i % 90 < 45 ? rest : rest + 0.02f;
+            host.advance();
+            result = engine.sample(frame, host);
+            // After five still seconds in play the mouse's pointer hides; while it shows it is where the mouse is.
+            check(result.pointer_owner == PointerSource::Mouse && (!result.input.pointer_on || result.input.pointer_x == 0.4f),
+                  "a resting stick leaves a still mouse's pointer");
+        }
+        pad.sample.axes[2] = 0.9f;
+        for (int i = 0; i < 6; ++i) { host.advance(); result = engine.sample(frame, host); }
+        check(result.pointer_owner == PointerSource::Stick && result.input.pointer_x > 0.4f, "a pushed stick takes it");
+        pad.sample.axes[2] = rest;
+        const float at = result.input.pointer_x;
+        for (int i = 0; i < 6; ++i) { host.advance(); result = engine.sample(frame, host); }
+        check(result.pointer_owner == PointerSource::Stick && result.input.pointer_x > at,
+              "and places it as finely as before while it has it");
+    }
+}
+
 int main() {
     try {
+        resting_stick_leaves_a_still_mouse();
         stick_pointer_never_shakes();
         gyro_shows_a_pointer_it_did_not_hide();
         resting_gyro_keeps_icons();

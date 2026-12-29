@@ -555,7 +555,11 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
     galaxy::input::PointerActivity activity{};
     activity.mouse = mouse_moved;
     activity.keys = std::fabs(keyboard_pointer_x) > 0.001f || std::fabs(keyboard_pointer_y) > 0.001f;
-    activity.stick = stick_velocity.x != 0.0f || stick_velocity.y != 0.0f;
+    // From the mouse a stick takes the pointer only with a deliberate push, a quarter of its travel past the dead
+    // zone: a worn or forgotten controller resting just past it slid a still mouse's pointer away (GitHub 140).
+    constexpr float kStickTakesMouseDeflection = 0.25f;
+    const float stick_needed = s_pointer_owner.owner == galaxy::input::PointerSource::Mouse ? kStickTakesMouseDeflection : 0.0f;
+    activity.stick = std::hypot(pad_pointer_x, pad_pointer_y) > stick_needed;
     activity.gyro = pad_gyro_pointing && dt > 0.0f && gyro_motion > gyro_threshold * dt;
     activity.touch = pad_touch_pointing && std::fabs(touch_x) + std::fabs(touch_y) > 0.0f;
     if (chosen != galaxy::input::PointerSource::None) {
