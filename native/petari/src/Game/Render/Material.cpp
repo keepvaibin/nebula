@@ -484,7 +484,11 @@ void MaterialDraw::setFog(f32 start, f32 end, f32 nearZ, f32 farZ, NebulaColor8 
     mFogValues[1][2] = color.b / 255.0f;
     mFogValues[1][3] = 2.0f;
     mEdits |= Edit_Fog;
-    mKey.mFogLinear = (mMaterial->mFileSources->flags & NEBULA_SOURCES_FOG) == 0;
+    // The draw's fog replaces the material's, its kind too. A form cooked with the material's own kind has no fog
+    // lines where that kind is none (most of Mario's materials, the file's fog block being empty), so the linear form
+    // is taken for those as for a material with no fog at all.
+    const NebulaModelSources* pFile = getMaterial()->mFileSources;
+    mKey.mFogLinear = (pFile->flags & NEBULA_SOURCES_FOG) == 0 || pFile->fog.curve == NEBULA_FOG_NONE;
     mForm = -1;
 }
 
@@ -527,6 +531,11 @@ s32 MaterialDraw::resolveForm() {
     s32 form = pMaterial->findForm(mKey);
     if (form < 0 && mKey.mLit) {
         mKey.mLit = false;
+        form = pMaterial->findForm(mKey);
+    }
+    if (form < 0 && mKey.mFogLinear) {
+        // A replacing pass has no linear form: drawn without the draw's fog, not lost.
+        mKey.mFogLinear = false;
         form = pMaterial->findForm(mKey);
     }
     if (form < 0 && (mKey.mPass & NEBULA_FORM_PASS_FLEXIBLE_COORDINATES) != 0) {
