@@ -62,7 +62,7 @@ class Image:
         script(self.app / "nebula-game.sh", SHARED)
         script(self.app / "nebula", "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"" + (root / "given.txt").as_posix() + '"\necho a line\n')
         script(self.app / "nebula-import", '#!/bin/sh\necho import >> "' + (root / "imports.txt").as_posix() + '"\nmkdir -p "$4" && cp "' +
-               (root / "new.pak").as_posix() + '" "$4/game.pak"\n')
+               (root / "new.pak").as_posix() + '" "$4/game.pak" && printf new > "$4/game.pak.rahash"\n')
         (root / "new.pak").write_bytes(b"NBSTORE\0" + FORM.to_bytes(4, "little") + b"\0" * 4)
         (self.app / "STORE_VERSION").write_text("%d\n" % FORM, encoding="utf-8")
         (root / "galaxy.iso").write_bytes(b"disc")
@@ -165,6 +165,12 @@ def cases(shell, text):
         i.image.write_bytes(b"newer image")
         i.run()
         check("updated", i.given() == folders(data) + ["--data", data.as_posix()] and i.imports() == 1, i.given(), i.imports())
+        # A game of an older form is prepared again: the new hash takes the old one's place and no old folder stays.
+        (data / "content/game.pak").write_bytes(b"NBSTORE\0" + (FORM - 1).to_bytes(4, "little") + b"\0" * 4)
+        (data / "content/game.pak.rahash").write_text("old", encoding="utf-8")
+        i.run()
+        aside = sorted(p.name for p in data.glob("content.*"))
+        check("updated", i.imports() == 2 and (data / "content/game.pak.rahash").read_text() == "new" and not aside, i.imports(), aside)
 
         i = new()
         (i.beside / "portable.txt").write_text("", encoding="utf-8")

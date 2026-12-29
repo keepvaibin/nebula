@@ -79,8 +79,8 @@ if [ ! -f "$root/portable.txt" ]; then
 fi
 if [ "$all" = 1 ]; then
     for folder in content content.new content.old; do
-        rm -f "${root:?}/${folder:?}/game.pak" "${root:?}/${folder:?}/content.json" "${root:?}/${folder:?}/.game.pak.importing" \
-            "${root:?}/${folder:?}/.game.pak.importing.lock"
+        rm -f "${root:?}/${folder:?}/game.pak" "${root:?}/${folder:?}/game.pak.rahash" "${root:?}/${folder:?}/content.json" \
+            "${root:?}/${folder:?}/.game.pak.importing" "${root:?}/${folder:?}/.game.pak.importing.lock"
         rmdir "${root:?}/${folder:?}" 2>/dev/null || true
     done
     # The copies of the saves Nebula made are named for a version.

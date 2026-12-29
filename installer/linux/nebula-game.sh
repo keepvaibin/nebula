@@ -69,7 +69,7 @@ game_remove_version() {
 # The files an import writes into a game folder (installer/native/ownership.cpp RemoveContent names the same). No other file in one
 # is taken: the folder goes when it is empty.
 game_drop() {
-    rm -f "${1:?}/game.pak" "${1:?}/content.json" "${1:?}/.game.pak.importing" "${1:?}/.game.pak.importing.lock" 2>/dev/null || true
+    rm -f "${1:?}/game.pak" "${1:?}/game.pak.rahash" "${1:?}/content.json" "${1:?}/.game.pak.importing" "${1:?}/.game.pak.importing.lock" 2>/dev/null || true
     rmdir "${1:?}" 2>/dev/null || true
 }
 # A game folder out of the way of a new one: its game files go; with anything else in it, it is renamed instead.
@@ -141,7 +141,7 @@ game_place() {
     # What else lay in the game folder goes along to the new one.
     for left in "$1"/content.old/* "$1"/content.old/.[!.]* "$1"/content.old/..?*; do
         [ -e "$left" ] || [ -L "$left" ] || continue
-        case ${left##*/} in game.pak | content.json | .game.pak.importing | .game.pak.importing.lock) continue ;; esac
+        case ${left##*/} in game.pak | game.pak.rahash | content.json | .game.pak.importing | .game.pak.importing.lock) continue ;; esac
         [ -e "$1/content/${left##*/}" ] || mv "$left" "$1/content/" || true
     done
     game_drop "$1/content.old"

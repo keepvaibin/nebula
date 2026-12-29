@@ -81,7 +81,7 @@ def plant_package(top, support=True):
     # The importer writes the game as the real one does: <output>/game.pak.
     write_script(top / "files" / "nebula-game.sh", (TREE / "installer" / "linux" / "nebula-game.sh").read_text(encoding="utf-8"))
     write_script(top / "files" / "nebula-import",
-                 '#!/bin/sh\n[ "$1" = room ] && { echo 1; exit 0; }\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\nmkdir -p "$4" && printf pak > "$4/game.pak"\n')
+                 '#!/bin/sh\n[ "$1" = room ] && { echo 1; exit 0; }\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\nmkdir -p "$4" && printf pak > "$4/game.pak" && printf hash > "$4/game.pak.rahash"\n')
     if support:
         write_script(top / "support" / "nebula-launch", (LINUX / "nebula-launch").read_text(encoding="utf-8"))
         write_script(top / "support" / "uninstall.sh", (LINUX / "uninstall.sh").read_text(encoding="utf-8"))
@@ -92,12 +92,13 @@ def plant_package(top, support=True):
 
 
 def plant_strict_importer(top):
-    """The importer as the re-import cases need it: it writes the disc's name as the game, into an output that is not there (it
-    refuses one that is, lib.rs write_content); a disc named bad.iso fails half way: the output half written, then removed, as
+    """The importer as the re-import cases need it: it writes the disc's name as the game and as its RetroAchievements hash (none
+    for a disc named nohash.iso), into an output that is not there (it refuses one that is, lib.rs write_content); a disc named bad.iso fails half way: the output half written, then removed, as
     the real one does."""
     write_script(top / "files" / "nebula-import",
                  '#!/bin/sh\n[ "$1" = room ] && { echo 1; exit 0; }\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\n[ -e "$4" ] && exit 7\n'
                  'mkdir -p "$4" && printf "%s" "$(basename "$2")" > "$4/game.pak"\n'
+                 'case $2 in *nohash.iso) ;; *) printf "%s" "$(basename "$2")" > "$4/game.pak.rahash" ;; esac\n'
                  'case $2 in *bad.iso) rm -rf "$4"; exit 3 ;; esac\n')
 
 
@@ -290,7 +291,8 @@ with tempfile.TemporaryDirectory(prefix="linux-install-") as folder:
     kept = [name for name in mine if read(own / name) == "mine"]
     check(gone.returncode == 0 and kept == list(mine), "removing with all data leaves the player's files: %r %r %r" % (
         gone.returncode, gone.stderr, sorted(set(mine) - set(kept))))
-    check(not (own / "data").exists() and not (own / "content" / "game.pak").exists() and not (own / "nebula-launch").exists() and
+    check(not (own / "data").exists() and not (own / "content" / "game.pak").exists() and not (own / "content" / "game.pak.rahash").exists() and
+          not (own / "nebula-launch").exists() and
           not (own / "versions" / "2.0.1" / "nebula").exists(),
           "and takes what is Nebula's: %r" % sorted(tree(own)))
 
@@ -424,6 +426,16 @@ with tempfile.TemporaryDirectory(prefix="linux-install-") as folder:
     pak = xdg / "Nebula" / "content" / "game.pak"
     check(first.returncode == 0 and again.returncode == 0 and read(pak) == "other.iso" and not (xdg / "Nebula" / "content.new").exists(),
           "a second import over an installed game replaces it: %r %r %r" % (again.returncode, again.stderr, read(pak)))
+    rahash = pak.with_name("game.pak.rahash")
+    aside = sorted(p.name for p in (xdg / "Nebula").glob("content.*"))
+    check(read(rahash) == "other.iso" and not aside, "the new game brings its hash, and the old folder goes: %r %r" % (read(rahash), aside))
+    nohash = tmp / "nohash.iso"
+    nohash.write_bytes(b"disc")
+    without = run(top, "--disc", str(nohash), terminal=True, xdg=xdg)
+    aside = sorted(p.name for p in (xdg / "Nebula").glob("content.*"))
+    check(without.returncode == 0 and read(pak) == "nohash.iso" and not rahash.exists() and not aside,
+          "a game without a hash does not keep the earlier one's: %r %r %r" % (without.returncode, read(rahash), aside))
+    run(top, "--disc", str(other), terminal=True, xdg=xdg)
     # An import that fails half way: the game before stays whole, and nothing half written is left.
     bad = tmp / "bad.iso"
     bad.write_bytes(b"disc")
