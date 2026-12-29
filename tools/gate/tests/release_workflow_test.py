@@ -376,7 +376,7 @@ for what, taken, given in (
          "      - name: Add it now\n        run: bash tools/release_upload.sh \"$TAG\" dist/*\n      - name: Keep it\n"),
         ("a package job that takes the action", "      - name: Keep it\n", "      - uses: ./.github/actions/release-check\n      - name: Keep it\n"),
         ("a check job that does not wait for the Linux package", "needs: [release, lumakit, linux]", "needs: [release, lumakit]"),
-        ("a check job that does not wait for the LumaKit check", "needs: [release, lumakit, macos]", "needs: [release, macos]"),
+        ("a check job that does not wait for the LumaKit check", "needs: [release, lumakit, macos, macos-intel]", "needs: [release, macos, macos-intel]"),
         ("a package the check does not take", "          package: linux-x64\n", "          package: linux-x32\n"),
         ("a check job that is not told what it checks for", "          publish: ${{ needs.release.outputs.publish }}\n", "          publish: 'true'\n"),
         ("a check job that goes on past a failure", "    name: Release check (android)\n",
@@ -558,8 +558,9 @@ def denoiser_faults(workflow):
         bad.append("a system is missing")
     if "name: nebula-nrd-win64" not in jobs["denoiser-windows"] or "name: nebula-nrd-${{ matrix.system }}" not in jobs["denoiser"]:
         bad.append("an archive is not kept under its name")
-    if "if: needs.release.outputs.publish == 'true'\n" not in jobs["denoiser-check"]:
-        bad.append("the release's archives are not looked at in a release")
+    asked = jobs["denoiser-check"].partition("      - name: The release's archives\n")[2]
+    if not asked or re.search(r"(?m)^        if:", asked.partition("\n      - ")[0]):
+        bad.append("the release's archives are not looked at in every run")
     if [n for n in PACKAGE_JOBS + tuple(CHECK_JOBS) if "denoiser" in job(n).split("runs-on")[0]]:
         bad.append("a package waits for the denoiser")
     return bad
@@ -572,7 +573,7 @@ for what, taken, given in (
         ("a plug-in that is not tested", '          ctest --test-dir "$RUNNER_TEMP/nrd" --output-on-failure\n', ""),
         ("no plug-in for the Mac", "          - system: macos\n", "          - system: other\n"),
         ("an archive under another name", "          name: nebula-nrd-win64\n", "          name: plugin\n"),
-        ("a release whose archives nobody looks at", "      - name: The release's archives\n        if: needs", "      - name: The release's archives\n        if: false && needs")):
+        ("a release whose archives nobody looks at", "      - name: The release's archives\n", "      - name: The release's archives\n        if: needs.release.outputs.publish == 'true'\n")):
     planted = WORKFLOW.replace(taken, given, 1)
     check(planted != WORKFLOW and denoiser_faults(planted), "planted: %s is refused" % what)
 sys.path.insert(0, str(TREE / "tools" / "nrd_plugin"))
@@ -588,8 +589,10 @@ with tempfile.TemporaryDirectory(prefix="release-denoiser-") as folder:
         (folder / name).write_bytes(data)
     step = step_script("The release's archives")
     # The stand-in gh takes a file of the planted release v9.8.7: gh release download TAG --repo R --pattern NAME --dir DIR.
-    head = ('python3() { "%s" "$@"; }\ngh() { [ "$1 $2 $3" = "release download v9.8.7" ] && mkdir -p "$9" && cp "release/$7" "$9/"; }\n'
+    head = ('python3() { "%s" "$@"; }\nsleep() { :; }\ngh() { [ "$1 $2 $3" = "release download v9.8.7" ] && mkdir -p "$9" && cp "release/$7" "$9/"; }\n'
             % pathlib.Path(sys.executable).as_posix())
+    # GitHub answers the third time it is asked.
+    flaky = head.replace('gh() { ', 'gh() { echo x >> "$RUNNER_TEMP/asks"; [ $(($(wc -l < "$RUNNER_TEMP/asks") % 3)) = 0 ] || return 1; ')
     other = pack.zipped("macos", {"libnebula_nrd.dylib": heads["macos"] + b"another build", "NRD-LICENSE.txt": b"NVIDIA RTX SDKs LICENSE",
                                   "NOTICE-NVIDIA.txt": pack.SENTENCE})
     for what, release, right in (("the table's archives", archives, True), ("no archive for Linux", {**archives, "linux64": None}, False),
@@ -605,6 +608,17 @@ with tempfile.TemporaryDirectory(prefix="release-denoiser-") as folder:
         done = subprocess.run([bash(), "-e", "-o", "pipefail", "-c", head + step], cwd=folder, env=env, capture_output=True, text=True)
         said = done.stdout + done.stderr
         check((done.returncode == 0) == right and (right or "nebula-nrd-" in said), "%s on the release: %d %s" % (what, done.returncode, said[-300:]))
+    for what, script, right in (("downloads that fail twice", step, True),
+                                ("planted: one try alone", step.replace("for attempt in 1 2 3", "for attempt in 1"), False)):
+        shutil.rmtree(folder / "release", ignore_errors=True)
+        shutil.rmtree(folder / "temp", ignore_errors=True)
+        (folder / "release").mkdir()
+        (folder / "temp").mkdir()
+        for system, data in archives.items():
+            (folder / "release" / pack.archive_name(system)).write_bytes(data)
+        env = dict(os.environ, RUNNER_TEMP=(folder / "temp").as_posix(), GITHUB_REPOSITORY="owner/repo", GH_TOKEN="x")
+        done = subprocess.run([bash(), "-e", "-o", "pipefail", "-c", flaky + script], cwd=folder, env=env, capture_output=True, text=True)
+        check((done.returncode == 0) == right, "%s of the release's archives: %d %s" % (what, done.returncode, (done.stdout + done.stderr)[-300:]))
 
 upload = 'sh tools/release_upload.sh "$TAG" dist/Nebula-Setup.exe'
 code, asked, _ = with_gh(upload, "draft")
@@ -635,8 +649,8 @@ def notes_faults(workflow):
     at = workflow.find("      - name: The notes are finished\n")
     draft = workflow.find("      - name: The draft release\n")
     step = workflow[at:draft] if 0 <= at < draft else ""
-    wanted = ("if: steps.what.outputs.publish == 'true'\n", "shell: pwsh\n",
-              './tools/release_check.ps1 -ReleaseNotes ".github/release-notes/$env:VERSION.md"\n', "exit $LASTEXITCODE\n")
+    wanted = ("ASKED: ${{ steps.what.outputs.publish == 'true' || inputs.version != '' }}\n", "shell: pwsh\n",
+              '$notes = ".github/release-notes/$env:VERSION.md"\n', "./tools/release_check.ps1 -ReleaseNotes $notes\n", "exit $LASTEXITCODE\n")
     return [w.strip() for w in wanted if w not in step] + (["continue-on-error"] if "continue-on-error" in step else [])
 
 
@@ -647,11 +661,37 @@ for planted, fault in (("no step", WORKFLOW.replace("name: The notes are finishe
                        ("no notes named", WORKFLOW.replace("-ReleaseNotes ", "-Path "))):
     check(notes_faults(fault), "planted: %s before the draft is refused" % planted)
 
+def notes_step(asked, written, script=None):
+    """The notes' step run on a planted folder whose release check refuses: whether it was asked (exit 3) or passed by."""
+    with tempfile.TemporaryDirectory(prefix="release-notes-") as folder:
+        folder = pathlib.Path(folder)
+        (folder / "tools").mkdir()
+        (folder / "tools" / "release_check.ps1").write_text("exit 3\n", encoding="utf-8")
+        if written:
+            (folder / ".github" / "release-notes").mkdir(parents=True)
+            (folder / ".github" / "release-notes" / "2.0.0.md").write_text("TBD\n", encoding="utf-8")
+        (folder / "step.ps1").write_text(script or step_script("The notes are finished"), encoding="utf-8")
+        shell = shutil.which("pwsh") or shutil.which("powershell")
+        done = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "step.ps1"], cwd=folder,
+                              env=dict(os.environ, VERSION="2.0.0", ASKED=asked), capture_output=True, text=True)
+        return done.returncode
+
+
+for asked, written, code in (("true", False, 3), ("true", True, 3), ("false", True, 3), ("false", False, 0)):
+    got = notes_step(asked, written)
+    check(got == code, "the notes' step, asked %s, notes written %s: %d" % (asked, written, got))
+planted = step_script("The notes are finished").replace("$env:ASKED -ne 'true' -and -not (Test-Path -LiteralPath $notes)", "$env:ASKED -ne 'true'")
+check(notes_step("false", True, planted) != 3, "planted: a dry run that passes written notes by is seen")
+
 draft_step = step_script("The draft release")
 code, asked, _ = with_gh(draft_step, "none")
 check(code == 0 and "release create v2.0.0" in asked, "the draft step creates a missing release as a draft: %d %r" % (code, asked))
 code, asked, _ = with_gh(draft_step, "draft")
 check(code == 0 and "release create" not in asked, "the draft step uses a draft that is there: %d %r" % (code, asked))
+EDITED = "release edit v2.0.0 --repo owner/repo --notes-file .github/release-notes/2.0.0.md"
+check(EDITED in asked, "a draft that is there takes the notes as they are now: %r" % asked)
+code, asked, _ = with_gh(draft_step.replace("gh release edit", ": gh release edit"), "draft")
+check(EDITED not in asked, "planted: a draft step that leaves the old notes is seen")
 code, asked, _ = with_gh(draft_step, "published")
 check(code == 1 and "release create" not in asked, "planted: the draft step refuses a published release: %d %r" % (code, asked))
 
@@ -678,6 +718,30 @@ for what, planted in (("unit tests with it", (CHECK.replace(" -DNEBULA_HOST_IPO=
                       ("the check's programs without it", (CHECK.replace("-DNEBULA_D3D11=ON `", "-DNEBULA_D3D11=ON -DNEBULA_HOST_IPO=OFF `"), WORKFLOW)),
                       ("the release's programs without it", (CHECK, WORKFLOW.replace("-DNEBULA_D3D11=ON `", "-DNEBULA_D3D11=ON -DNEBULA_HOST_IPO=OFF `")))):
     check(planted != (CHECK, WORKFLOW) and ipo_faults(*planted), "planted: %s is refused" % what)
+
+
+# ---- a command piped into tee fails its step, every download gives up on a stalled server, no figures fail a job.
+def step_faults(workflow):
+    bad = []
+    for step in re.split(r"(?m)^      - ", workflow):
+        lines = [line.strip() for line in step.split("\n") if not line.lstrip().startswith("#")]
+        name = lines[0][:60]
+        if any("| tee " in line for line in lines) and "set -o pipefail" not in lines:
+            bad.append("%s: a pipe into tee without set -o pipefail" % name)
+        for line in lines:
+            if re.match(r"curl ", line) and not all(flag in line for flag in ("--retry-all-errors", "--connect-timeout ", "--speed-limit ", "--speed-time ")):
+                bad.append("%s: a download that can hang or give up at once" % name)
+            if line.startswith(("run: sccache --show-stats", "sccache --show-stats")) and not line.endswith("|| true") and "shell: pwsh" not in lines:
+                bad.append("%s: the cache's figures can fail the job" % name)
+    return bad
+
+
+check(not step_faults(WORKFLOW), "release.yml: %s" % step_faults(WORKFLOW))
+for what, taken, given in (("a start check without pipefail", "          set -o pipefail\n", ""),
+                           ("a bare curl", " --retry-all-errors", ""),
+                           ("figures that can fail a job", "sccache --show-stats || true", "sccache --show-stats")):
+    planted = WORKFLOW.replace(taken, given, 1)
+    check(planted != WORKFLOW and step_faults(planted), "planted: %s is refused" % what)
 
 
 # ---- platform/linux/build_linux.sh -o pack: the program folder from the parts' tars, nothing compiled.

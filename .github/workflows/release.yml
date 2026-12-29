@@ -180,14 +180,16 @@ jobs:
               { echo ".github/release-notes/$version.md is missing: write the release notes before tagging"; exit 1; }
           fi
           echo "Building $prefix $version from $(git rev-parse HEAD)${TAG:+ for $TAG} (mod support $mods)"
-      # Before the draft is made: it takes its text from this file once, and keeps it.
+      # Before the draft takes its text from this file. A dry run is held to it too as soon as the file is written.
       - name: The notes are finished
-        if: steps.what.outputs.publish == 'true'
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          ASKED: ${{ steps.what.outputs.publish == 'true' || inputs.version != '' }}
         run: |
-          ./tools/release_check.ps1 -ReleaseNotes ".github/release-notes/$env:VERSION.md"
+          $notes = ".github/release-notes/$env:VERSION.md"
+          if ($env:ASKED -ne 'true' -and -not (Test-Path -LiteralPath $notes)) { Write-Output "$notes is not written yet: this dry run goes on"; exit 0 }
+          ./tools/release_check.ps1 -ReleaseNotes $notes
           exit $LASTEXITCODE
       - name: The draft release
         if: steps.what.outputs.publish == 'true'
@@ -200,8 +202,10 @@ jobs:
           # A draft there already is used again (a run again before signing); a published release is never built into
           # (tools/release_upload.sh refuses it too).
           if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
-            [ "$draft" = true ] && exit 0
-            echo "$TAG is published already: a release is built once (tag a new version)"; exit 1
+            [ "$draft" = true ] || { echo "$TAG is published already: a release is built once (tag a new version)"; exit 1; }
+            # The draft of an earlier run takes the notes as they are now.
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file ".github/release-notes/$VERSION.md"
+            exit 0
           fi
           prerelease=
           case $VERSION in *-*) prerelease=--prerelease ;; esac
@@ -300,7 +304,7 @@ jobs:
       - name: The compiler cache's hits and misses
         if: always() && steps.cache.outputs.key != '' && matrix.level == 'avx2'
         shell: bash
-        run: sccache --show-stats
+        run: sccache --show-stats || true
       - name: The compiler cache's hits and misses, kept by a dry run on main (the check workflow keeps the avx2 one)
         if: always() && steps.cache.outputs.key != '' && matrix.level != 'avx2'
         uses: ./.github/actions/compiler-cache-save
@@ -746,7 +750,7 @@ jobs:
       - name: The compiler cache's hits and misses
         if: always() && steps.cache.outputs.key != ''
         shell: bash
-        run: sccache --show-stats
+        run: sccache --show-stats || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: part-linux-${{ matrix.part }}
@@ -822,6 +826,7 @@ jobs:
       - name: Start check (the package as unpacked, Vulkan on Mesa's software renderer, on a virtual display, with the validation layer)
         shell: bash
         run: |
+          set -o pipefail
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-validationlayers xvfb xauth openbox
           d="$RUNNER_TEMP/start"
           mkdir -p "$d/data" "$d/settings" "$d/unpacked"
@@ -843,7 +848,8 @@ jobs:
           if grep -q 'VK-LIVE-ERR' "$d/start.log"; then grep 'VK-LIVE-ERR' "$d/start.log" | sort | uniq -c | head -n 20; exit 1; fi
           # The default setting is borderless full screen, and a window manager is there to carry it out: the window must say it is
           # full screen at the screen's size (1920 x 1080), and the system's pointer must be hidden while it has the focus.
-          for line in 'borderless full screen 1920 x 1080 pixels' "the system's pointer is hidden"; do
+          for line in 'borderless full screen 1920 x 1080 pixels' "the system's pointer is hidden" \
+                      'the swap chain is 1920 x 1080, the window 1920 x 1080 pixels: the same'; do
             grep -q "$line" "$d/start.log" || { echo "the start log has no line '$line':"; grep -e '^\[window\]' -e '^\[display\]' "$d/start.log" || true; exit 1; }
           done
           # What the package needs of the player's system: the newest glibc and libstdc++ versions any of its files asks for (the
@@ -867,6 +873,7 @@ jobs:
       - name: Start check with FSR 3 chosen (the package as unpacked; the settings file asks for FSR 3, the log says it was made or what the device lacks)
         shell: bash
         run: |
+          set -o pipefail
           d="$RUNNER_TEMP/start-fsr3"
           mkdir -p "$d/data" "$d/settings"
           nebula=$(find "$RUNNER_TEMP/start/unpacked" -path '*/files/nebula' -type f | head -n 1)
@@ -884,6 +891,7 @@ jobs:
       - name: The AppImage (the archive's program inside it; a start check through its runtime and AppRun)
         shell: bash
         run: |
+          set -o pipefail
           d="$RUNNER_TEMP/appimage"
           mkdir -p "$d/data" "$d/settings"
           set -- "$RUNNER_TEMP"/dist-appimage/*.AppImage
@@ -991,7 +999,7 @@ jobs:
         run: |
           src="$RUNNER_TEMP/llvm-src"
           mkdir -p "$src"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm-project.tar.xz" \
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 10240 --speed-time 60 -o "$RUNNER_TEMP/llvm-project.tar.xz" \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/llvm-project-$LLVM_VERSION.src.tar.xz"
           echo "$LLVM_SHA256_SOURCE  $RUNNER_TEMP/llvm-project.tar.xz" | shasum -a 256 -c -
           tar -xJf "$RUNNER_TEMP/llvm-project.tar.xz" -C "$src" --strip-components 1
@@ -1034,7 +1042,7 @@ jobs:
       - name: The compiler cache's hits and misses
         if: always() && steps.cache.outputs.key != ''
         shell: bash
-        run: sccache --show-stats
+        run: sccache --show-stats || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: mac-part-${{ matrix.processor }}-${{ matrix.build }}
@@ -1099,17 +1107,27 @@ jobs:
           mode=--mods
           [ "$NEBULA_MODS" = OFF ] && mode=--no-mods
           python3 -X utf8 -I tools/check_macos_app.py "$RUNNER_TEMP/dist/$PREFIX-macOS.zip" $mode --rt-msl "$RUNNER_TEMP/rt-spirv"
+      # The renderer's own shaders come from the app's utility.metallib: the start takes every one from there and compiles
+      # none from its text (as check.yml holds it). The display clock's hold is looked at after the frames (exit 6 otherwise).
       - name: Start check (the app as unpacked, Metal)
         timeout-minutes: 5
         env:
           PREFIX: ${{ needs.release.outputs.prefix }}
         run: |
+          set -o pipefail
           d="$RUNNER_TEMP/start"
           mkdir -p "$d/data" "$d/settings" "$d/unpacked"
           ditto -x -k "$RUNNER_TEMP/dist/$PREFIX-macOS.zip" "$d/unpacked"
           app=$(find "$d/unpacked" -maxdepth 3 -name Nebula.app -type d | head -n 1)
           [ -n "$app" ] || { echo "the zip has no Nebula.app"; exit 1; }
-          "$app/Contents/MacOS/Nebula" --start-check 300 --data "$d/data" --settings "$d/settings" --crash-dumps "$d"
+          "$app/Contents/MacOS/Nebula" --start-check 300 --data "$d/data" --settings "$d/settings" --crash-dumps "$d" 2>&1 | tee "$d/start.log"
+          grep -E '^\[metal\] renderer shaders: [1-9][0-9]* from utility\.metallib, 0 compiled from their text, 0 failed' "$d/start.log" \
+            || { echo "the start took a renderer shader from elsewhere than utility.metallib:"; grep -e '^\[metal\]' "$d/start.log"; exit 1; }
+          if grep -q 'renderer shader compiled from its text' "$d/start.log"; then
+            grep 'renderer shader compiled from its text' "$d/start.log"; exit 1
+          fi
+          grep -E '^start check: display clock: ' "$d/start.log" \
+            || { echo "the start check did not look at the display clock's hold"; exit 1; }
       # The program finds its game module and the system loads it, as at a start (the start check above does not load it): the
       # beta's app looked for its plain module in Contents/MacOS and passed every check but a player's start. The same script
       # shows the check refusing a module that is not there and a file that is no module.
@@ -1274,7 +1292,7 @@ jobs:
         if: always() && steps.cache.outputs.key != ''
         shell: bash
         run: |
-          sccache --show-stats
+          sccache --show-stats || true
           df -h /
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
@@ -1492,6 +1510,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
+      - name: The plug-in this run was to build was built
+        if: needs.denoiser-plan.result != 'success' || (needs.denoiser-plan.outputs.build == 'true' && (needs.denoiser-windows.result != 'success' || needs.denoiser.result != 'success'))
+        run: |
+          echo "plan: ${{ needs.denoiser-plan.result }}, win64: ${{ needs.denoiser-windows.result }}, linux64 and macos: ${{ needs.denoiser.result }}"
+          exit 1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         if: needs.denoiser.result == 'success'
         with:
@@ -1504,8 +1527,8 @@ jobs:
           python3 -X utf8 -I tools/nrd_plugin/pack.py rows "$RUNNER_TEMP/built"
           python3 -X utf8 -I tools/nrd_plugin/pack.py check "$RUNNER_TEMP/built" ||
             echo "Players get the archives nrd_packages.h names. To hand out these instead, write the table from them (pack.py table) before tagging."
+      # In a dry run too: a table that names an archive no release holds is found before the tag.
       - name: The release's archives
-        if: needs.release.outputs.publish == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1513,7 +1536,12 @@ jobs:
           for system in win64 linux64 macos; do
             read -r address _ < <(python3 -X utf8 -I tools/nrd_plugin/pack.py list "$system")
             name=${address##*/}; at=${address%/*}; at=${at##*/}
-            gh release download "$at" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$RUNNER_TEMP/asked" ||
+            got=
+            for attempt in 1 2 3; do
+              gh release download "$at" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$RUNNER_TEMP/asked" --clobber && { got=1; break; }
+              [ "$attempt" = 3 ] || sleep $((attempt * 10))
+            done
+            [ -n "$got" ] ||
               { echo "The release $at has no $name. Add the archive nrd_packages.h names to it by hand, then run this job again."; exit 1; }
           done
           python3 -X utf8 -I tools/nrd_plugin/pack.py check "$RUNNER_TEMP/asked"
@@ -1559,8 +1587,8 @@ jobs:
 
   check-macos:
     name: Release check (macos-universal)
-    needs: [release, lumakit, macos]
-    if: ${{ !cancelled() && needs.release.result == 'success' && needs.macos.result == 'success' && (needs.lumakit.result == 'success' || (needs.lumakit.result == 'skipped' && needs.release.outputs.mods == 'OFF')) }}
+    needs: [release, lumakit, macos, macos-intel]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.macos.result == 'success' && needs.macos-intel.result == 'success' && (needs.lumakit.result == 'success' || (needs.lumakit.result == 'skipped' && needs.release.outputs.mods == 'OFF')) }}
     runs-on: windows-2022
     timeout-minutes: 60
     steps:

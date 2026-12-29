@@ -9,7 +9,7 @@ python -X utf8 -I tools/gate/tests/release_graph_test.py
 - The Mac app's halves and the Android app's processors are built at the same time, and one that failed leaves no package.
 - A newer dry run ends the older one of its branch; nothing ends a tag's run.
 - A package goes on a release when its own job passed and the LumaKit check passed, or the release has no mod support and it was
-  left out; whatever else failed. A LumaKit check that failed, or was left out because the game module failed, holds all four.
+  left out; whatever else failed. The Mac app also waits for its start check on an Intel Mac. A LumaKit check that failed, or was left out because the game module failed, holds all four.
 - What the release was checked with before the jobs were taken apart (12-26) is still there: KEPT names each check, gate and pin
   with the job or action it is in. One that is taken out of the workflow is taken out here, with a line in
   docs/plan/strictness-log.tsv that says who allowed it.
@@ -84,6 +84,8 @@ def play(jobs, outputs, failing=()):
 
 
 # package job -> (its check job, the only jobs it may wait for)
+# What holds a package back besides its own job and LumaKit.
+ALSO = {"macos": ("macos-intel",)}
 PACKAGES = {
     "windows-setup": ("check-windows", {"release", "windows-hosts", "windows-game", "windows-importer"}),
     "linux": ("check-linux", {"release", "ffx-shaders", "rt-spirv-linux", "linux-part"}),
@@ -103,7 +105,7 @@ def graph_faults(workflow):
             more = before(jobs, package) - allowed
             if more:
                 bad.append("%s waits for %s" % (package, ", ".join(sorted(more))))
-            if not {"lumakit", package, "release"} <= set(jobs[checks].needs):
+            if not {"lumakit", package, "release", *ALSO.get(package, ())} <= set(jobs[checks].needs):
                 bad.append("%s does not wait for its package and the LumaKit check" % checks)
         for name in ("windows-hosts", "windows-game", "windows-importer", "ffx-shaders", "rt-spirv", "rt-spirv-linux"):
             if before(jobs, name) != {"release"}:
@@ -131,7 +133,8 @@ def graph_faults(workflow):
                 if done["lumakit"] == "success" and not mods:
                     bad.append("%s: LumaKit is checked for no mod support" % what)
                 for package, (checks, _) in PACKAGES.items():
-                    if (done[checks] != "skipped") != (done[package] == "success" and kit):
+                    ready = done[package] == "success" and kit and all(done[n] == "success" for n in ALSO.get(package, ()))
+                    if (done[checks] != "skipped") != ready:
                         bad.append("%s: %s is %s with the package %s and the LumaKit check %s" % (
                             what, checks, done[checks], done[package], done["lumakit"]))
                     if done[package] == "skipped" and not set(failing) & before(jobs, package):
@@ -172,8 +175,10 @@ for what, taken, given in (
         ("an upload of a package that failed", "needs.linux.result == 'success' && ", ""),
         ("one package that holds back the others", "needs: [release, lumakit, linux]\n    if: ${{ !cancelled() && ",
          "needs: [release, lumakit, linux, macos]\n    if: ${{ !cancelled() && needs.macos.result == 'success' && "),
-        ("a check job that waits for every job's success", "needs: [release, lumakit, macos]\n    if: ${{ !cancelled() && ",
-         "needs: [release, lumakit, macos, denoiser-check]\n    if: ${{ success() && "),
+        ("a check job that waits for every job's success", "needs: [release, lumakit, macos, macos-intel]\n    if: ${{ !cancelled() && ",
+         "needs: [release, lumakit, macos, macos-intel, denoiser-check]\n    if: ${{ success() && "),
+        ("a Mac app that goes up with its Intel start check failed", "needs.macos-intel.result == 'success' && ", ""),
+        ("a Mac app whose release does not wait for the Intel Mac", "needs: [release, lumakit, macos, macos-intel]", "needs: [release, lumakit, macos]"),
         ("a release whose denoiser archives nobody asks for", "    if: ${{ !cancelled() && needs.release.result == 'success' }}\n", ""),
         ("a denoiser built against the plan", "    if: ${{ needs.denoiser-plan.outputs.build == 'true' }}\n", ""),
         ("jobs that go on without the guard", "    needs: [release, rt-spirv]\n", "    needs: [rt-spirv]\n    if: ${{ always() }}\n")):
@@ -187,7 +192,8 @@ KEPT = (
     ("release", '[ "$PUBLISH" = true ] && only='),
     ("release", "is not the version in CMakeLists.txt"),
     ("release", "is missing: write the release notes before tagging"),
-    ("release", './tools/release_check.ps1 -ReleaseNotes ".github/release-notes/$env:VERSION.md"'),
+    ("release", '$notes = ".github/release-notes/$env:VERSION.md"'),
+    ("release", "./tools/release_check.ps1 -ReleaseNotes $notes"),
     ("release", "is published already: a release is built once"),
     ("release", "--verify-tag --draft"),
     ("windows-hosts", "NEBULA_REQUIRE_FSR3: 'ON'"),
@@ -233,6 +239,7 @@ KEPT = (
     ("linux", "the package's top folder holds"),
     ("linux", "- name: Start check (the package as unpacked"),
     ("linux", "- name: Start check with FSR 3 chosen"),
+    ("linux", "'the swap chain is 1920 x 1080, the window 1920 x 1080 pixels: the same'"),
     ("linux", "tools/check_fsr3_start_log.py"),
     ("linux", "the AppImage's program is not the archive's"),
     ("linux", "APPIMAGE_EXTRACT_AND_RUN=1"),
@@ -245,6 +252,9 @@ KEPT = (
     ("macos", '-P "$RUNNER_TEMP/parts"'),
     ("macos", "tools/check_macos_app.py"),
     ("macos", "- name: Start check (the app as unpacked, Metal)"),
+    ("macos", "from utility\\.metallib, 0 compiled from their text, 0 failed"),
+    ("macos", "grep -q 'renderer shader compiled from its text' \"$d/start.log\""),
+    ("macos", "grep -E '^start check: display clock: ' \"$d/start.log\""),
     ("macos", "sh platform/apple/check_module.sh"),
     ("macos", "- name: Start check (the Intel half, through Rosetta; told, not judged)"),
     ("macos", "tools/check_mod_support_package.py"),
@@ -264,6 +274,8 @@ KEPT = (
     ("denoiser-windows", "ctest --test-dir"),
     ("denoiser", "ctest --test-dir"),
     ("denoiser-check", 'tools/nrd_plugin/pack.py check "$RUNNER_TEMP/asked"'),
+    ("denoiser-check", "if: needs.denoiser-plan.result != 'success' || (needs.denoiser-plan.outputs.build == 'true' && "
+                       "(needs.denoiser-windows.result != 'success' || needs.denoiser.result != 'success'))"),
     ("actions/release-check", ".\\tools\\release_check.ps1 -Path"),
     ("actions/release-check", "-SkipDefender -NoPrivateTerms -SkipSource\n        exit $LASTEXITCODE"),
     ("actions/compiler-cache-save", 'tools/ci_cache.py closing "$RUNNER_TEMP" "${{ job.status }}"'),
