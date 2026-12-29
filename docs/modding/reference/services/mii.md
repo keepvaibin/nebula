@@ -18,9 +18,9 @@ A Mii's ID is 16 lower-case hex digits and stays the same for as long as the Mii
 | | |
 |---|---|
 | Name | `mii` |
-| Version | 1.1 |
+| Version | 1.2 |
 | Permission | None |
-| C import | `LUMA_SERVICE(slot, "mii", "1.1")` |
+| C import | `LUMA_SERVICE(slot, "mii", "1.2")` |
 | Header | `native/include/luma_mii.h` |
 | LumaScript | `use svc.mii` |
 
@@ -85,6 +85,57 @@ The library holds Wii Miis. A Mii imported from a 3DS, a Wii U, a Switch or a Mi
 * A hair, eye, eyebrow, nose, mouth or glasses the Wii lacks becomes the Wii's nearest one, and so does a color outside the Wii's list.
 * The Wii has one facial feature where the newer consoles have wrinkles and make-up: the Mii keeps the wrinkles where the Wii has them, else the make-up, else the nearest.
 * A size past the Wii's largest becomes the Wii's largest.
+
+## Parts of a head
+
+Since 1.2 a mod can hide, tint, light up and fade each part of a head.
+
+| `LumaMiiPart` | `mii.Part` | Number | What it is |
+|---|---|---|---|
+| `LUMA_MII_PART_ALL` | `All` | -1 | Every part. |
+| `LUMA_MII_PART_BEARD` | `Beard` | 0 | The beard. |
+| `LUMA_MII_PART_NOSE` | `Nose` | 1 | The nose. |
+| `LUMA_MII_PART_FOREHEAD` | `Forehead` | 2 | The skin under the hairline. |
+| `LUMA_MII_PART_HAIR` | `Hair` | 3 | The hair. |
+| `LUMA_MII_PART_CAP` | `Cap` | 4 | The cap or hat of a hairstyle that has one. |
+| `LUMA_MII_PART_FACE` | `Face` | 5 | The head itself, its skin, wrinkles and make-up. |
+| `LUMA_MII_PART_MASK` | `Mask` | 6 | The drawn eyes, brows, mouth, mustache and mole. |
+| `LUMA_MII_PART_NOSE_LINE` | `NoseLine` | 7 | The line of the nose. |
+| `LUMA_MII_PART_GLASSES` | `Glasses` | 8 | The glasses. |
+
+A Mii's head has no surface under its hair, so with `Hair` hidden it is open at the back and the top. For a bald head that is closed all round, use a Mii with a bald hairstyle, or keep `Hair` shown and tint it in the skin's colour with `tint_mix` 1.
+
+A part the Mii does not have takes the call and shows nothing. In LumaScript a part is given as a number, such as `mii.Part.Hair as i32`.
+
+A part's look is a `LumaMiiPartLook` (`mii.PartLook` in LumaScript). Set `size` to `sizeof(LumaMiiPartLook)` in C.
+
+| Field | Value as attached | Meaning |
+|---|---|---|
+| `visible` | `true` | Whether the part is drawn. |
+| `tint` | 1, 1, 1, 1 | Red, green, blue and opacity, each 0 to 1. |
+| `tint_mix` | 0 | 0 multiplies the part's color by the tint. 1 replaces the color with the tint, so dark hair can turn pale blue. |
+| `emissive` | 0, 0, 0 | Red, green and blue added after the light, 0 or more. |
+
+This script makes a head a pale blue ghost, and solid again. The drawn face keeps its own colours, because tinted eyes and mouth are close to the pale skin behind them and hardly show through a faded head.
+
+```lumascript
+use svc.mii
+
+fn ghost(head: mii.Head) {
+    mii.set_part_look(head, mii.Part.All as i32, mii.PartLook { visible: true, tint: vec4(0.65, 0.82, 1.0, 1.0), tint_mix: 0.6, emissive: vec3(0.0, 0.0, 0.0) })
+    mii.set_part_look(head, mii.Part.Mask as i32, mii.PartLook { visible: true, tint: vec4(1.0, 1.0, 1.0, 1.0), tint_mix: 0.0, emissive: vec3(0.0, 0.0, 0.0) })
+    mii.set_opacity(head, 0.35)
+}
+
+fn solid_again(head: mii.Head) {
+    mii.set_part_look(head, mii.Part.All as i32, none)
+    mii.set_opacity(head, 1.0)
+}
+```
+
+A part's opacity is its `tint` opacity times the head's (`set_opacity`). At 0 it is not drawn. A faded part shows what is behind it and nothing of the head's own inside: not the back of the head, and not the hair behind the face.
+
+With the Ray Traced look a tinted or glowing part is tinted and glows in the traced scene too, in shadows, water and mirrors. A glowing part is as bright there as without ray tracing, more or less, and gives almost no light to what is around it. A faded part is drawn over the traced picture: it casts no shadow, and it has no ray traced reflections. Water or glass in front of a faded part does not tint it. A hidden part is gone from all of them.
 
 ## Expressions
 
@@ -371,6 +422,42 @@ on draw draw.Point.HudAfter {
     }
 }
 ```
+
+### `set_part_visible`
+
+```lumascript
+mii.set_part_visible(head: mii.Head, part: i32, visible: bool)
+```
+
+```c
+int32_t (*set_part_visible)(const LumaMod* mod, LumaMiiHead head, int32_t part, bool visible);
+```
+
+1.2. Shows or hides a part, or every part with `LUMA_MII_PART_ALL`. It is the same flag as `LumaMiiPartLook.visible`. A part that is none of `LumaMiiPart`: `LUMA_E_ARGUMENT`; an ended handle: `LUMA_E_HANDLE`.
+
+### `set_part_look`
+
+```lumascript
+mii.set_part_look(head: mii.Head, part: i32, look: mii.PartLook?)
+```
+
+```c
+int32_t (*set_part_look)(const LumaMod* mod, LumaMiiHead head, int32_t part, const LumaMiiPartLook* look);
+```
+
+1.2. Sets how a part, or each part with `LUMA_MII_PART_ALL`, is shown. The whole struct is taken, its `visible` too. A null `look` (`none`) gives the part its look as attached. A part that is none of `LumaMiiPart`, a struct below its size, a tint or `tint_mix` outside 0 to 1, a negative `emissive` or a value that is not a finite number: `LUMA_E_ARGUMENT`, and nothing changes.
+
+### `set_opacity`
+
+```lumascript
+mii.set_opacity(head: mii.Head, opacity: f32)
+```
+
+```c
+int32_t (*set_opacity)(const LumaMod* mod, LumaMiiHead head, float opacity);
+```
+
+1.2. The whole head's opacity, 0 to 1, 1 as attached. Outside that range or not a number: `LUMA_E_ARGUMENT`.
 
 ## Further reading
 
