@@ -68,6 +68,8 @@ galaxy_test(galaxy_game_step_tests SOURCES ${rt}/game_step_tests.cpp)
 # The process's output: every line whole, whichever threads write.
 galaxy_test(galaxy_frame_due_tests SOURCES ${rt}/frame_due_tests.cpp)
 galaxy_test(galaxy_start_watch_tests SOURCES ${rt}/start_watch_tests.cpp)
+# The waits the watchdog names (galaxy/thread_wait.h, report 152).
+galaxy_test(galaxy_thread_wait_tests SOURCES ${rt}/thread_wait_tests.cpp)
 # A first start's own choice told once (P-364).
 galaxy_test(galaxy_first_start_note_tests SOURCES ${rt}/first_start_note_tests.cpp)
 galaxy_test(galaxy_whole_lines_tests SOURCES ${rt}/whole_lines_tests.cpp ${rt}/whole_lines.cpp)

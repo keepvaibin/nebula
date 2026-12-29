@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The shared Vulkan device, its submissions and deferred destruction (vk_context.h).
+#include "galaxy/thread_wait.h"
 #include "galaxy/render/vk/vk_context.h"
 #include "../core/restore_threads.h"
 #include "galaxy/path_text.h"
@@ -680,6 +681,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         failure_ = message;
         if (window_surface != VK_NULL_HANDLE) {
             if (device_ != VK_NULL_HANDLE) {
+                const galaxy::NamedWait waiting("vkDeviceWaitIdle");
                 vkDeviceWaitIdle(device_);
             }
             vkDestroySurfaceKHR(instance_, window_surface, nullptr);
@@ -1890,6 +1892,7 @@ void Context::shutdown(bool lost) noexcept {
     rt_caps_ = RtCaps{};
     set_rt_caps(rt_caps_);
     if (device_ != VK_NULL_HANDLE) {
+        const galaxy::NamedWait waiting("vkDeviceWaitIdle");
         vkDeviceWaitIdle(device_);
         release_shared_pipeline_cache();
     }
@@ -2119,9 +2122,11 @@ std::uint64_t Context::submit(std::span<const VkCommandBuffer> commands, VkSemap
         // The device is alive all the same: what was submitted before ends here, as a lost device's has. Left running, the
         // recovery freed the tracer's objects under it (rt_stop, before any drain): a submission still waiting for the async
         // compute's semaphore then waited for ever, and vkDeviceWaitIdle with it (RTX 4070, Linux; DUO1/F-027).
+        const galaxy::NamedWait waiting("vkDeviceWaitIdle");
         (void)vkDeviceWaitIdle(device_);
     } else {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Submit);
+        const galaxy::NamedWait waiting("vkQueueSubmit");
         result = vkQueueSubmit(queue_, 1, &submit, fence);
     }
     note_driver_cpu(DriverCall::Submit, thread_cpu_ns() - cpu_start);
@@ -2154,6 +2159,7 @@ std::uint64_t Context::submit_transfer(VkCommandBuffer commands) {
     submit.signalSemaphoreCount = 1u;
     submit.pSignalSemaphores = &transfer_timeline_;
     const std::int64_t cpu_start = thread_cpu_ns();
+    const galaxy::NamedWait waiting("vkQueueSubmit (transfer)");
     const VkResult result = vkQueueSubmit(transfer_queue_, 1, &submit, VK_NULL_HANDLE);
     note_driver_cpu(DriverCall::Submit, thread_cpu_ns() - cpu_start);
     check(result, "vkQueueSubmit (transfer)");
@@ -2185,6 +2191,7 @@ bool Context::wait_transfer(std::uint64_t value, std::uint64_t timeout_ns) {
     info.pSemaphores = &transfer_timeline_;
     info.pValues = &value;
     const std::int64_t cpu_start = thread_cpu_ns();
+    const galaxy::NamedWait waiting("vkWaitSemaphores");
     const VkResult result = timeline_wait_(device_, &info, timeout_ns);
     note_driver_cpu(DriverCall::Wait, thread_cpu_ns() - cpu_start);
     if (result == VK_ERROR_DEVICE_LOST) {
@@ -2243,6 +2250,7 @@ bool Context::wait(std::uint64_t value, std::uint64_t timeout_ns) {
         info.pSemaphores = &timeline_;
         info.pValues = &value;
         const std::int64_t cpu_start = thread_cpu_ns();
+        const galaxy::NamedWait waiting("vkWaitSemaphores");
         const VkResult result = timeline_wait_(device_, &info, timeout_ns);
         note_driver_cpu(DriverCall::Wait, thread_cpu_ns() - cpu_start);
         if (result != VK_SUCCESS) {
@@ -2272,6 +2280,7 @@ bool Context::wait(std::uint64_t value, std::uint64_t timeout_ns) {
         ++waiters_;
     }
     const std::int64_t cpu_start = thread_cpu_ns();
+    const galaxy::NamedWait waiting("vkWaitForFences");
     const VkResult result = vkWaitForFences(device_, 1, &fence, VK_TRUE, timeout_ns);
     note_driver_cpu(DriverCall::Wait, thread_cpu_ns() - cpu_start);
     {

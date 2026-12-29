@@ -3,6 +3,7 @@
 // The Vulkan renderer (renderer_vk.h): device, swapchain, frames, present and the overlay. The scene target, draws,
 // and copies are renderer_vk_frame.cpp.
 
+#include "galaxy/thread_wait.h"
 #include "galaxy/render/xr_bridge.h"
 #include "renderer_vk_internal.h"
 #include "galaxy/render/screenshot.h"
@@ -1289,6 +1290,7 @@ bool RendererVk::create_swapchain() {
         }
     }
     if (!amd) {
+        const galaxy::NamedWait waiting("vkCreateSwapchainKHR");
         const VkResult created = vkCreateSwapchainKHR(device, &info, nullptr, &handle);
         if (created == VK_ERROR_SURFACE_LOST_KHR || created == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR) {
             surface_lost_ = true;
@@ -2228,6 +2230,7 @@ void RendererVk::drain_device() noexcept {
     if (swapchain_fsr_) {
         fsr_generation_.quiet(swapchain_.handle);
     }
+    const galaxy::NamedWait waiting("vkDeviceWaitIdle");
     vkDeviceWaitIdle(vk::Context::get().device());
 }
 
@@ -2606,8 +2609,10 @@ VkResult RendererVk::wait_for_present(std::uint64_t id, std::uint64_t timeout_ns
         VkPresentWait2InfoKHR wait{VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR};
         wait.presentId = id;
         wait.timeout = timeout_ns;
+        const galaxy::NamedWait waiting("vkWaitForPresent2KHR");
         return vkWaitForPresent2KHR(context.device(), swapchain_.handle, &wait);
     }
+    const galaxy::NamedWait waiting("vkWaitForPresentKHR");
     return vkWaitForPresentKHR(context.device(), swapchain_.handle, id, timeout_ns);
 }
 
@@ -2994,6 +2999,7 @@ void RendererVk::present_swapchain_image() {
     {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Present);
         const DisplayWait waits;
+        const galaxy::NamedWait waiting("vkQueuePresentKHR");
         result = swapchain_calls_.present(context.queue(), &info);
     }
     // The display model: each timed present, with the refresh it was drawn for (0: none), when it was ready (before any
@@ -4306,6 +4312,7 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Acquire);
         const DisplayWait waits;
         galaxy::timeline::record(galaxy::timeline::Event::AcquireBegin);
+        const galaxy::NamedWait waiting("vkAcquireNextImageKHR");
         result = swapchain_calls_.acquire(context.device(), swapchain_.handle, kAcquireTimeoutNs, frame.acquired, VK_NULL_HANDLE,
                                           &image);
         const bool acquired = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;

@@ -1,5 +1,6 @@
 // Textures by id: levels staged on the calling thread, created and uploaded on the render thread.
 
+#include "galaxy/thread_wait.h"
 #include "galaxy/windows_api.h"
 #include "galaxy/windows_power.h"
 
@@ -595,6 +596,7 @@ void TextureStore::finish(const Staged& staged) {
         pending->state.notify_all();
         return;
     }
+    const galaxy::NamedWait waiting("a texture's staged levels");
     while ((state = pending->state.load(std::memory_order_acquire)) != kPendingWritten) {
         pending->state.wait(state, std::memory_order_acquire);
     }

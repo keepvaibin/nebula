@@ -256,6 +256,8 @@ inline void perf_hint_workload_spike(const char*) noexcept {}
 #include <unordered_map>
 #include <vector>
 
+#include "galaxy/thread_wait.h"
+
 #if defined(_WIN32)
 #include <shellapi.h>
 #include <intrin.h>
@@ -266,6 +268,7 @@ inline void perf_hint_workload_spike(const char*) noexcept {}
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <time.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -656,16 +659,14 @@ void report_crash_facts(const fs::path& dump) {
 }
 #endif
 
-// What the game thread is inside on the host's side when it can wait there: named in the log when a start stops (the main
-// loop's start watch), and by its own line when it took a second or more. A length of time only, so steady_clock.
-std::atomic<const char*> gHostWait{nullptr};
+// A wait of the game thread on the host's side: named for the watchdog (galaxy/thread_wait.h), and by its own line when it
+// took a second or more. A length of time only, so steady_clock.
 class HostWait {
 public:
-    explicit HostWait(const char* what) noexcept : what_(what), began_(Clock::now()) { gHostWait.store(what, std::memory_order_release); }
+    explicit HostWait(const char* what) noexcept : named_(what), what_(what), began_(Clock::now()) {}
     HostWait(const HostWait&) = delete;
     HostWait& operator=(const HostWait&) = delete;
     ~HostWait() {
-        gHostWait.store(nullptr, std::memory_order_release);
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - began_).count();
         if (ms >= 1000) {
             char text[160];
@@ -675,6 +676,7 @@ public:
     }
 
 private:
+    galaxy::NamedWait named_;
     const char* what_;
     Clock::time_point began_;
 };
@@ -1344,6 +1346,7 @@ bool wait_while_suspended() {
     if (!gSuspended) {
         return false;
     }
+    const galaxy::NamedWait waiting("the end of the suspension");
     gSuspendWake.wait(lock, [] { return !gSuspended; });
     return true;
 }
@@ -4528,6 +4531,7 @@ int32_t read_asset(int32_t file, uint64_t file_offset, uint32_t size, void* dst,
 }
 
 int32_t svc_asset_read(void*, int32_t file, uint64_t file_offset, uint32_t size, void* dst) {
+    const galaxy::NamedWait waiting("a read of the game's files");
     test_drive_delay();
     gFileReads.fetch_add(1, std::memory_order_relaxed);
 #if defined(NEBULA_HOST_RENDERER)
@@ -4590,6 +4594,7 @@ void reads_due(uint64_t now) {
         }
         due = gReadsWereDue;
     }
+    const galaxy::NamedWait waiting("a read that is due (a test's fixed steps)");
     while (due != 0u && async_reader().done() < due) {
         std::this_thread::sleep_for(std::chrono::microseconds(50));
     }
@@ -9542,6 +9547,7 @@ int main(int argc, char** argv) {
     std::thread game([] {
         name_thread(L"Nebula Game");
         galaxy::host::perf_hint_add_current_thread("game");
+        galaxy::t_thread_wait_slot = &galaxy::g_game_thread_wait;
         gModule.run();
     });
 #if defined(_WIN32)
@@ -9565,9 +9571,28 @@ int main(int argc, char** argv) {
         } while (b.QuadPart - a.QuadPart < f.QuadPart / 20);
         return (double)(__rdtsc() - t0) * (double)f.QuadPart / (double)(b.QuadPart - a.QuadPart);
     }();
+    const auto game_cpu_s = [game_thread]() -> double {
+        FILETIME created, exited, kernel, user;
+        if (game_thread == nullptr || !GetThreadTimes(game_thread, &created, &exited, &kernel, &user)) return -1.0;
+        const auto ticks = [](const FILETIME& t) { return (static_cast<uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+        return static_cast<double>(ticks(kernel) + ticks(user)) * 1e-7;
+    };
+#elif defined(__APPLE__)
+    const auto game_cpu_s = []() -> double { return -1.0; };
+#else
+    clockid_t game_clock{};
+    const bool game_clock_known = pthread_getcpuclockid(game.native_handle(), &game_clock) == 0;
+    const auto game_cpu_s = [game_clock, game_clock_known]() -> double {
+        timespec used{};
+        if (!game_clock_known || clock_gettime(game_clock, &used) != 0) return -1.0;
+        return static_cast<double>(used.tv_sec) + static_cast<double>(used.tv_nsec) * 1e-9;
+    };
 #endif
     game.detach();
     boot_mark("game started");
+    // The game thread's processor time as of its newest frame, for the watchdog's line.
+    uint32_t cpu_at_frame = 0;
+    double cpu_at_frame_s = -1.0;
 
     const auto end = Clock::now() + std::chrono::duration<double>(seconds > 0 ? seconds : 1e9);
     const auto watch_began = Clock::now();  // a length of time only
@@ -9748,12 +9773,17 @@ int main(int argc, char** argv) {
 #endif
             const galaxy::StartWatch::Notice notice = start_watch.tick(
                 std::chrono::duration<double>(Clock::now() - watch_began).count(), frames, picture_shown, gSuspended);
-            const char* const inside = gHostWait.load(std::memory_order_acquire);
+            const char* const inside = galaxy::g_game_thread_wait.load(std::memory_order_acquire);
+            const double cpu_s = game_cpu_s();
+            if (frames != cpu_at_frame || cpu_at_frame_s < 0.0 || gSuspended) {
+                cpu_at_frame = frames;
+                cpu_at_frame_s = cpu_s;
+            }
             if (notice.log_no_frame) {
-                char text[256];
-                std::snprintf(text, sizeof(text), "the game thread has made no frame for %.0f s (frame %u); it is inside: %s",
-                              notice.no_frame_for_s, frames, inside != nullptr ? inside : "the game's own code, or a wait not named here");
-                log_line("host:", text);
+                log_line("host:", galaxy::no_frame_line(notice.no_frame_for_s, frames, inside,
+                                                        cpu_s < 0.0 || cpu_at_frame_s < 0.0 ? -1.0 : cpu_s - cpu_at_frame_s,
+                                                        galaxy::g_render_thread_wait.load(std::memory_order_acquire))
+                                      .c_str());
             }
             if (notice.show_no_picture) {
                 char text[256];
@@ -9813,7 +9843,7 @@ int main(int argc, char** argv) {
             stall_dumped = true;
             // Said now, with what the stall is now; the dump is the watcher's, on a thread of its own (StallDump), so
             // this loop goes on (on Windows it is the window's: its messages stay answered while a dump takes long).
-            const char* const inside = gHostWait.load(std::memory_order_acquire);
+            const char* const inside = galaxy::g_game_thread_wait.load(std::memory_order_acquire);
             std::snprintf(gStallDump.facts, sizeof(gStallDump.facts), "the game made no frame for %lld s at frame %u; it was inside: %s",
                           static_cast<long long>(still_s), frames,
                           inside != nullptr ? inside : "the game's own code, or a wait not named here");

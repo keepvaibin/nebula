@@ -3,6 +3,7 @@
 #include "render/core/pipelines.h"
 #include "render/core/fade_stencil.h"
 
+#include "galaxy/thread_wait.h"
 #include "galaxy/atomic_file.h"
 #include "galaxy/cpu_count.h"
 #include "galaxy/frame_timeline.h"
@@ -512,6 +513,7 @@ gpu::Pipeline* Pipelines::missing(std::uint64_t id, const PipelineEntry& entry, 
     }
     {
         std::unique_lock guard(lock_);
+        const galaxy::NamedWait waiting("a pipeline being made");
         made_.wait(guard, [&] { return quit_ || at->load(std::memory_order_acquire) != nullptr || urgent_.count(form) == 0u; });
     }
     if (first && cached && scene_shown_.load(std::memory_order_relaxed)) {

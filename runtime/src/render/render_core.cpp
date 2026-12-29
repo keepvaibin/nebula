@@ -2,6 +2,7 @@
 // render_api.cpp exposes it through the galaxy::render API in render_api.h.
 
 #if defined(_WIN32)
+#include "galaxy/thread_wait.h"
 #include "galaxy/windows_api.h"
 #pragma warning(push, 0)
 #include "galaxy/portable.h"
@@ -695,6 +696,7 @@ void RenderCore::render_frame(bool present_swap_chain, bool black, bool list_sho
         const std::size_t stalled_depth_limit =
             std::max(queue_depth_limit, kStalledRenderQueueDepth);
         const GameWaitTimer game_wait{game_wait_qpc_};
+        const galaxy::NamedWait waiting("a place in the render queue");
         bool queue_waited = false;  // a timeline event pair around the wait for room (QueueWaitBegin/End)
         for (;;) {
             if (stop_render_thread_ || render_thread_error_ != nullptr) {
@@ -831,6 +833,7 @@ void RenderCore::wait_for_render_idle() {
     }
 
     const GameWaitTimer game_wait{game_wait_qpc_};
+    const galaxy::NamedWait waiting("the render thread's end of work");
     std::unique_lock<std::mutex> lock(queue_mutex_);
     queue_space_cv_.wait(lock, [this] {
         return stop_render_thread_ ||
@@ -1600,6 +1603,7 @@ void RenderCore::present_cached_display(
 // frames are drained before a stop so the last presents land.
 void RenderCore::render_thread_main() {
     galaxy::host::name_current_thread(L"Nebula Render");
+    galaxy::t_thread_wait_slot = &galaxy::g_render_thread_wait;
     galaxy::profiled_threads::add_current("render");
     galaxy::signal_stack::enter();  // a fatal signal's report has room on this thread too (P-017)
     galaxy::host::perf_hint_add_current_thread("render");
