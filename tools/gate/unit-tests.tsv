@@ -363,6 +363,7 @@ unit/game	native_menu_focus_tests
 unit/game	native_message_runs_tests
 unit/game	native_mii_face_levels_tests
 unit/game	native_mii_face_math_tests
+unit/game	native_mii_part_look_tests
 unit/game	native_mod_log_store_tests
 unit/game	native_mods_page_tests
 unit/game	native_movie_cue_tests
