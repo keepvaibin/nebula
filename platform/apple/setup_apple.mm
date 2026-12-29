@@ -8,6 +8,7 @@
 
 #include "apple_host.h"
 #include "galaxy/asset_store.h"
+#include "galaxy/disc_hash_file.h"
 #include "galaxy/host_text.h"
 
 #include <algorithm>
@@ -261,13 +262,16 @@ std::string room_for_the_game(const std::filesystem::path& folder, const std::fi
                 failure = g_cancel.load(std::memory_order_relaxed) ? std::string(galaxy::host_text("Stopped.")) : std::string(refused);
                 nebula_import_free(refused);
                 std::filesystem::remove(partial, error);
+                galaxy::remove_disc_hash(partial);
             } else {
                 std::filesystem::rename(partial, place, error);
+                if (!error) galaxy::move_disc_hash(partial, place);
                 if (error) {
                     failure = galaxy::host_text("The game's data could not be saved.");
                 } else if (!galaxy::apple::game_data_opens(output)) {
                     // Read back as the game reads it: what was written is what the game will find.
                     std::filesystem::remove(place, error);
+                    galaxy::remove_disc_hash(place);
                     failure = galaxy::host_text("The game's data could not be read back from this Mac's drive. Try again.");
                 }
             }

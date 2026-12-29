@@ -13,9 +13,12 @@
 #include "galaxy/atomic_file.h"
 
 #include <chrono>
+#include "galaxy/disc_hash_file.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <sstream>
 #include <map>
 #include <set>
 #include <string>
@@ -166,6 +169,28 @@ std::filesystem::path fresh_folder(const char* name) {
     std::filesystem::remove_all(folder, error);
     std::filesystem::create_directories(folder, error);
     return folder;
+}
+
+// A setup builds the pak under another name: its hash follows it (platform/apple, platform/ios).
+void disc_hash_file_tests() {
+    const std::filesystem::path folder = fresh_folder("disc-hash");
+    const std::filesystem::path pak = folder / "game.pak", built = folder / "game.pak.partial";
+    const auto write = [](const std::filesystem::path& path, const char* text) { std::ofstream(path, std::ios::binary) << text; };
+    const auto read = [](const std::filesystem::path& path) {
+        std::ostringstream text;
+        text << std::ifstream(path, std::ios::binary).rdbuf();
+        return text.str();
+    };
+    write(galaxy::disc_hash_file(pak), "old");
+    write(galaxy::disc_hash_file(built), "new");
+    galaxy::move_disc_hash(built, pak);
+    CHECK(read(folder / "game.pak.rahash") == "new");
+    CHECK(!std::filesystem::exists(folder / "game.pak.partial.rahash"));
+    galaxy::move_disc_hash(built, pak);  // the new pak has none
+    CHECK(!std::filesystem::exists(folder / "game.pak.rahash"));
+    write(galaxy::disc_hash_file(built), "half");
+    galaxy::remove_disc_hash(built);
+    CHECK(!std::filesystem::exists(folder / "game.pak.partial.rahash"));
 }
 
 void memory_tests() {
@@ -449,6 +474,7 @@ int main(int argc, char** argv) {
         std::printf("%d %s\n", status, answer.c_str());
         return 0;
     }
+    disc_hash_file_tests();
     memory_tests();
     session_tests();
     cipher_tests();
