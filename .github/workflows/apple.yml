@@ -6,7 +6,7 @@ name: Apple
 # the iPhone and iPad app for the Simulator and for a device, then starts it in the Simulator. Nothing here needs the game's data.
 on:
   push:
-    branches: ['apple/**']
+    branches: ['apple/**', 'upstream-v2.0.2']
   # A scheduled run is of the default branch, main.
   schedule:
     - cron: '17 9 * * *'
@@ -235,6 +235,24 @@ jobs:
             plutil -extract UIApplicationSceneManifest.UIApplicationSupportsMultipleScenes raw "$app/Info.plist" | grep -x false
             xcrun --sdk iphoneos assetutil --info "$app/Assets.car" | grep -q '"AppIcon"'
           done
+      - name: Package Nebula 2.0.2 IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$WORK/ios-device/Nebula.app"
+          test -f "$app/Info.plist"
+          lipo -verify_arch arm64 "$app/Nebula"
+          stage="$(mktemp -d "$RUNNER_TEMP/nebula-ipa.XXXXXX")"
+          mkdir -p "$stage/Payload"
+          ditto "$app" "$stage/Payload/Nebula.app"
+          ditto -c -k --keepParent "$stage/Payload" "$WORK/ios-device/Nebula.ipa"
+          unzip -tq "$WORK/ios-device/Nebula.ipa"
+      - name: Upload Nebula 2.0.2 IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: Nebula-2.0.2-iOS-ARM64
+          path: ${{ env.WORK }}/ios-device/Nebula.ipa
+          if-no-files-found: error
       - name: Start in the iOS Simulator
         timeout-minutes: 15
         run: |
