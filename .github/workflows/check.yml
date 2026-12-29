@@ -752,8 +752,7 @@ jobs:
         run: |
           echo "TOOLS=$HOME/nebula-tools" >> "$GITHUB_ENV"
           echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
-          brew install ninja
-          [ "${{ matrix.build }}" = game ] || brew install nasm
+          brew install ninja nasm
           # The row generator's libclang (native/CMakeLists.txt: a cross build looks under LLVM_ROOT).
           echo "LLVM_ROOT=$HOME/nebula-tools/toolchain/llvm" >> "$GITHUB_ENV"
           if [ "${{ matrix.build }}" = host ]; then
