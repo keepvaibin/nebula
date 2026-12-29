@@ -256,6 +256,7 @@ inline void perf_hint_workload_spike(const char*) noexcept {}
 #include <unordered_map>
 #include <vector>
 
+#include "galaxy/thread_stack.h"
 #include "galaxy/thread_wait.h"
 
 #if defined(_WIN32)
@@ -9588,6 +9589,9 @@ int main(int argc, char** argv) {
         return static_cast<double>(used.tv_sec) + static_cast<double>(used.tv_nsec) * 1e-9;
     };
 #endif
+#if !defined(_WIN32)
+    const pthread_t game_handle = game.native_handle();  // read before the detach, which gives it up
+#endif
     game.detach();
     boot_mark("game started");
     // The game thread's processor time as of its newest frame, for the watchdog's line.
@@ -9784,6 +9788,11 @@ int main(int argc, char** argv) {
                                                         cpu_s < 0.0 || cpu_at_frame_s < 0.0 ? -1.0 : cpu_s - cpu_at_frame_s,
                                                         galaxy::g_render_thread_wait.load(std::memory_order_acquire))
                                       .c_str());
+#if !defined(_WIN32)
+                // Its place in the code, which tells a loop in the game from a wait with no name (Windows writes a dump).
+                const std::string place = galaxy::places_text(galaxy::thread_places(game_handle, std::chrono::seconds(1)));
+                log_line("host:", ("the game thread is at: " + (place.empty() ? std::string("it did not answer") : place)).c_str());
+#endif
             }
             if (notice.show_no_picture) {
                 char text[256];

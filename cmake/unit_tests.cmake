@@ -70,6 +70,8 @@ galaxy_test(galaxy_frame_due_tests SOURCES ${rt}/frame_due_tests.cpp)
 galaxy_test(galaxy_start_watch_tests SOURCES ${rt}/start_watch_tests.cpp)
 # The waits the watchdog names (galaxy/thread_wait.h, report 152).
 galaxy_test(galaxy_thread_wait_tests SOURCES ${rt}/thread_wait_tests.cpp)
+# Where the game thread is, for the same line (galaxy/thread_stack.h).
+galaxy_test(galaxy_thread_stack_tests SOURCES ${rt}/thread_stack_tests.cpp)
 # A first start's own choice told once (P-364).
 galaxy_test(galaxy_first_start_note_tests SOURCES ${rt}/first_start_note_tests.cpp)
 galaxy_test(galaxy_whole_lines_tests SOURCES ${rt}/whole_lines_tests.cpp ${rt}/whole_lines.cpp)
