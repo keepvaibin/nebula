@@ -16,6 +16,7 @@ pub mod cook;
 pub mod cook_c;
 mod destination;
 mod disc_source;
+mod ra_hash;
 #[cfg(test)]
 mod disc_tests;
 #[cfg(test)]
@@ -317,12 +318,17 @@ fn refuse_images() -> Result<()> {
 
 /// `validate_hashes`: each block read is checked against the partition's hash tables.
 fn open_disc_checked(disc: &DiscSource, validate_hashes: bool) -> Result<Disc> {
+    open_disc(disc, OpenOptions { rebuild_encryption: false, validate_hashes })
+}
+
+fn open_disc(disc: &DiscSource, options: OpenOptions) -> Result<Disc> {
     refuse_images()?;
     disc.whole()?;
     let image = Box::new(disc.again());
-    let open = move || Disc::new_stream_with_options(image, &OpenOptions { rebuild_encryption: false, validate_hashes });
+    let hashes = options.validate_hashes || options.rebuild_encryption;
+    let open = move || Disc::new_stream_with_options(image, &options);
     // nod works a compressed image's hash tables out on rayon's threads, one a processor: they are the import's workers.
-    if validate_hashes { cook::workers::pool(open) } else { open() }
+    if hashes { cook::workers::pool(open) } else { open() }
         .map_err(|error| anyhow::Error::new(error).context(format!("{} is not a readable GameCube or Wii disc image", disc.name())))
 }
 
@@ -692,6 +698,8 @@ pub struct Partition {
     source: Source,
     /// game.pak's logical size: the end of the last file.
     size: u64,
+    /// The disc image it came from, for its RetroAchievements hash; None for an extracted folder.
+    image: Option<DiscSource>,
 }
 
 /// What a read against a disc's hash tables fails with when a block is not the one they name (nod's verify_hashes): an I/O
@@ -749,7 +757,8 @@ impl Partition {
             fst: meta.raw_fst,
             tmd,
         };
-        let partition = Partition::new(system, Source::Disc(partition))?;
+        let mut partition = Partition::new(system, Source::Disc(partition))?;
+        partition.image = Some(source.clone());
         if disc.meta().format == nod::Format::Iso {
             let data = disc.partitions().iter().find(|p| p.kind == PartitionKind::Data).context("the disc has no game partition")?;
             source.holds(u64::from(data.data_start_sector) * DISC_SECTOR + partition.size.div_ceil(DISC_SECTOR_DATA) * DISC_SECTOR)?;
@@ -846,7 +855,7 @@ impl Partition {
         if shared != 0 {
             println!("NOTE {shared} of the disc's files lie on bytes of another file (a changed copy): each is read as its table says");
         }
-        Ok(Partition { system, files, source, size })
+        Ok(Partition { system, files, source, size, image: None })
     }
 
     /// The bytes of its files and system files.
@@ -928,14 +937,32 @@ impl Partition {
         output: &Path,
         progress: &mut dyn FnMut(u64, u64) -> bool,
     ) -> Result<(u64, cook::Stats)> {
-        destination::Destination::claim(output, cooked_size(self.file_bytes()))?.write(|temporary| {
+        let written = destination::Destination::claim(output, cooked_size(self.file_bytes()))?.write(|temporary| {
             let mut stats = cook::Stats::default();
             let size = self.open_files(|system, open| cook::write_cooked_pak(system, open, temporary, progress, &mut stats))?;
             if size > COOKED_GAME {
                 println!("NOTE the game's data is {size} bytes, more than the {COOKED_GAME} the room for it is asked by (COOKED_GAME)");
             }
             Ok((size, stats))
-        })
+        })?;
+        self.write_ra_hash(output);
+        Ok(written)
+    }
+
+    /// The disc's RetroAchievements hash beside `pak` (ra_hash.rs). Without one (a folder, an image that cannot give it)
+    /// an older one goes, and the achievements client says it has none. Never a reason to fail an import.
+    fn write_ra_hash(&self, pak: &Path) {
+        let path = ra_hash::sidecar(pak);
+        let written = self.image.as_ref().is_some_and(|image| match ra_hash::wii_hash(image) {
+            Ok(hash) => fs::write(&path, hash).is_ok(),
+            Err(error) => {
+                println!("NOTE no RetroAchievements hash of this disc image: {error:#}");
+                false
+            }
+        });
+        if !written {
+            let _ = fs::remove_file(&path);
+        }
     }
 
     /// The partition's system area, as a cooked pak starts with it, and a reader of its files' bytes by their file
@@ -1176,7 +1203,7 @@ mod tests {
             })
             .collect();
         let size = files.iter().map(|file| file.offset + file.length).max().unwrap_or(0);
-        Partition { system, files, source: Source::Folder(data.to_path_buf()), size }
+        Partition { system, files, source: Source::Folder(data.to_path_buf()), size, image: None }
     }
 
     #[test]
