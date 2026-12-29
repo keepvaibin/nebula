@@ -14,16 +14,19 @@ gets. So it is left out when all of this holds, and built when any of it does no
   what NRD builds with (tools/nrd_plugin/CMakeLists.txt), the headers it takes from the runtime, SPIRV-Cross's pin, the shader
   compiler's, the MSVC environment's script, and the runners, options and steps of the jobs that build it.
 
-Prints the reasons and writes build=true or build=false to GITHUB_OUTPUT. release.yml's denoiser-check job asks the release for
+A release download is tried three times, and git fetches with GH_TOKEN, so that a slow or a counted connection does not build
+the plug-in (or fail) by itself. Prints the reasons and writes build=true or build=false to GITHUB_OUTPUT. release.yml's denoiser-check job asks the release for
 the archives again in every release run, whatever this says. Needs gh (GH_TOKEN) and git. The release's commit is fetched into a
 repository of its own under FOLDER: the checkout this runs in is only read.
 """
 import argparse
+import base64
 import os
 import pathlib
 import re
 import subprocess
 import sys
+import time
 
 TREE = pathlib.Path(__file__).resolve().parent.parent
 PACK = TREE / "tools" / "nrd_plugin" / "pack.py"
@@ -39,8 +42,31 @@ class Untold(Exception):
     """Something this script has to know and does not find: the plug-in is built."""
 
 
-def run(*command, cwd=TREE):
-    done = subprocess.run(command, cwd=cwd, capture_output=True, text=True, encoding="utf-8", env=CLEAN)
+def signed_in(environment):
+    """`environment` for a git that talks to GitHub as GH_TOKEN: a header in git's configuration from the environment, so the token is
+    on no command line, in no message and in no file."""
+    token = environment.get("GH_TOKEN")
+    if not token:
+        return environment
+    at = int(environment.get("GIT_CONFIG_COUNT", "0"))
+    header = "AUTHORIZATION: basic " + base64.b64encode(("x-access-token:" + token).encode()).decode()
+    return dict(environment, GIT_CONFIG_COUNT=str(at + 1), **{"GIT_CONFIG_KEY_%d" % at: "http.https://github.com/.extraheader",
+                                                             "GIT_CONFIG_VALUE_%d" % at: header})
+
+
+def tried(*command, pause=5, **how):
+    """run(), up to three times: for what only asks or downloads."""
+    for attempt in (1, 2):
+        try:
+            return run(*command, **how)
+        except Untold as wrong:
+            print("%s (attempt %d of 3)" % (wrong, attempt), flush=True)
+            time.sleep(pause * attempt)
+    return run(*command, **how)
+
+
+def run(*command, cwd=TREE, environment=None):
+    done = subprocess.run(command, cwd=cwd, capture_output=True, text=True, encoding="utf-8", env=environment or CLEAN)
     if done.returncode != 0:
         raise Untold("%s: %s" % (" ".join(map(str, command[:4])), (done.stderr or done.stdout).strip()[-300:]))
     return done.stdout
@@ -114,10 +140,11 @@ def reasons(repo, work):
     archives, release = work / "archives", work / "release.git"
     archives.mkdir(parents=True, exist_ok=True)
     for _, tag, name in named.values():
-        run("gh", "release", "download", tag, "--repo", repo, "--pattern", name, "--dir", str(archives), "--clobber")
+        tried("gh", "release", "download", tag, "--repo", repo, "--pattern", name, "--dir", str(archives), "--clobber")
     print(run(sys.executable, "-X", "utf8", "-I", str(PACK), "check", str(archives)).strip())
     run("git", "init", "-q", "--bare", str(release), cwd=work)
-    run("git", "--git-dir", str(release), "fetch", "-q", "--depth", "1", "https://github.com/%s.git" % repo, "refs/tags/" + tags[0], cwd=work)
+    tried("git", "--git-dir", str(release), "fetch", "-q", "--depth", "1", "https://github.com/%s.git" % repo, "refs/tags/" + tags[0], cwd=work,
+          environment=signed_in(CLEAN))
     before, now = at_commit(release, "FETCH_HEAD"), at_commit(TREE, "HEAD")
     print("compared with %s: %s" % (tags[0], ", ".join(sorted(now))))
     return ["%s is not what it was in %s" % (name, tags[0]) for name in sorted(set(before) | set(now)) if before.get(name) != now.get(name)]

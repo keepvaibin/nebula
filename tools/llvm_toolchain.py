@@ -146,7 +146,8 @@ def get(folder):
     folder.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".llvm-") as work:
         archive = os.path.join(work, "llvm.tar.xz")
-        subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", archive, RELEASES % version + name], check=True)
+        subprocess.run(["curl", "-fsSL", "--retry", "3", "--retry-all-errors", "--connect-timeout", "30", "--speed-limit", "10240",
+                        "--speed-time", "60", "-o", archive, RELEASES % version + name], check=True)
         if file_sha256(archive) != archive_pin:
             raise Wrong("%s is not the pinned archive: SHA-256 %s, not %s" % (name, file_sha256(archive), archive_pin))
         unpacked = os.path.join(work, "llvm")

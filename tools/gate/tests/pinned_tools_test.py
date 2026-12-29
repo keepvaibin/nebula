@@ -70,6 +70,8 @@ class Network:
 
     def run(self, command, **_):
         assert command[0] == "curl", command
+        line = " ".join(command)
+        check("--retry-all-errors" in command and "--connect-timeout 30 --speed-limit 10240 --speed-time 60" in line, "a download that stalls is given up: %s" % line)
         self.fetches += 1
         pathlib.Path(command[command.index("-o") + 1]).write_bytes(self.data)
 
@@ -174,7 +176,7 @@ with tempfile.TemporaryDirectory(prefix="pinned-tools-") as root:
     # ---- tools/pinned_download.sh
     stand_in = root / "stand-in-curl"
     stand_in.mkdir()
-    (stand_in / "curl").write_text('#!/bin/sh\necho x >> "$COUNT"\n'
+    (stand_in / "curl").write_text('#!/bin/sh\necho x >> "$COUNT"\necho "$*" >> "$COUNT.args"\n'
                                    # A slow network: no transfer reaches 1 MB/s, and part of the file is left behind.
                                    'case "$SLOW $*" in "1 "*"--speed-limit 1000000 "*) while [ "$1" != -o ]; do shift; done; echo part > "$2"; exit 28 ;; esac\n'
                                    'while [ $# -gt 0 ]; do [ "$1" = -o ] && { cp "$GIVEN" "$2"; exit 0; }; shift; done; exit 1\n',
@@ -188,7 +190,7 @@ with tempfile.TemporaryDirectory(prefix="pinned-tools-") as root:
             ("kept and damaged", b"the fill", b"the file", want, 1, True), ("another file from the network", None, b"a page", want, 1, False),
             ("both wrong", b"the fill", b"a page", want, 1, False), ("a digest that is none", None, b"the file", "latest", 0, False),
             ("a slow network", None, b"the file", want, 2, True), ("a slow network and another file", None, b"a page", want, 2, False)):
-        for old in (keeps / want, out, count):
+        for old in (keeps / want, out, count, root / "count.args"):
             old.unlink(missing_ok=True)
         out.write_bytes(b"left from before")
         if held is not None:
@@ -200,6 +202,10 @@ with tempfile.TemporaryDirectory(prefix="pinned-tools-") as root:
         done = subprocess.run([bash(), "-c", guard + 'sh "$0" "$@"', (TREE / "tools" / "pinned_download.sh").as_posix(), "https://x.test/file", pin, out.as_posix()],
                               env=env, capture_output=True, text=True)
         asked = len(count.read_text().split()) if count.is_file() else 0
+        given_to_curl = (root / "count.args").read_text().splitlines() if asked else []
+        check(all("--retry-all-errors --connect-timeout 30" in line for line in given_to_curl) and
+              (len(given_to_curl) < 2 or "--speed-limit 10240 --speed-time 60" in given_to_curl[-1]),
+              "pinned_download.sh, %s: a connection or a stalled transfer is given up: %r" % (case, given_to_curl))
         whole = out.is_file() and out.read_bytes() == b"the file"
         kept = (keeps / want).is_file()
         check(asked == fetches and ((done.returncode == 0 and whole and kept) if right else (done.returncode not in (0, 99) and not whole and not kept)),
@@ -356,6 +362,44 @@ with tempfile.TemporaryDirectory(prefix="pinned-tools-") as root:
 
     def untold(*_):
         raise denoiser_plan.Untold("gh: no answer")
+
+    # The release's commit is fetched as GH_TOKEN, the token on no command line; a download that broke off is tried again.
+    with_token = denoiser_plan.signed_in({"GH_TOKEN": "secret", "GIT_CONFIG_COUNT": "1"})
+    check(with_token["GIT_CONFIG_COUNT"] == "2" and with_token["GIT_CONFIG_KEY_1"] == "http.https://github.com/.extraheader"
+          and with_token["GIT_CONFIG_VALUE_1"] == "AUTHORIZATION: basic eC1hY2Nlc3MtdG9rZW46c2VjcmV0", "git is given the token: %r" % sorted(with_token))
+    check(denoiser_plan.signed_in({"PATH": "x"}) == {"PATH": "x"}, "and nothing without one")
+    calls = []
+
+    def flaky(times):
+        def run(*command, **how):
+            calls.append((command, how))
+            if len(calls) <= times:
+                raise denoiser_plan.Untold("broke off")
+            return "done"
+        return run
+
+    real_run, real_time = denoiser_plan.run, denoiser_plan.time
+    denoiser_plan.time = type("NoWait", (), {"sleep": staticmethod(lambda seconds: None)})
+    denoiser_plan.run = flaky(2)
+    check(quiet(denoiser_plan.tried, "gh", "release", "download")[0] == "done" and len(calls) == 3, "a download that broke off twice: %d" % len(calls))
+    calls.clear()
+    denoiser_plan.run = flaky(3)
+    check(isinstance(quiet(denoiser_plan.tried, "gh")[0], denoiser_plan.Untold) and len(calls) == 3, "planted: one that keeps failing is told: %d" % len(calls))
+    # reasons(): every download and the fetch go through the tries, the fetch with the token.
+    calls.clear()
+    seen = []
+    denoiser_plan.run = lambda *command, **how: ("https://github.com/o/r/releases/download/v1/x.zip" if "list" in command else "")
+    real_tried, denoiser_plan.tried = denoiser_plan.tried, lambda *command, **how: seen.append((command, how))
+    real_at, denoiser_plan.at_commit = denoiser_plan.at_commit, lambda *_: {}
+    os.environ["GH_TOKEN"], had = "secret", os.environ.get("GH_TOKEN")
+    denoiser_plan.CLEAN["GH_TOKEN"], clean_had = "secret", denoiser_plan.CLEAN.get("GH_TOKEN")
+    quiet(denoiser_plan.reasons, "o/r", root / "reasons")
+    check([c[:3] for c, _ in seen[:-1]] == [("gh", "release", "download")] * 3 and "fetch" in seen[-1][0]
+          and "GIT_CONFIG_VALUE_0" in seen[-1][1].get("environment", {}) and not any("secret" in str(part) for c, _ in seen for part in c),
+          "the downloads and the fetch are tried again, the fetch signed in: %r" % [c for c, _ in seen])
+    for mapping, was in ((os.environ, had), (denoiser_plan.CLEAN, clean_had)):
+        mapping.pop("GH_TOKEN") if was is None else mapping.__setitem__("GH_TOKEN", was)
+    denoiser_plan.run, denoiser_plan.time, denoiser_plan.tried, denoiser_plan.at_commit = real_run, real_time, real_tried, real_at
 
     check(decided(lambda *_: []) == "build=false", "nothing changed: the plug-in is not built")
     check(decided(lambda *_: ["tools/nrd_plugin is not what it was"]) == "build=true", "planted: something changed: it is built")

@@ -92,6 +92,29 @@ def unpinned_scripts(text):
                   if not re.search(r'fetch_commit\.sh https://\S+\s+"\$\(tr -d \'\\r\\n\' < [^)]*(?:lumalink|nebula)\.commit"?\)" ', m.group(0))]
 
 
+def stalling_downloads(text):
+    """Each curl download of a script that does not try every error again, give up a connection that does not come and end a
+    transfer that stalls."""
+    joined = re.sub(r"\\\n\s*", " ", re.sub(r",\n\s*", ", ", text))
+    bad = []
+    for line in joined.split("\n"):
+        words = " ".join(re.findall(r"[\w./$-]+", line))
+        if line.lstrip().startswith("#") or not re.search(r"(?:^|\s)curl -fsSL(?:\s|$)", words) or "--max-time" in words:
+            continue
+        if not all(part in words for part in ("--retry-all-errors", "--connect-timeout", "--speed-limit", "--speed-time")):
+            bad.append(line.strip()[:90])
+    return bad
+
+
+tools = sorted((TREE / "tools").glob("*.sh")) + sorted((TREE / "tools").glob("*.py"))
+for path in tools:
+    bad = stalling_downloads(path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n"))
+    check(not bad, "%s: a download that can stall or fail on one error: %s" % (path.name, bad))
+for planted in ('curl -fsSL --retry 3 "$1" -o "$work/a.tar.gz"', 'subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", archive, URL], check=True)',
+                'curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 -o x "$url"'):
+    check(stalling_downloads(planted), "planted: %s is refused" % planted)
+
+
 def env_value(text, name):
     m = re.search(r"^  %s: '?([^'\s]+)'?" % name, text, re.M)
     return m.group(1) if m else None

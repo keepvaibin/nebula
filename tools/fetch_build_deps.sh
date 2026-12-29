@@ -79,7 +79,7 @@ fetch() {
     fi
     if [ "$got" != "$4" ]; then
         echo "fetching $1"
-        curl -fsSL --retry 3 "$1" -o "$work/archive.tar.gz"
+        curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 10240 --speed-time 60 "$1" -o "$work/archive.tar.gz"
         (cd "$work" && tar -xzf archive.tar.gz)
         got=$(tree_digest "$work/$2")
         if [ "$got" = "$4" ] && [ -n "$kept" ]; then mkdir -p "$NEBULA_DOWNLOADS" && cp "$work/archive.tar.gz" "$kept"; fi

@@ -75,7 +75,8 @@ def get(folder):
     folder.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".sdk-") as work:
         archive = os.path.join(work, "sdk.nupkg")
-        subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", archive, URL], check=True)
+        subprocess.run(["curl", "-fsSL", "--retry", "3", "--retry-all-errors", "--connect-timeout", "30", "--speed-limit", "10240",
+                        "--speed-time", "60", "-o", archive, URL], check=True)
         if sha256(archive) != ARCHIVE_SHA256:
             raise Wrong("%s is not the pinned package: SHA-256 %s, not %s" % (URL, sha256(archive), ARCHIVE_SHA256))
         out = pathlib.Path(work, "out")
