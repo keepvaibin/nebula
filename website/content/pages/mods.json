@@ -1,7 +1,7 @@
 {
   "page": "/mods/",
   "metadata": {
-    "title": "Verified mods — Nebula",
+    "title": "Mods — Nebula",
     "description": "Mods for Nebula, the native PC port of Super Mario Galaxy, each checked and added by keepvaibin."
   },
   "text": {
@@ -25,18 +25,11 @@
       "link_7": "Download"
     },
     "page": {
-      "link_1": "Nebula /",
-      "paragraph_1": "COMMUNITY",
-      "title_1": "Mods",
-      "paragraph_2": "A short list of mods for Nebula, each checked and added by keepvaibin."
+      "title_1": "Mods"
     },
     "catalog": {
-      "div_1": "CATALOG",
-      "heading_1": "Verified mods",
-      "paragraph_1": "Mods are .luma files. Drag one onto the Nebula window, then turn it on under Settings > Mods.",
-      "link_1": "How mods work",
       "label_1": "Search mods",
-      "placeholder_1": "Try camera or a mod’s name",
+      "placeholder_1": "Search mods...",
       "paragraph_2": "No mods match, so try another word.",
       "label_author": "by",
       "label_github": "GitHub",
@@ -76,8 +69,6 @@
     }
   },
   "messages": {
-    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players.",
-    "modsCountOne": "1 mod",
-    "modsCount": "{count} mods"
+    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players."
   }
 }

@@ -1,4 +1,3 @@
-import { pageMessage } from './page-copy.js';
 // The Mods page: search, and each mod's details in a dialog that has its own address (#id).
 // Without scripting the cards stand as a list with everything written out.
 const grid = document.querySelector('.mod-grid');
@@ -12,7 +11,6 @@ grid.classList.add('is-enhanced');
 for (const item of items) item.querySelector('.mod-card').setAttribute('aria-haspopup', 'dialog');
 
 const input = document.querySelector('#mod-search');
-const count = document.querySelector('#mod-count');
 const empty = document.querySelector('.search-empty');
 function filter() {
   const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -22,8 +20,6 @@ function filter() {
     if (!item.hidden) found++;
   }
   empty.hidden = found > 0;
-  count.textContent =
-    found === 1 ? pageMessage('modsCountOne') : pageMessage('modsCount', { count: found });
 }
 input.closest('.mod-search').hidden = false;
 input.addEventListener('input', filter);
@@ -59,7 +55,7 @@ const modFromAddress = () => items.find((item) => `#${item.id}` === location.has
 
 function open(item) {
   shown = item;
-  title.textContent = item.querySelector('h3').textContent;
+  title.textContent = item.querySelector('h2').textContent;
   const detail = item.querySelector('.mod-detail').cloneNode(true);
   for (const image of detail.querySelectorAll('img')) image.loading = 'eager';
   body.replaceChildren(detail);

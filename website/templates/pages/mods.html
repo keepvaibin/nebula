@@ -41,34 +41,21 @@
         ><a href="../download/">{{text.header.link_7}}</a>
       </nav>
     </header>
-    <main id="main-content" class="inner-main">
-      <div class="page-heading">
-        <a class="breadcrumb" href="../">{{text.page.link_1}}</a>
-        <p class="eyebrow">{{text.page.paragraph_1}}</p>
-        <h1>{{text.page.title_1}}</h1>
-        <p>{{text.page.paragraph_2}}</p>
+    <main id="main-content" class="inner-main mods-main">
+      <h1 class="sr-only">{{text.page.title_1}}</h1>
+      <div class="mod-search" hidden="">
+        <input
+          id="mod-search"
+          class="site-search"
+          type="search"
+          autocomplete="off"
+          placeholder="{{text.catalog.placeholder_1}}"
+          aria-label="{{text.catalog.label_1}}"
+        />
       </div>
-      <section class="content" id="catalog">
-        <div class="section-label">{{text.catalog.div_1}}</div>
+      <section class="content mod-catalog" id="catalog" aria-label="{{text.page.title_1}}">
         <div class="section-body">
-          <h2>{{text.catalog.heading_1}}</h2>
-          <p>
-            {{text.catalog.paragraph_1}}
-            <a class="text-link" href="../play/mods/">{{text.catalog.link_1}}</a>
-          </p>
-          <div class="mod-search" hidden="">
-            <label class="search-label" for="mod-search">{{text.catalog.label_1}}</label>
-            <input
-              id="mod-search"
-              class="site-search"
-              type="search"
-              autocomplete="off"
-              placeholder="{{text.catalog.placeholder_1}}"
-              aria-describedby="mod-count"
-            />
-            <p id="mod-count" class="mod-count" role="status"></p>
-          </div>
-          <p class="search-empty" hidden="">{{text.catalog.paragraph_2}}</p>
+          <p class="search-empty" role="status" hidden="">{{text.catalog.paragraph_2}}</p>
           {{mods_catalog}}
         </div>
       </section>

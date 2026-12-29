@@ -169,7 +169,7 @@ function modHtml(mod, text) {
     ? `<ul class="mod-tags">${mod.tags.map((tag) => `<li>${escapeHtml(tag)}</li>`).join('')}</ul>`
     : '';
   return `<li class="mod-item" id="${escapeHtml(mod.id)}" data-search="${escapeHtml(search)}">
-<a class="mod-card" href="#${escapeHtml(mod.id)}">${picture(mod.icon, '', 96, 96)}<h3>${escapeHtml(mod.title)}</h3></a>
+<a class="mod-card" href="#${escapeHtml(mod.id)}">${picture(mod.icon, '', 96, 96)}<h2>${escapeHtml(mod.title)}</h2></a>
 <div class="mod-detail">
 ${mediaHtml(mod, text)}
 <p class="mod-author">${escapeHtml(text.label_author)} ${escapeHtml(mod.author)}</p>
