@@ -12,6 +12,8 @@ Nebula keeps its achievements in `achievements.ini` in the settings folder. Othe
 * Read `achievements_state.json`, the state file beside `achievements.ini`. Nebula writes it with every unlock.
 * Receive events: one JSON object a line, sent the moment an achievement unlocks.
 
+RecompLauncher has a channel of its own, which needs no option here: [Playing through RecompLauncher](using-nebula/recomplauncher.md).
+
 Both use schema 1. A later schema only adds fields, so a reader should ignore fields it does not know.
 
 The game never waits for a listener. Events go through a queue to a thread of their own. When the listener is gone or too slow, events are dropped (the queue holds 256 at most). The state file always has the whole picture.

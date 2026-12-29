@@ -18,6 +18,7 @@ These guides cover installing, configuring, playing, and troubleshooting Nebula.
 | Article | Description |
 |---|---|
 | [Command-line arguments](command-line-arguments.md) | Launch Nebula from a terminal or shortcut with options to configure files, renderers, benchmarks, and diagnostics. |
+| [RecompLauncher](recomplauncher.md) | Play Nebula through RecompLauncher: what it is told, and when an unlock counts as Ranked. |
 | [Diagnostics](diagnostics.md) | Record runtime data—from frame times to file reads—to investigate performance issues or faults. |
 | [Error codes](error-codes.md) | Look up what an error code means when Nebula stops and learn how to resolve it. |
 | [HD cutscenes & Switch (Hagi) assets](../modding/get-started/hd-cutscenes-and-switch-assets.md) | How to use the HD cutscenes from your own Switch copy or Wii cutscenes you upscaled yourself. |
