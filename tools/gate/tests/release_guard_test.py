@@ -77,7 +77,7 @@ if release_guard is not None:
     check(judge("o/r", "a" * 40, asker("ahead", [("completed", "success"), ("completed", "cancelled")])) is None, "a cancelled run after it changes nothing")
     why = judge("o/r", "a" * 40, asker("ahead", [("completed", "success"), ("completed", "failure")]))
     check(why is not None and "completed/failure" in why, "a newer red run is not hidden by an older green one: %s" % why)
-    check(len(LEFT_OUT) == 9, "the jobs a candidate leaves out: %s" % LEFT_OUT)
+    check(len(LEFT_OUT) == 12, "the jobs a candidate leaves out: %s" % LEFT_OUT)
     candidate = ("completed", "success", "gate/x")
     why = judge("o/r", "a" * 40, asker("identical", [candidate]))
     check(why is not None and "Windows game modules (avx2) did not run" in why, "a candidate's green run alone: refused: %s" % why)
