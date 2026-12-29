@@ -34,8 +34,11 @@
 #                  installer/sign-release.ps1 signs with the release key; the release workflow builds this]
 #                 [-PartsOnly <folder>: no app: step 1 alone, each ABI's libraries laid in <folder>/<ABI>. Two machines then build one
 #                  ABI each, at the same time]
+#                 [-Only game|host: with -PartsOnly, one half of an ABI's native build, so that two machines make the halves at
+#                  once. game: the game modules (needs no -HostTools or -FfxShaders); host: everything else. Without it, both.
+#                  The libraries in <folder>/<ABI> are stripped as the app's build strips them]
 #                 [-Parts <folder>: the app from what -PartsOnly laid there, from the same commit: nothing native is compiled, and
-#                  -HostTools and -FfxShaders are not needed. Every ABI -Abis names has to be there, whole]
+#                  -HostTools, -FfxShaders and the NDK are not needed. Every ABI -Abis names has to be there, both halves]
 #                 [-UnitTests: also the launcher's JVM tests (app/src/test), in the same Gradle run]
 #   A release publishes the two as Nebula-Android.apk and Nebula-Android.apk.sig (a beta: Nebula-Beta-Android.apk).
 param(
@@ -48,6 +51,8 @@ param(
     [string]$FfxShaders = "",
     [string]$PartsOnly = "",
     [string]$Parts = "",
+    [ValidateSet("", "game", "host")]
+    [string]$Only = "",
     [switch]$Debuggable,
     # Settings > ADVANCED (any galaxy, the Grand Stars) in every run: test builds only, never a release.
     [switch]$TestTools,
@@ -80,7 +85,8 @@ if ($NoMods) {
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 # A test build is its own app (dev.nebula.galaxy.test, app/build.gradle.kts): only a debuggable build gets that id, so
 # a harness build that is not debuggable would replace the player's game.
-if ($HostTools -eq "" -and $Parts -eq "") { throw "-HostTools is needed (or -Parts, whose libraries are built already)" }
+if ($Only -ne "" -and $PartsOnly -eq "") { throw "-Only makes half of a part: it goes with -PartsOnly (an app takes both halves)" }
+if ($HostTools -eq "" -and $Parts -eq "" -and $Only -ne "game") { throw "-HostTools is needed (or -Parts, whose libraries are built already)" }
 if (($Parts -ne "" -or $PartsOnly -ne "") -and ($Harness -ne "" -or ($Parts -ne "" -and $PartsOnly -ne ""))) {
     throw "-Parts, -PartsOnly and -Harness exclude each other"
 }
@@ -90,7 +96,8 @@ $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($onWindows) { Join-P
 $ndk = Join-Path $sdk "ndk/28.2.13676358"
 $toolchain = (Join-Path $ndk "build/cmake/android.toolchain.cmake") -replace '\\', '/'
 $llvm = Join-Path $ndk "toolchains/llvm/prebuilt/$(if ($onWindows) { 'windows-x86_64' } else { 'linux-x86_64' })/bin"
-if (-not (Test-Path $toolchain)) { throw "NDK 28.2.13676358 not found under $sdk" }
+# Putting finished parts together compiles nothing.
+if ($Parts -eq "" -and -not (Test-Path $toolchain)) { throw "NDK 28.2.13676358 not found under $sdk" }
 if ($onWindows) {
     $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
     $cmakeDir = Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft\CMake"
@@ -160,22 +167,29 @@ function Clear-OtherApiBuild([string]$Folder) {
 function Set-ApiStamp([string]$Folder) {
     Set-Content -Encoding ascii -NoNewline -Path (Join-Path $Folder "nebula-android-api.txt") -Value "$minimumApi"
 }
-# Every library of an ABI's folder in the app, and nothing else.
-function Get-LibraryNames([string]$Abi) {
-    $names = @("libsmg_game_plain.so", "libmain.so", "libSDL3.so", "libnebula_import.so")
-    if ($rowsModule) { $names += "libsmg_game.so" }
+# Every library of an ABI's folder in the app, and nothing else; with -Half, the ones that half builds.
+function Get-LibraryNames([string]$Abi, [string]$Half = "") {
+    $game = @("libsmg_game_plain.so")
+    if ($rowsModule) { $game += "libsmg_game.so" }
+    $names = @("libmain.so", "libSDL3.so", "libnebula_import.so")
     if (-not $NoMods) { $names += "libnebula_mods.so" }
     # libadrenotools' hooks for an imported Vulkan driver (arm64 only; platform/sdl/CMakeLists.txt).
     if ($Abi -eq "arm64-v8a") { $names += "libhook_impl.so", "libmain_hook.so" }
-    return $names
+    if ($Half -eq "game") { return $game }
+    if ($Half -eq "host") { return $names }
+    return $game + $names
 }
 $commit = "$(& git -C $root rev-parse HEAD)".Trim()
 if ($Parts) {
     foreach ($abi in $Abis -split ",") {
         "== $abi, built already"
         $from = Join-Path $Parts $abi
-        $is = "$(Get-Content -Raw -ErrorAction SilentlyContinue -LiteralPath (Join-Path $from 'part.txt'))".Trim()
-        if ($is -ne "$commit$($env:NEBULA_VERSION_SUFFIX)") { throw "$from is of '$is', not of this commit ('$commit$($env:NEBULA_VERSION_SUFFIX)')" }
+        # One part made whole (part.txt), or its two halves (-Only), each with its own word of what it was made from.
+        $stamps = if (Test-Path -LiteralPath (Join-Path $from 'part.txt')) { @('part.txt') } else { @('part-game.txt', 'part-host.txt') }
+        foreach ($stamp in $stamps) {
+            $is = "$(Get-Content -Raw -ErrorAction SilentlyContinue -LiteralPath (Join-Path $from $stamp))".Trim()
+            if ($is -ne "$commit$($env:NEBULA_VERSION_SUFFIX)") { throw "$from ($stamp) is of '$is', not of this commit ('$commit$($env:NEBULA_VERSION_SUFFIX)')" }
+        }
         $dest = Join-Path $jni $abi
         if (Test-Path -LiteralPath $dest) { Remove-Item -Recurse -Force -LiteralPath $dest }
         New-Item -ItemType Directory -Force $dest | Out-Null
@@ -195,39 +209,43 @@ foreach ($abi in $nativeAbis) {
     if (-not $triple) { throw "unknown ABI $abi" }
     "== $abi"
     $module = "$Work/module-$abi" -replace '\\', '/'
-    Clear-OtherApiBuild $module
-    Invoke-Logged (Join-Path $Work "module-$abi.log") {
-        cmake -G Ninja -S "$root/native" -B $module "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" `
-            "-DANDROID_PLATFORM=android-$minimumApi" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_PETARI_DIR=$root/native/petari" "-DNEBULA_LTO=$lto" "-DNEBULA_PGO=$pgo" `
-            "-DNEBULA_PROFILE_GENERATE=$generate"
-        # Both game modules: the host loads libsmg_game_plain.so unless a mod's code needs the rows (no mod support: the
-        # plain one only, but in a test build, whose game half is a mod).
-        if ($LASTEXITCODE -eq 0) { Set-ApiStamp $module; cmake --build $module --target @gameTargets }
+    if ($Only -ne "host") {
+        Clear-OtherApiBuild $module
+        Invoke-Logged (Join-Path $Work "module-$abi.log") {
+            cmake -G Ninja -S "$root/native" -B $module "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" `
+                "-DANDROID_PLATFORM=android-$minimumApi" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_PETARI_DIR=$root/native/petari" "-DNEBULA_LTO=$lto" "-DNEBULA_PGO=$pgo" `
+                "-DNEBULA_PROFILE_GENERATE=$generate"
+            # Both game modules: the host loads libsmg_game_plain.so unless a mod's code needs the rows (no mod support: the
+            # plain one only, but in a test build, whose game half is a mod).
+            if ($LASTEXITCODE -eq 0) { Set-ApiStamp $module; cmake --build $module --target @gameTargets }
+        }
     }
     $hostBuild = "$Work/host-$abi" -replace '\\', '/'
     Clear-OtherApiBuild $hostBuild
-    Invoke-Logged (Join-Path $Work "host-$abi.log") {
-        cmake -G Ninja -S "$root/platform/sdl" -B $hostBuild "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" `
-            "-DANDROID_PLATFORM=android-$minimumApi" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_DEPS=$depsSlash" "-DNEBULA_HOST_TOOLS=$hostToolsSlash" "-DNEBULA_HOST_IPO=$lto" "-DNEBULA_TEST_TOOLS=$(if ($TestTools) { 'ON' } else { 'OFF' })" @ffxArgs
-        if ($LASTEXITCODE -eq 0) { Set-ApiStamp $hostBuild; cmake --build $hostBuild --target @hostTargets }
-    }
-    $upper = ($triple -replace '-', '_').ToUpper()
-    $lower = $triple -replace '-', '_'
-    Set-Item "env:CARGO_TARGET_${upper}_LINKER" (Join-Path $llvm "${triple}$minimumApi-clang$wrapper")
-    Set-Item "env:CC_$lower" (Join-Path $llvm "${triple}$minimumApi-clang$wrapper")
-    Set-Item "env:CXX_$lower" (Join-Path $llvm "${triple}$minimumApi-clang++$wrapper")
-    Set-Item "env:AR_$lower" (Join-Path $llvm "llvm-ar$exe")
-    $env:CARGO_TARGET_DIR = Join-Path $Work "cargo"
-    # Source paths the library keeps (panic messages, the C its crates build) name no build machine's folders.
-    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $userFolder ".cargo" }
-    $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $userFolder ".rustup" }
-    $remaps = @(@($cargoHome, "cargo"), @($rustupHome, "rustup"), @($root, "nebula"))
-    $env:CARGO_ENCODED_RUSTFLAGS = ($remaps | ForEach-Object { "--remap-path-prefix=$($_[0])=$($_[1])" }) -join [char]0x1f
-    Set-Item "env:CFLAGS_$lower" (($remaps | ForEach-Object {
-        "-ffile-prefix-map=$($_[0])=$($_[1]) -ffile-prefix-map=$($_[0] -replace '\\', '/')=$($_[1])" }) -join " ")
-    Invoke-Logged (Join-Path $Work "import-$abi.log") {
-        Push-Location $root
-        try { cargo build --profile dist --locked -p nebula-import --lib --target $triple } finally { Pop-Location }
+    if ($Only -ne "game") {
+        Invoke-Logged (Join-Path $Work "host-$abi.log") {
+            cmake -G Ninja -S "$root/platform/sdl" -B $hostBuild "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" `
+                "-DANDROID_PLATFORM=android-$minimumApi" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_DEPS=$depsSlash" "-DNEBULA_HOST_TOOLS=$hostToolsSlash" "-DNEBULA_HOST_IPO=$lto" "-DNEBULA_TEST_TOOLS=$(if ($TestTools) { 'ON' } else { 'OFF' })" @ffxArgs
+            if ($LASTEXITCODE -eq 0) { Set-ApiStamp $hostBuild; cmake --build $hostBuild --target @hostTargets }
+        }
+        $upper = ($triple -replace '-', '_').ToUpper()
+        $lower = $triple -replace '-', '_'
+        Set-Item "env:CARGO_TARGET_${upper}_LINKER" (Join-Path $llvm "${triple}$minimumApi-clang$wrapper")
+        Set-Item "env:CC_$lower" (Join-Path $llvm "${triple}$minimumApi-clang$wrapper")
+        Set-Item "env:CXX_$lower" (Join-Path $llvm "${triple}$minimumApi-clang++$wrapper")
+        Set-Item "env:AR_$lower" (Join-Path $llvm "llvm-ar$exe")
+        $env:CARGO_TARGET_DIR = Join-Path $Work "cargo"
+        # Source paths the library keeps (panic messages, the C its crates build) name no build machine's folders.
+        $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $userFolder ".cargo" }
+        $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $userFolder ".rustup" }
+        $remaps = @(@($cargoHome, "cargo"), @($rustupHome, "rustup"), @($root, "nebula"))
+        $env:CARGO_ENCODED_RUSTFLAGS = ($remaps | ForEach-Object { "--remap-path-prefix=$($_[0])=$($_[1])" }) -join [char]0x1f
+        Set-Item "env:CFLAGS_$lower" (($remaps | ForEach-Object {
+            "-ffile-prefix-map=$($_[0])=$($_[1]) -ffile-prefix-map=$($_[0] -replace '\\', '/')=$($_[1])" }) -join " ")
+        Invoke-Logged (Join-Path $Work "import-$abi.log") {
+            Push-Location $root
+            try { cargo build --profile dist --locked -p nebula-import --lib --target $triple } finally { Pop-Location }
+        }
     }
     $dest = Join-Path $jni $abi
     New-Item -ItemType Directory -Force $dest | Out-Null
@@ -236,14 +254,18 @@ foreach ($abi in $nativeAbis) {
     # Files an earlier build with mod support left in jniLibs never reach one without.
     if (-not $rowsModule) { Remove-Item -LiteralPath (Join-Path $dest "libsmg_game.so") -Force -ErrorAction SilentlyContinue }
     if ($NoMods) { Remove-Item -LiteralPath (Join-Path $dest "libnebula_mods.so") -Force -ErrorAction SilentlyContinue }
-    $built = @("$module/libsmg_game_plain.so", "$hostBuild/libmain.so", "$hostBuild/SDL3/libSDL3.so", (Join-Path $Work "cargo/$triple/dist/libnebula_import.so"))
-    if ($rowsModule) { $built += "$module/libsmg_game.so" }
-    if ($rowsModule -and -not $placementFacts) { $placementFacts = "$module/smg_game.luma-placement.json" }
-    if (-not $NoMods) { $built += "$hostBuild/libnebula_mods.so" }
-    Copy-Item $built $dest -Force
-    if ($abi -eq "arm64-v8a") {
-        Copy-Item "$hostBuild/adrenotools/src/hook/libhook_impl.so", "$hostBuild/adrenotools/src/hook/libmain_hook.so" $dest -Force
+    $built = @()
+    if ($Only -ne "host") {
+        $built += "$module/libsmg_game_plain.so"
+        if ($rowsModule) { $built += "$module/libsmg_game.so" }
+        if ($rowsModule -and -not $placementFacts) { $placementFacts = "$module/smg_game.luma-placement.json" }
     }
+    if ($Only -ne "game") {
+        $built += "$hostBuild/libmain.so", "$hostBuild/SDL3/libSDL3.so", (Join-Path $Work "cargo/$triple/dist/libnebula_import.so")
+        if (-not $NoMods) { $built += "$hostBuild/libnebula_mods.so" }
+        if ($abi -eq "arm64-v8a") { $built += "$hostBuild/adrenotools/src/hook/libhook_impl.so", "$hostBuild/adrenotools/src/hook/libmain_hook.so" }
+    }
+    Copy-Item $built $dest -Force
     if ($Harness -ne "") {
         # The test runs' extension (the test driver's test_driver.cmake sources) in the app, and the runner's bin
         # folder: the game modules, the extension, the game half (built as tools/gate/build_windows.ps1 builds it for
@@ -283,9 +305,15 @@ if ($PartsOnly) {
         $to = Join-Path $PartsOnly $abi
         if (Test-Path -LiteralPath $to) { Remove-Item -Recurse -Force -LiteralPath $to }
         New-Item -ItemType Directory -Force $to | Out-Null
-        foreach ($name in Get-LibraryNames $abi) { Copy-Item -LiteralPath (Join-Path $jni "$abi/$name") -Destination $to }
-        if ($rowsModule) { Copy-Item -LiteralPath $placementFacts -Destination $to }
-        Set-Content -Encoding ascii -Path (Join-Path $to "part.txt") -Value "$commit$($env:NEBULA_VERSION_SUFFIX)"
+        foreach ($name in Get-LibraryNames $abi $Only) {
+            # Stripped here, as the app's build strips them (llvm-strip --strip-unneeded): the part is what goes into the
+            # app, and whoever puts it together needs no NDK.
+            & (Join-Path $llvm "llvm-strip$exe") --strip-unneeded -o (Join-Path $to $name) (Join-Path $jni "$abi/$name")
+            if ($LASTEXITCODE -ne 0) { throw "llvm-strip failed on $name" }
+        }
+        if ($rowsModule -and $Only -ne "host") { Copy-Item -LiteralPath $placementFacts -Destination $to }
+        $stamp = if ($Only) { "part-$Only.txt" } else { "part.txt" }
+        Set-Content -Encoding ascii -Path (Join-Path $to $stamp) -Value "$commit$($env:NEBULA_VERSION_SUFFIX)"
         "part: $to ($(@(Get-ChildItem -LiteralPath $to).Count) files)"
     }
     return
