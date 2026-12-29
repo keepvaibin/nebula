@@ -735,13 +735,18 @@ def step_faults(workflow):
                 bad.append("%s: a download that can hang or give up at once" % name)
             if line.startswith(("run: sccache --show-stats", "sccache --show-stats")) and not line.endswith("|| true") and "shell: pwsh" not in lines:
                 bad.append("%s: the cache's figures can fail the job" % name)
+        # GitHub ends a pwsh step with $LASTEXITCODE, which the cache's last command leaves behind.
+        stops = [i for i, line in enumerate(lines) if "sccache --stop-server | Out-Null" in line]
+        if stops and "$global:LASTEXITCODE = 0" not in lines[stops[-1]:]:
+            bad.append("%s: the cache's server ending can fail the step" % name)
     return bad
 
 
 check(not step_faults(WORKFLOW), "release.yml: %s" % step_faults(WORKFLOW))
 for what, taken, given in (("a start check without pipefail", "          set -o pipefail\n", ""),
                            ("a bare curl", " --retry-all-errors", ""),
-                           ("figures that can fail a job", "sccache --show-stats || true", "sccache --show-stats")):
+                           ("figures that can fail a job", "sccache --show-stats || true", "sccache --show-stats"),
+                           ("a cache server's end that can fail a step", "          $global:LASTEXITCODE = 0\n", "")):
     planted = WORKFLOW.replace(taken, given, 1)
     check(planted != WORKFLOW and step_faults(planted), "planted: %s is refused" % what)
 

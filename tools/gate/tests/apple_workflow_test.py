@@ -53,6 +53,8 @@ def faults(apple, check):
         out.append("upload-artifact is not check.yml's")
     if not re.search(r"\|\| sudo softwareupdate --install-rosetta --agree-to-license\n", mac):
         out.append("Rosetta is not installed as root, with what it says shown")
+    if re.search(r"sccache --show-stats(?! \|\| true)", mac):
+        out.append("the compiler cache's figures can fail the job")
     return out
 
 
@@ -66,7 +68,8 @@ def main():
             ("NASM not required", "NEBULA_REQUIRE_NASM: 'ON'", "NEBULA_REQUIRE_NASM: 'OFF'", "NASM"),
             ("an old cache name", "name: macos-arm64-game\n", "name: macos-arm64\n", "compiler caches"),
             ("an old upload-artifact", "actions/upload-artifact@", "actions/upload-artifact@0", "upload-artifact"),
-            ("Rosetta without sudo", "sudo softwareupdate", "softwareupdate", "Rosetta")):
+            ("Rosetta without sudo", "sudo softwareupdate", "softwareupdate", "Rosetta"),
+            ("figures that can fail the job", "sccache --show-stats || true", "sccache --show-stats", "figures")):
         planted = apple.replace(old, new, 1)
         said = faults(planted, check)
         if planted == apple or not any(words in line for line in said):

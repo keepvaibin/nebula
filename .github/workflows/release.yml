@@ -323,6 +323,7 @@ jobs:
           } finally {
             if ($env:SCCACHE_DIR) { sccache --show-stats; sccache --stop-server | Out-Null }
           }
+          $global:LASTEXITCODE = 0
           # What the Setup takes: the programs, the Agility SDK's runtime and glslang's compiler.
           $out = Join-Path $env:RUNNER_TEMP 'out'
           New-Item -ItemType Directory -Force $out | Out-Null
