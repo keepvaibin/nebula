@@ -762,7 +762,21 @@ void start_check(Service& s) {
 
 }  // namespace
 
+namespace {
+// RecompLauncher installs and updates the games it starts (RECOMPLAUNCHER=1): the game it started never updates itself.
+bool launcher_manages() noexcept {
+#if defined(_WIN32)
+    char value[4]{};
+    return GetEnvironmentVariableA("RECOMPLAUNCHER", value, sizeof value) == 1u && value[0] == '1';
+#else
+    const char* value = std::getenv("RECOMPLAUNCHER");
+    return value != nullptr && std::string_view(value) == "1";
+#endif
+}
+}  // namespace
+
 void begin(std::string_view installed_version) {
+    if (launcher_manages()) return;
     Service& s = service();
     std::filesystem::path path;
     {
@@ -966,7 +980,7 @@ std::uint64_t free_space(const std::filesystem::path& folder) {
 
 }  // namespace detail
 
-bool can_install() noexcept { return detail::platform_can_install(); }
+bool can_install() noexcept { return !launcher_manages() && detail::platform_can_install(); }
 
 InstallProgress install_progress() {
     Service& s = service();

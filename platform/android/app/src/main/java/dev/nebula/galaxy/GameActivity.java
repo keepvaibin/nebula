@@ -211,6 +211,12 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             args.add(facts.getPath());
         }
         addDriver(args);
+        // Started through RecompLauncher: its session (recomp_achievements.h); absent otherwise.
+        final String launcher = getIntent().getStringExtra(GameLaunch.RL_SESSION);
+        if (launcher != null) {
+            args.add("--rl-session");
+            args.add(launcher);
+        }
         return args.toArray(new String[0]);
     }
 

@@ -466,6 +466,7 @@ struct LaunchArgs {
     std::vector<std::filesystem::path> extensions;  // --extension, each time given: host extensions (host_extension.h)
     // --achievement-hook jsonl:<file>|pipe:<name>|socket:<port> (achievement_hook.h); empty: none.
     std::string achievement_hook;
+    std::string rl_session;  // --rl-session: RL_SESSION as Android hands it over (recomp_achievements.h)
     // --import, each time given: mod files or folders imported as a drop on the window imports them, the result page
     // after. "Open with" and the .luma association start the game with it; a game already running for the
     // same folder takes them (show_existing_instance).

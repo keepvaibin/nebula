@@ -63,6 +63,7 @@
 #endif
 #include "galaxy/desktop_window.h"
 #include "galaxy/discord_presence.h"
+#include "galaxy/recomp_achievements.h"
 #include "galaxy/mii_formats.h"
 #include "galaxy/mii_import.h"
 #include "galaxy/luma_fs_service.h"
@@ -3062,6 +3063,13 @@ void svc_presence(void*, const uint16_t* galaxy, const uint16_t* star, int32_t p
         log_line("mods:", "the live pause ends at the title");
     }
 #if defined(NEBULA_HOST_RENDERER)
+    // RecompLauncher: the first stage after the file select is a save loaded, before the scene's own unlocks.
+    static std::atomic<bool> choosing{false};
+    if (power_stars < 0) {
+        choosing.store(true, std::memory_order_relaxed);
+    } else if (galaxy != nullptr && galaxy[0] != 0 && choosing.exchange(false, std::memory_order_relaxed)) {
+        galaxy::recomp::save_loaded(gGameFrames.load(std::memory_order_relaxed));
+    }
     if (power_stars >= 0) {  // GameScene::start (the file select reports -1)
         galaxy::bench::scene_started();
         galaxy::host::perf_hint_workload_spike("scene start");  // the hint session's spike (Android, API 36)
@@ -3180,6 +3188,10 @@ int32_t svc_mod_achievement_unlocked(void*) {
 #endif
 }
 
+#if defined(NEBULA_HOST_RENDERER)
+void tell_recomp_mod_achievements();  // RecompLauncher's, below
+#endif
+
 // svc.achievements' half (nebula_game_api.h). The headless host keeps no achievements.
 uint32_t svc_achievement_register(void*, const char* mod_id, const char* id, const char* name, const char* description,
                                   uint32_t hidden) {
@@ -3187,7 +3199,11 @@ uint32_t svc_achievement_register(void*, const char* mod_id, const char* id, con
     (void)mod_id, (void)id, (void)name, (void)description, (void)hidden;
     return 0;
 #else
-    return galaxy::mods::register_mod_achievement(mod_id, id, name, description, hidden != 0) ? 1u : 0u;
+    const bool taken = galaxy::mods::register_mod_achievement(mod_id, id, name, description, hidden != 0);
+#if defined(NEBULA_HOST_RENDERER)
+    if (taken) tell_recomp_mod_achievements();
+#endif
+    return taken ? 1u : 0u;
 #endif
 }
 
@@ -6002,6 +6018,88 @@ void start_achievement_hook() {
     (void)galaxy::achievement_hook::start(target);
 }
 
+// ---- RecompLauncher's achievements (recomp_achievements.h, docs/using-nebula/recomplauncher.md).
+
+std::string environment_of(const char* name) {
+#if defined(_WIN32)
+    char value[1100]{};
+    const DWORD length = GetEnvironmentVariableA(name, value, sizeof value);
+    return length < sizeof value ? std::string(value, length) : std::string();
+#else
+    const char* value = std::getenv(name);
+    return value != nullptr ? std::string(value) : std::string();
+#endif
+}
+
+// The mods' achievements as they are now, and which of them were unlocked before. Game thread.
+void tell_recomp_mod_achievements() {
+    if (!galaxy::recomp::running()) return;
+    std::vector<galaxy::recomp::ModAchievement> list;
+    std::vector<std::string> earlier;
+    for (std::size_t i = 0; i < galaxy::mods::mod_achievement_count(); ++i) {
+        const galaxy::mods::AchievementToAdd& one = *galaxy::mods::mod_achievement(i);
+        const bool had = galaxy::achievements::unlocked(one.key);
+        list.push_back({one.key, one.name, one.description, one.mod_name, one.hidden && !had});
+        if (had) earlier.push_back(one.key);
+    }
+    if (list.empty()) return;
+    galaxy::recomp::define_mods(list);
+    static std::set<std::string> told;
+    std::erase_if(earlier, [](const std::string& key) { return !told.insert(key).second; });
+    galaxy::recomp::unlocked_earlier(earlier);
+}
+
+// A session only when the launcher named one (RL_SESSION; on Android the start's intent, --rl-session). A test run tells
+// it nothing, unless NEBULA_RL_IN_TEST_RUNS=1 asks for it, and then as Casual. `changed`: why this start's unlocks cannot
+// be Ranked, or empty.
+void start_recomp_achievements(bool benchmark, std::string changed) {
+    const galaxy::LaunchArgs& args = galaxy::launch_args();
+    std::string session = args.rl_session.empty() ? environment_of("RL_SESSION") : args.rl_session;
+    if (session.empty()) return;
+    if (!args.ordinary_start() || benchmark) {
+        if (environment_of("NEBULA_RL_IN_TEST_RUNS") != "1") {
+            log_line("achievements:", "RecompLauncher: nothing is told in a test run");
+            return;
+        }
+        changed = "A test run";
+    }
+    galaxy::recomp::Options options;
+    options.session = std::move(session);
+    options.version = NEBULA_VERSION;
+    const fs::path folder = galaxy::runtime_settings_folder();
+    if (!folder.empty()) options.mod_numbers = folder / "recomp_achievements_mods.tsv";
+    options.casual = changed;
+    for (const galaxy::recomp::Builtin& one : galaxy::recomp::builtins()) {
+        if (galaxy::achievements::unlocked(one.id)) options.earlier.emplace_back(one.id);
+    }
+    if (!galaxy::recomp::start(std::move(options))) {
+        log_line("achievements:", "RecompLauncher: its session's name is not one Nebula connects to");
+        return;
+    }
+    // One listener for both: the hook takes its events as before (nothing when it does not run).
+    galaxy::achievements::set_unlock_listener([](std::string_view id, std::string_view when) {
+        galaxy::achievement_hook::unlocked(id, when);
+        galaxy::recomp::unlocked(id);
+    });
+    const std::string line = changed.empty() ? "RecompLauncher session" : "RecompLauncher session, Casual: " + changed;
+    log_line("achievements:", line.c_str());
+}
+
+// Why the unlocks of this start cannot be Ranked, or empty: what on the command line or among the mods changes play.
+std::string changed_play(bool module_given) {
+    const galaxy::LaunchArgs& args = galaxy::launch_args();
+    if (args.dev_mode || !args.mod_dev.empty() || !args.mandatory_mods.empty()) return "Developer options";
+    for (const galaxy::mods::ModInfo& mod : galaxy::mods::session_mods().started_with) {
+        if (mod.enabled && !galaxy::mods::built_in(mod)) return "Mods are on";
+    }
+#if !defined(__ANDROID__) && !defined(__APPLE__)
+    if (module_given) return "Another game module";  // Android's and Apple's own starts name theirs
+#else
+    (void)module_given;
+#endif
+    return {};
+}
+
 // The benchmark in the running game (bench::Options::here), from the settings menu's Run benchmark or the home screen's
 // Benchmark: the game goes back to its title for it (NEBULA_HOME_MENU_RESET) and again at its end, then the settings
 // menu opens on its result. It measures the built-in stages as the player plays them, and nothing else: no probe, and no
@@ -6812,6 +6910,7 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
 #if defined(NEBULA_HOST_RENDERER)
     galaxy::achievements::flush();
     galaxy::stats::flush();
+    galaxy::recomp::shutdown(std::chrono::milliseconds(500));
     // The achievements' event stream: a listener that stopped reading is given up, never waited for (INST-03).
     if (!galaxy::achievement_hook::shutdown(std::chrono::milliseconds(500))) {
         log_line("host:", "the achievements' event stream did not end in 0.5 s: left to end by itself");
@@ -7268,6 +7367,9 @@ void svc_mods_start(void*) {
             log_line("mods:", "the game module has no luma_refs_check_after_start: placements of classes only code makes are not checked");
         }
     }
+#if defined(NEBULA_HOST_RENDERER)
+    tell_recomp_mod_achievements();
+#endif
     log_the_start();
 }
 
@@ -8262,6 +8364,8 @@ void read_launch_args(int argc, char** argv) {
             args.extensions.push_back(path_at(i + 1));
         } else if (key == "--achievement-hook") {
             args.achievement_hook = argv[i + 1];
+        } else if (key == "--rl-session") {
+            args.rl_session = argv[i + 1];
         } else if (key == "--import") {
             // A file manager's file address (the Linux menu entry's %u) or a path as typed.
             const std::string address = galaxy::file_address_path(galaxy::path_text(path_at(i + 1)));
@@ -8725,7 +8829,7 @@ int main(int argc, char** argv) {
             module = arg_path(i + 1);
         } else if (key == "--diagnostics" || key == "--timeline" || key == "--data" || key == "--settings" ||
                    key == "--crash-dumps" || key == "--gpu-validation" || key == "--console-log" ||
-                   key == "--gpu-start-retry" || key == "--extension" || key == "--achievement-hook" || key == "--import" || key == "--invite" ||
+                   key == "--gpu-start-retry" || key == "--extension" || key == "--achievement-hook" || key == "--rl-session" || key == "--import" || key == "--invite" ||
                    key == "--imports-taken" ||
                    key == "--safe-start" || key == "--shipped-mods" || key == "--luma-facts" ||
                    key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
@@ -8748,6 +8852,7 @@ int main(int argc, char** argv) {
             die("unknown option %s", key.c_str());
         }
     }
+    const bool module_given = !module.empty();
     if (module_check) {
         // The package's check that the program finds its game module and the system loads it: the module a start with no
         // mod's code would load (no disc, no mods folder), through the same open_module as a start. A module that does not
@@ -9225,6 +9330,9 @@ int main(int argc, char** argv) {
     services.option = svc_option;
     services.game_stage = svc_game_stage;
 #if defined(NEBULA_HOST_RENDERER)
+    start_recomp_achievements(benchmark, changed_play(module_given));
+#endif
+#if defined(NEBULA_HOST_RENDERER)
     // The display configuration (in --settings' folder when given), loaded before the window; the settings overlay
     // reads its frame art from the game files.
     try {
@@ -9337,6 +9445,7 @@ int main(int argc, char** argv) {
             gLeftConsoleSave = galaxy::save_transfer::left_console_save(root, std::string_view(gPak.id, 4));
         }
         if (!gLeftConsoleSave.empty() && gLeftConsoleSave.size() <= UINT32_MAX) {
+            galaxy::recomp::casual("An older save was brought in");
             const auto start = reinterpret_cast<NebulaSaveImportStart>(find_symbol(gModule.module, "nebula_save_import_start"));
             start(reinterpret_cast<const std::uint8_t*>(gLeftConsoleSave.data()), static_cast<std::uint32_t>(gLeftConsoleSave.size()));
             log_line("saves:", "a console save with no Nebula.sav beside it: the game converts it once at its first load");

@@ -97,6 +97,7 @@
 #include "galaxy/ui/settings_tabs.h"
 #include "galaxy/mod_support.h"
 #include "galaxy/achievements.h"
+#include "galaxy/recomp_achievements.h"
 #include "galaxy/host_extension.h"
 #include "galaxy/luma_capture_service.h"
 #include "galaxy/stats.h"
@@ -2596,6 +2597,12 @@ void merge_imported_progress(const galaxy::save_transfer::ImportPlan& plan) {
     const unsigned unlocks = galaxy::achievements::merge(plan.achievements);
     const unsigned counters = galaxy::stats::merge(plan.stats);
     std::cerr << "[settings] save import: " << unlocks << " achievements and " << counters << " stats merged\n";
+    // RecompLauncher: they were had before, on the install the save came from.
+    std::vector<std::string> had;
+    for (const galaxy::recomp::Builtin& one : galaxy::recomp::builtins()) {
+        if (unlocks != 0u && galaxy::achievements::unlocked(one.id)) had.emplace_back(one.id);
+    }
+    galaxy::recomp::unlocked_earlier(had);
 }
 
 // Off the game thread: the chosen files put together with the save as the game read it at the write, then placed.
@@ -2610,7 +2617,8 @@ void write_saves_by_file(std::vector<std::byte> current, SavesByFile choice,
         const galaxy::save_transfer::ImportPlan plan =
             galaxy::save_transfer::plan_native_save(std::move(merged), galaxy::save_transfer::game_code());
         result = plan.error == galaxy::save_transfer::Error::kNone
-                     ? galaxy::save_transfer::commit_import(plan, galaxy::save_transfer::game_save_root())
+                     ? (galaxy::recomp::casual("A save was imported"),
+                        galaxy::save_transfer::commit_import(plan, galaxy::save_transfer::game_save_root()))
                      : galaxy::save_transfer::ImportResult{plan.error, {}, 0};
     }
     if (result.error == galaxy::save_transfer::Error::kNone && picked) merge_imported_progress(*picked);
@@ -2790,7 +2798,11 @@ void confirm_saves_import(bool whole) {
         galaxy::save_transfer::ImportResult result;
         result.error = galaxy::save_transfer::Error::kIo;  // what one that threw answers (guarded_steps.h)
         galaxy::guarded_steps(
-            "the save import", [&] { result = galaxy::save_transfer::commit_import(*plan, galaxy::save_transfer::game_save_root()); },
+            "the save import",
+            [&] {
+                galaxy::recomp::casual("A save was imported");
+                result = galaxy::save_transfer::commit_import(*plan, galaxy::save_transfer::game_save_root());
+            },
             [&] {
                 if (result.error != galaxy::save_transfer::Error::kNone) return;
                 merge_imported_progress(*plan);
@@ -3109,6 +3121,10 @@ void apply_live_mods() {
     set_texture_pack_mod_folders(galaxy::mods::texture_folders(s_mods_saved),
                                  galaxy::mods::texture_folder_categories_off(s_mods_saved));
     set_movie_mod_folders(galaxy::mods::movie_folders(s_mods_saved));
+    // RecompLauncher: a mod on, whether it applies at once or at the next start, ends Ranked for this session.
+    for (const galaxy::mods::ModInfo& mod : s_mods_saved) {
+        if (mod.enabled && !galaxy::mods::built_in(mod)) galaxy::recomp::casual("A mod was turned on");
+    }
 }
 
 // With s_mods_mutex held: the mods whose options differ from `before`'s are told (services/mods.md 8.2: options_applied
