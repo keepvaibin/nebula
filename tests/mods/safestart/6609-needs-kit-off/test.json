@@ -1,0 +1,36 @@
+{
+  "harness": 1,
+  "name": "6609-needs-kit-off",
+  "about": "An ordinary start with the mod that needs LumaKit turned off by the player, and one that needs nothing on: nothing is said of the need",
+  "proves": [
+    "mods.safe_start"
+  ],
+  "mods": [
+    {
+      "path": "../mods/ss-needs-kit",
+      "loads": false,
+      "enabled": false
+    },
+    {
+      "path": "../../consent/mods/jc-none",
+      "code": "ask",
+      "loads": false
+    }
+  ],
+  "steps": [
+    {
+      "at": 120,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "modlog",
+      "matching": {
+        "mod": "ss-needs-kit"
+      },
+      "absent": true,
+      "scope": "installation"
+    }
+  ]
+}

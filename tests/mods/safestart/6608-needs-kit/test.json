@@ -1,0 +1,56 @@
+{
+  "harness": 1,
+  "name": "6608-needs-kit",
+  "about": "A safe start with a mod on that needs LumaKit ^1.0.0: the log has the safe start's notice and not a word of the need. In 2.0.2 it said \"needs lumakit ^1.0.0: it is off.\", though only the safe start had turned LumaKit off",
+  "proves": [
+    "mods.safe_start"
+  ],
+  "mods": [
+    {
+      "path": "../mods/ss-needs-kit",
+      "loads": false
+    }
+  ],
+  "safe_start": "asked",
+  "steps": [
+    {
+      "menu": "mods"
+    },
+    {
+      "press": "S.LOG"
+    },
+    {
+      "wait": {
+        "screen": "mod_log"
+      }
+    },
+    {
+      "at": 200,
+      "picture": "log"
+    },
+    {
+      "at": 210,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "modlog",
+      "matching": {
+        "mod": "ss-needs-kit"
+      },
+      "absent": true,
+      "scope": "installation"
+    },
+    {
+      "fact": "modscreen.nebula",
+      "has": {
+        "line": 0,
+        "page": "log",
+        "label": "SAFE START: EVERY MOD IS OFF UNTIL THE NEXT START"
+      },
+      "when": "any",
+      "scope": "installation"
+    }
+  ]
+}

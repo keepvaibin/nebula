@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <sstream>
 
 #include "galaxy/luma.h"
@@ -804,47 +805,69 @@ void check_packages(const std::vector<StartPackage>& packages, std::string_view 
         for (std::size_t i = 0; i < placed.size(); ++i) {
             Placed& one = placed[i];
             if (one.kept.empty() || refused[i]) continue;
-            std::vector<LumaInstalledMod> installed;
-            std::vector<std::string> files;
-            std::uint64_t h = fnv(kFnvStart, one.content);
-            files.reserve(reads[i].size());
-            for (const std::size_t j : reads[i]) files.push_back(placed[j].package->id);
-            std::size_t at = 0;
-            std::uint32_t position = 0;
-            for (const std::size_t j : reads[i]) {
-                if (j < i) position++;
-                LumaInstalledMod m{};
-                m.file = files[at++].c_str();
-                const bool on = placed[j].package->on && !off[j];
-                m.on = on ? 1u : 0u;
-                m.kept = reinterpret_cast<const std::uint8_t*>(placed[j].kept.data());
-                m.kept_size = placed[j].kept.size();
-                installed.push_back(m);
-                h = fnv(fnv(fnv(h, placed[j].content), on ? "1" : "0"), placed[j].package->id);
-            }
-            const std::string key = hex(fnv(h, std::to_string(position)));
-            const auto known = std::find_if(one.check.verdicts.begin(), one.check.verdicts.end(),
-                                            [&key](const Verdict& v) { return v.key == key; });
-            if (known != one.check.verdicts.end()) {
-                verdict_of[i] = known->findings;
-            } else {
+            // The package's findings beside the others as they are, or (all_on) as if every one of them were on; none when
+            // the check could not finish. Kept by their key.
+            const auto beside = [&](bool all_on) -> std::optional<std::vector<Kept>> {
+                std::vector<LumaInstalledMod> installed;
+                std::vector<std::string> files;
+                std::uint64_t h = fnv(kFnvStart, one.content);
+                files.reserve(reads[i].size());
+                for (const std::size_t j : reads[i]) files.push_back(placed[j].package->id);
+                std::size_t at = 0;
+                std::uint32_t position = 0;
+                for (const std::size_t j : reads[i]) {
+                    if (j < i) position++;
+                    LumaInstalledMod m{};
+                    m.file = files[at++].c_str();
+                    const bool on = all_on ? named[j] : placed[j].package->on && !off[j];
+                    m.on = on ? 1u : 0u;
+                    m.kept = reinterpret_cast<const std::uint8_t*>(placed[j].kept.data());
+                    m.kept_size = placed[j].kept.size();
+                    installed.push_back(m);
+                    h = fnv(fnv(fnv(h, placed[j].content), on ? "1" : "0"), placed[j].package->id);
+                }
+                const std::string key = hex(fnv(h, std::to_string(position)));
+                const auto known = std::find_if(one.check.verdicts.begin(), one.check.verdicts.end(),
+                                                [&key](const Verdict& v) { return v.key == key; });
+                if (known != one.check.verdicts.end()) return known->findings;
                 std::string kept;
                 std::vector<Kept> findings;
                 if (!run(*one.package, installed, position, one.kept, kept, &findings)) {
-                    // Fails closed (M-150): refused, so off for the others in the next round.
-                    one.unchecked = true;
                     one.not_checked = std::move(findings);
-                    refused[i] = true;
-                    more = true;
-                    continue;
+                    return std::nullopt;
                 }
-                verdict_of[i] = findings;
                 one.check.files = one.files;
                 one.check.content = one.content;
-                one.check.verdicts.insert(one.check.verdicts.begin(), Verdict{key, std::move(findings)});
+                one.check.verdicts.insert(one.check.verdicts.begin(), Verdict{key, findings});
                 if (one.check.verdicts.size() > kVerdicts) one.check.verdicts.resize(kVerdicts);
                 (void)write_file(folder / (one.package->id + ".check"), check_text(one.check));
+                return findings;
+            };
+            std::optional<std::vector<Kept>> findings = beside(false);
+            // A mod that is off has no need of a mod that is off: safe start turns LumaKit off with every other mod, and
+            // no player can turn it on. Only what would still keep it from running with the others on is said of it (a
+            // need that is not installed, or not of the version).
+            constexpr std::uint32_t kNeedsCode = 800u;
+            const auto needs = [](const Kept& k) { return k.code == kNeedsCode; };
+            if (findings && !one.package->on && std::any_of(findings->begin(), findings->end(), needs)) {
+                if (const std::optional<std::vector<Kept>> with_all = beside(true)) {
+                    std::erase_if(*findings, [&](const Kept& k) {
+                        return needs(k) && std::none_of(with_all->begin(), with_all->end(), [&](const Kept& other) {
+                            return needs(other) && other.english == k.english;
+                        });
+                    });
+                } else {
+                    findings.reset();
+                }
             }
+            if (!findings) {
+                // Fails closed (M-150): refused, so off for the others in the next round.
+                one.unchecked = true;
+                refused[i] = true;
+                more = true;
+                continue;
+            }
+            verdict_of[i] = std::move(*findings);
             checked[i] = true;
             if (one.package->on && std::any_of(verdict_of[i].begin(), verdict_of[i].end(),
                                                [](const Kept& k) { return k.level == 0; })) {

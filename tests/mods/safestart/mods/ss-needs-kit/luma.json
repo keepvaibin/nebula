@@ -1,0 +1,19 @@
+{
+  "format": "1.0",
+  "id": "ss-needs-kit",
+  "name": "ss-needs-kit",
+  "version": "1.0.0",
+  "summary": "A test mod that needs LumaKit.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": "^1.0.0"
+    }
+  ]
+}

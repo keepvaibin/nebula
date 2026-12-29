@@ -1,0 +1,56 @@
+{
+  "harness": 1,
+  "name": "6610-need-not-there",
+  "about": "A safe start with a mod on whose need is not installed: that is said, for the next start will not run it",
+  "proves": [
+    "mods.safe_start"
+  ],
+  "mods": [
+    {
+      "path": "../mods/ss-needs-gone",
+      "loads": false
+    }
+  ],
+  "safe_start": "asked",
+  "steps": [
+    {
+      "menu": "mods"
+    },
+    {
+      "press": "S.LOG"
+    },
+    {
+      "wait": {
+        "screen": "mod_log"
+      }
+    },
+    {
+      "at": 200,
+      "picture": "log"
+    },
+    {
+      "at": 210,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "modlog",
+      "matching": {
+        "mod": "ss-needs-gone"
+      },
+      "exists": true,
+      "scope": "installation"
+    },
+    {
+      "fact": "modscreen.nebula",
+      "has": {
+        "line": 0,
+        "page": "log",
+        "label": "SAFE START: EVERY MOD IS OFF UNTIL THE NEXT START"
+      },
+      "when": "any",
+      "scope": "installation"
+    }
+  ]
+}

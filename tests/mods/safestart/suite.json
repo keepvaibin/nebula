@@ -7,6 +7,9 @@
     "6604-notice-wide",
     "6605-notice-narrow",
     "6606-notice-unspaced",
-    "6607-notice-long-words"
+    "6607-notice-long-words",
+    "6608-needs-kit",
+    "6609-needs-kit-off",
+    "6610-need-not-there"
   ]
 }

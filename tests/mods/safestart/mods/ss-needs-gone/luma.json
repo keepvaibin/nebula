@@ -1,0 +1,19 @@
+{
+  "format": "1.0",
+  "id": "ss-needs-gone",
+  "name": "ss-needs-gone",
+  "version": "1.0.0",
+  "summary": "A test mod that needs a mod nobody installed.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "needs": [
+    {
+      "id": "ss-not-here",
+      "version": "^1.0.0"
+    }
+  ]
+}
