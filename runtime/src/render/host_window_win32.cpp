@@ -9,6 +9,7 @@
 #include "galaxy/stats.h"
 #include "galaxy/vendor_download.h"
 #include "galaxy/render/host_window_win32.h"
+#include "galaxy/render/window_fullscreen.h"
 #include "galaxy/render/xess_library.h"
 #include "galaxy/windows_paths.h"
 #include "galaxy/windows_power.h"
@@ -578,11 +579,11 @@ bool reconcile_display_state(HWND window) {
     }
     WindowPlacement placement{};
     if (mode == kDisplayWindowed) {
-        placement.style = kWindowStyle;
+        placement.style = host_window::placed_window(false).style;
         placement.rect = windowed_rect_on_monitor(*monitor, cfg.window_width, cfg.window_height);
         placement.borderless = false;
     } else {
-        placement.style = WS_POPUP;
+        placement.style = host_window::placed_window(true).style;
         placement.rect = monitor->bounds;
         placement.borderless = true;
     }
@@ -813,6 +814,23 @@ static void apply_mouse_look(HWND hwnd, bool front_lost = false) noexcept {
     act_mouse_look(hwnd, s_mouse_look.update(window), was_held);
 }
 
+// The window thread's: the shell was last told full screen (window_fullscreen.h).
+static bool s_shell_marked = false;
+static void tell_shell(HWND hwnd) noexcept {
+    DWORD cloaked = 0;
+    const bool unseen = SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0;
+    const host_window::ShellMark mark = host_window::shell_mark(
+        host_window::borderless_active.load(std::memory_order_acquire), hidden_window_mode_enabled(), unseen, s_shell_marked);
+    if (mark == host_window::ShellMark::kKeep) return;
+    const bool full = mark == host_window::ShellMark::kFullscreen;
+    if (!mark_window_fullscreen(hwnd, full)) {
+        static bool said = false;
+        if (!std::exchange(said, true)) std::cerr << "[Renderer] the taskbar was not told of full screen\n";
+        return;
+    }
+    s_shell_marked = full;
+}
+
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_GETMINMAXINFO && hidden_window_mode_enabled()) {
         // A window nobody sees is as large as its test asks: Windows holds a framed one to about the desktop's size, so a
@@ -844,6 +862,19 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == kUncloakMessage) {
         const BOOL cloak = FALSE;
         (void)DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &cloak, sizeof(cloak));
+        // Full screen from the start: the shell looked at the window while it was cloaked (window_fullscreen.h).
+        if (host_window::borderless_active.load(std::memory_order_acquire)) {
+            const host_window::PlacedWindow placed = host_window::placed_window(true);
+            (void)SetWindowPos(hwnd, placed.insert_after, 0, 0, 0, 0, placed.flags | SWP_NOMOVE | SWP_NOSIZE);
+        }
+        tell_shell(hwnd);
+        return 0;
+    }
+    if (msg == WM_ACTIVATE && LOWORD(wp) != WA_INACTIVE) {
+        (void)PostMessageW(hwnd, kShellMarkMessage, 0u, 0);  // and on to the default handling
+    }
+    if (msg == kShellMarkMessage) {
+        tell_shell(hwnd);
         return 0;
     }
     if (msg == kShowInstanceMessage) {
@@ -928,17 +959,18 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             const LONG_PTR visible = GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE;
             (void)SetWindowLongPtrW(
                 hwnd, GWL_STYLE, static_cast<LONG_PTR>(placement->style) | visible);
+            const host_window::PlacedWindow placed = host_window::placed_window(placement->borderless);
             (void)SetWindowPos(
-                hwnd, placement->borderless ? HWND_TOP : nullptr,
+                hwnd, placed.insert_after,
                 placement->rect.left, placement->rect.top,
                 placement->rect.right - placement->rect.left,
                 placement->rect.bottom - placement->rect.top,
-                SWP_FRAMECHANGED | SWP_NOACTIVATE |
-                    (placement->borderless ? 0u : SWP_NOZORDER));
+                placed.flags);
             // Full screen entered or left: the renderer asks again whether the display is variable (G2.3.5 point 5 (a)).
             if (host_window::borderless_active.exchange(placement->borderless, std::memory_order_acq_rel) != placement->borderless) {
                 galaxy::render::g_display_recheck.store(true, std::memory_order_release);
             }
+            tell_shell(hwnd);
         }
         return 0;
     }

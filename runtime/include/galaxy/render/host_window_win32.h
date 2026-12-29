@@ -34,6 +34,8 @@ inline constexpr UINT kResizeClientMessage = WM_USER + 0x45;
 inline constexpr UINT kShowInstanceMessage = WM_USER + 0x46;
 // The first picture is presented (show_window): the window, shown cloaked from its start, is drawn from now.
 inline constexpr UINT kUncloakMessage = WM_USER + 0x47;
+// The window came to the front: the shell told again whether it is full screen (posted, not told from inside WM_ACTIVATE).
+inline constexpr UINT kShellMarkMessage = WM_USER + 0x48;
 struct WindowPlacement {
     DWORD style = 0;
     RECT rect{};

@@ -1,5 +1,6 @@
 // WindowOwner: the window is created and destroyed on its own thread, also when stop() ends a modal loop; a window made with
 // no_focus (--no-focus 1, a test's visible run) is shown without being activated.
+#include "galaxy/render/window_fullscreen.h"
 #include "galaxy/render/window_owner.h"
 #include "galaxy/test_wait.h"
 #include "galaxy/windows_power.h"
@@ -215,6 +216,56 @@ int main() {
         UnregisterClassW(slow_class.lpszClassName, slow_class.hInstance);
         CloseHandle(slow_entered);
         CloseHandle(slow_release);
+    }
+    // GitHub #132: a borderless window over its monitor, and what the shell is told, decided without a window.
+    {
+        using namespace galaxy::render::host_window;
+        const PlacedWindow full = placed_window(true);
+        okay &= expect(full.style == WS_POPUP, "borderless is a popup window");
+        okay &= expect(full.insert_after == HWND_TOP && (full.flags & SWP_NOZORDER) == 0u, "it goes on top, never topmost");
+        okay &= expect((full.flags & SWP_NOACTIVATE) != 0u && (full.flags & SWP_FRAMECHANGED) != 0u,
+                       "placing it takes no focus and the new frame counts");
+        const PlacedWindow framed = placed_window(false);
+        okay &= expect(framed.style == WS_OVERLAPPEDWINDOW && (framed.flags & SWP_NOZORDER) != 0u &&
+                           (framed.flags & SWP_NOACTIVATE) != 0u,
+                       "windowed keeps its place in the order and takes no focus");
+        okay &= expect(shell_mark(true, false, true, false) == ShellMark::kKeep, "a cloaked window is not told of");
+        okay &= expect(shell_mark(true, false, false, false) == ShellMark::kFullscreen,
+                       "borderless is full screen as its cloak goes, at the start");
+        okay &= expect(shell_mark(true, false, false, true) == ShellMark::kFullscreen, "and again when it comes to the front");
+        okay &= expect(shell_mark(false, false, false, true) == ShellMark::kNotFullscreen, "windowed again, the mark is taken back");
+        okay &= expect(shell_mark(false, false, false, false) == ShellMark::kKeep, "a window never full screen is not told of");
+        okay &= expect(shell_mark(true, true, false, false) == ShellMark::kKeep, "a hidden start is never told of");
+    }
+    // The real calls, on a window that is never shown: it covers nothing and takes no focus.
+    {
+        using namespace galaxy::render::host_window;
+        galaxy::render::WindowOwner owner;
+        const HWND window = owner.start(config);
+        okay &= expect(window != nullptr, "a hidden window for the shell calls");
+        if (window != nullptr) {
+            (void)SendMessageW(window, WM_NULL, 0, 0);
+            const PlacedWindow full = placed_window(true);
+            MONITORINFO info{};
+            info.cbSize = sizeof(info);
+            okay &= expect(GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY), &info) != FALSE, "a monitor");
+            const RECT& r = info.rcMonitor;
+            (void)SetWindowLongPtrW(window, GWL_STYLE, static_cast<LONG_PTR>(full.style));
+            okay &= expect(SetWindowPos(window, full.insert_after, r.left, r.top, r.right - r.left, r.bottom - r.top, full.flags) != FALSE,
+                           "placed over the monitor");
+            RECT outer{};
+            okay &= expect(GetWindowRect(window, &outer) != FALSE && EqualRect(&outer, &r), "it covers the whole monitor");
+            okay &= expect((GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0, "not topmost");
+            okay &= expect(!IsWindowVisible(window) && GetForegroundWindow() != window, "never shown, never in front");
+            // Where a taskbar runs (a desktop session), the shell takes the mark and gives it back.
+            if (FindWindowW(L"Shell_TrayWnd", nullptr) != nullptr) {
+                okay &= expect(galaxy::render::mark_window_fullscreen(window, true), "the shell took the full screen mark");
+                okay &= expect(galaxy::render::mark_window_fullscreen(window, false), "the shell took the mark back");
+            } else {
+                std::cout << "no taskbar here: the shell calls are not tried\n";
+            }
+        }
+        owner.stop();
     }
     UnregisterClassW(window_class.lpszClassName, window_class.hInstance);
     CloseHandle(entered);

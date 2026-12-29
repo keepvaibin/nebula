@@ -2,6 +2,8 @@
 #include "galaxy/render/window_owner.h"
 #include "galaxy/windows_power.h"
 #include <dwmapi.h>
+#include <objbase.h>
+#include <shobjidl.h>
 #include <condition_variable>
 #include <cstdio>
 #include <mutex>
@@ -19,6 +21,21 @@ struct WindowOwner::Opening {
     HWND window = nullptr;
     DWORD thread = 0;
 };
+
+bool mark_window_fullscreen(HWND window, bool fullscreen) noexcept {
+    // The window's thread has no COM of its own: entered for this call. RPC_E_CHANGED_MODE: entered already, another way.
+    const HRESULT entered = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (FAILED(entered) && entered != RPC_E_CHANGED_MODE) return false;
+    bool done = false;
+    ITaskbarList2* shell = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_ITaskbarList2,
+                                   reinterpret_cast<void**>(&shell))) && shell != nullptr) {
+        done = SUCCEEDED(shell->HrInit()) && SUCCEEDED(shell->MarkFullscreenWindow(window, fullscreen ? TRUE : FALSE));
+        shell->Release();
+    }
+    if (SUCCEEDED(entered)) CoUninitialize();
+    return done;
+}
 
 WindowOwner::~WindowOwner() { stop(); }
 

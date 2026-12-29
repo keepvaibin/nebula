@@ -52,6 +52,10 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// ITaskbarList2::MarkFullscreenWindow: the shell told whether `window` is a full screen window (window_fullscreen.h).
+// Run on the window's thread. False when the shell has no taskbar list or refused.
+bool mark_window_fullscreen(HWND window, bool fullscreen) noexcept;
+
 // Creates the window on its own thread and runs its message loop there (native modal loops included), independent of
 // the game and render threads; stop destroys it on that thread.
 class WindowOwner {
