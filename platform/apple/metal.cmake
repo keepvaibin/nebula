@@ -50,8 +50,12 @@ endif()
 set(nebula_apple_utility_library)
 if(NOT nebula_apple_no_metal_compiler)
     set(nebula_apple_utility_library "${CMAKE_BINARY_DIR}/generated/utility.metallib")
+    nebula_metal_kept(nebula_apple_utility_kept
+        INPUTS "${nebula_apple_utility_texts}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/compile_metallib.py"
+        OUTPUTS "${nebula_apple_utility_library}"
+        SALT ${nebula_apple_metal_salt})
     add_custom_command(OUTPUT "${nebula_apple_utility_library}"
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/compile_metallib.py"
+        COMMAND ${nebula_apple_utility_kept} "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/compile_metallib.py"
                 --utility "${nebula_apple_utility_texts}"
                 --out-dir "${CMAKE_BINARY_DIR}/generated" --work "${CMAKE_BINARY_DIR}/generated/metallib-utility"
                 --sdk ${nebula_apple_metal_sdk} --min-os ${nebula_apple_metal_min_os}
