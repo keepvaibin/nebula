@@ -5,6 +5,7 @@
 #include "render/core/fade_stencil.h"
 #include "render/core/pipeline_part_state.h"
 #include "render/core/pipeline_cache_file.h"
+#include "render/core/spirv_outputs.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/program_table.h"
@@ -324,19 +325,27 @@ std::size_t write_driver_cache() noexcept {
     return bytes.size();
 }
 
-VkShaderModule module_of(VkDevice device, const ProgramBytes& program) {
+// `mask_moved`: the module of a reactive program for the shared pass, its mask at output 2 (spirv_outputs.h).
+VkShaderModule module_of(VkDevice device, const ProgramBytes& program, bool mask_moved = false) {
     std::lock_guard guard(gModules.lock);
-    if (const auto it = gModules.modules.find(program.data); it != gModules.modules.end()) {
+    // Programs are whole words, so the byte after a program's start names no other: its moved module is kept under that.
+    const void* const key = static_cast<const std::byte*>(program.data) + (mask_moved ? 1u : 0u);
+    if (const auto it = gModules.modules.find(key); it != gModules.modules.end()) {
         return it->second;
     }
+    std::vector<std::uint32_t> moved;
     VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     info.codeSize = program.size;
     info.pCode = static_cast<const std::uint32_t*>(program.data);
+    if (mask_moved) {
+        moved = move_spirv_output(static_cast<const std::uint32_t*>(program.data), program.size / 4u, 1u, 2u);
+        info.pCode = moved.data();
+    }
     VkShaderModule module = VK_NULL_HANDLE;
     if (vkCreateShaderModule(device, &info, nullptr, &module) != VK_SUCCESS) {
         return VK_NULL_HANDLE;
     }
-    gModules.modules.emplace(program.data, module);
+    gModules.modules.emplace(key, module);
     return module;
 }
 
@@ -406,14 +415,15 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
                      static_cast<unsigned long long>(desc.pixel), program);
         return nullptr;
     }
-    const unsigned bound = aux;  // the targets beside the colour: 0-7 (program_table.h)
+    const unsigned bound = aux;  // the targets beside the colour (program_table.h)
     // 7, the clear layer's first interface: the visibility form alone writes its word (none: the draw names nothing).
     const bool vis_written = aux_vis_form(bound) && program == kProgramVis;
     if (bound == kAuxFirstInterface && !vis_written) {
         return nullptr;
     }
     const VkShaderModule vs_module = module_of(device, vs);
-    const VkShaderModule ps_module = module_of(device, ps);
+    // The shared pass has the motion at output 1 and the mask at 2; a reactive program writes its mask to output 1.
+    const VkShaderModule ps_module = module_of(device, ps, bound == kAuxSharedReactive);
     if (vs_module == VK_NULL_HANDLE || ps_module == VK_NULL_HANDLE) {
         return nullptr;
     }
@@ -598,7 +608,7 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
     VkPipelineColorBlendAttachmentState targets[4]{color, {}, {}, {}};
     // Aux 4: the motion pass's second target is there and left as it is; 6 its visibility target too. 5 writes the motion
     // and the word (a program without a visibility form leaves the word), 7 the word alone.
-    if (bound == 1u || bound == 5u) {
+    if (bound == 1u || bound == 5u || bound == kAuxSharedMotion) {
         targets[1].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT;
     }
     if (vis_written) {
@@ -607,15 +617,17 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
     if (bound == kAuxFirstInterface) {
         targets[0] = VkPipelineColorBlendAttachmentState{};
     }
-    if (bound == 2u || bound == 3u) {
-        targets[1].blendEnable = VK_TRUE;
-        targets[1].srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-        targets[1].dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-        targets[1].colorBlendOp = VK_BLEND_OP_MAX;
-        targets[1].srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        targets[1].dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        targets[1].alphaBlendOp = VK_BLEND_OP_MAX;
-        targets[1].colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
+    // The mask's target: beside the motion's in the shared pass (8 to 10: each draw writes its own and leaves the other).
+    if (bound == 2u || bound == 3u || bound == kAuxSharedReactive) {
+        VkPipelineColorBlendAttachmentState& mask = targets[bound == kAuxSharedReactive ? 2u : 1u];
+        mask.blendEnable = VK_TRUE;
+        mask.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        mask.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        mask.colorBlendOp = VK_BLEND_OP_MAX;
+        mask.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        mask.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        mask.alphaBlendOp = VK_BLEND_OP_MAX;
+        mask.colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
     }
     if (bound == 3u) {
         // The effects layer: render target 2 takes the colour as the scene target blends it, 3 the product of the

@@ -1621,7 +1621,7 @@ bool RenderCore::fade_pattern(Draws& encoder, bool erase, bool parked, std::uint
         if (count_draws_) [[unlikely]] {
             ++draw_counts_.fade_patterns;
         }
-        encoder.set_draw_aux(aux);
+        encoder.set_draw_aux(aux_bound(aux));
         encoder.set_pipeline(made[b]);
         encoder.set_stencil_reference(erase ? 0u : core::kPatternReference);
         gpu::DrawRoot root;
@@ -1732,6 +1732,7 @@ core::ReplayKey RenderCore::replay_key() {
     key.detail = detail_eased_;
     key.flags |= rt_sky_walk_ ? 256u : 0u;
     key.flags |= rt_early_drawn_ ? 512u : 0u;
+    key.flags |= renderer_.temporal_targets_shared() ? 1024u : 0u;
     key.rt = rt_replay_state() << 1u | (traced_picture_ ? 1u : 0u);
     return key;
 }
@@ -2127,6 +2128,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
     const bool scene_picture = scene_layer && pass.target == 0u && !rt_sky_walk_;
     const bool layer_window = renderer_.layer_window();
     const bool one_pass = renderer_.motion_pass_only();
+    const bool shared = scene_layer && motion_scene_ && renderer_.temporal_targets_shared();
     const bool collect_ao = collect_ao_objects_ && scene_layer;
     bool pattern_live = false;    // G10.15: the stipple's steps stand in the stencil (fade_pattern)
     bool pattern_parked = false;  // ... as half steps, beside the traced fill's parked mark (kStateFadeParked)
@@ -2257,6 +2259,9 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             std::uint8_t aux = scene_layer && motion_scene_ ? core::scene_aux(state, layer_window) : 0u;
             if (scene_layer && motion_scene_ && one_pass && aux != 1u) {
                 aux = 4u;
+            }
+            if (shared) {
+                aux = static_cast<std::uint8_t>(aux_with_shared(aux));  // the motion and the mask in one pass: none ends between draws
             }
             if (vis_picture) {
                 aux = static_cast<std::uint8_t>(aux_with_vis(aux));  // the motion draws write the word, 4's bind it
@@ -2472,7 +2477,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 count_draw(item, mesh, pass, pipeline, instances, ring ? ring_index_count : 0u, refined);
                 draw_counts_.faded_draws += fade != kFadeSteps ? 1u : 0u;
             }
-            encoder.set_draw_aux(aux);
+            encoder.set_draw_aux(aux_bound(aux));
             renderer_.note_scene_draw(state);
             encoder.set_pipeline(pipeline);
             if (fade != kFadeSteps) {

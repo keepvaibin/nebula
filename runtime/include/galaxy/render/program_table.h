@@ -47,11 +47,25 @@ enum ProgramVariant : unsigned {
 // visibility targets bound and both left alone, 7 the clear layer's first interface alone: the colour and motion bound
 // and left alone, the word into its own target with a depth of its own). 5 and 6 are 1's and 4's forms while the tracer
 // reads the raster's visibility buffer (aux_with_vis); 7 is the walk of the clear draws the tracer draws instead
-// (RenderCore::rt_water_vis). Every aux is below kAuxForms (the pipeline table's key holds three bits of it).
-inline constexpr unsigned kAuxForms = 8u;
+// (RenderCore::rt_water_vis). Every aux is below kAuxForms (the pipeline table's key holds four bits of it).
+// 8, 9 and 10 are 1's, 2's and 0's forms in one pass that binds the motion and the mask together, each draw writing only its
+// own: a renderer that shares the temporal scene's targets (temporal_targets_shared: Vulkan) never closes the scene's pass
+// between a solid and a blended draw. A tiled GPU stores and loads every target of the scene for each such close.
+inline constexpr unsigned kAuxForms = 11u;
 inline constexpr unsigned kAuxFirstInterface = 7u;
+inline constexpr unsigned kAuxSharedMotion = 8u;
+inline constexpr unsigned kAuxSharedReactive = 9u;
+inline constexpr unsigned kAuxSharedColor = 10u;
+[[nodiscard]] constexpr bool aux_shared(unsigned aux) noexcept { return aux >= kAuxSharedMotion && aux <= kAuxSharedColor; }
+// scene_aux's form in the shared pass (the effects layer has targets of its own and is never drawn there: 3 writes the mask).
+[[nodiscard]] constexpr unsigned aux_with_shared(unsigned aux) noexcept {
+    return aux == 1u ? kAuxSharedMotion : aux == 2u || aux == 3u ? kAuxSharedReactive : aux == 0u || aux == 4u ? kAuxSharedColor : aux;
+}
+// The aux whose targets a draw of `aux` is drawn in: one for the shared pass's three, so neither the pass nor a recorded
+// chunk ends between them.
+[[nodiscard]] constexpr unsigned aux_bound(unsigned aux) noexcept { return aux_shared(aux) ? kAuxSharedMotion : aux; }
 // The vertex stage's motion form (and its stream of last frame's positions): the visibility form's is one too.
-[[nodiscard]] constexpr bool aux_motion_form(unsigned aux) noexcept { return aux == 1u || aux == 5u || aux == kAuxFirstInterface; }
+[[nodiscard]] constexpr bool aux_motion_form(unsigned aux) noexcept { return aux == 1u || aux == 5u || aux == kAuxFirstInterface || aux == kAuxSharedMotion; }
 // The visibility target is bound (the motion pass while the tracer reads the raster's visibility buffer).
 [[nodiscard]] constexpr bool aux_vis(unsigned aux) noexcept { return aux == 5u || aux == 6u; }
 // The programs' visibility form writes the word (aux 5 and 7).
@@ -65,10 +79,10 @@ inline constexpr std::uint32_t kVisListItemsMost = 1u << 21u;
 [[nodiscard]] constexpr std::uint32_t vis_item_of(bool names_items, std::uint32_t item) noexcept {
     return names_items && item < kVisListItemsMost ? item + 1u : 0u;
 }
-// The colour targets a draw of `aux` binds: the colour, then the motion or the reactive mask, then the layer's two or
-// the visibility word.
+// The colour targets a draw of `aux` binds: the colour, then the motion or the reactive mask, then the layer's two, the
+// visibility word or (the shared pass) the reactive mask.
 [[nodiscard]] constexpr unsigned aux_targets(unsigned aux) noexcept {
-    return aux == 0u ? 1u : aux == 3u ? 4u : aux_vis(aux) || aux == kAuxFirstInterface ? 3u : 2u;
+    return aux == 0u ? 1u : aux == 3u ? 4u : aux_vis(aux) || aux == kAuxFirstInterface || aux_shared(aux) ? 3u : 2u;
 }
 
 // The form program_bytes returns for pixel programs: true, the bound-table form (a Vulkan device without descriptor
@@ -78,15 +92,17 @@ void program_use_bound_tables(bool bound) noexcept;
 
 // The programs' form for a draw of `aux` (both stages take it), given whether the pixel program has a sample form and
 // both programs a visibility form: aux 5 and 7 the visibility form (the motion form where the programs have none: a mod's
-// built before it, the word then not written), 1 the motion form, 2 the reactive, 3 the layer; 0, 4 and 6 (the colour
+// built before it, the word then not written), 1 and 8 the motion form, 2 and 9 the reactive, 3 the layer; 0, 4, 6 and 10 (the colour
 // alone written) the sample form where the scene is multisampled and the program has one, else the base.
 [[nodiscard]] constexpr unsigned program_form(unsigned aux, bool sample_form, bool vis_forms) noexcept {
     if (aux_vis_form(aux)) {
         return vis_forms ? kProgramVis : kProgramMotion;
     }
     switch (aux) {
-    case 1u: return kProgramMotion;
-    case 2u: return kProgramReactive;
+    case 1u:
+    case kAuxSharedMotion: return kProgramMotion;
+    case 2u:
+    case kAuxSharedReactive: return kProgramReactive;
     case 3u: return kProgramLayer;
     default: return sample_form ? kProgramSample : kProgramBase;
     }

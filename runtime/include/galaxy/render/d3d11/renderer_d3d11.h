@@ -129,6 +129,8 @@ public:
     void end_wide_scene();
     [[nodiscard]] bool temporal_mode() const { return false; }
     [[nodiscard]] bool motion_pass_only() const { return false; }
+    // RendererVk's: the motion and the reactive mask bound in one pass.
+    [[nodiscard]] bool temporal_targets_shared() const noexcept { return false; }
     [[nodiscard]] bool has_layer_targets() const noexcept { return false; }
     // The draws' textures: a draw's own tables of up to table_slots() maps (no arrays on Direct3D 11).
     [[nodiscard]] bool bindless() const noexcept { return false; }

@@ -213,6 +213,8 @@ public:
     [[nodiscard]] unsigned temporal_running() const noexcept { return temporal_ ? temporal_kind_ : 0u; }
     // The upscaler reads the motion but no reactive mask (SGSR 2): every draw of the scene shares the motion pass.
     [[nodiscard]] bool motion_pass_only() const;
+    // RendererVk's: the motion and the reactive mask bound in one pass.
+    [[nodiscard]] bool temporal_targets_shared() const noexcept { return false; }
     [[nodiscard]] bool has_layer_targets() const noexcept { return draw_layout_.layer_targets; }
     // The draws' textures: with arrays (bindless()) every texture sits in one array at its slot and every sampler in
     // another, and a draw names its maps by their places in a list of {texture slot, sampler slot} pairs.

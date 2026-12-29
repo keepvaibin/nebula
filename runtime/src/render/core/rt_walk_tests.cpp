@@ -5284,29 +5284,41 @@ bool the_raster_names_list_items() {
     ok &= expect(kProgramVis == 5u && kProgramVariants == 6u && kProgramBoundOffset == kProgramVariants &&
                      kProgramStored == 2u * kProgramVariants,
                  "the vis form is the sixth of the program set, its bound forms after it (NBPROG05: 12 stored)");
-    ok &= expect(kAuxForms == 8u && kAuxFirstInterface == 7u, "eight aux forms, the first interface the last");
+    ok &= expect(kAuxForms == 11u && kAuxFirstInterface == 7u && kAuxSharedMotion == 8u && kAuxSharedReactive == 9u && kAuxSharedColor == 10u,
+                 "eleven aux forms, the first interface the eighth, the shared pass's three the last");
     bool motion = true, vis = true, targets = true;
-    const bool motion_forms[kAuxForms] = {false, true, false, false, false, true, false, true};
-    const bool vis_binds[kAuxForms] = {false, false, false, false, false, true, true, false};
-    const bool vis_writes[kAuxForms] = {false, false, false, false, false, true, false, true};
-    const unsigned target_counts[kAuxForms] = {1u, 2u, 2u, 4u, 2u, 3u, 3u, 3u};
+    const bool motion_forms[kAuxForms] = {false, true, false, false, false, true, false, true, true, false, false};
+    const bool vis_binds[kAuxForms] = {false, false, false, false, false, true, true, false, false, false, false};
+    const bool vis_writes[kAuxForms] = {false, false, false, false, false, true, false, true, false, false, false};
+    const unsigned target_counts[kAuxForms] = {1u, 2u, 2u, 4u, 2u, 3u, 3u, 3u, 3u, 3u, 3u};
     for (unsigned aux = 0; aux < kAuxForms; ++aux) {
         motion &= aux_motion_form(aux) == motion_forms[aux];
         vis &= aux_vis(aux) == vis_binds[aux] && aux_vis_form(aux) == vis_writes[aux];
         targets &= aux_targets(aux) == target_counts[aux];
     }
-    ok &= expect(motion, "the motion form is drawn for aux 1, 5 and 7 (aux_motion_form)");
+    ok &= expect(motion, "the motion form is drawn for aux 1, 5, 7 and 8 (aux_motion_form)");
     ok &= expect(vis, "aux 5 and 6 bind the word, 5 and 7 write it");
-    ok &= expect(targets, "aux 5, 6 and 7 bind three targets: the colour, the motion and the word");
+    ok &= expect(targets, "aux 5, 6 and 7 bind three targets: the colour, the motion and the word; 8 to 10 the colour, the motion and the mask");
     bool forms = true;
     const unsigned plain[kAuxForms] = {kProgramBase, kProgramMotion, kProgramReactive, kProgramLayer,
-                                       kProgramBase, kProgramVis, kProgramBase, kProgramVis};
+                                       kProgramBase, kProgramVis, kProgramBase, kProgramVis,
+                                       kProgramMotion, kProgramReactive, kProgramBase};
     for (unsigned aux = 0; aux < kAuxForms; ++aux) {
         forms &= program_form(aux, false, true) == plain[aux];
         forms &= program_form(aux, false, false) == (plain[aux] == kProgramVis ? kProgramMotion : plain[aux]);
         forms &= program_form(aux, true, true) == (plain[aux] == kProgramBase ? kProgramSample : plain[aux]);
     }
-    ok &= expect(forms, "aux 5 and 7 draw the vis form (the motion form for programs without one); 0, 4 and 6 the base or sample");
+    ok &= expect(forms, "aux 5 and 7 draw the vis form (the motion form for programs without one); 0, 4, 6 and 10 the base or sample");
+    // The temporal scene's shared pass (Vulkan): each form a scene draw takes has one there that writes the same, and all
+    // three are drawn in one set of targets, so no pass and no recorded chunk ends between a solid and a blended draw.
+    bool shared = true;
+    for (const unsigned aux : {0u, 1u, 2u, 4u}) {
+        const unsigned form = aux_with_shared(aux);
+        shared &= aux_shared(form) && program_form(form, false, true) == plain[aux] && aux_motion_form(form) == aux_motion_form(aux) &&
+                  aux_bound(form) == kAuxSharedMotion && aux_bound(aux) == aux;
+    }
+    shared &= aux_with_shared(3u) == kAuxSharedReactive;
+    ok &= expect(shared, "the shared pass's forms write what 0, 1, 2 and 4 write, in one set of targets");
     ok &= expect(aux_with_vis(1u) == 5u && aux_with_vis(4u) == 6u && aux_with_vis(0u) == 0u && aux_with_vis(2u) == 2u &&
                      aux_with_vis(3u) == 3u,
                  "a motion draw takes the word with it; a blended one keeps its reactive or layer targets");

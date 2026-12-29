@@ -95,6 +95,7 @@
     "ending-movie",
     "fsr-generation-resize",
     "upscaler-switch-no-drain",
+    "temporal-scene-one-pass",
     "msaa-scene",
     "msaa-change-in-play",
     "internal-resolution-change-in-play",

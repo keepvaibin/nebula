@@ -614,7 +614,7 @@ std::uint8_t scene_aux(std::uint32_t state, bool layer_window) noexcept {
 }
 
 void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
-                        bool one_pass, bool all) {
+                        bool one_pass, bool shared, bool all) {
     const bool vis = vis_forms();
     const bool drawn_first = vis && warm() && scene_shown_.load(std::memory_order_relaxed);  // (vis_needed)
     // The list's settings: its targets and passes. The first list's are the start's (decide_warm), set before its jobs are
@@ -629,7 +629,7 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
         for (const unsigned variant : variants) {
             add_word(variant);
         }
-        add_word((motion ? 1u : 0u) | (layer ? 2u : 0u) | (one_pass ? 4u : 0u) | (vis ? 8u : 0u));
+        add_word((motion ? 1u : 0u) | (layer ? 2u : 0u) | (one_pass ? 4u : 0u) | (vis ? 8u : 0u) | (shared ? 16u : 0u));
         settings = settings != 0u ? settings : 1u;
         std::uint64_t none = 0u;
         (void)start_settings_.compare_exchange_strong(none, settings, std::memory_order_release);
@@ -675,10 +675,10 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
                 }
             };
             // The motion forms a scene draw of this state can take (draw_walker: scene_aux, which one pass for the scene
-            // turns into 4 unless it is the motion), out of a layer window and, with `layer`, in one.
+            // turns into 4 unless it is the motion, and one with the motion and the mask bound into its own forms), out of a layer window and, with `layer`, in one.
             for (const bool in_window : {false, layer}) {
                 const unsigned aux = scene_aux(entry.desc.state, in_window);
-                const unsigned form = one_pass && aux != 1u ? 4u : aux;
+                const unsigned form = shared ? aux_with_shared(aux) : one_pass && aux != 1u ? 4u : aux;
                 if (motion) {
                     ask(form);
                 }

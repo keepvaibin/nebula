@@ -609,7 +609,7 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
     }
     begin.framebuffer = aux != 0u ? motion_framebuffer(aux) : scene_framebuffer();
     scene_pass_aux_ = aux;
-    VkClearValue values[3]{};  // an aux target clears to zero
+    VkClearValue values[4]{};  // an aux target clears to zero
     // Loading a pass, tone mapping and AO compositing do not modify depth.
     // Native depth-writing draws and explicit clears invalidate the resolved image.
     live_->depth_dirty |= clear != nullptr && live_->samples > 1u;
@@ -619,7 +619,7 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
     if (clear != nullptr) {
         std::memcpy(values[0].color.float32, clear->color.data(), sizeof(float) * 4u);
         values[1].depthStencil = {clear->reversed_depth, 0u};  // reversed-Z, as clear_scene's
-        begin.clearValueCount = aux != 0u ? 3u : 2u;
+        begin.clearValueCount = aux_shared(aux) ? 4u : aux != 0u ? 3u : 2u;
         begin.pClearValues = values;
     }
     if (spoil_samples) {  // store-check: magenta, which no frame of the game has as its whole colour
@@ -1278,6 +1278,11 @@ bool RendererVk::motion_pass_only() const {
     return get_render_config().upscaler == 5u;
 }
 
+bool RendererVk::temporal_targets_shared() const {
+    return draw_layout_.aux_passes[0][vk::RenderLayout::aux_pass_index(kAuxSharedMotion)] != VK_NULL_HANDLE &&
+           !motion_pass_only() && !rt::rt_will_trace() && !rt::rt_active();
+}
+
 void RendererVk::prepare_temporal_upscaler() {
     // The context's largest render size: the scene targets' (dynamic resolution's steps are within it).
     const FrameMap render_map = scene_extent_;
@@ -1582,18 +1587,20 @@ VkFramebuffer RendererVk::motion_framebuffer(unsigned aux) {
     if (framebuffer == VK_NULL_HANDLE) {
         // Aux 3: the reactive mask, then the effects layer's colour and transmittance (attachments 2, 3 and 4). Aux 5 and
         // 6: the motion, then the visibility word (attachment 3); aux 7: the first interface's depth in the scene depth's
-        // place and its word at attachment 3.
+        // place and its word at attachment 3. Aux 8 to 10: the motion, then the reactive mask (attachment 3).
         const bool vis = aux_vis(aux) || aux == kAuxFirstInterface;
         const bool water = aux == kAuxFirstInterface;
+        const bool shared = aux_shared(aux);
         const VkImageView views[5] = {color, water ? motion_.water_depth->target_view : depth,
-                                      aux == 1u || vis ? motion_.motion->target_view : motion_.reactive->target_view,
+                                      aux == 1u || vis || shared ? motion_.motion->target_view : motion_.reactive->target_view,
                                       aux == 3u ? motion_.layer_color->target_view
+                                      : shared  ? motion_.reactive->target_view
                                       : vis     ? (water ? motion_.water_vis->target_view : motion_.vis->target_view)
                                                 : VK_NULL_HANDLE,
                                       aux == 3u ? motion_.layer_trans->target_view : VK_NULL_HANDLE};
         VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
         info.renderPass = draw_layout_.aux_pass_for(scene_variant(), aux);
-        info.attachmentCount = aux == 3u ? 5u : vis ? 4u : 3u;
+        info.attachmentCount = aux == 3u ? 5u : vis || shared ? 4u : 3u;
         info.pAttachments = views;
         info.width = live_->color->width;
         info.height = live_->color->height;
@@ -1834,11 +1841,12 @@ bool RendererVk::begin_cleared_motion_scene(std::uint32_t clear_rgba) {
         !ensure_motion_targets()) {
         return false;
     }
-    if (!motion_pass_only()) {
+    const bool shared = temporal_targets_shared();  // its pass clears the reactive mask too
+    if (!motion_pass_only() && !shared) {
         clear_motion_targets(false);  // the reactive mask, while no pass is open
     }
     const SceneClearValues clear = make_scene_clear_values(clear_rgba);
-    begin_scene_pass_with(1u, &clear, false, "begin_cleared_motion_scene");
+    begin_scene_pass_with(shared ? kAuxSharedMotion : 1u, &clear, false, "begin_cleared_motion_scene");
     motion_cleared_ = true;
     return true;
 }
@@ -3333,7 +3341,7 @@ gpu::TextureRef RendererVk::take_frame_picture(gpu::TextureRef fresh) {
 
 void RendererVk::set_draw_aux(unsigned aux) {
     // Aux 3 needs the layer's window open (the walker asks for it only then); otherwise it is a reactive draw. Aux 4 draws in
-    // the motion pass.
+    // the motion pass, 9 and 10 in 8's.
     const unsigned wanted = effective_draw_aux(aux);
     if (scene_pass_open_ && scene_pass_aux_ == wanted) {
         return;

@@ -2785,6 +2785,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         // Native interpolation replays geometry and does not write temporal reconstruction targets.
         const bool motion = renderer_.temporal_mode();
         const bool one_pass = motion && renderer_.motion_pass_only();
+        const bool shared = motion && renderer_.temporal_targets_shared();
         const bool layer = motion && renderer_.has_layer_targets();
         const unsigned samples = renderer_.scene_samples_log2();
         if (pipelines_settle_list_ != 0u) {
@@ -2793,7 +2794,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         follow_vis_forms();
         const std::uint32_t settings =
             samples | (wide ? 4u : 0u) | (motion ? 8u : 0u) | (pixel_lit_ ? 16u : 0u) | (one_pass ? 32u : 0u) |
-            (float_scene ? 64u : 0u);
+            (float_scene ? 64u : 0u) | (shared ? 128u : 0u);
         if (settings != pipelines_settings_) {
             if (pipelines_queued_.load(std::memory_order_relaxed) != 0u) {
                 // Every registered pipeline queued again for the new settings (samples, wide, motion, lit, one pass, HDR).
@@ -2822,7 +2823,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
                 }
                 entries.push_back({id, std::make_shared<const core::PipelineEntry>(pipeline)});
             }
-            pipelines_.prepare(entries, variants, motion, layer, one_pass, pipelines_queued_.load(std::memory_order_relaxed) == 0u);
+            pipelines_.prepare(entries, variants, motion, layer, one_pass, shared, pipelines_queued_.load(std::memory_order_relaxed) == 0u);
             pipelines_queued_.store(count, std::memory_order_relaxed);
             pipelines_noted_ = std::max(pipelines_noted_, count);
         }

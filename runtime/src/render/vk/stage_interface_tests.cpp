@@ -7,6 +7,7 @@
 // SampleId would turn on sample shading); a vertex stage still loses an input it does not read (the vertex layout
 // fetches all it declares). Every module passes the SPIR-V validator for Vulkan 1.0.
 #include "galaxy/render/vk/shader_compile_vk.h"
+#include "render/core/spirv_outputs.h"
 
 #include <spirv-tools/libspirv.h>
 
@@ -240,9 +241,37 @@ void a_vertex_stage_still_drops_an_unread_input() {
            "the vertex stage takes POSITION, COLOR0 and TEXCOORD0, not its unread NORMAL");
 }
 
+// A reactive program in the shared temporal pass (spirv_outputs.h): its mask goes from output 1 to 2, its colour and every
+// input stay, an input at location 1 too (a second vertex colour), and the module is still one Vulkan takes.
+void the_mask_moves_beside_the_motion() {
+    const std::string source = R"(
+struct In { float4 pos : SV_Position; float4 color : COLOR0; float4 second : COLOR1; };
+struct Out { float4 color : SV_Target0; float mask : SV_Target1; };
+Out ps_mask(In i) { Out o; o.color = i.color + i.second; o.mask = i.color.a; return o; }
+float4 ps_plain(In i) : SV_Target0 { return i.color + i.second; }
+)";
+    const std::vector<std::uint32_t> made = compile(source, ShaderStage::Fragment, "ps_mask");
+    const std::vector<std::uint32_t> plain = compile(source, ShaderStage::Fragment, "ps_plain");
+    if (made.empty() || plain.empty()) {
+        return;
+    }
+    using galaxy::render::core::move_spirv_output;
+    const std::vector<std::uint32_t> moved = move_spirv_output(made.data(), made.size(), 1u, 2u);
+    const Interface before = interface_of(made), after = interface_of(moved);
+    expect(before.locations(kOutput) == std::set<std::int64_t>{0, 1}, "a reactive program writes the colour and output 1");
+    expect(after.locations(kOutput) == std::set<std::int64_t>{0, 2}, "in the shared pass its mask is output 2");
+    expect(after.locations(kInput) == before.locations(kInput) && before.locations(kInput).contains(1), "its inputs stay");
+    std::string message;
+    expect(valid(moved, message), "the moved module is valid: " + message);
+    expect(move_spirv_output(plain.data(), plain.size(), 1u, 2u) == plain, "a program without a mask is as it was");
+    std::vector<std::uint32_t> cut(made.begin(), made.end() - 1);
+    expect(move_spirv_output(cut.data(), cut.size(), 1u, 2u).size() == cut.size(), "a cut module is not read past its end");
+}
+
 }  // namespace
 
 int main() {
+    the_mask_moves_beside_the_motion();
     the_pair_agrees_as_its_hlsl_does();
     a_vertex_stage_still_drops_an_unread_input();
     std::cout << g_checks << " checks, " << g_failed << " failed\n";

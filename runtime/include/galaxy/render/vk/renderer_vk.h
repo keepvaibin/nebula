@@ -115,15 +115,16 @@ struct RenderLayout {
     // attachments 3 and 4), over the 8-bit or the wide scene's colour. Aux 3 is null where the device cannot make it.
     // Index 3 (aux 5 and 6): the motion vectors and the visibility buffer's word (attachments 2 and 3); index 4 (aux 7): the
     // clear layer's first interface, its word at attachment 3 over a 32-bit depth of its own (attachment 1). Both null
-    // where the device cannot draw the visibility buffer (vis_passes).
-    static constexpr unsigned kAuxPasses = 5u;
+    // where the device cannot draw the visibility buffer (vis_passes). Index 5 (aux 8 to 10): the motion vectors and the
+    // reactive mask (attachments 2 and 3), null where the device cannot bind three colour targets with blends of their own.
+    static constexpr unsigned kAuxPasses = 6u;
     std::array<std::array<VkRenderPass, kAuxPasses>, 2> aux_passes{};
     // The same, every attachment cleared as the pass begins (the scene's first clear; the layer's two and the visibility
     // word load: cleared on their own): compatible with aux_passes.
     std::array<std::array<VkRenderPass, kAuxPasses>, 2> aux_passes_clear{};
     // The pass index of a draw's aux (program_table.h): 4 draws in 1's pass, 6 in 5's.
     [[nodiscard]] static constexpr unsigned aux_pass_index(unsigned aux) noexcept {
-        return aux == 1u || aux == 4u ? 0u : aux == 2u ? 1u : aux == 3u ? 2u : aux == 5u || aux == 6u ? 3u : 4u;
+        return aux == 1u || aux == 4u ? 0u : aux == 2u ? 1u : aux == 3u ? 2u : aux == 5u || aux == 6u ? 3u : aux_shared(aux) ? 5u : 4u;
     }
     [[nodiscard]] VkRenderPass aux_pass_for(unsigned samples_log2, unsigned aux, bool clear = false) const noexcept {
         const unsigned wide = (samples_log2 & kSceneVariantHdr) != 0u ? 1u : 0u;
@@ -288,6 +289,10 @@ public:
     // The upscaler reads the motion but no reactive mask (SGSR 2): every draw of the scene shares the motion pass, the
     // ones without motion leaving it as it is, so the pass is not closed and reopened between them.
     [[nodiscard]] bool motion_pass_only() const;
+    // The temporal scene binds the motion and the reactive mask together (aux 8 to 10): one pass for its solid and blended
+    // draws. Not where the upscaler reads no mask (motion_pass_only: one pass without it), nor while the scene is traced
+    // (its motion pass has the visibility word).
+    [[nodiscard]] bool temporal_targets_shared() const;
     // True where the device renders the layer's format with blending and four colour attachments.
     [[nodiscard]] bool has_layer_targets() const noexcept { return layer_targets_ok_; }
     // The draws' textures, as the Direct3D 12 renderer offers them (renderer_d3d12.h): with descriptor indexing (bindless())
@@ -621,7 +626,7 @@ private:
         VkRenderPass pass = VK_NULL_HANDLE;
         VkFramebuffer framebuffer = VK_NULL_HANDLE;
         VkRect2D area{};
-        std::array<VkClearValue, 3> values{};
+        std::array<VkClearValue, 4> values{};
         std::uint32_t value_count = 0u;
         const char* caller = nullptr;
         GpuPass mark = GpuPass::Count;  // the pass its opening timestamp names
@@ -825,7 +830,7 @@ private:
     // The draw targets a walker's aux names (set_draw_aux): aux 4 draws in the motion pass, aux 3 in the effects layer's only
     // while its window is open.
     [[nodiscard]] unsigned effective_draw_aux(unsigned aux) const noexcept {
-        return aux == 4u ? 1u : aux == 6u ? 5u : aux == 3u ? (layer_window_ ? 3u : 2u) : aux;
+        return aux == 4u ? 1u : aux == 6u ? 5u : aux == 3u ? (layer_window_ ? 3u : 2u) : aux_bound(aux);
     }
     void end_scene_pass(const char* caller = __builtin_FUNCTION());
     const char* scene_pass_closed_by_ = "frame start";

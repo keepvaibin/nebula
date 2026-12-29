@@ -97,7 +97,7 @@ public:
         std::shared_ptr<const PipelineEntry> entry;
     };
     // Queues each entry for every target kind and aux set of the settings, for the background threads: with `motion`, the
-    // aux a scene draw of its state can take (scene_aux; 4 for every other with `one_pass`, 3 only with `layer`), and while
+    // aux a scene draw of its state can take (scene_aux; 4 for every other with `one_pass`, the shared pass's forms with `shared`, 3 only with `layer`), and while
     // the wide variant is listed the narrow variant's left out of the start's set (defer). The jobs are made before
     // the queue's lock is taken, and the queue takes them all at once.
     // The visibility forms (program_table.h aux 5 to 7, the motion pass's while the tracer reads the raster's visibility
@@ -112,7 +112,7 @@ public:
     [[nodiscard]] std::uint32_t vis_needed() const noexcept { return vis_needed_.load(std::memory_order_acquire); }
     // `all`: `entries` is every pipeline registered so far, not only those since the last list.
     void prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
-                 bool one_pass, bool all);
+                 bool one_pass, bool shared, bool all);
     [[nodiscard]] std::uint32_t pending() const noexcept { return pending_.load(std::memory_order_relaxed); }
     // The forms the start's set left out (left_jobs_): queued, and taken by a worker that has not finished them yet.
     [[nodiscard]] std::uint32_t later() const noexcept { return later_.load(std::memory_order_acquire); }
@@ -158,14 +158,14 @@ private:
     friend struct PipelinesTests;  // gpu_sampler_tests.cpp: a cell filled without a device
     static constexpr unsigned kPageBits = 8u;
     static constexpr std::uint32_t kPageMask = (1u << kPageBits) - 1u;
-    static constexpr std::uint32_t kKeys = 128u;
+    static constexpr std::uint32_t kKeys = 256u;
     static constexpr unsigned kDirectoryBits = 12u;
     static constexpr unsigned kDirectorySize = 1u << kDirectoryBits;
     static constexpr unsigned kRootSize = 1u << (33u - kPageBits - kDirectoryBits);
-    // aux 0-7 by the variant: every key is under kKeys.
-    static_assert(kAuxForms <= 8u, "the key holds three bits of the aux");
+    // Every aux by the variant: every key is under kKeys.
+    static_assert(kAuxForms <= 16u, "the key holds four bits of the aux");
     [[nodiscard]] static constexpr std::uint32_t key_of(unsigned variant, unsigned aux) noexcept {
-        return (variant & 15u) | (aux & 7u) << 4u;
+        return (variant & 15u) | (aux & 15u) << 4u;
     }
     struct Page {
         std::array<std::array<std::atomic<gpu::Pipeline*>, kKeys>, 1u << kPageBits> rows{};

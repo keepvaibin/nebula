@@ -871,6 +871,7 @@ bool RendererVk::create_layouts() {
         vk::check(vkCreateRenderPass(device, &info, nullptr, &depth_alone_pass_), "depth render pass (depth alone)");
     }
     // The effects layer needs its format drawn and blended, and four colour attachments with independent blending.
+    bool shared_targets = false;  // three colour targets with blends of their own (aux 8 to 10)
     {
         VkFormatProperties layer_format{};
         vkGetPhysicalDeviceFormatProperties(context.physical_device(), vk::kLayerFormat, &layer_format);
@@ -882,13 +883,21 @@ bool RendererVk::create_layouts() {
         layer_targets_ok_ = (layer_format.optimalTilingFeatures & kNeeded) == kNeeded &&
                             context.properties().limits.maxColorAttachments >= 4u &&
                             context.properties().limits.maxFragmentOutputAttachments >= 4u && features.independentBlend == VK_TRUE;
+        shared_targets = context.properties().limits.maxColorAttachments >= 3u &&
+                         context.properties().limits.maxFragmentOutputAttachments >= 3u && features.independentBlend == VK_TRUE;
     }
     // A temporal scene's passes: as the single-sample scene pass, with the motion vectors or the reactive mask next to the
     // scene target (RendererD3D12 binds them as render target 1); aux 2 index 2 adds the effects layer's colour and
-    // transmittance as render targets 2 and 3 (attachments 3 and 4).
+    // transmittance as render targets 2 and 3 (attachments 3 and 4). The last index is the shared pass: the motion vectors
+    // and the reactive mask as render targets 1 and 2.
+    constexpr unsigned kSharedPass = vk::RenderLayout::aux_pass_index(kAuxSharedMotion);
     for (const bool wide : {false, true})
-    for (unsigned aux = 0u; aux < (layer_targets_ok_ ? 3u : 2u); ++aux) {
+    for (const unsigned aux : {0u, 1u, 2u, kSharedPass}) {
         const bool layer = aux == 2u;
+        const bool shared = aux == kSharedPass;
+        if ((layer && !layer_targets_ok_) || (shared && !shared_targets)) {
+            continue;
+        }
         VkAttachmentDescription attachments[5]{};
         attachments[0].format = wide ? VK_FORMAT_R16G16B16A16_SFLOAT : vk::kSceneColorFormat;
         attachments[0].samples = VK_SAMPLE_COUNT_1_BIT;
@@ -905,9 +914,9 @@ bool RendererVk::create_layouts() {
         attachments[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         attachments[2] = attachments[0];
-        attachments[2].format = aux == 0u ? VK_FORMAT_R16G16_SFLOAT : vk::kReactiveFormat;
+        attachments[2].format = aux == 0u || shared ? VK_FORMAT_R16G16_SFLOAT : vk::kReactiveFormat;
         attachments[3] = attachments[0];
-        attachments[3].format = vk::kLayerFormat;
+        attachments[3].format = shared ? vk::kReactiveFormat : vk::kLayerFormat;
         attachments[4] = attachments[3];
         const VkAttachmentReference colors[4] = {{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
                                                  {2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
@@ -916,7 +925,7 @@ bool RendererVk::create_layouts() {
         const VkAttachmentReference depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
         VkSubpassDescription subpass{};
         subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        subpass.colorAttachmentCount = layer ? 4u : 2u;
+        subpass.colorAttachmentCount = layer ? 4u : shared ? 3u : 2u;
         subpass.pColorAttachments = colors;
         subpass.pDepthStencilAttachment = &depth;
         // As the scene target's passes: the compute passes that read or write these targets change their layouts with
@@ -935,7 +944,7 @@ bool RendererVk::create_layouts() {
         dependencies[1].srcSubpass = 0;
         dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
         VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-        info.attachmentCount = layer ? 5u : 3u;
+        info.attachmentCount = layer ? 5u : shared ? 4u : 3u;
         info.pAttachments = attachments;
         info.subpassCount = 1;
         info.pSubpasses = &subpass;
@@ -943,8 +952,9 @@ bool RendererVk::create_layouts() {
         info.pDependencies = dependencies;
         vk::check(vkCreateRenderPass(device, &info, nullptr, &draw_layout_.aux_passes[wide ? 1u : 0u][aux]),
                   "temporal scene render pass");
-        // The clearing form clears the scene's targets; the layer's two keep what begin_layer_window cleared them to.
-        for (unsigned i = 0u; i < 3u; ++i) {
+        // The clearing form clears the scene's targets, the shared pass's mask with them; the layer's two keep what
+        // begin_layer_window cleared them to.
+        for (unsigned i = 0u; i < (shared ? 4u : 3u); ++i) {
             attachments[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         }
         attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
@@ -1913,7 +1923,7 @@ bool RendererVk::create_utility_pipelines() {
 VkPipeline RendererVk::scene_utility_pipeline(SceneUtility kind) {
     const unsigned samples_log2 = scene_samples_log2();
     // The pass it is drawn in: the open temporal pass (FSR 3, DLSS, XeSS, TAA: the scene target with the motion vectors or
-    // the reactive mask, aux 3 the effects layer's two targets as well), else the plain scene pass. A pipeline made for the
+    // the reactive mask or both, aux 3 the effects layer's two targets as well), else the plain scene pass. A pipeline made for the
     // plain pass drawn in a temporal one is not compatible with it (Vulkan validation, RTQA-046's Vulkan run).
     const unsigned aux = scene_pass_open_ ? scene_pass_aux_ : 0u;
     const unsigned slot = aux != 0u ? 1u + vk::RenderLayout::aux_pass_index(aux) : 0u;

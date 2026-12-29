@@ -1,0 +1,78 @@
+{
+  "harness": 1,
+  "name": "2486-post-with-upscaler",
+  "about": "The scene under FSR 3 on Vulkan is drawn in one pass: the motion vectors and the reactive mask are bound together (program_table.h aux 8 to 10), so no draw closes the scene's pass to open it with other targets. Before, each change between a solid and a blended draw did (begin_scene_pass_with > set_draw_aux in the [vk-gpu] lines), which a tiled phone GPU pays for with a store and a load of every target: 3 to 7 of them a frame took an Adreno 740 from 7 to 50 ms and more. Here with a mod's full-screen pass over the world (LUMA_DRAW_POST_WORLD), which itself ends the scene's pass once.",
+  "proves": [
+    "draw.post"
+  ],
+  "mods": [
+    "../mods/fp-post"
+  ],
+  "renderers": [
+    "vulkan"
+  ],
+  "diagnostics": [
+    "gpu-passes"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "settings": [
+    "GALAXY_UPSCALER=fsr3",
+    "GALAXY_RENDER_SCALE=77"
+  ],
+  "steps": [
+    {
+      "at": 40,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2481
+      ]
+    },
+    {
+      "at": 300,
+      "picture": "tinted"
+    },
+    {
+      "at": 420,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fp-post.set_world",
+      "is": 0
+    },
+    {
+      "picture": "tinted",
+      "box": [
+        480,
+        240,
+        320,
+        200
+      ],
+      "mean_rgb": [
+        255,
+        0,
+        0
+      ],
+      "within": 3
+    },
+    {
+      "log": "\\[vk-gpu\\] scene target opened a frame"
+    },
+    {
+      "no_log": "begin_scene_pass_with > set_draw_aux"
+    },
+    {
+      "no_log": "\\[pipelines\\] create failed"
+    }
+  ]
+}

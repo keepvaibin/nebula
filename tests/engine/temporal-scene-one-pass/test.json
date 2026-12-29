@@ -1,0 +1,49 @@
+{
+  "harness": 1,
+  "name": "temporal-scene-one-pass",
+  "about": "The scene under FSR 3 on Vulkan is drawn in one pass: the motion vectors and the reactive mask are bound together (program_table.h aux 8 to 10), so no draw closes the scene's pass to open it with other targets. Before, each change between a solid and a blended draw did (begin_scene_pass_with > set_draw_aux in the [vk-gpu] lines), which a tiled phone GPU pays for with a store and a load of every target: 3 to 7 of them a frame took an Adreno 740 from 7 to 50 ms and more.",
+  "renderers": [
+    "vulkan"
+  ],
+  "diagnostics": [
+    "gpu-passes"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "limit_seconds": 240,
+  "settings": [
+    "GALAXY_UPSCALER=fsr3",
+    "GALAXY_RENDER_SCALE=77"
+  ],
+  "steps": [
+    {
+      "at": 200,
+      "picture": "early"
+    },
+    {
+      "at": 420,
+      "picture": "late"
+    },
+    {
+      "at": 600,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[vk-gpu\\] scene target opened a frame"
+    },
+    {
+      "no_log": "begin_scene_pass_with > set_draw_aux"
+    },
+    {
+      "no_log": "\\[pipelines\\] create failed"
+    }
+  ]
+}
