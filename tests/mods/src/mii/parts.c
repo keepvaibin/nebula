@@ -90,7 +90,19 @@ static void step(int32_t number) {
         lt_fact("tint", mii->set_part_look(lt_mod, glass, LUMA_MII_PART_ALL, &look));
         lt_fact("fade", mii->set_opacity(lt_mod, glass, 0.35f));
         break;
-    case 6: /* solid: Glass's hair red and glowing; Cap's cap alone faded */
+    case 6: /* the same with the drawn face's own colours */
+        look = look_of(1.0f, 1.0f, 1.0f, 1.0f, 0.0f);
+        lt_fact("face", mii->set_part_look(lt_mod, glass, LUMA_MII_PART_MASK, &look));
+        break;
+    case 7: /* solid, the hair lit by itself: judged against the same hair in the first picture */
+        mii->set_part_look(lt_mod, glass, LUMA_MII_PART_ALL, 0);
+        mii->set_opacity(lt_mod, glass, 1.0f);
+        look = look_of(1.0f, 1.0f, 1.0f, 1.0f, 0.0f);
+        look.emissive[0] = 0.4f;
+        look.emissive[1] = 0.2f;
+        lt_fact("lit", mii->set_part_look(lt_mod, glass, LUMA_MII_PART_HAIR, &look));
+        break;
+    case 8: /* solid: Glass's hair red and glowing; Cap's cap alone faded */
         mii->set_part_look(lt_mod, glass, LUMA_MII_PART_ALL, 0);
         mii->set_opacity(lt_mod, glass, 1.0f);
         look = look_of(1.0f, 0.15f, 0.1f, 1.0f, 0.8f);
@@ -99,12 +111,12 @@ static void step(int32_t number) {
         look = look_of(1.0f, 1.0f, 1.0f, 0.35f, 0.0f);
         lt_fact("one_faded", mii->set_part_look(lt_mod, cap, LUMA_MII_PART_CAP, &look));
         break;
-    case 7:
+    case 9:
         mii->set_part_look(lt_mod, glass, LUMA_MII_PART_ALL, 0);
         mii->set_part_look(lt_mod, cap, LUMA_MII_PART_ALL, 0);
         lt_say("mii-parts: as attached again");
         break;
-    case 8: /* after the last picture: the refusals' notices stand over none */
+    case 10: /* after the last picture: the refusals' notices stand over none */
         refusals();
         mii->detach_head(lt_mod, glass);
         lt_fact("ended_visible", mii->set_part_visible(lt_mod, glass, 0, true) == LUMA_E_HANDLE);

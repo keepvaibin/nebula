@@ -115,7 +115,7 @@
   },
   {
    "at": 1350,
-   "picture": "parts"
+   "picture": "ghost_face"
   },
   {
    "at": 1360,
@@ -128,7 +128,7 @@
   },
   {
    "at": 1410,
-   "picture": "back"
+   "picture": "glow"
   },
   {
    "at": 1420,
@@ -140,7 +140,33 @@
    ]
   },
   {
-   "at": 1430,
+   "at": 1470,
+   "picture": "parts"
+  },
+  {
+   "at": 1480,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    4809
+   ]
+  },
+  {
+   "at": 1530,
+   "picture": "back"
+  },
+  {
+   "at": 1540,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    4810
+   ]
+  },
+  {
+   "at": 1550,
    "end": true
   }
  ],
@@ -179,6 +205,14 @@
   },
   {
    "fact": "mod.mii-parts.fade",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.face",
+   "is": 0
+  },
+  {
+   "fact": "mod.mii-parts.lit",
    "is": 0
   },
   {
@@ -337,17 +371,47 @@
    "within": 10
   },
   {
+   "picture": "ghost_face",
+   "box": [
+    852,
+    344,
+    24,
+    24
+   ],
+   "mean_rgb": [
+    79,
+    75,
+    75
+   ],
+   "within": 10
+  },
+  {
+   "picture": "glow",
+   "box": [
+    988,
+    312,
+    24,
+    24
+   ],
+   "mean_rgb": [
+    170,
+    108,
+    14
+   ],
+   "within": 10
+  },
+  {
    "picture": "parts",
    "box": [
-    708,
+    932,
     96,
     24,
     24
    ],
    "mean_rgb": [
-    236,
-    40,
-    32
+    238,
+    33,
+    25
    ],
    "within": 10
   },
@@ -360,8 +424,8 @@
     24
    ],
    "mean_rgb": [
-    98,
-    59,
+    97,
+    58,
     37
    ],
    "within": 10

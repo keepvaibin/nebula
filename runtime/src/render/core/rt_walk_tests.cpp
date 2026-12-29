@@ -5662,8 +5662,12 @@ bool a_mods_mii_head_is_a_solid_of_the_scene() {
     ok &= expect(near_to(tinted.gain.x, 0.25f * 0.5f * 0.4f) && near_to(tinted.base.x, 0.25f * 0.5f * 0.4f + 0.5f * 0.6f) &&
                      near_to(tinted.base.y, 0.125f * 0.4f + 0.6f) && tinted.emission.x == 0.0f,
                  "mii: a tinted cap's gain and base follow the program");
-    const pbr::SurfaceNumbers lit = pbr::unpack_surface(rt_mii_record(looked(0.0f, 1.0f, 0.0f, 1.0f), pbr::kNoTexture, 200.0f));
-    ok &= expect(std::fabs(lit.emission.x - 200.0f) < 2.0f && lit.emission.y == 0.0f, "mii: a part's own light at the stage's white");
+    // Light of 1.0 added to a lowish value (0.3) is linear(1.3) - linear(0.3) of white, 1.75; its own colour, not the part's.
+    const pbr::SurfaceNumbers lit = pbr::unpack_surface(rt_mii_record(looked(0.0f, 1.0f, 0.0f, 1.0f), pbr::kNoTexture));
+    ok &= expect(std::fabs(lit.emission.x - 175.0f) < 3.0f && lit.emission.y == 0.0f &&
+                     (lit.texture[3] & pbr::kSlotBits) != (lit.texture[0] & pbr::kSlotBits) && (lit.texture[3] & pbr::kNoTexture) == pbr::kNoTexture &&
+                     (hair.texture[3] & pbr::kSlotBits) == (hair.texture[0] & pbr::kSlotBits),
+                 "mii: a part's own light is a share of white by what it adds to a lowish value, not times the part's colour");
 
     const auto finished_place = place(kRtMiiFinishedRows, 2.0f, 1.0f);
     ok &= expect(near_to(finished_place[0], 1.0f) && near_to(finished_place[1], 0.5f), "mii: a finished picture holds two whole coordinates");

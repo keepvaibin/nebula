@@ -89,11 +89,14 @@ inline constexpr float kRtMiiCut = 0.5f;
     return part;
 }
 
+// A record's emission that is the whole of the stage's white (rt_material.hlsli kGlowWhite), and the value a part's own
+// light is measured from.
+inline constexpr float kRtMiiGlowWhite = 100.0f, kRtMiiGlowBase = 0.3f;
+
 // The part's surface: its colour in the game's encoded values (`map` times the gain, and the base) and what it is made
 // of, by the numbers of the same matter in the cook's table (crates/nebula-import/data/substances.tsv: skin, hair, felt).
 // `map`: its colour picture's heap slot (pbr::kNoTexture none), its wraps at bits 23 and 25 as the record holds them.
-// `white`: the luminance (cd/m2) the stage shows as white, which a part's own light is given in.
-[[nodiscard]] inline pbr::SurfaceRecord rt_mii_record(const RtMiiPart& part, std::uint32_t map, float white = 100.0f) noexcept {
+[[nodiscard]] inline pbr::SurfaceRecord rt_mii_record(const RtMiiPart& part, std::uint32_t map) noexcept {
     pbr::SurfaceNumbers s;
     const pbr::float3 colour{part.colour[0], part.colour[1], part.colour[2]};
     if ((map & pbr::kNoTexture) == pbr::kNoTexture) {
@@ -114,9 +117,19 @@ inline constexpr float kRtMiiCut = 0.5f;
     };
     s.gain = tinted(s.gain, false);
     s.base = tinted(s.base, true);
-    // The part's own light, in the encoded values the program adds, as light.
-    const auto linear = [white](float v) { return (v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f)) * white; };
-    s.emission = {linear(part.emissive[0]), linear(part.emissive[1]), linear(part.emissive[2])};
+    // The part's own light. The program adds it to the value it shows; a record's emission is light, a share of the stage's
+    // white (rt_material.hlsli rt_glow_shown, kRtMiiGlowWhite the whole): what the value adds to a lowish one, so the two
+    // routes brighten about alike whatever the stage's luminance.
+    const auto added = [](float v) {
+        const auto linear = [](float e) { return e <= 0.04045f ? e / 12.92f : std::pow((e + 0.055f) / 1.055f, 2.4f); };
+        return v > 0.0f ? (linear(kRtMiiGlowBase + v) - linear(kRtMiiGlowBase)) * kRtMiiGlowWhite : 0.0f;
+    };
+    s.emission = {added(part.emissive[0]), added(part.emissive[1]), added(part.emissive[2])};
+    if (s.emission.x > 0.0f || s.emission.y > 0.0f || s.emission.z > 0.0f) {
+        // Its own colour, not the part's: a record whose two map words are one has its emission times its art (dark hair
+        // would give a tenth of it). A wrap bit on a map that is none keeps them apart and reads nothing.
+        s.texture[3] = pbr::kNoTexture | 1u << 23;
+    }
     switch (part.substance) {
         case RtMiiPart::Hair:  // no way of its strands is known (its mesh has no coordinate): both highlights round
             s.roughness = 0.5f;
