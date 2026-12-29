@@ -118,6 +118,10 @@ native_test(native_particle_substance_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/p
 native_test(native_fur_map_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/fur_map_tests.cpp" "${game_src}/Util/FurMap.cpp")
 # The full-screen blur's layers (W4, Hor+): the same zoom across as a share of the width on every screen, centred.
 native_test(native_full_screen_blur_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/full_screen_blur_tests.cpp")
+# The big bubble's material: its environment map is looked up by the normal in eye space, whichever way the camera looks.
+native_test(native_big_bubble_draw_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/big_bubble_draw_tests.cpp"
+    "${game_src}/MapObj/BigBubbleDrawer.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
+
 # The blur as it is drawn: the game's own code into a frame list, whose draws the test follows.
 native_test(native_full_screen_blur_draw_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/full_screen_blur_draw_tests.cpp"
     "${game_src}/Screen/FullScreenBlur.cpp" "${game_src}/Util/DirectDraw.cpp" "${game_src}/Render/FrameList.cpp"

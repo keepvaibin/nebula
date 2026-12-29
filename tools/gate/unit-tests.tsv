@@ -351,6 +351,7 @@ unit/game	native_formatted_name_tests
 unit/game	native_frame_chunks_tests
 unit/game	native_frame_counter_tests
 unit/game	native_frame_list_tests
+unit/game	native_big_bubble_draw_tests
 unit/game	native_full_screen_blur_draw_tests
 unit/game	native_full_screen_blur_tests
 unit/game	native_fur_map_tests

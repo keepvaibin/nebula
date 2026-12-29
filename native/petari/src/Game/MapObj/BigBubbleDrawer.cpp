@@ -49,8 +49,9 @@ void BigBubbleDrawer::setUpStage() const {
                        NEBULA_CULL_BACK);
     material.setColor(0, ::sStageColor0.r, ::sStageColor0.g, ::sStageColor0.b, ::sStageColor0.a);
     material.setColor(4, ::sStageColor1.r, ::sStageColor1.g, ::sStageColor1.b, ::sStageColor1.a);
-    Pos3f env;
-    env.identity();
+    // The environment map is looked up by the normal in eye space: the surface sends world normals, so the camera's turn
+    // is in the matrix, its translation the map's offset.
+    Pos3f env = MR::getCameraViewMtx();
     env.setTrans(::sEnvMatTrans);
     for (u32 row = 0; row < 3; row++) {
         for (u32 column = 0; column < 4; column++) {
