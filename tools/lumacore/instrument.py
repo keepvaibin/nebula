@@ -29,7 +29,10 @@ friend (on the line of its opening brace), so the rows' offsetof and & are the c
 
 NEBULA_LUMA_CACHE: a folder, shared by any number of trees and build folders, where the results are kept by content
 (Cache). A SOURCE whose text, command, tool and included headers are those of an earlier run gets that run's results,
-the same bytes, without a parse. Unset or empty: no cache.
+the same bytes, without a parse. Flags that only shape the machine code (-march, the speed profile, LTO) are not part
+of the command there: what they change for a parse is what the compiler predefines, and an entry holds the value of
+every predefined name its files mention. So the two CPU levels of the game module share their entries. Unset or empty:
+no cache.
 
 The arguments of SOURCE's own compile command are read from --commands, where the build lists OUTPUT (or --entry).
 --root: the folder the names of file-local functions are relative to.
@@ -46,6 +49,7 @@ import os
 import pathlib
 import re
 import shlex
+import subprocess
 import sys
 import time
 import zlib
@@ -2733,8 +2737,64 @@ def split_command(command):
     return [argv[i] for i in range(count.value)]
 
 
+# The speed profile's flags: they shape the code, so no parse is given them and no profile file can change a result.
+PROFILE_FLAGS = ('-fprofile-instr-use', '-fprofile-use', '-fno-profile-instr-use')
+# What a command says that changes no parse beyond the names the compiler predefines, which the entries hold
+# (predefines): the CPU level, LTO, warnings (parse_arguments turns them all off).
+CODE_FLAGS = ('-march=', '-mtune=', '-mcpu=', '-flto', '-fno-lto', '-fsplit-lto-unit', '-fno-split-lto-unit')
+# The names a header can ask the compiler about: the reserved ones, as every predefined feature macro is.
+RESERVED_NAME = re.compile(rb'(?<![\w$])_[_A-Z]\w*')
+
+
+def command_words(args):
+    """A parse's arguments as the cache's key has them: without the ones that only shape machine code."""
+    return [a for a in args if not a.startswith(CODE_FLAGS) and not (a.startswith('-W') and not a.startswith(('-Wp,', '-Wa,', '-Wl,')))]
+
+
+def predefines(args, directory, cache):
+    """{name: value} of what the compiler of a compile command predefines under its flags, asked of the compiler once
+    for each set of flags and kept in the cache folder."""
+    asked, skip = [args[0]], False
+    for a in args[1:]:
+        if skip:
+            skip = False
+        elif a in ('-include', '-imacros', '-I', '-iquote', '-isystem', '-idirafter'):
+            skip = True
+        elif not a.startswith(('-include', '-imacros', '-I', '-iquote', '-isystem', '-idirafter', '-o')) and a != '-c':
+            asked.append(a)
+    stamp = os.stat(args[0]) if os.path.isfile(args[0]) else None
+    stands = asked + (['%d %d' % (stamp.st_size, stamp.st_mtime_ns)] if stamp else [])
+    kept = pathlib.Path(cache) / 'predefines' / (hashlib.sha256('\0'.join(stands).encode('utf-8', 'surrogateescape')).hexdigest() + '.defs')
+    try:
+        body = unsealed(kept.read_bytes())
+        if body is not None:
+            return json.loads(body)
+    except (OSError, ValueError):
+        pass
+    said = subprocess.run(asked + ['-dM', '-E', '-x', 'c' if any(a.startswith(('-std=c1', '-std=gnu1', '-std=c9', '-std=gnu9'))
+                                                                 and '++' not in a for a in asked) else 'c++', '-'],
+                          cwd=directory, stdin=subprocess.DEVNULL, capture_output=True)
+    if said.returncode:
+        raise OSError('the compiler does not say what it predefines: ' + said.stderr.decode('utf-8', 'replace')[-500:])
+    found = {}
+    for line in said.stdout.decode('utf-8', 'replace').splitlines():
+        words = line.split(None, 2)
+        if len(words) >= 2 and words[0] == '#define':
+            name, bracket, rest = words[1].partition('(')
+            found[name] = bracket + rest + ' ' + words[2] if len(words) == 3 else bracket + rest
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    part = kept.with_name('%d.part' % os.getpid())
+    part.write_bytes(sealed(json.dumps(found).encode('utf-8')))
+    try:
+        os.replace(part, kept)
+    except OSError:  # another run is putting or reading it
+        part.unlink(missing_ok=True)
+    return found
+
+
 def parse_arguments(args, source):
-    """The compile command's arguments for a parse of `source`: no output, no dependency file, no input of its own."""
+    """The compile command's arguments for a parse of `source`: no output, no dependency file, no input of its own, no
+    speed profile."""
     kept = [args[0]]
     skip = 0
     for a in args[1:]:
@@ -2744,7 +2804,7 @@ def parse_arguments(args, source):
             skip = 1
         elif a in ('-c', '-MD', '-MMD', '-MP') or a.startswith('-o') and a.endswith(('.obj', '.o')):
             pass
-        elif not a.startswith('-') and a.endswith(('.cpp', '.cc', '.c')):
+        elif not a.startswith('-') and a.endswith(('.cpp', '.cc', '.c')) or a.split('=')[0] in PROFILE_FLAGS:
             pass
         else:
             kept.append(a)
@@ -2856,9 +2916,10 @@ class Cache:
         tool = pathlib.Path(__file__).resolve()
         self.places = Places(tool.parents[2], build)
         stamp = os.stat(libclang)
-        stands = ['luma cache 1', '%d.%d' % sys.version_info[:2], file_hash(tool), file_hash(tool.parent / 'gen_types.py'),
+        self.defined = predefines(args[:args.index('-fsyntax-only')] if '-fsyntax-only' in args else args, directory, folder)
+        stands = ['luma cache 2', '%d.%d' % sys.version_info[:2], file_hash(tool), file_hash(tool.parent / 'gen_types.py'),
                   '%d %d' % (stamp.st_size, stamp.st_mtime_ns), file_hash(source), self.places.word(directory)]
-        stands += [self.places.word(a) for a in args]
+        stands += [self.places.word(a) for a in command_words(args)]
         environment = {k.upper(): v for k, v in os.environ.items()}
         stands += [self.places.word(f'{k}={environment[k]}') for k in SEARCH_ENVIRONMENT if k in environment]
         key = hashlib.sha256('\0'.join(stands).encode('utf-8', 'surrogateescape')).hexdigest()
@@ -2908,6 +2969,8 @@ class Cache:
                 stamp = os.stat(path)
                 if [stamp.st_size, stamp.st_mtime_ns] != stands:
                     return False
+        if {n: self.defined[n] for n in head['reserved'] if n in self.defined} != head['defined']:
+            return False
         return names_there([self.places.path(f) for f in head['folders']], head['names']) == head['there']
 
     def searched(self):
@@ -2927,17 +2990,18 @@ class Cache:
         """Keeps what this run wrote. Nothing is kept that a later run could not be sure of: a file changed since this
         run began, or a path of the tree or the build folder that the words do not cover."""
         folders, names = self.searched()
-        files = []
+        files, reserved = [], set()
         for name in sorted(set(filter(None, included))):
             path = os.path.join(self.directory, name)
             word = self.places.word(name)
             stamp = os.stat(path)
             parts = name.replace('\\', '/').split('/')
             names += [parts[-1], '/'.join(parts[-2:])]
+            content = pathlib.Path(path).read_bytes()
+            reserved.update(RESERVED_NAME.findall(content))
             if word == name and os.path.isabs(name):
                 files.append([word, stamp.st_size, stamp.st_mtime_ns])
                 continue
-            content = pathlib.Path(path).read_bytes()
             if stamp.st_mtime_ns >= self.started:
                 return
             files.append([word, hashlib.sha256(content).hexdigest()])
@@ -2954,7 +3018,9 @@ class Cache:
                 return
             outputs.append([path[len(output):], len(blob)])
             blobs.append(blob)
-        head = {'files': files, 'folders': [self.places.word(f) for f in folders], 'names': names,
+        reserved.update(RESERVED_NAME.findall('\0'.join(command_words(self.args)).encode('utf-8', 'replace')))
+        reserved = sorted(n.decode('ascii', 'replace') for n in reserved)
+        head = {'reserved': reserved, 'defined': {n: self.defined[n] for n in reserved if n in self.defined}, 'files': files, 'folders': [self.places.word(f) for f in folders], 'names': names,
                 'there': names_there(folders, names), 'outputs': outputs}
         data = sealed(zlib.compress(json.dumps(head).encode('utf-8') + b'\n' + b''.join(blobs), 1))
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -2983,7 +3049,7 @@ def trim_cache(root, limit):
     found, total = [], 0
     for at, _, files in os.walk(root):
         for name in files:
-            if name.endswith(('.entry', '.part')):
+            if name.endswith(('.entry', '.defs', '.part')):
                 path = os.path.join(at, name)
                 try:
                     stamp = os.stat(path)

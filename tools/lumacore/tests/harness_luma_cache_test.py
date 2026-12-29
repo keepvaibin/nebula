@@ -7,12 +7,13 @@ folders of different names. No game, no game source. Whether a run parsed is rea
 is imported only for a parse. Held: the same bytes with no cache, an empty one and a full one, and in the other tree;
 only a header's date changed: no parse; a changed source, header, header outside the trees, flag, tool, a damaged or
 torn entry, a new header earlier on the search path or one that answers __has_include: a parse, and its bytes (a new header
-no include can mean: no parse). And the
-cache stays under its limit, oldest first. Exit 0 when every case holds.
+no include can mean: no parse). The two CPU levels and the speed profile share an entry, unless the source reads what
+they change. And the cache stays under its limit, oldest first. Exit 0 when every case holds.
 """
 import json
 import os
 import pathlib
+import platform
 import shutil
 import subprocess
 import sys
@@ -176,6 +177,31 @@ def cases(work, tool, compiler):
     held_and_parsed(a, one, "a new header that shadows one outside the tree", True)
     a.write("include/extra.hpp", b"#pragma once\nstatic const int kExtra = 1;\n")
     held_and_parsed(a, one, "a new header that answers __has_include", True)
+
+    if platform.machine().lower() in ("amd64", "x86_64"):
+        levels(a, work / "cache-levels")
+
+
+def levels(a, cache):
+    """The two CPU levels and the speed profile: one entry answers them all while nothing reads what they change."""
+    a.flags = ["-march=x86-64-v2"]
+    low = held_and_parsed(a, cache, "the lower CPU level first", True)
+    a.flags = ["-march=x86-64-v3"]
+    high = held_and_parsed(a, cache, "the higher CPU level, which nothing here reads", False)
+    check(not differing(low, high), "the two CPU levels' results differ: %s" % differing(low, high))
+    a.flags = ["-march=x86-64-v3", "-flto=thin", "-fprofile-instr-use=%s" % (a.top / "no-such.profdata").as_posix(),
+               "-Wprofile-instr-out-of-date"]
+    held_and_parsed(a, cache, "the speed profile and ThinLTO", False)
+    # A source that asks for the level: each level its own result, and never the other's.
+    a.write("src/Game/thing.cpp", SOURCE.encode() + b"#ifdef __AVX2__\nint thingWide() { return 8; }\n#endif\n")
+    a.flags = ["-march=x86-64-v2"]
+    low = held_and_parsed(a, cache, "a source that reads the level, the lower one", True)
+    a.flags = ["-march=x86-64-v3"]
+    high = held_and_parsed(a, cache, "a source that reads the level, the higher one", True)
+    check(differing(low, high), "a source that reads __AVX2__ has one result for both levels")
+    a.flags = ["-march=x86-64-v2"]
+    held_and_parsed(a, cache, "the lower level again", False)
+    a.flags = []
 
 
 def seal(instrument):
