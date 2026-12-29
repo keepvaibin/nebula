@@ -26,10 +26,25 @@ program=$appdir/nebula
 #   <name>.AppImage.home   the AppImage runtime's own: the folder is the home folder, the data is in .local/share/Nebula in it
 # An image that was unpacked has portable.txt in its own folder, where the game itself looks (platform_paths.h).
 # RecompLauncher (recomplauncher.json) runs the image unpacked and names the data folder itself (RECOMPLAUNCHER_DATA), which
-# wins over all of these; the disc image the player picked there is NEBULA_DISC, taken where one would be asked for.
+# wins over all of these. Its setup screen runs AppRun --prepare --game <disc image or folder> first: no window, no question, lines
+# "progress <0-1> <text>" on the way, "wrong-input game <why>" for a disc the game is not on, and the reason last where it fails.
 image=${APPIMAGE:-}
 marker=
 launcher=${RECOMPLAUNCHER_DATA:-}
+prepare=0
+picked=
+if [ "${1:-}" = --prepare ]; then
+    prepare=1
+    NEBULA_TERMINAL=1  # what goes wrong is printed for the launcher, never shown in a window
+    while [ "$#" -gt 1 ]; do
+        case $1 in
+            --game) picked=$2 ;;
+            --data) launcher=${launcher:-$2} ;;
+        esac
+        shift
+    done
+    shift
+fi
 if [ -n "$launcher" ]; then
     marker=$launcher
     data=$launcher
@@ -165,17 +180,46 @@ if [ -n "$marker" ] && ! (mkdir -p "$data" && : > "$data/.write-test" && rm -f "
     stop "Nebula cannot write to its portable folder $data. Check that the drive is not read-only or full and that you may write to the folder. To keep Nebula's files in your home folder instead, remove $marker."
 fi
 mkdir -p "$data" || stop "The folder $data cannot be made, so the game cannot be prepared there."
-game_lock "$data" || { tell info "Nebula is being installed, or its game files are being prepared. Nebula can be started when that is done."; exit 0; }
+game_lock "$data" || { tell info "Nebula is being installed, or its game files are being prepared. Nebula can be started when that is done."; exit "$prepare"; }
 game_put_back "$data" || stop "The prepared game in $data/content.old could not be put back in $data/content."
 stale=0
 if game_stale "$data" "$appdir"; then stale=1; fi
+if [ "$prepare" = 1 ]; then
+    [ -f "$picked" ] || [ -d "$picked" ] || { printf 'wrong-input game There is no disc image or folder at %s.\n' "$picked"; exit 1; }
+    if [ -f "$data/content/game.pak" ] && [ "$stale" = 0 ] && [ "$(game_source "$data")" = "$(game_path "$picked")" ]; then
+        echo "progress 1 The game is already prepared"
+        exit 0
+    fi
+    echo "progress 0 Checking the disc image"
+    code=0
+    identity=$(LD_LIBRARY_PATH="$libraries" "$appdir/nebula-import" identify "$picked" 2>&1) || code=$?
+    if [ "$code" != 0 ]; then
+        why=$(printf '%s\n' "$identity" | sed -n 's/.*"message":"\(.*\)"}$/\1/p; s/^Error: //p' | sed 's/\\\(["\\]\)/\1/g' | tail -n 1)
+        printf 'wrong-input game %s\n' "${why:-This disc image could not be read.}"
+        exit 1
+    fi
+    rm -f "$data/import.log"
+    (while sleep 1; do
+        LC_ALL=C awk '$1 == "PROGRESS" && $3 > 0 { at = $2 / $3 } END { if (at != "") printf "progress %.3f Preparing the game files\n", at * 0.99 }' "$data/import.log" 2>/dev/null || true
+    done) 9>&- &
+    watching=$!
+    code=0
+    game_prepare "$data" "$picked" "$libraries" "$appdir/nebula-import" || code=1
+    kill "$watching" 2>/dev/null || true
+    wait "$watching" 2>/dev/null || true
+    if [ "$code" != 0 ]; then
+        grep -v '^PROGRESS ' "$data/import.log" 2>/dev/null | tail -n 5 || true
+        stop "$game_why"
+    fi
+    echo "progress 1 The game is ready"
+    exit 0
+fi
 if [ ! -f "$data/content/game.pak" ] || [ "$stale" = 1 ]; then
     disc=
     [ "$stale" = 0 ] || disc=$(game_source "$data")
     if [ -z "$disc" ]; then
-        [ "$stale" = 0 ] || [ -n "${NEBULA_DISC:-}" ] || tell info "This version of Nebula reads the game files in a newer form. Choose your Super Mario Galaxy disc image to prepare them again (a few minutes, once)."
-        disc=${NEBULA_DISC:-}
-        [ -n "$disc" ] || disc=$(choose_disc)
+        [ "$stale" = 0 ] || tell info "This version of Nebula reads the game files in a newer form. Choose your Super Mario Galaxy disc image to prepare them again (a few minutes, once)."
+        disc=$(choose_disc)
     fi
     [ -n "$disc" ] || stop "Nebula needs your Super Mario Galaxy disc image (.iso, .rvz or .wbfs) to prepare the game once. Start Nebula again and choose it."
     [ -f "$disc" ] || [ -d "$disc" ] || stop "$disc is not a disc image or folder. Start Nebula again and choose your Super Mario Galaxy disc image."

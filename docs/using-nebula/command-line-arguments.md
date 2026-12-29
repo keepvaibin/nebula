@@ -95,6 +95,7 @@ LumaLink passes these flags automatically when you run `lumalink run`; you do no
 | Argument | Value |
 |---|---|
 | `--achievement-hook TARGET` | Streams each earned achievement as a JSON line to `jsonl:FILE`, `pipe:NAME`, or `socket:PORT` (`127.0.0.1` only). See [Achievements hook](../achievements-hook.md). |
+| `--prepare --game FILE-OR-FOLDER` | Linux AppImage and Mac app only, as the first argument: prepares the game from your disc image without a window, then ends. RecompLauncher's setup screen uses it. See [RecompLauncher](recomplauncher.md#preparing-the-game). |
 | `--rl-session SESSION` | Internal, Android only: RecompLauncher's session, handed from the app to the game. Elsewhere the launcher sets `RL_SESSION`. See [RecompLauncher](recomplauncher.md). |
 
 ## Diagnostics

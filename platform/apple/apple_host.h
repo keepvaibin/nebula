@@ -3,6 +3,7 @@
 // What the host asks of Apple's systems (macOS, iOS, iPadOS) outside SDL.
 #pragma once
 
+#include <optional>
 #include <string>
 
 namespace galaxy::apple {
@@ -23,6 +24,11 @@ void start_app() noexcept;
 
 // The game's data at `pak` opens as the game opens it (its store version, its index, a release the game plays).
 [[nodiscard]] bool game_data_opens(const std::string& pak);
+
+// RecompLauncher's setup step on a Mac (setup_apple.mm; recomplauncher.json): --prepare --game <disc image or folder> as the first
+// arguments builds the game's data at --pak without a window, says how far it is on stdout, and gives the exit code. Nothing for any
+// other start. After launch_arguments.
+[[nodiscard]] std::optional<int> prepare_step(int argc, char** argv);
 
 // A Mac's first start (setup_apple.mm): with no game.pak at --pak, asks the player for their disc image and builds it.
 // False: the player left without setting up, and the app ends. After launch_arguments, on the main thread.

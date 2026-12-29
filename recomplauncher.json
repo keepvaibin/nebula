@@ -34,13 +34,36 @@
       }
     }
   ],
-  "start": {
+  "prepare": {
     "program": [
+      "Nebula.app",
       "Nebula-Linux-x86_64.AppImage"
     ],
-    "env": {
-      "NEBULA_DISC": "{input:game}"
-    },
+    "args": [
+      "--prepare",
+      "--game",
+      "{input:game}",
+      "--data",
+      "{data}",
+      "--pak",
+      "{data}/content/game.pak"
+    ],
+    "label": "The game files from your disc image",
+    "done": [
+      "{data}/content/game.pak"
+    ]
+  },
+  "start": {
+    "program": [
+      "Nebula.app",
+      "Nebula-Linux-x86_64.AppImage"
+    ],
+    "args": [
+      "--data",
+      "{data}",
+      "--pak",
+      "{data}/content/game.pak"
+    ],
     "opens": "game"
   },
   "saves": [

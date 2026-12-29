@@ -120,8 +120,9 @@ game_source() {
         printf '%s' "$remembered"
     fi
 }
+game_path() { printf '%s/%s' "$(cd "$(dirname "$1")" && pwd)" "$(basename "$1")"; }
 game_remember() {
-    disc=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+    disc=$(game_path "$2")
     if [ -d "$disc" ]; then size=folder; else size=$(wc -c < "$disc" | tr -d ' '); fi
     printf '%s\n%s\n' "$disc" "$size" > "$1/game-source.txt" 2>/dev/null || true
 }

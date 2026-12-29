@@ -1006,12 +1006,12 @@ jobs:
           set -- "$RUNNER_TEMP"/dist-appimage/*.AppImage
           [ "$#" = 1 ] && [ -x "$1" ] || { echo "the AppImage is not one executable file: $*"; exit 1; }
           image=$1
-          # Its contents: the archive's files/ as they are, with AppRun, the menu entry and the icon.
+          # Its contents: the archive's files/ as they are, with AppRun, the menu entry, the icon and the launcher's file.
           (cd "$d" && "$image" --appimage-extract >/dev/null)
           files=$(dirname "$(find "$RUNNER_TEMP/start/unpacked" -path '*/files/nebula' -type f | head -n 1)")
-          diff -r "$files" "$d/squashfs-root" -x AppRun -x dev.nebula.galaxy.desktop -x dev.nebula.galaxy.png -x .DirIcon ||
+          diff -r "$files" "$d/squashfs-root" -x AppRun -x dev.nebula.galaxy.desktop -x dev.nebula.galaxy.png -x .DirIcon -x recomplauncher.json ||
             { echo "the AppImage's program is not the archive's"; exit 1; }
-          for f in AppRun dev.nebula.galaxy.desktop dev.nebula.galaxy.png .DirIcon; do
+          for f in AppRun dev.nebula.galaxy.desktop dev.nebula.galaxy.png .DirIcon recomplauncher.json; do
             [ -e "$d/squashfs-root/$f" ] || { echo "the AppImage has no $f"; exit 1; }
           done
           grep -q '^Exec=nebula' "$d/squashfs-root/dev.nebula.galaxy.desktop" || { echo "the menu entry does not start the game"; exit 1; }
@@ -1034,6 +1034,13 @@ jobs:
           for package in "$RUNNER_TEMP"/dist/*.tar.gz; do
             python3 -X utf8 -I tools/check_mod_support_package.py "$package" $mode
           done
+      # The file RecompLauncher reads to set up and start Nebula, on the release beside the packages too: the very one inside the AppImage.
+      - name: The launcher's file
+        shell: bash
+        run: |
+          cp recomplauncher.json "$RUNNER_TEMP/dist/recomplauncher.json"
+          cmp "$RUNNER_TEMP/dist/recomplauncher.json" "$RUNNER_TEMP/appimage/squashfs-root/recomplauncher.json" ||
+            { echo "the AppImage's recomplauncher.json is not the repository's"; exit 1; }
       # Handed to its check job, which puts it on the release; a dry run keeps it.
       - name: Keep it
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7

@@ -9,7 +9,7 @@ contentType: reference
 
 [RecompLauncher](https://recomplauncher.com) is a separate program that installs, starts and tracks recompiled games. Nebula works with it in two ways:
 
-* The release carries a `recomplauncher.json` file, which tells the launcher how to start Nebula, what to ask you for, and where the saves, settings, mods and logs are.
+* The Linux AppImage and the Mac zip carry a `recomplauncher.json` file, which tells the launcher what to ask you for, how to prepare the game from your disc image, how to start Nebula, and where the saves, settings, mods and logs are. Every release has the same file as a download of its own.
 * While the launcher runs Nebula, Nebula tells it which achievements you unlock.
 
 Nebula started on its own does none of this. It opens no connection and writes no extra file.
@@ -18,11 +18,21 @@ Nebula started on its own does none of this. It opens no connection and writes n
 
 | Download | What the launcher can do |
 | --- | --- |
-| Linux AppImage | Asks for your disc image, prepares the game on the first start and plays. |
-| Mac zip | Plays. Nebula asks for your disc image itself on the first start. |
+| Linux AppImage | Asks for your disc image, prepares the game from it and plays. |
+| Mac zip | Asks for your disc image, prepares the game from it and plays. |
 | Android app | Plays. Nebula asks for your disc image itself. The launcher cannot copy the app's saves. |
 | Windows installer (`Nebula-Setup.exe`) | Nothing. The launcher does not run installers. |
 | Linux `tar.gz` | Nothing. It is an installer. |
+
+## Preparing the game
+
+The launcher's setup screen asks for your disc image, or a folder it was extracted to, and hands it to Nebula:
+
+```sh
+./Nebula-Linux-x86_64.AppImage --prepare --game "galaxy.iso" --data "folder"
+```
+
+This opens no window and takes a few minutes. It prints `progress` lines from 0 to 1. A disc image Nebula cannot use is answered with `wrong-input game` and the reason, and the exit code 1. The prepared game is `content/game.pak` in the data folder. With the same disc image again, there is nothing to do and it says so.
 
 ## Where the files are
 

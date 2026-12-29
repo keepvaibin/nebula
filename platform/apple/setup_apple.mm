@@ -18,6 +18,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <optional>
 #include <pthread.h>
 #include <string>
 #include <system_error>
@@ -82,6 +86,75 @@ std::string room_for_the_game(const std::filesystem::path& folder, const std::fi
         }
         return words;
     }
+}
+
+// What became of an import: empty when the game is in its place. `disc`: the disc image is what is wrong.
+struct Made {
+    std::string failure;
+    bool disc = false;
+};
+
+// Checks the disc image `input` and builds the game's data at `output` from it. `checked` is called when the disc is one Nebula plays.
+Made make_game(const std::string& input, const std::string& output, const std::function<void()>& checked) {
+    const auto began = std::chrono::steady_clock::now();
+    const auto seconds = [began] {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    };
+    std::string failure;
+    // What the image is first: a wrong disc is said in the importer's own words before anything is written.
+    char* const identity = nebula_import_identify(input.c_str());
+    bool supported = false;
+    if (identity != nullptr) {
+        @autoreleasepool {
+            NSData* const json = [NSData dataWithBytes:identity length:std::strlen(identity)];
+            NSDictionary* const fields = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+            if ([fields isKindOfClass:NSDictionary.class]) {
+                supported = [fields[@"supported"] boolValue];
+                if (!supported && [fields[@"message"] isKindOfClass:NSString.class]) {
+                    failure = [(NSString*)fields[@"message"] UTF8String];
+                }
+            }
+        }
+        nebula_import_free(identity);
+    }
+    if (!supported && failure.empty()) {
+        failure = galaxy::host_text("This disc image cannot be used");
+    }
+    std::fprintf(stderr, "[setup] disc image checked in %.1f s\n", seconds());
+    if (supported) {
+        checked();
+        // Built beside its place and moved there whole: a stopped import leaves no half of a game.pak. What an
+        // import that never finished (the Mac turned off) left is cleared first.
+        std::error_code error;
+        const std::filesystem::path place(output);
+        std::filesystem::create_directories(place.parent_path(), error);
+        const std::filesystem::path partial = place.string() + ".partial";
+        std::filesystem::remove(partial, error);
+        std::filesystem::remove(place.parent_path() / ("." + partial.filename().string() + ".importing"), error);
+        failure = room_for_the_game(place.parent_path(), place);
+    }
+    if (supported && failure.empty()) {
+        std::error_code error;
+        const std::filesystem::path place(output);
+        const std::filesystem::path partial = place.string() + ".partial";
+        char* const refused = nebula_import_build(input.c_str(), partial.c_str(), &import_progress, nullptr);
+        std::fprintf(stderr, "[setup] game.pak built in %.1f s\n", seconds());
+        if (refused != nullptr) {
+            failure = g_cancel.load(std::memory_order_relaxed) ? std::string(galaxy::host_text("Stopped.")) : std::string(refused);
+            nebula_import_free(refused);
+            std::filesystem::remove(partial, error);
+        } else {
+            std::filesystem::rename(partial, place, error);
+            if (error) {
+                failure = galaxy::host_text("The game's data could not be saved.");
+            } else if (!galaxy::apple::game_data_opens(output)) {
+                // Read back as the game reads it: what was written is what the game will find.
+                std::filesystem::remove(place, error);
+                failure = galaxy::host_text("The game's data could not be read back from this Mac's drive. Try again.");
+            }
+        }
+    }
+    return {failure, !supported};
 }
 
 }  // namespace
@@ -212,66 +285,11 @@ std::string room_for_the_game(const std::filesystem::path& folder, const std::fi
                                                                      reason:@"Setting up the game from the disc image"];
     std::thread([self, input, output, activity] {
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
-        const auto began = std::chrono::steady_clock::now();
-        const auto seconds = [began] {
-            return std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-        };
-        std::string failure;
-        // What the image is first: a wrong disc is said in the importer's own words before anything is written.
-        char* const identity = nebula_import_identify(input.c_str());
-        bool supported = false;
-        if (identity != nullptr) {
-            @autoreleasepool {
-                NSData* const json = [NSData dataWithBytes:identity length:std::strlen(identity)];
-                NSDictionary* const fields = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
-                if ([fields isKindOfClass:NSDictionary.class]) {
-                    supported = [fields[@"supported"] boolValue];
-                    if (!supported && [fields[@"message"] isKindOfClass:NSString.class]) {
-                        failure = [(NSString*)fields[@"message"] UTF8String];
-                    }
-                }
-            }
-            nebula_import_free(identity);
-        }
-        if (!supported && failure.empty()) {
-            failure = galaxy::host_text("This disc image cannot be used");
-        }
-        std::fprintf(stderr, "[setup] disc image checked in %.1f s\n", seconds());
-        if (supported) {
+        const std::string failure = make_game(input, output, [self] {
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self say:said("Setting up…")];
             });
-            // Built beside its place and moved there whole: a stopped import leaves no half of a game.pak. What an
-            // import that never finished (the Mac turned off) left is cleared first.
-            std::error_code error;
-            const std::filesystem::path place(output);
-            std::filesystem::create_directories(place.parent_path(), error);
-            const std::filesystem::path partial = place.string() + ".partial";
-            std::filesystem::remove(partial, error);
-            std::filesystem::remove(place.parent_path() / ("." + partial.filename().string() + ".importing"), error);
-            failure = room_for_the_game(place.parent_path(), place);
-        }
-        if (supported && failure.empty()) {
-            std::error_code error;
-            const std::filesystem::path place(output);
-            const std::filesystem::path partial = place.string() + ".partial";
-            char* const refused = nebula_import_build(input.c_str(), partial.c_str(), &import_progress, nullptr);
-            std::fprintf(stderr, "[setup] game.pak built in %.1f s\n", seconds());
-            if (refused != nullptr) {
-                failure = g_cancel.load(std::memory_order_relaxed) ? std::string(galaxy::host_text("Stopped.")) : std::string(refused);
-                nebula_import_free(refused);
-                std::filesystem::remove(partial, error);
-            } else {
-                std::filesystem::rename(partial, place, error);
-                if (error) {
-                    failure = galaxy::host_text("The game's data could not be saved.");
-                } else if (!galaxy::apple::game_data_opens(output)) {
-                    // Read back as the game reads it: what was written is what the game will find.
-                    std::filesystem::remove(place, error);
-                    failure = galaxy::host_text("The game's data could not be read back from this Mac's drive. Try again.");
-                }
-            }
-        }
+        }).failure;
         dispatch_async(dispatch_get_main_queue(), ^{
             [NSProcessInfo.processInfo endActivity:activity];
             [self finished:failure];
@@ -313,6 +331,60 @@ bool game_data_opens(const std::string& pak) {
     // The releases the game plays (host_main.cpp open_pak).
     const std::string_view id = store.game_id();
     return id == "RMGE01" || id == "RMGP01" || id == "RMGJ01" || id == "RMGK01";
+}
+
+std::optional<int> prepare_step(int argc, char** argv) {
+    if (argc < 2 || std::string(argv[1]) != "--prepare") {
+        return std::nullopt;
+    }
+    std::string pak, game;
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (std::string(argv[i]) == "--pak") pak = argv[i + 1];
+        if (std::string(argv[i]) == "--game") game = argv[i + 1];
+    }
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    std::error_code error;
+    if (pak.empty() || game.empty() || !std::filesystem::exists(game, error)) {
+        std::printf("wrong-input game There is no disc image or folder at %s.\n", game.c_str());
+        return 1;
+    }
+    // The disc image the game was prepared from, by its path and size: with the same one again there is nothing to do.
+    const std::filesystem::path place(pak);
+    const std::filesystem::path source = place.parent_path() / "source.txt";
+    const std::string from = std::filesystem::absolute(game, error).string() + "\n" +
+                             (std::filesystem::is_directory(game, error) ? std::string("folder") : std::to_string(std::filesystem::file_size(game, error))) + "\n";
+    std::string before;
+    if (std::ifstream in(source, std::ios::binary); in) {
+        before.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    if (before == from && game_data_opens(pak)) {
+        std::printf("progress 1 The game is already prepared\n");
+        return 0;
+    }
+    std::printf("progress 0 Checking the disc image\n");
+    std::filesystem::remove(source, error);
+    id const activity = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiated reason:@"Setting up the game from the disc image"];
+    std::atomic<bool> over{false};
+    std::thread told([&over] {
+        while (!over.load()) {
+            const std::uint64_t total = g_total.load(std::memory_order_relaxed);
+            if (total != 0u) {
+                std::printf("progress %.3f Preparing the game files\n", 0.99 * static_cast<double>(g_done.load(std::memory_order_relaxed)) / static_cast<double>(total));
+            }
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    });
+    const Made made = make_game(game, pak, [] {});
+    over.store(true);
+    told.join();
+    [NSProcessInfo.processInfo endActivity:activity];
+    if (!made.failure.empty()) {
+        std::printf("%s%s\n", made.disc ? "wrong-input game " : "", made.failure.c_str());
+        return 1;
+    }
+    std::ofstream(source, std::ios::binary) << from;
+    std::printf("progress 1 The game is ready\n");
+    return 0;
 }
 
 bool ensure_game_data(int argc, char** argv) {

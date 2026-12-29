@@ -16,9 +16,10 @@ game and the importer. $APPIMAGE names a planted image file in a folder of its o
   named          a start that names its own --data keeps it; a start check and another pak get the portable folder's settings
   not_writable   a folder that cannot be written is said, with its name and the marker's, and the usual folder is left alone
   updated        the image replaced under its own name (update_install_linux.cpp): the same folder
-  launcher       RECOMPLAUNCHER_DATA wins over portable.txt, and NEBULA_DISC is prepared without asking for a disc image
-Eight planted faults are refused. Exit 0 when every case holds.
+  launcher       RECOMPLAUNCHER_DATA wins over portable.txt, and --prepare imports the disc it is given: progress, no window, once per disc, a wrong disc named
+Planted faults are refused. Exit 0 when every case holds.
 """
+import concurrent.futures
 import os
 import pathlib
 import shutil
@@ -62,8 +63,10 @@ class Image:
         script(self.app / "AppRun", text)
         script(self.app / "nebula-game.sh", SHARED)
         script(self.app / "nebula", "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"" + (root / "given.txt").as_posix() + '"\necho a line\n')
-        script(self.app / "nebula-import", '#!/bin/sh\necho import >> "' + (root / "imports.txt").as_posix() + '"\nmkdir -p "$4" && cp "' +
-               (root / "new.pak").as_posix() + '" "$4/game.pak"\n')
+        script(self.app / "nebula-import", '#!/bin/sh\ncase $1:$2 in\n'
+               'identify:*wrong.iso) printf %s \'{"supported":false,"message":"This is \\"Another Game\\"."}\'; exit 2 ;;\nidentify:*) echo "{}"; exit 0 ;;\n'
+               'import:*broken.iso) echo "Error: a bad block" >&2; exit 1 ;;\nesac\necho PROGRESS 1 4\n[ ! -f "' + (root / "slow").as_posix() + '" ] || sleep 2\necho import >> "' +
+               (root / "imports.txt").as_posix() + '"\nmkdir -p "$4" && cp "' + (root / "new.pak").as_posix() + '" "$4/game.pak"\n')
         (root / "new.pak").write_bytes(b"NBSTORE\0" + FORM.to_bytes(4, "little") + b"\0" * 4)
         (self.app / "STORE_VERSION").write_text("%d\n" % FORM, encoding="utf-8")
         (root / "galaxy.iso").write_bytes(b"disc")
@@ -73,7 +76,7 @@ class Image:
 
     def run(self, *arguments, image=True, xdg=None, launcher=None):
         env = {k: v for k, v in os.environ.items() if k not in ("APPIMAGE", "XDG_DATA_HOME", "WAYLAND_DISPLAY", "NEBULA_TERMINAL",
-                                                                "RECOMPLAUNCHER_DATA", "NEBULA_DISC")}
+                                                                "RECOMPLAUNCHER_DATA")}
         env.update(launcher or {})
         env.update(APPDIR=self.app.as_posix(), HOME=self.home.as_posix(), DISPLAY=":9")
         if image:
@@ -83,8 +86,10 @@ class Image:
         env["PATH"] = str(self.root / "tools") + os.pathsep + (r"C:\Program Files\Git\usr\bin" + os.pathsep if os.name == "nt" else "") + env["PATH"]
         for name in ("given.txt", "said.txt"):
             (self.root / name).unlink(missing_ok=True)
-        return subprocess.run([self.shell, (self.app / "AppRun").as_posix(), *arguments], env=env, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=120).returncode
+        done = subprocess.run([self.shell, (self.app / "AppRun").as_posix(), *arguments], env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=120)
+        self.out, self.err = done.stdout, done.stderr
+        return done.returncode
 
     def read(self, name):
         path = self.root / name
@@ -184,14 +189,36 @@ def cases(shell, text):
         (i.beside / "portable.txt").write_text("", encoding="utf-8")
         data = i.root / "library" / "recompdata"
         (i.root / "picked.iso").write_bytes(b"disc")
-        given = {"RECOMPLAUNCHER_DATA": data.as_posix(), "NEBULA_DISC": (i.root / "picked.iso").as_posix()}
-        (i.root / "tools" / "zenity").unlink()
-        script(i.root / "tools" / "zenity", '#!/bin/sh\nprintf \'%%s\\n\' "$*" >> "%s"\n' % (i.root / "said.txt").as_posix())
-        code = i.run("--data", data.as_posix(), launcher=given)
-        check("launcher", code == 0 and i.given() == folders(data) + ["--data", data.as_posix()], code, i.given())
-        check("launcher", i.imports() == 1 and "file-selection" not in i.read("said.txt") and
-              "picked.iso" in (data / "game-source.txt").read_text(encoding="utf-8") if (data / "game-source.txt").is_file() else False,
-              i.imports(), i.read("said.txt"), i.written(data))
+        (i.root / "slow").write_text("", encoding="utf-8")
+        given = {"RECOMPLAUNCHER_DATA": data.as_posix()}
+        disc = (i.root / "picked.iso").as_posix()
+        pak = (data / "content/game.pak").as_posix()
+
+        def step(where, picked, **how):
+            code = where.run("--prepare", "--game", picked, "--data", data.as_posix(), "--pak", pak, **how)
+            return code, where.out.splitlines(), where.read("said.txt")
+
+        code, out, said = step(i, disc, launcher=given)
+        source = data / "game-source.txt"
+        check("launcher", code == 0 and out[:1] == ["progress 0 Checking the disc image"] and out[-1:] == ["progress 1 The game is ready"] and not said,
+              code, out, said, i.err)
+        check("launcher", i.imports() == 1 and not i.given() and source.is_file() and "picked.iso" in source.read_text(encoding="utf-8"), i.written(data))
+        check("progress", any(line.startswith("progress 0.") and "Preparing the game files" in line for line in out), out)
+        code, out, said = step(i, disc, launcher=given)
+        check("again", code == 0 and i.imports() == 1 and out == ["progress 1 The game is already prepared"], code, out, i.imports())
+        code = i.run("--data", data.as_posix(), "--pak", pak, launcher=given)
+        check("launcher", code == 0 and i.given() == folders(data) + ["--data", data.as_posix()] and i.imports() == 1 and not i.read("said.txt"), code, i.given())
+        (i.root / "other.iso").write_bytes(b"another disc")
+        code, out, said = step(i, (i.root / "other.iso").as_posix(), launcher=given)
+        check("again", code == 0 and i.imports() == 2, code, out, i.imports())
+        code, out, said = step(i, (i.root / "wrong.iso").as_posix(), launcher=given)
+        check("wrong_disc", code == 1 and out[-1:] == ["wrong-input game There is no disc image or folder at %s." % (i.root / "wrong.iso").as_posix()] and not said, code, out)
+        (i.root / "wrong.iso").write_bytes(b"wrong")
+        code, out, said = step(i, (i.root / "wrong.iso").as_posix(), launcher=given)
+        check("wrong_disc", code == 1 and out[-1:] == ['wrong-input game This is "Another Game".'] and i.imports() == 2 and not said, code, out, said)
+        (i.root / "broken.iso").write_bytes(b"broken")
+        code, out, said = step(i, (i.root / "broken.iso").as_posix(), launcher=given)
+        check("wrong_disc", code == 1 and "The disc image could not be read" in i.err and not said and (data / "content/game.pak").is_file(), code, out, i.err)
 
         i = new()
         home = pathlib.Path(str(i.image) + ".home")
@@ -234,19 +261,25 @@ FAULTS = (
     ("a folder that cannot be written goes unsaid", planted('if [ -n "$marker" ] && ! (', 'if false && ! ('), "not_writable"),
     ("portable.txt before the folder of the image's name", planted('if [ -n "$image" ] && [ -d "$image.data" ]; then', 'if [ -n "$image" ] && [ ! -f "$(dirname "$image")/portable.txt" ] && [ -d "$image.data" ]; then'), "order"),
     ("the launcher's folder is not taken", planted('launcher=${RECOMPLAUNCHER_DATA:-}', 'launcher='), "launcher"),
-    ("the launcher's disc is not taken", planted('disc=${NEBULA_DISC:-}', 'disc='), "launcher"),
+    ("the setup step says nothing on the way", planted('while sleep 1; do', 'while false; do'), "progress"),
+    ("the setup step imports the same disc again", planted('= "$(game_path "$picked")" ]', '= "" ]'), "again"),
+    ("a wrong disc is not named to the launcher", planted("printf 'wrong-input game %s\\n' \"${why", "printf '%s\\n' \"${why"), "wrong_disc"),
 )
 
 failures = []
 found = shells()
-for name, path in found.items():
-    failures += ["%s: %s" % (name, line) for line in cases(path, SCRIPT)]
+fault_shell = found.get("dash") or next(iter(found.values()), None)
+with concurrent.futures.ThreadPoolExecutor(6) as pool:  # each in a folder of its own
+    right = {name: pool.submit(cases, path, SCRIPT) for name, path in found.items()}
+    refused = [(what, case, pool.submit(cases, fault_shell, text)) for what, text, case in FAULTS if found]
+for name, run in right.items():
+    failures += ["%s: %s" % (name, line) for line in run.result()]
 if not found:
     failures.append("no shell to run the script with")
-for what, text, case in FAULTS:
-    if found and not any(line.startswith(case) for line in cases(found.get("dash") or next(iter(found.values())), text)):
+for what, case, run in refused:
+    if not any(line.startswith(case) for line in run.result()):
         failures.append("not refused: %s" % what)
 if failures:
     print("linux_portable_appimage_test.py: FAILED:\n  " + "\n  ".join(failures))
     sys.exit(1)
-print("linux_portable_appimage_test.py: pass (12 cases under %s, %d planted faults refused)" % (", ".join(found), len(FAULTS)))
+print("linux_portable_appimage_test.py: pass (15 cases under %s, %d planted faults refused)" % (", ".join(found), len(FAULTS)))

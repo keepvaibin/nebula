@@ -8585,6 +8585,9 @@ int main(int argc, char** argv) {
     galaxy::apple::launch_arguments(argc, argv);
 #endif
 #if defined(NEBULA_HOST_NATIVE_APPLE)
+    if (const std::optional<int> code = galaxy::apple::prepare_step(argc, argv)) {
+        return *code;
+    }
     // The first start: the player's disc image becomes the game's data, or the player leaves.
     if (!galaxy::apple::ensure_game_data(argc, argv)) {
         return 0;
