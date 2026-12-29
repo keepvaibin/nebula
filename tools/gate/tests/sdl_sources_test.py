@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
-"""check_sdl_sources_test.py: platform/sdl/check_sdl_sources.py passes this tree and refuses each planted fault: a shared source that
+"""sdl_sources_test.py: platform/sdl/check_sdl_sources.py passes this tree and refuses each planted fault: a shared source that
 the SDL builds or Apple's renderer lack, and code of Windows alone outside its guard. And every script that builds the importer
 gives cargo --locked.
 
-    python -X utf8 -I tools/gate/tests/check_sdl_sources_test.py"""
+    python -X utf8 -I tools/gate/tests/sdl_sources_test.py"""
 import pathlib
 import re
 import shutil
@@ -108,6 +108,6 @@ for path in BUILDS:
     check(unlocked(text.replace(" --locked", "")), "planted: %s without --locked is not refused" % path)
 
 for line in failures:
-    print("check_sdl_sources_test: " + line)
-print("check_sdl_sources_test: %s" % ("FAIL" if failures else "pass"))
+    print("sdl_sources_test: " + line)
+print("sdl_sources_test: %s" % ("FAIL" if failures else "pass"))
 sys.exit(1 if failures else 0)

@@ -26,7 +26,7 @@ import time
 TREE = pathlib.Path(__file__).resolve().parents[1]
 # These always run: a run without one of them proves less than its name says.
 ALWAYS = ("release_check_source", "nasm_build", "release_graph", "release_workflow", "pinned_downloads", "pinned_tools", "github_rule",
-          "release_guard", "release_finish", "preflight", "strictness")
+          "release_guard", "release_finish", "preflight", "strictness", "unit_list_static", "sdl_sources", "apple_workflow")
 # The tree's checks in Python, as the workflows' jobs run them. (console_census.py counts for half a minute and stays in the Linux unit job.)
 CHECKS = (("cast_check", ["tools/verify/cast_check.py", "."]), ("byte_order_check", ["tools/verify/byte_order_check.py", "."]), ("nebula_text --check", ["tools/nebula_text.py", "--check"]),
           ("check_platform_items", ["tools/check_platform_items.py", "."]), ("check_sdl_sources", ["platform/sdl/check_sdl_sources.py", "."]))

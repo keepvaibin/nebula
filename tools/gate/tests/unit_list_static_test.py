@@ -205,6 +205,10 @@ class Reader:
                             items.extend(v for v in scope.get(word, "${%s}" % word).split(";") if v)
                         else:
                             items.append(word)
+                elif rest[:1] == ["RANGE"] and all(n.isdigit() for n in rest[1:]):
+                    numbers = [int(n) for n in rest[1:]]
+                    start, stop, step = numbers if len(numbers) == 3 else (*numbers, 1) if len(numbers) == 2 else (0, numbers[0], 1)
+                    items = [str(n) for n in range(start, stop + 1, step)]
                 else:
                     items = rest
                 for item in items:
@@ -374,6 +378,9 @@ def main():
     planted("tests added in a loop, with arguments", {units: clean(units) + (
         "foreach(part one two)\n  add_test(NAME galaxy_split_${part}_tests COMMAND galaxy_split_tests ${part})\nendforeach()\n")},
         "galaxy_split_one_tests is registered", "galaxy_split_two_tests is registered")
+    planted("tests added by number", {units: clean(units) + (
+        "foreach(part RANGE 1 2)\n  add_test(NAME galaxy_split_${part}_tests COMMAND galaxy_split_tests ${part})\nendforeach()\n")},
+        "galaxy_split_1_tests is registered", "galaxy_split_2_tests is registered")
     planted("a name no file says", {units: clean(units) + "galaxy_test(galaxy_${NOBODY}_tests SOURCES a.cpp)\n"}, "cannot be read")
     planted("a test file nothing reads", {"cmake/new_tests.cmake": "add_test(NAME galaxy_new_tests COMMAND x)\n"},
             "does not read it", extra=["cmake/new_tests.cmake"])
