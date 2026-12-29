@@ -9,19 +9,21 @@
 
 #include <archive.h>
 
-#include <initializer_list>
+#include <string_view>
 
 namespace galaxy::mods {
 
-// True when every format was switched on as asked (ARCHIVE_OK); a reader that answers anything else is not used:
+// Switches on the one format the file's first bytes name: a zip when they name none of the others. Never two at once: libarchive
+// then looks for a zip's end first, and a .rar that keeps a .luma as it is (WinRAR does not pack a zip again) ends like that zip.
+// It would be read as the .luma alone, and what else the .rar holds would never be seen.
+// True when the format was switched on as asked (ARCHIVE_OK); a reader that answers anything else is not used:
 // ARCHIVE_WARN means "using external program".
-inline bool read_mod_archive_formats(archive* reader) {
-    bool ok = true;
-    for (int (*const support)(archive*) : {archive_read_support_format_zip, archive_read_support_format_7zip,
-                                           archive_read_support_format_rar, archive_read_support_format_rar5}) {
-        ok = ok && support(reader) == ARCHIVE_OK;
-    }
-    return ok;
+inline bool read_mod_archive_formats(archive* reader, std::string_view start) {
+    using namespace std::string_view_literals;
+    if (start.starts_with("Rar!\x1A\x07\x00"sv)) return archive_read_support_format_rar(reader) == ARCHIVE_OK;
+    if (start.starts_with("Rar!\x1A\x07\x01\x00"sv)) return archive_read_support_format_rar5(reader) == ARCHIVE_OK;
+    if (start.starts_with("7z\xBC\xAF\x27\x1C"sv)) return archive_read_support_format_7zip(reader) == ARCHIVE_OK;
+    return archive_read_support_format_zip(reader) == ARCHIVE_OK;
 }
 
 }  // namespace galaxy::mods

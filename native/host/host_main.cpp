@@ -7526,7 +7526,9 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
             std::error_code walk_error;
             for (fs::recursive_directory_iterator it(mod.path, walk_error), end; !walk_error && it != end; it.increment(walk_error)) {
                 std::error_code size_error;
-                if (it->is_regular_file(size_error)) bring += it->file_size(size_error);
+                if (!it->is_regular_file(size_error)) continue;
+                // Unreadable, it counts nothing: file_size() then gives the largest number there is.
+                if (const std::uintmax_t size = it->file_size(size_error); !size_error) bring += size;
             }
         }
         if (const std::optional<galaxy::startcheck::MissingPart> part =
