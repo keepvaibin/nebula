@@ -70,6 +70,11 @@ namespace {
     using NebulaSettingsLayout::cMargin;
     using NebulaSettingsLayout::cRowGap;
     using NebulaSettingsLayout::cTabHeight;
+    using NebulaSettingsLayout::cWellBarInset;
+    using NebulaSettingsLayout::cWellEdge;
+    using NebulaSettingsLayout::cWellPadX;
+    using NebulaSettingsLayout::cWellPadY;
+    using NebulaSettingsLayout::cWellRadius;
     const f32 cMaxWidth = 900.0f;  // a wide screen keeps a window that reads as one
     const f32 cMinWindowWidth = 480.0f;  // the tabs and the footer keep their shape down to this
     const f32 cReadableTextDp = 14.0f;  // a row's text on the screen, at the least, unless the player chooses otherwise
@@ -124,8 +129,8 @@ namespace {
     const f32 cLicenseInset = 12.0f;  // the license's window inside the menu's
     const f32 cQuestionHeight = 180.0f;
     const f32 cQuestionMargin = 22.0f;  // the answers from the window's sides and foot
-    const f32 cNoticeHeadSize = 17.0f;  // an update notice's head, and its notes' lines
-    const f32 cNotesPitch = cTextSize * (1.0f + cLineSpace);
+    const f32 cNoticeHeadSize = 17.0f;  // an update notice's head
+    const f32 cNotesPitch = cTextSize * (1.0f + cLineSpace);  // its notes' lines, where they are drawn plain
     const f32 cQuestionRing = 6.4f;     // the window's white ring (measured), inside its edges
     // The Pair Joy-Con question: the letters L and R, the halves (its drawing, cJoyConUnit of the menu's units
     // to its each; NebulaIcons paints them), its text and its answer, as far from each other as the answer is from the
@@ -170,6 +175,8 @@ namespace {
 
     // The quit question's window and text; the game's blue for what is chosen.
     const u32 cFrameRing = NEBULA_RGBA(0xC6, 0xD3, 0xEB, 0xFF);
+    const u32 cWellFill = 0xEAF1FCFF;  // an update's notes: a little fainter than a row's frame, and the line round them
+    const u32 cWellLine = 0xB4C2DEFF;
     const u32 cRule = 0xB4C2DEFF;
     const u32 cTrack = 0x4A527428;
     const u32 cSliderTrack = NEBULA_RGBA(0xCB, 0xD6, 0xEB, 0xFF);
@@ -507,7 +514,7 @@ namespace {
     const s32 cLauncherNotesUnits = 1500;
     const s32 cLauncherNotesShift = 19;  // the notice's view: Up's and Down's steps on its notes, 8 bits (launcher_model.h)
     const s32 cLauncherScreen = (1 << cLauncherNotesShift) - (1 << 8);  // the view's bits that say what shows
-    const f32 cNotesStep = 2.0f;         // the lines such a step moves them: about what a row's step moves the settings' list
+    const f32 cNotesStep = cTextSize * 2.5f;  // such a step, and a notch of the wheel: about a row of the settings' list
 
     // One of a row's buttons: its word, whether it is unavailable, and where it was drawn.
     struct RowButton {
@@ -1098,6 +1105,11 @@ namespace {
         return isIn(cNoEndMarks, c);
     }
 
+    // Whether a line may end between two characters with no space between them (NebulaRichPage's Measure).
+    bool isBreakBetween(char16_t before, char16_t after) {
+        return (isUnspaced(before) || isUnspaced(after)) && !isNoStart(after) && !isNoEnd(before);
+    }
+
     // The text broken into lines no wider than `limit` where it can be: at its spaces (each replaced by the break), and
     // between characters of scripts written without spaces (a break put between them). A word wider than `limit` stays
     // whole on its own line.
@@ -1116,8 +1128,7 @@ namespace {
         for (u32 i = 0; i <= length; i++) {
             const bool end = i == length;
             const char16_t c = end ? 0 : pLines[i];
-            const bool between = !end && i > lineStart && c != u' ' && c != u'\n' && pLines[i - 1] != u' ' &&
-                                 (isUnspaced(c) || isUnspaced(pLines[i - 1])) && !isNoStart(c) && !isNoEnd(pLines[i - 1]);
+            const bool between = !end && i > lineStart && c != u' ' && c != u'\n' && pLines[i - 1] != u' ' && isBreakBetween(pLines[i - 1], c);
             if (!end && c != u' ' && c != u'\n' && !between) {
                 continue;
             }
@@ -1691,6 +1702,9 @@ private:
     // A marked ABOUT page drawn styled: laid out (again for another page or width) and its panes filled; false when it
     // has no marks or more pieces than the panes hold (it is then drawn plain).
     bool fillRichPage(const char16_t* pPage, u32 length, f32 width);
+    // An update notice's notes, a page of their own style in the well's width: false when the panes cannot hold them.
+    bool fillNotes(const char16_t* pNotes, u32 length, f32 well, f32 wellMost);
+    bool layRichPage(const char16_t* pPage, u32 length, f32 width, bool notes);
     bool drawRichPage();
     void hideRichPage();
     static NebulaRichPage::f32 richBox(void* pUser, const char16_t* pText, NebulaRichPage::u32 length, NebulaRichPage::f32 size);
@@ -1819,12 +1833,15 @@ private:
     Window* mQuestionShadow;
     Window* mQuestionPanel;
     TextBox* mQuestionText;
-    // An update notice's notes: cut to their box (drawMenu) and scrolled as the settings' list is, with its state (mScroll).
+    // An update notice's notes in their well: a styled page (mRichRoot), or plain text (mNotes) where that has too many
+    // pieces; cut to the well (drawMenu) and scrolled as the settings' list is, with its state (mScroll).
+    Window* mNotesWellLine = nullptr;
+    Window* mNotesWell = nullptr;
     TextBox* mNotes = nullptr;
     Bar mNotesBar = {};
     NebulaSettingsLayout::Notice mNotice = {};
-    f32 mNotesWidth = 0.0f;
     bool mNotesShown = false;
+    bool mNotesRich = false;
     s32 mNotesSteps = -1;  // the host's steps the scroll has followed (cLauncherNotesShift); -1 none yet
     Window* mProgressTrack;  // a download's bar
     Window* mProgressFill;
@@ -1877,6 +1894,8 @@ private:
     MR::GrowBuffer< char16_t > mRichScratch;
     u32 mRichPageLength;
     f32 mRichWidth;
+    bool mRichNotes;     // laid out as an update's notes, not as an ABOUT page
+    bool mRichHighInks;  // and with HIGH CONTRAST's inks
     bool mRichDrawn;   // the layout is in the panes
     bool mRichStyled;  // this page is shown styled
     Pane* mRichRoot;
@@ -2187,6 +2206,8 @@ NebulaSettingsScreen::NebulaSettingsScreen()
     memset(&mRichScratch, 0, sizeof(mRichScratch));
     mRichPageLength = 0;
     mRichWidth = 0.0f;
+    mRichNotes = false;
+    mRichHighInks = false;
     mRichDrawn = false;
     mRichStyled = false;
     mRichRoot = nullptr;
@@ -2567,12 +2588,16 @@ bool NebulaSettingsScreen::build() {
         return false;
     }
     setTextStyle(mQuestionText, cTextSize + 1.0f, ink().mText, ink().mText, 4);
+    mNotesWellLine = makeWindow(mKits, mQuestionBody, "NsNotesL");
+    mNotesWell = makeWindow(mKits, mQuestionBody, "NsNotesW");
     mNotes = makeText(mKits, mQuestionBody, "NsNotes", cLauncherNotesUnits + 1);
     mNotesBar.mTrack = makeWindow(mKits, mQuestionBody, "NsNotesTr");
     mNotesBar.mThumb = makeWindow(mKits, mQuestionBody, "NsNotesTh");
-    if (mNotes == nullptr || mNotesBar.mTrack == nullptr || mNotesBar.mThumb == nullptr) {
+    if (mNotesWellLine == nullptr || mNotesWell == nullptr || mNotes == nullptr || mNotesBar.mTrack == nullptr || mNotesBar.mThumb == nullptr) {
         return false;
     }
+    paint(mNotesWellLine, cWellLine, cWellLine);
+    paint(mNotesWell, cWellFill, cWellFill);
     setTextStyle(mNotes, cTextSize, ink().mText, ink().mText, 0);
     paint(mNotesBar.mTrack, cTrack, cTrack);
     mProgressTrack = makeWindow(mKits, mQuestionBody, "NsQBarTrack");
@@ -2684,6 +2709,7 @@ void NebulaSettingsScreen::inkTexts() {
     }
     setTextColor(mQuestionText, k.mText, k.mText);
     setTextColor(mNotes, k.mText, k.mText);
+    paint(mNotesWellLine, sHighInks ? k.mSubText : cWellLine, sHighInks ? k.mSubText : cWellLine);
     setTextColor(mRichMeasure, k.mText, k.mText);
     setTextColor(mResultsNumber, k.mSubText, k.mSubText);
     setTextColor(mHdrTitle, k.mText, k.mText);
@@ -3551,10 +3577,25 @@ void NebulaSettingsScreen::fillLauncher(s32 view) {
             }
             MR::Text16 notes;
             const s32 units = NebulaLauncher::readText(1, notes.room(cLauncherNotesUnits + 1), cLauncherNotesUnits + 1);
-            f32 notesHeight = 0.0f;
-            breakLines(mNotes, notes.c_str(), room, &mNotesWidth, &notesHeight);
-            mNotice = NebulaSettingsLayout::notice(cQuestionHeight, most, cPad, height, cQuestionMargin + cButtonHeight,
-                                                   units > 0 ? countLines(notesHeight, cTextSize) : 0, cNotesPitch);
+            const f32 answers = cQuestionMargin + cButtonHeight;
+            const f32 well = panelWidth - cQuestionMargin * 2.0f;
+            const f32 wellMost = NebulaSettingsLayout::noticeWellMost(most, cQuestionMargin, height, answers);
+            f32 content = 0.0f;
+            mNotesRich = units > 0 && fillNotes(notes.c_str(), static_cast< u32 >(units), well, wellMost);
+            if (mNotesRich) {
+                content = mRichLayout->mHeight + cWellPadY * 2.0f;
+            } else if (units > 0) {
+                f32 notesWidth = 0.0f;
+                f32 notesHeight = 0.0f;
+                for (bool scrolls = false;; scrolls = true) {
+                    breakLines(mNotes, notes.c_str(), NebulaSettingsLayout::noticeTextWidth(well, scrolls), &notesWidth, &notesHeight);
+                    content = static_cast< f32 >(countLines(notesHeight, cTextSize)) * cNotesPitch + cWellPadY * 2.0f;
+                    if (scrolls || content <= wellMost) {
+                        break;
+                    }
+                }
+            }
+            mNotice = NebulaSettingsLayout::notice(cQuestionHeight, most, cQuestionMargin, height, answers, content);
         } else {
             setText(mQuestionText, text.c_str());
             measure(mQuestionText, cHomeWidth - 48.0f, &width, &height);
@@ -3578,12 +3619,16 @@ void NebulaSettingsScreen::fillLauncher(s32 view) {
         mQuestion->SetVisible(true);
     }
     mNotesShown = notice && mNotice.mBottom < mNotice.mTop;
-    mNotes->SetVisible(mNotesShown);
+    mNotesWellLine->SetVisible(mNotesShown);
+    mNotesWell->SetVisible(mNotesShown);
+    mNotes->SetVisible(mNotesShown && !mNotesRich);
+    if (mNotesShown && mNotesRich) {
+        mRichRoot->SetVisible(true);
+    }
     if (mNotesShown && mNotesSteps >= 0 && steps != mNotesSteps) {
-        // From the line at rest; placeNotes holds it to the ends.
         mGlide = 0.0f;
-        mScrollTarget = NebulaSettingsLayout::noticeScroll(mScrollTarget, mNotice.mOver, cNotesPitch, false) +
-                        static_cast< f32 >(static_cast< s8 >(steps - mNotesSteps)) * cNotesStep * cNotesPitch;
+        mScrollTarget = NebulaSettingsLayout::noticeScroll(
+            mScrollTarget + static_cast< f32 >(static_cast< s8 >(steps - mNotesSteps)) * cNotesStep, mNotice.mOver);
     }
     mNotesSteps = notice ? steps : -1;
     mHomeView = view;
@@ -3615,11 +3660,10 @@ NebulaRichPage::f32 NebulaSettingsScreen::richWidth(void* pUser, const char16_t*
     return NebulaRichPage::writerAdvance(writer, pText, length, size);
 }
 
-bool NebulaSettingsScreen::fillRichPage(const char16_t* pPage, u32 length, f32 width) {
-    if (mRichLayout == nullptr || !NebulaRichPage::marked(pPage, length)) {
-        return false;
-    }
-    bool same = mRichPageLength == length && mRichWidth == width && mRichPage.mItems != nullptr;
+// `pPage` laid out `width` wide and in the panes, again only when it changed; false when they cannot hold it.
+bool NebulaSettingsScreen::layRichPage(const char16_t* pPage, u32 length, f32 width, bool notes) {
+    bool same = mRichPageLength == length && mRichWidth == width && mRichNotes == notes && mRichHighInks == sHighInks &&
+                mRichPage.mItems != nullptr;
     for (u32 i = 0; same && i < length; i++) {
         same = mRichPage[i] == pPage[i];
     }
@@ -3629,11 +3673,35 @@ bool NebulaSettingsScreen::fillRichPage(const char16_t* pPage, u32 length, f32 w
         pCopy[length] = 0;
         mRichPageLength = length;
         mRichWidth = width;
-        const NebulaRichPage::Measure measuring = {this, richWidth};
-        NebulaRichPage::lay(mRichPage.mItems, length, width, cLicenseTextSize, measuring, mRichLayout);
+        mRichNotes = notes;
+        mRichHighInks = sHighInks;
+        const NebulaRichPage::Measure measuring = {this, richWidth, notes ? isBreakBetween : nullptr};
+        NebulaRichPage::lay(mRichPage.mItems, length, width, notes ? cTextSize : cLicenseTextSize, measuring, mRichLayout);
         mRichDrawn = drawRichPage();
     }
-    if (!mRichDrawn) {
+    return mRichDrawn;
+}
+
+bool NebulaSettingsScreen::fillNotes(const char16_t* pNotes, u32 length, f32 well, f32 wellMost) {
+    if (mRichLayout == nullptr) {
+        return false;
+    }
+    MR::Text16 page;
+    char16_t* const pPage = page.room(length * 4 + 8);
+    const u32 pageLength = NebulaRichPage::fromNotes(pNotes, length, pPage);
+    // The whole well's width, or where they scroll what their scroll bar leaves.
+    for (bool scrolls = false;; scrolls = true) {
+        if (!layRichPage(pPage, pageLength, NebulaSettingsLayout::noticeTextWidth(well, scrolls), true)) {
+            return false;
+        }
+        if (scrolls || mRichLayout->mHeight + cWellPadY * 2.0f <= wellMost) {
+            return true;
+        }
+    }
+}
+
+bool NebulaSettingsScreen::fillRichPage(const char16_t* pPage, u32 length, f32 width) {
+    if (mRichLayout == nullptr || !NebulaRichPage::marked(pPage, length) || !layRichPage(pPage, length, width, false)) {
         return false;
     }
     mQuestionText->SetVisible(false);
@@ -3684,9 +3752,11 @@ bool NebulaSettingsScreen::drawRichPage() {
     u32 overs = 0;
     for (u32 i = 0; i < rLayout.mCount; i++) {
         const NebulaRichPage::Item& rItem = rLayout.mItems[i];
+        // An update's notes are the menu's own text, in its inks; an ABOUT page has its own colours.
+        const u32 color = mRichNotes && (rItem.mColor == NebulaRichPage::cBody || sHighInks) ? ink().mText : rItem.mColor;
         if (rItem.mKind == NebulaRichPage::Item::Box) {
             Window* const pBox = rItem.mOver ? mRichOvers[overs++] : mRichBoxes[boxes++];
-            paint(pBox, rItem.mColor, rItem.mRing);
+            paint(pBox, color, mRichNotes ? color : rItem.mRing);
             shape(pBox, rItem.mX, -rItem.mY, rItem.mW, rItem.mH, rItem.mRadius);
             pBox->SetVisible(true);
             continue;
@@ -3702,7 +3772,7 @@ bool NebulaSettingsScreen::drawRichPage() {
         for (s32 pass = 0; pass < (rItem.mBold ? 2 : 1); pass++) {
             Pane* const pGroup = mRichTextGroups[texts];
             TextBox* const pBox = mRichTexts[texts++];
-            setTextStyle(pBox, rItem.mSize, rItem.mColor, rItem.mColor, 3);
+            setTextStyle(pBox, rItem.mSize, color, color, 3);
             setText(pBox, pCopy);
             f32 width = 0.0f;
             f32 height = 0.0f;
@@ -3733,6 +3803,7 @@ bool NebulaSettingsScreen::drawRichPage() {
 void NebulaSettingsScreen::hideRichPage() {
     if (mRichRoot != nullptr) {
         mRichRoot->SetVisible(false);
+        mRichRoot->mpMove = nullptr;  // an update's notes under a drag
     }
     if (mRichStyled) {
         mRichStyled = false;
@@ -3741,6 +3812,8 @@ void NebulaSettingsScreen::hideRichPage() {
 }
 
 void NebulaSettingsScreen::hideQuestionExtras() {
+    mNotesWellLine->SetVisible(false);
+    mNotesWell->SetVisible(false);
     mNotes->SetVisible(false);
     mNotesBar.mTrack->SetVisible(false);
     mNotesBar.mThumb->SetVisible(false);
@@ -4809,7 +4882,7 @@ void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
         MR::convertScreenPosToLayoutPos(&top, edge);
         edge.y = static_cast< s32 >(NebulaFrameClock::cScreenLines);
         MR::convertScreenPosToLayoutPos(&bottom, edge);
-        wheel = static_cast< f32 >(turn) * __builtin_fabsf(bottom.y - top.y) / 1200.0f;
+        wheel = static_cast< f32 >(turn) * (mHome ? cNotesStep / 120.0f : __builtin_fabsf(bottom.y - top.y) / 1200.0f);
         if (mHome || !hasModLists(rView)) {
             mGlide = 0.0f;
             mScrollTarget -= wheel;
@@ -6896,26 +6969,33 @@ void NebulaSettingsScreen::placeHome() {
     }
 }
 
-// An update notice's notes in their box, scrolled as the settings' list is (placeRows), and their scroll bar.
+// An update notice's notes in their well, scrolled as the settings' list is (placeRows), and their scroll bar.
 void NebulaSettingsScreen::placeNotes() {
     if (!mNotesShown) {
         return;
     }
+    const f32 well = mQuestionPanel->mSize.width - cQuestionMargin * 2.0f;
+    const f32 wellY = (mNotice.mTop + mNotice.mBottom) * 0.5f;
+    const f32 wellHigh = mNotice.mTop - mNotice.mBottom;
+    shape(mNotesWellLine, 0.0f, wellY, well, wellHigh, cWellRadius);
+    shape(mNotesWell, 0.0f, wellY, well - cWellEdge * 2.0f, wellHigh - cWellEdge * 2.0f, cWellRadius - cWellEdge);
     mMaxScroll = mNotice.mOver;
-    mScrollTarget = clamp(mScrollTarget, 0.0f, mMaxScroll);
+    mScrollTarget = NebulaSettingsLayout::noticeScroll(mScrollTarget, mMaxScroll);
     const bool taken = mScrollDrag || mNotesBar.mDrag || mGlide != 0.0f;
-    const f32 goal = NebulaSettingsLayout::noticeScroll(mScrollTarget, mMaxScroll, cNotesPitch, taken);
-    mScroll = mFrame <= 1 || taken || PlayOptionsOf::now().mReduceMotion ? goal : mScroll + (goal - mScroll) * 0.35f;
-    mNotes->mpMove = nullptr;
+    mScroll = mFrame <= 1 || taken || PlayOptionsOf::now().mReduceMotion ? mScrollTarget : mScroll + (mScrollTarget - mScroll) * 0.35f;
+    Pane* const pNotes = mNotesRich ? mRichRoot : mNotes;
+    pNotes->mpMove = nullptr;
     if (mScrollDrag && mHeld) {
         const f32 base = mPressY - mPressScroll;
         if (dragMove(&mListMove, NEBULA_MOVE_DOWN, base + mScroll, base, base + mMaxScroll)) {
-            mNotes->mpMove = &mListMove;
+            pNotes->mpMove = &mListMove;
         }
     }
-    // A line's cell in the middle of its pitch: the box's edges fall between two lines.
-    mNotes->mTranslate = Vec3f(-mNotesWidth * 0.5f, mNotice.mTop + mScroll - (cNotesPitch - cTextSize) * 0.5f, 0.0f);
-    placeBar(mNotesBar, mQuestionPanel->mSize.width * 0.5f - cPad * 0.5f - 2.0f, mNotice.mTop, mNotice.mBottom, mMaxScroll, mScroll);
+    // Plain text's line: its cell in the middle of its pitch.
+    pNotes->mTranslate = Vec3f(-well * 0.5f + cWellPadX, mNotice.mTextTop + mScroll - (mNotesRich ? 0.0f : (cNotesPitch - cTextSize) * 0.5f), 0.0f);
+    pNotes->mScale = Vec2f(1.0f, 1.0f);
+    placeBar(mNotesBar, NebulaSettingsLayout::noticeBarX(well), mNotice.mTop - cWellBarInset, mNotice.mBottom + cWellBarInset, mMaxScroll,
+             mScroll);
 }
 
 // A frame: open or close as the host's menus do (dropping in, rising away), the pointer, the sounds of what changed.
@@ -7181,12 +7261,15 @@ void NebulaSettingsScreen::drawMenu() const {
     }
     if (asking) {
         mQuestion->SetVisible(true);
-        mNotes->SetVisible(false);
+        Pane* const pNotes = mNotesShown ? (mNotesRich ? mRichRoot : mNotes) : nullptr;
+        if (pNotes != nullptr) {
+            pNotes->SetVisible(false);
+        }
         mQuestion->Draw(getLayoutManager()->mDrawInfo);
-        if (mNotesShown) {
-            mNotes->SetVisible(true);
-            const f32 side = mQuestionPanel->mSize.width * 0.5f;
-            drawClipped(mNotes, getLayoutManager()->mDrawInfo, -side, side, mNotice.mTop, mNotice.mBottom);
+        if (pNotes != nullptr) {
+            pNotes->SetVisible(true);
+            const f32 side = mQuestionPanel->mSize.width * 0.5f - cQuestionMargin;
+            drawClipped(pNotes, getLayoutManager()->mDrawInfo, -side, side, mNotice.mTop - cWellEdge, mNotice.mBottom + cWellEdge);
         }
     }
 }

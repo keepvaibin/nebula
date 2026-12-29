@@ -7,7 +7,7 @@
 // The marks, each a control character the description itself never holds (its reader refuses them):
 // - at a line's start, U+0001 then the line's kind: '1' to '3' a heading; 'N', 'T', 'W' a card's label line (note,
 //   tip, warning); 'n', 't', 'w', 'q' a line of a card of that kind ('q' a quote), the lines of one kind in a row
-//   being one card; '-' a line across the page;
+//   being one card; '-' a line across the page; 'u' an item of a list, after its dot (an update's notes: fromNotes);
 // - in a line, U+0002 then a mark's letter opens it and U+0003 closes the last one open: 'b' bold, 'i' italic, 's'
 //   struck, 'c' code, 'l' a link's label, 'k' and six hex digits a colour, 'g' and a digit (0 to 6) a badge of that
 //   colour (rich_text.h kBadgeColors' order).
@@ -113,6 +113,12 @@ namespace NebulaRichPage {
     const f32 cThinLine = 0.075f;   // those lines' thickness, for the size (at least cThinnest)
     const f32 cThinnest = 1.0f;
     const f32 cRuleHeight = 1.5f;
+    // A list's item: its dot, and its lines all beginning at cBulletIndent, set a little closer than a paragraph's.
+    const f32 cBulletDot = 3.8f;
+    const f32 cBulletLeft = 8.0f;     // the dot from the page's left
+    const f32 cBulletIndent = 21.0f;
+    const f32 cBulletLine = 1.38f;    // a line's height for its letters' size
+    const f32 cBulletGap = 5.0f;      // room under an item
 
     enum Flag {
         FlagBold = 1,
@@ -144,10 +150,12 @@ namespace NebulaRichPage {
     };
 
     // A text's advance at a size, as the menu's font draws it: from where its first letter starts to where a letter
-    // after it would (writerAdvance).
+    // after it would (writerAdvance). mBreaks: whether a line may end between two characters with no space between them
+    // (Japanese); without it lines end only at spaces, or where a word fills one.
     struct Measure {
         void* mUser;
         f32 (*mWidth)(void* pUser, const char16_t* pText, u32 length, f32 size);
+        bool (*mBreaks)(char16_t before, char16_t after) = nullptr;
     };
 
     // The menu's text writer (TextWriterBase) measures letters as a box from the first one's left to the last one's
@@ -191,7 +199,7 @@ namespace NebulaRichPage {
         bool mFull;  // more pieces than cMostItems: the page is to be shown plain
     };
 
-    enum LineKind { LinePlain, LineHeading, LineCardLabel, LineCard, LineRule };
+    enum LineKind { LinePlain, LineHeading, LineCardLabel, LineCard, LineRule, LineBullet };
 
     // A line's kind from its mark (*pFrom past it), its heading's level (0 to 2) and its card's kind (0 to 3).
     inline LineKind lineKind(const char16_t* pText, u32 begin, u32 end, u32* pFrom, u32* pLevel, u32* pCard) {
@@ -214,6 +222,7 @@ namespace NebulaRichPage {
         case u'w': *pCard = 2; return LineCard;
         case u'q': *pCard = 3; return LineCard;
         case u'-': return LineRule;
+        case u'u': return LineBullet;
         default: return LinePlain;
         }
     }
@@ -396,8 +405,8 @@ namespace NebulaRichPage {
                 mY += mBody * cHeadingBefore;
             }
             mSize = kind == LineHeading ? mBody * cHeadingScale[level] : mBody;
-            mLineHeight = mSize * cLineGap;
-            mIndent = inCard ? cCardBar + cCardPad : 0.0f;
+            mLineHeight = mSize * (kind == LineBullet ? cBulletLine : cLineGap);
+            mIndent = inCard ? cCardBar + cCardPad : kind == LineBullet ? cBulletIndent : 0.0f;
             mRight = inCard ? mWidth - cCardPad : mWidth;
             mBaseColor = kind == LineHeading ? cStrong : kind == LineCardLabel ? cCardLabel[card] : cBody;
             mBaseBold = kind == LineHeading || kind == LineCardLabel;
@@ -406,6 +415,9 @@ namespace NebulaRichPage {
             if (blank) {
                 mY += mBody * cBlankLine;
                 return;
+            }
+            if (kind == LineBullet) {
+                box(cBulletLeft + cBulletDot * 0.5f, centre(), cBulletDot, cBulletDot, cBulletDot * 0.5f, mBaseColor, mBaseColor, false);
             }
             Look open[cMostOpen + 1];
             u32 depth = 0;
@@ -475,6 +487,9 @@ namespace NebulaRichPage {
                 i = stop;
             }
             newLine();
+            if (kind == LineBullet) {
+                mY += cBulletGap;
+            }
         }
 
         // The longest start of text[begin, end) no wider than `room` at `size`: at least one character.
@@ -543,7 +558,8 @@ namespace NebulaRichPage {
                         wordEnd--;
                     }
                 } else {
-                    while (wordEnd < end && mText[wordEnd] != u' ') {
+                    while (wordEnd < end && mText[wordEnd] != u' ' &&
+                           !(wordEnd > word && mMeasure.mBreaks != nullptr && mMeasure.mBreaks(mText[wordEnd - 1], mText[wordEnd]))) {
                         wordEnd++;
                     }
                 }
@@ -658,6 +674,9 @@ namespace NebulaRichPage {
                     pOut[out++] = u'-';
                     pOut[out++] = u'-';
                     pOut[out++] = u'-';
+                } else if (i + 1 < length && pText[i + 1] == u'u') {
+                    pOut[out++] = u'-';
+                    pOut[out++] = u' ';
                 }
                 i++;  // the line's kind
                 continue;
@@ -679,6 +698,91 @@ namespace NebulaRichPage {
                 continue;
             }
             pOut[out++] = c;
+        }
+        return out;
+    }
+
+    // An update's notes, the plain text they are kept as (update.cpp plain_notes), as a page: a line that begins with "- "
+    // or "* " an item of a list (an indented line right after it is more of it), a short line that ends in a colon a bold
+    // label, any other line a paragraph's. One blank line between two of a different kind, none between two items. Into
+    // pOut, room for 4 * length + 8; the page's length.
+    const u32 cLabelMost = 48;  // a label's characters
+
+    inline bool isLabel(const char16_t* pText, u32 length) {
+        if (length < 2 || length > cLabelMost || (pText[length - 1] != u':' && pText[length - 1] != 0xFF1A)) {
+            return false;
+        }
+        for (u32 i = 0; i + 2 < length; i++) {
+            if (pText[i] == u':' && pText[i + 1] == u'/' && pText[i + 2] == u'/') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    inline u32 fromNotes(const char16_t* pText, u32 length, char16_t* pOut) {
+        enum Kind { None, Words, Label, Bullet };
+        Kind before = None;
+        bool blank = false;
+        u32 out = 0;
+        u32 at = 0;
+        while (at < length) {
+            u32 end = at;
+            while (end < length && pText[end] != u'\n') {
+                end++;
+            }
+            u32 from = at;
+            u32 to = end;
+            while (from < to && pText[from] <= u' ') {
+                from++;
+            }
+            while (to > from && pText[to - 1] <= u' ') {
+                to--;
+            }
+            const bool indented = from > at;
+            at = end + 1;
+            if (from == to) {
+                blank = true;
+                continue;
+            }
+            Kind kind = Words;
+            bool more = false;
+            if (to - from > 2 && (pText[from] == u'-' || pText[from] == u'*') && pText[from + 1] == u' ') {
+                kind = Bullet;
+                from += 2;
+                while (from < to && pText[from] <= u' ') {
+                    from++;
+                }
+            } else if (indented && before == Bullet && !blank) {
+                kind = Bullet;
+                more = true;
+                pOut[out++] = u' ';
+            } else if ((before != Words || blank) && isLabel(pText + from, to - from)) {
+                kind = Label;
+            }
+            if (!more) {
+                if (before != None) {
+                    pOut[out++] = u'\n';
+                    if (kind != before || kind == Label || (kind == Words && blank)) {
+                        pOut[out++] = u'\n';
+                    }
+                }
+                if (kind == Bullet) {
+                    pOut[out++] = cLineMark;
+                    pOut[out++] = u'u';
+                } else if (kind == Label) {
+                    pOut[out++] = cOpenMark;
+                    pOut[out++] = u'b';
+                }
+            }
+            for (u32 i = from; i < to; i++) {
+                pOut[out++] = pText[i] < u' ' ? u' ' : pText[i];  // no mark of its own
+            }
+            if (kind == Label) {
+                pOut[out++] = cCloseMark;
+            }
+            before = kind;
+            blank = false;
         }
         return out;
     }

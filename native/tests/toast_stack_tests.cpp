@@ -109,7 +109,7 @@ namespace {
                     for (s32 lines = 0; lines <= longest; lines++) {
                         const f32 menuHeight = rScreen.mHeight / rScreen.mZoom;
                         const f32 wide = Menu::noticeWidth(rScreen.mWidth / rScreen.mZoom);
-                        const f32 high = Menu::notice(216.0f, menuHeight - Menu::cMargin * 2.0f, 26.0f, 17.0f, 52.0f, lines, 15.0f).mHeight;
+                        const f32 high = Menu::notice(180.0f, menuHeight - Menu::cMargin * 2.0f, 22.0f, 17.0f, 52.0f, lines > 0 ? static_cast< f32 >(lines) * 20.25f + 16.0f : 0.0f).mHeight;
                         f32 needs[3];
                         f32 widths[3];
                         for (s32 i = 0; i < count; i++) {

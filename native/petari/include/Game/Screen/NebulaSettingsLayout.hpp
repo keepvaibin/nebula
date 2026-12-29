@@ -157,10 +157,19 @@ namespace NebulaSettingsLayout {
         return over * (at < 0.0f ? 0.0f : at > 1.0f ? 1.0f : at);
     }
 
-    // An update's notice, its window's middle at 0 and up positive: its head `head` high, `lines` lines of notes `pitch`
-    // apart, and its answers `answers` high with the margin under them. The window is `least` high at the least and grows
-    // to `most`; notes too long for that show as many whole lines as fit, and scroll `mOver`.
-    const f32 cNoticeGap = 12.0f;  // the notes from the head and from the answers
+    // An update's notice, its window's middle at 0 and up positive: its head `head` high, its notes in a well (a panel set
+    // into the window), and its answers `answers` high with the margin under them. `content` is the notes' height with
+    // the well's padding above and below them; 0 for none, and no well. The window is `least` high at the least and grows
+    // to `most`; notes too long for that scroll `mOver` under the well's edges.
+    const f32 cNoticeGap = 12.0f;      // the well from the answers
+    const f32 cNoticeHeadGap = 9.0f;   // and from the head's line, whose letters are lower than it: as far to the eye
+    const f32 cWellPadX = 15.0f;   // the notes from the well's sides, and from its top and foot at the scroll's ends
+    const f32 cWellPadY = 8.0f;
+    const f32 cWellRadius = 10.0f;
+    const f32 cWellEdge = 1.0f;    // its line round it, which the notes scroll under
+    const f32 cWellBarInset = 10.0f;  // their scroll bar from its right, its top and its foot
+    const f32 cWellLeast = 32.0f;  // it holds a line of notes on any screen
+    const f32 cBarGutter = cBarWidth + 10.0f;  // what the notes leave their scroll bar
     // Its window's width on a screen `screen` wide: three answers side by side, each with its words whole (German's Skip
     // this version is the longest), and no wider than the screen's margins leave.
     const f32 cNoticeWidth = 540.0f;
@@ -168,30 +177,46 @@ namespace NebulaSettingsLayout {
         const f32 room = screen - cMargin * 2.0f;
         return room < cNoticeWidth ? room : cNoticeWidth;
     }
+    // How wide the notes' lines run in a well `well` wide, and their scroll bar's middle from the well's middle.
+    inline f32 noticeTextWidth(f32 well, bool scrolls) {
+        return well - cWellPadX * 2.0f - (scrolls ? cBarGutter : 0.0f);
+    }
+    inline f32 noticeBarX(f32 well) {
+        return well * 0.5f - cWellBarInset - cBarWidth * 0.5f;
+    }
+    // The highest the well gets in a window `most` high.
+    inline f32 noticeWellMost(f32 most, f32 pad, f32 head, f32 answers) {
+        const f32 room = most - pad - head - cNoticeHeadGap - cNoticeGap - answers;
+        return room > cWellLeast ? room : cWellLeast;
+    }
     struct Notice {
         f32 mHeight;
-        f32 mHeadY;   // the head's middle
-        f32 mTop;     // the notes' box
+        f32 mHeadY;    // the head's middle
+        f32 mTop;      // the well
         f32 mBottom;
+        f32 mTextTop;  // the notes' first line's top with nothing scrolled
         f32 mOver;
     };
-    inline Notice notice(f32 least, f32 most, f32 pad, f32 head, f32 answers, s32 lines, f32 pitch) {
-        const f32 around = pad + head + answers + cNoticeGap * (lines > 0 ? 2.0f : 1.0f);
-        const s32 room = static_cast< s32 >((most - around) / pitch + 0.001f);
-        const s32 fits = room > 1 ? room : 1;
-        const s32 shown = lines < fits ? lines : fits;
-        const f32 needed = around + pitch * static_cast< f32 >(shown);
+    inline Notice notice(f32 least, f32 most, f32 pad, f32 head, f32 answers, f32 content) {
+        const bool notes = content > 0.0f;
+        const f32 around = pad + head + answers + cNoticeGap + (notes ? cNoticeHeadGap : 0.0f);
+        const f32 room = noticeWellMost(most, pad, head, answers);
+        const f32 shown = content < room ? content : room;
+        const f32 needed = around + (notes ? shown : 0.0f);
         Notice out;
         out.mHeight = needed > least ? needed : least;
-        out.mHeadY = needed * 0.5f - pad - head * 0.5f;
-        out.mTop = out.mHeadY - head * 0.5f - cNoticeGap;
-        out.mBottom = out.mTop - pitch * static_cast< f32 >(shown);
-        out.mOver = pitch * static_cast< f32 >(lines - shown);
+        // With notes the head and the answers keep their places and the well fills what is between; without, the head is in
+        // the middle of what the answers leave.
+        out.mHeadY = (notes ? out.mHeight : needed) * 0.5f - pad - head * 0.5f;
+        out.mTop = out.mHeadY - head * 0.5f - cNoticeHeadGap;
+        out.mBottom = notes ? -out.mHeight * 0.5f + answers + cNoticeGap : out.mTop;
+        out.mOver = notes ? content - shown : 0.0f;
+        // Short notes in the middle of a well higher than they are.
+        out.mTextTop = out.mTop - (notes ? cWellPadY + (out.mTop - out.mBottom - shown) * 0.5f : 0.0f);
         return out;
     }
-    // Its notes' scroll, held to their ends; at rest no line is cut at the box's edges.
-    inline f32 noticeScroll(f32 scroll, f32 over, f32 pitch, bool moving) {
-        const f32 held = scroll < 0.0f ? 0.0f : scroll > over ? over : scroll;
-        return moving ? held : pitch * static_cast< f32 >(static_cast< s32 >(held / pitch + 0.5f));
+    // Its notes' scroll, held to their ends.
+    inline f32 noticeScroll(f32 scroll, f32 over) {
+        return scroll < 0.0f ? 0.0f : scroll > over ? over : scroll;
     }
 }  // namespace NebulaSettingsLayout

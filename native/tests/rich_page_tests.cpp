@@ -292,6 +292,79 @@ int main() {
         expect(std::u16string(out, n) == u"Title\nNote\nA B C D\n---", "a page drawn plain loses its marks");
     }
 
+    // A list's items: a dot, every line of an item beginning at the same place right of it, and room between two items.
+    // 121 wide leaves an item 100: twenty letters.
+    {
+        lay(u"\u0001uaaaa bbbb cccc dddd eeee\n\u0001uffff\ngggg", 121.0f);
+        const Item* const first = starting(u"aaaa");
+        const Item* const second = starting(u"eeee");
+        const Item* const next = starting(u"ffff");
+        const Item* const after = starting(u"gggg");
+        const Item* const dot = nth(K::Box, 0);
+        const Item* const dotNext = nth(K::Box, 1);
+        expect(first != nullptr && second != nullptr && next != nullptr && after != nullptr && dot != nullptr && dotNext != nullptr && sLayout.mCount == 6 &&
+                   sLayout.mBoxes == 2 && sLayout.mTexts == 4,
+               "two items: two dots, three lines, and the line after them");
+        if (sFailures == 0) {
+            const float high = 10.0f * cBulletLine;
+            expect(near(dot->mX - dot->mW * 0.5f, cBulletLeft) && near(dot->mW, cBulletDot) && near(dot->mH, cBulletDot) &&
+                       near(dot->mRadius, cBulletDot * 0.5f) && dot->mColor == cBody && dot->mColor == first->mColor,
+                   "an item's dot, round and in its text's colour, in from the page's left");
+            expect(near(dot->mY, first->mY) && near(dot->mY, high * 0.5f) && near(dotNext->mY, next->mY), "it is at the middle of its first line's capitals");
+            expect(dot->mX + dot->mW * 0.5f < cBulletIndent - 4.0f, "and clear of the text");
+            expect(near(first->mX, cBulletIndent) && near(second->mX, cBulletIndent) && near(next->mX, cBulletIndent),
+                   "an item's second line begins under its first letter");
+            expect(near(second->mY - first->mY, high), "its lines are close together");
+            expect(near(next->mY - second->mY, high + cBulletGap), "and further from the next item's");
+            expect(near(after->mX, 0.0f) && near(after->mY, high * 3.0f + cBulletGap * 2.0f + 7.5f) && near(sLayout.mHeight, high * 3.0f + cBulletGap * 2.0f + 15.0f),
+                   "the page goes on at its left under them");
+        }
+        lay(u"\u0001u");
+        expect(sLayout.mCount == 0, "an item without words has no dot");
+
+        // Text without spaces wraps at any character, or where the caller lets it; its lines hold the indent too.
+        lay(u"\u0001uabcdefghijklmnopqrstuvwxyz", 121.0f);
+        expect(nth(K::Text, 1) != nullptr && words(*nth(K::Text, 0)) == u"abcdefghijklmnopqrst" && near(nth(K::Text, 1)->mX, cBulletIndent), "an item's long word");
+        sText = u"\u0001uab \u3042\u3044\u3046\u3048\u304A\u304B\u304D\u304F\u3051\u3053\u3055\u3057\u3059\u305B\u305D\u305F\u3064\u3002\u3066\u3068";
+        const Measure breaking = {nullptr, halfWide, [](char16_t, char16_t after16) { return after16 >= 0x3040 && after16 < 0x3100; }};
+        NebulaRichPage::lay(sText.c_str(), static_cast< unsigned >(sText.size()), 121.0f, 10.0f, breaking, &sLayout);
+        expect(sLayout.mTexts == 2 && words(*nth(K::Text, 0)).size() == 19 && words(*nth(K::Text, 1)).substr(0, 2) == u"\u3064\u3002" &&
+                   near(nth(K::Text, 1)->mX, cBulletIndent),
+               "Japanese fills the line after a word, and a full stop stays with its letter");
+
+        const std::u16string marked = u"\u0001uOne\n\u0001uTwo";
+        char16_t out[32];
+        const unsigned n = unmark(marked.c_str(), static_cast< unsigned >(marked.size()), out);
+        expect(std::u16string(out, n) == u"- One\n- Two", "a list drawn plain has dashes");
+    }
+
+    // An update's notes, plain text, as a page.
+    {
+        const auto page = [](const std::u16string& rNotes) {
+            std::u16string out(rNotes.size() * 4 + 8, u' ');
+            out.resize(fromNotes(rNotes.c_str(), static_cast< unsigned >(rNotes.size()), &out[0]));
+            return out;
+        };
+        const std::u16string label = u"\u0002bNew in 2.0.2:\u0003";
+        expect(page(u"Faster.\n\nNew in 2.0.2:\n\n- One\n- Two\n\nFree.") == u"Faster.\n\n" + label + u"\n\n\u0001uOne\n\u0001uTwo\n\nFree.",
+               "a sentence, a label, a list and a last line");
+        expect(page(u"New in 2.0.2:\n- One\n\n* Two\nFree.\n\n\n") == label + u"\n\n\u0001uOne\n\u0001uTwo\n\nFree.", "the same room however the notes were spaced");
+        expect(page(u"- One\n  and more\n  - Two") == u"\u0001uOne and more\n\u0001uTwo", "an indented line is more of its item");
+        expect(page(u"One.\nTwo.\n\nThree.") == u"One.\nTwo.\n\nThree.", "lines and paragraphs stay as they are");
+        expect(page(u"\u5909\u66F4\u70B9\uFF1A\n- \u6C34") == u"\u0002b\u5909\u66F4\u70B9\uFF1A\u0003\n\n\u0001u\u6C34", "a label with Japanese's colon");
+        expect(page(u"See https://a.b:\n- One") == u"See https://a.b:\n\n\u0001uOne", "an address is no label");
+        expect(page(std::u16string(48, u'a') + u":") == std::u16string(48, u'a') + u":", "nor is a long sentence");
+        expect(page(u"It runs on Windows and\nlooks like this:") == u"It runs on Windows and\nlooks like this:", "nor is a paragraph's last line");
+        expect(page(u"\u0001uA \u0002bB\u0003\r\n\t-\n-5 degrees") == u"uA  bB\n-\n-5 degrees", "notes plant no marks, and a dash alone is no item");
+        expect(page(u"").empty() && page(u"\n \n").empty(), "no notes, no page");
+        // The room the caller gives is enough for the notes that grow the most.
+        std::u16string worst;
+        for (unsigned i = 0; i < 400; i++) {
+            worst += i % 2 == 0 ? u"- a\n" : u"b:\n";
+        }
+        expect(page(worst).size() <= worst.size() * 4 + 8 && page(u"a:").size() <= 16, "the page's room");
+    }
+
     if (sFailures != 0) {
         std::fprintf(stderr, "rich page tests FAILED (%d)\n", sFailures);
         return 1;
