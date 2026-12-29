@@ -11,6 +11,11 @@ namespace MR {
     // The sound test (tests/engine/message-sound-tags, P-201): a text of ten sound tags in the balloon's text box, walked
     // once by the step's sound pass, plays each one. 0 when all ten played (and ten were counted).
     u32 checkSoundTags();
+    // The talk voice test (tests/engine/talk-voices, GitHub 137): the game's messages whose talk voice number is neither
+    // none (0, -1) nor a voice of the list, each silent when it is talked.
+    u32 checkTalkSounds();
+    // The voice of the game message of that number, started as its talk starts it; returns the number (-1 none).
+    s32 startMessageTalkSound(u32 index);
     // The screen test (tests/engine/screen-texts*): every message of every language through each screen's path on runs:
     // the text without its tags (the settings menu, NebulaText, the host's names), the staff roll's columns, the
     // achievement toast, the tap prompt and NebulaUi's word wrap (by a width of 7 an item: a box's text is set through

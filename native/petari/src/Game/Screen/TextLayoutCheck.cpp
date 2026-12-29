@@ -4,7 +4,11 @@
 #include "Game/Screen/NebulaUi.hpp"
 #include "Game/Screen/ReplaceTagProcessor.hpp"
 #include "Game/Screen/TitleSequenceProduct.hpp"
+#include "Game/Sound/SoundID.hpp"
+#include "Game/GameAudio/AudTalkSoundData.hpp"
+#include "Game/NPC/TalkMessageInfo.hpp"
 #include "Game/System/AssetFolder.hpp"
+#include "Game/System/GameSystemObjHolder.hpp"
 #include "Game/System/Language.hpp"
 #include "Game/System/LayoutHolder.hpp"
 #include "Game/System/MessageHolder.hpp"
@@ -17,7 +21,9 @@
 #include "Game/Util/LayoutUtil.hpp"
 #include "Game/Util/MessageTag.hpp"
 #include "Game/Util/MessageUtil.hpp"
+#include "Game/Util/SoundUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/SystemUtil.hpp"
 #include "Game/Util/TextRunBuffer.hpp"
 #include "Game/Util/TextRuns.hpp"
 #include "Game/Util/TextString.hpp"
@@ -310,6 +316,29 @@ namespace {
 }  // namespace
 
 namespace MR {
+    u32 checkTalkSounds() {
+        const MessageData* const pData = MR::getGameSystemObjHolder()->mMessageHolder->mGameMessageData;
+        u32 silent = 0;
+        for (u32 i = 0; i < pData->getMessageNum(); i++) {
+            TalkMessageInfo info;
+            if (pData->getMessage(&info, i) && info.mSoundId != -1 && info.mSoundId != 0 && AudTalkSoundData::getSoundIDFromTalkSoundNo(info.mSoundId).isAnonymous()) {
+                silent++;
+            }
+        }
+        nebula_log("talk voices: %u of %u messages name no voice\n", silent, pData->getMessageNum());
+        return silent;
+    }
+
+    s32 startMessageTalkSound(u32 index) {
+        const MessageData* const pData = MR::getGameSystemObjHolder()->mMessageHolder->mGameMessageData;
+        TalkMessageInfo info;
+        if (!pData->getMessage(&info, index)) {
+            return -1;
+        }
+        MR::startTalkSound(info.mSoundId, nullptr);
+        return info.mSoundId;
+    }
+
     u32 checkSoundTags() {
         Ui::TextBox* const pBox = findBalloonBox();
         if (pBox == nullptr) {

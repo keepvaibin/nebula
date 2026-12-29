@@ -46,8 +46,8 @@ pub const GROUP_FONT: u8 = 10;
 pub const GROUP_SYSTEM: u8 = 255;
 pub const SYSTEM_RUBY: u16 = 2;
 
-/// A message's settings past its words. The disc's are bytes (sound, area and already-read signed) and a u16 camera set;
-/// here every id is 32 bits (P-192).
+/// A message's settings past its words. The disc's are bytes (area and already-read signed; the talk sound 0 to 254, its
+/// 255 none) and a u16 camera set; here every id is 32 bits, -1 for none (P-192).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Message {
     pub text: u32,
@@ -60,13 +60,23 @@ pub struct Message {
     pub already_read: i32,
 }
 
+/// A talk voice's number as 32 bits. Files made before 2.0.3 read the disc's byte signed, so they hold the voices 128
+/// to 254 as -128 to -2: those numbers are the voices 256 up from them.
+pub fn voice(sound: i32) -> i32 {
+    if (-128..=-2).contains(&sound) {
+        sound + 256
+    } else {
+        sound
+    }
+}
+
 impl Message {
     /// From a BMG's INF1 entry: the camera set and the six bytes after it.
     pub fn from_disc(text: u32, camera_set: u16, b: &[u8]) -> Message {
         Message {
             text,
             camera_set: u32::from(camera_set),
-            sound: i32::from(b[0] as i8),
+            sound: if b[0] == 0xFF { -1 } else { i32::from(b[0]) },
             camera: b[1],
             talk: b[2],
             balloon: b[3],
@@ -78,7 +88,11 @@ impl Message {
     /// The disc's camera set and six bytes for these settings, or None when one does not fit them.
     pub fn disc_form(&self) -> Option<(u16, [u8; 6])> {
         let small = |v: i32| i8::try_from(v).ok().map(|v| v as u8);
-        Some((u16::try_from(self.camera_set).ok()?, [small(self.sound)?, self.camera, self.talk, self.balloon, small(self.area)?, small(self.already_read)?]))
+        let sound = match voice(self.sound) {
+            -1 => 0xFF,
+            v => u8::try_from(v).ok().filter(|&v| v != 0xFF)?,
+        };
+        Some((u16::try_from(self.camera_set).ok()?, [sound, self.camera, self.talk, self.balloon, small(self.area)?, small(self.already_read)?]))
     }
 }
 
@@ -493,7 +507,7 @@ impl Nmsg {
             nmsg.messages.push(Message {
                 text,
                 camera_set: le32(bytes, at + 16)?,
-                sound: id(0)?,
+                sound: voice(id(0)?),
                 camera: flags[0],
                 talk: flags[1],
                 balloon: flags[2],
@@ -758,6 +772,33 @@ mod tests {
         .concat();
         out.extend_from_slice(&flw);
         out
+    }
+
+    #[test]
+    fn a_talk_voice_past_127_keeps_its_number() {
+        // "Please..." is voice 153 of the game's list; 255 is none.
+        let voiced = Message::from_disc(0, 0, &[153, 0, 0, 0, 0xFF, 0xFF]);
+        assert_eq!((voiced.sound, voiced.area, voiced.already_read), (153, -1, -1));
+        assert_eq!(voiced.disc_form().unwrap().1, [153, 0, 0, 0, 0xFF, 0xFF]);
+        let silent = Message::from_disc(0, 0, &[0xFF, 0, 0, 0, 0, 0]);
+        assert_eq!(silent.sound, -1);
+        assert_eq!(silent.disc_form().unwrap().1[0], 0xFF);
+    }
+
+    #[test]
+    fn a_file_made_before_2_0_3_keeps_its_talk_voices() {
+        let mut old = Message::from_disc(0, 0, &[0, 0, 0, 0, 0, 0]);
+        for (held, byte) in [(-103, 153u8), (-128, 128), (-2, 254), (-1, 255), (127, 127)] {
+            old.sound = held;
+            assert_eq!(old.disc_form().unwrap().1[0], byte);
+        }
+        old.sound = -129;
+        assert_eq!(old.disc_form(), None);
+        // Its cooked file read back holds the voice's own number, and is written again with it.
+        let mut nmsg = Nmsg::from_disc(&disc()).unwrap();
+        nmsg.messages[0].sound = -103;
+        let back = Nmsg::from_nmsg(&nmsg.to_bytes().unwrap()).unwrap();
+        assert_eq!(back.messages[0].sound, 153);
     }
 
     #[test]

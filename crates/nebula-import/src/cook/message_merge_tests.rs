@@ -257,3 +257,15 @@ fn tag_words_are_the_sdk_table() {
         }
     }
 }
+
+#[test]
+fn a_talk_voice_written_as_before_2_0_3_is_taken() {
+    let (file, table) = game();
+    let json = br#"{"lines":{"Mod_Old":{"default":"x","sound":-103},"Mod_New":{"default":"y","sound":153}}}"#;
+    let (file, table) = merge(&file, &table, json, "UsEnglish").unwrap();
+    let nmsg = Nmsg::from_nmsg(&file).unwrap();
+    let ids = Ids::read(&table).unwrap();
+    for id in ["Mod_Old", "Mod_New"] {
+        assert_eq!(nmsg.messages[ids.by_id[id] as usize].sound, 153, "{id}");
+    }
+}

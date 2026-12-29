@@ -1,0 +1,85 @@
+{
+  "harness": 1,
+  "name": "talk-voices",
+  "about": "Every message's talk voice is a voice of the game's list, and Rosalina's \"Please...\" (message 247) is heard. The disc's number is 0 to 254: read as a signed byte, the 90 messages of the voices from 128 up were silent (GitHub 137). The flip panel's chime (an ME phrase) is heard too.",
+  "disc": "RMGE01",
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "settings": [
+    "GALAXY_AUDIO_MUSIC_GAIN=0.0",
+    "GALAXY_AUDIO_AMBIENCE_GAIN=0.0"
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 300,
+      "call": "MR::checkTalkSounds",
+      "signature": "u32()",
+      "args": [],
+      "fact": "talk.silent"
+    },
+    {
+      "at": 420,
+      "call": "MR::startMessageTalkSound",
+      "signature": "s32(u32)",
+      "args": [
+        247
+      ],
+      "fact": "talk.please"
+    },
+    {
+      "at": 600,
+      "call": "MR::startSystemME",
+      "signature": "void(const char *)",
+      "args": [
+        "ME_FLIP_PANEL_ON"
+      ]
+    },
+    {
+      "at": 720,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "talk.silent",
+      "is": 0
+    },
+    {
+      "fact": "talk.please",
+      "is": 153
+    },
+    {
+      "sound": [
+        360,
+        419
+      ],
+      "rms": [
+        -120,
+        -35
+      ]
+    },
+    {
+      "sound": [
+        422,
+        470
+      ],
+      "rms": [
+        -30,
+        -3
+      ]
+    },
+    {
+      "sound": [
+        602,
+        660
+      ],
+      "rms": [
+        -30,
+        -3
+      ]
+    }
+  ]
+}

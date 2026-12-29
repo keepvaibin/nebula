@@ -40,7 +40,7 @@
 //! near_player, switch_a, switch_b, player_normal, player_bee, player_boo, power_star_appeared, already_done, player_luigi,
 //! galaxy_result, time_keep_demo, message_read (TalkNodeCtrl's BranchKind and EventKind, in their order).
 
-use super::message::{Message, Nmsg, Node, NONE};
+use super::message::{voice, Message, Nmsg, Node, NONE};
 use super::table::{column_hash, Cell, Kind, TableIr};
 use anyhow::{bail, Context, Result};
 use serde_json::{Map, Value};
@@ -624,7 +624,7 @@ pub fn merge(message_file: &[u8], id_table: &[u8], json: &[u8], language: &str) 
                     "camera" => record.camera = named(&CAMERA_TYPES, value, &what)?,
                     "balloon" => record.balloon = small_number(value, &what, 0, 255)? as u8,
                     "camera_set" => record.camera_set = small_number(value, &what, 0, i64::from(u32::MAX))? as u32,
-                    "sound" => record.sound = small_number(value, &what, -1, i64::from(i32::MAX))? as i32,
+                    "sound" => record.sound = voice(small_number(value, &what, -128, i64::from(i32::MAX))? as i32),
                     "area" => record.area = small_number(value, &what, -1, i64::from(i32::MAX))? as i32,
                     "already_read" => record.already_read = small_number(value, &what, -1, ALREADY_READ_IDS - 1)? as i32,
                     _ => {} // words by language, and like
