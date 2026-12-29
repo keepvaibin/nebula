@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-12-28 18:02. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-12-28 18:14. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 167 of 173 (97%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -548,7 +548,7 @@ No tool was mended.
 - 2026-12-17 D-28: Compressed shader programs (locked decision 6.1, miniz in runtime/src/render) are waived for v2: shader programs ship as they are built (because the owner's sign-off of 2026-12-17 (UNIFIED-DIRECTIVE-2026-12-17, item 4) waives the optional extra)
 - 2026-12-17 D-28: BC6H sky transcoding (locked decision 6.3) is waived for v2 (because the owner's sign-off of 2026-12-17 waives it; Agent 2's retirement of the dead sky (A-002, C-02) takes its place)
 
-## Checks changed during the run (572)
+## Checks changed during the run (574)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -1122,6 +1122,8 @@ No tool was mended.
 - 2026-12-28 v2.0.2 tools/gate/tests/release_finish_test.py: the stand-in GitHub knows join runs and deletes, the join test runs both steps with a stand-in gh, and new cases for the checkout, Authenticode, leftover files, retries and a failed join (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
 - 2026-12-28 v2.0.2 tools/gate/tests/pinned_tools_test.py: the stand-in curl also writes down its options, and new cases for the options and for denoiser_plan.py's tries and sign-in (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
 - 2026-12-28 v2.0.2 tools/release_verdict.py: a beta package is asked for no case that plays mods (selector mods/...) (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 order13-7 tools/gate/tests/release_guard_test.py: twelve jobs a candidate leaves out, not nine: the Windows programs are three jobs and the tracer's Direct3D 12 shaders one of their own (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 order13-8 tools/gate/tests/gate_github_test.py: the nightly job in the test has its new name, Windows (Nebula) (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
 
 ## Tool faults
 
