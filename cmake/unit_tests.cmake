@@ -439,7 +439,8 @@ galaxy_test(galaxy_pass_cull_tests SOURCES ${render_src}/core/pass_cull_tests.cp
 target_include_directories(galaxy_pass_cull_tests PRIVATE "${galaxy_root}/runtime/src")
 # FSR 3's memory type on Vulkan: a device whose device-local memory is all host-visible (lavapipe) has one (P-366).
 galaxy_test(galaxy_ffx_memory_type_tests SOURCES ${render_src}/vk/ffx_memory_type_tests.cpp)
-# A texture's image without host copies where the device refuses it with them (render/vk/host_copy_image.h, report 130).
+# A texture's image and its host copies, given up for staged copies where any call is refused (render/vk/host_copy_image.h,
+# report 130).
 galaxy_test(galaxy_vk_host_copy_image_tests SOURCES ${render_src}/vk/host_copy_image_tests.cpp)
 # Set 0's constant buffers on Vulkan: one no draw named since a reset is the renderer's stand-in, never null.
 galaxy_test(galaxy_constants_standin_tests SOURCES ${render_src}/core/constants_standin_tests.cpp)

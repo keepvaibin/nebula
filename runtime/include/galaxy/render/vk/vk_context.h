@@ -405,13 +405,12 @@ public:
     // `samples` per pixel above one: a multisampled target (one level).
     // Replaces an R8 texture's sampled view with one reading R in every channel. False if it fails.
     bool grey_view(Texture& texture) const;
-    // Null when the device refuses it; `no_memory`, when given, says whether it refused it for want of memory
-    // (VK_ERROR_OUT_OF_DEVICE_MEMORY or VK_ERROR_OUT_OF_HOST_MEMORY).
+    // Null when the device refuses it; `refusal`, when given, holds what the refusing call returned (VK_SUCCESS when made).
     [[nodiscard]] std::shared_ptr<Texture> create_texture(std::uint32_t width, std::uint32_t height, std::uint32_t levels,
                                                           VkFormat format, VkImageUsageFlags usage,
                                                           bool render_target, const char* name,
                                                           VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT,
-                                                          bool* no_memory = nullptr);
+                                                          VkResult* refusal = nullptr);
     // `own_memory`: memory of its own, not a place in a shared block, given back whole when the buffer goes (an upload
     // ring's buffer: made again at each grow and shrink, so a block it shared would be held by its neighbours).
     [[nodiscard]] MappedBuffer create_mapped_buffer(std::uint64_t size, VkBufferUsageFlags usage, const char* name,

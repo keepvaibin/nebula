@@ -30,6 +30,14 @@ void transition(VkCommandBuffer commands, vk::Texture& texture, VkImageLayout to
 
 std::atomic<std::uint64_t> g_uploads{0};
 std::atomic<std::uint64_t> g_upload_texels{0};
+// Host copies of this device, given up at its first refusal (host_copy_image.h).
+vk::HostCopies g_host_copies;
+
+void tell_refused(const char* what, VkResult result) {
+    std::fprintf(stderr,
+                 "[textures] the device refused direct host copies (%s: VkResult %d): textures are written by staged copies\n",
+                 what, static_cast<int>(result));
+}
 
 }  // namespace
 
@@ -114,6 +122,7 @@ constexpr VkAccessFlags2 kAcquireAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | 
 
 bool TextureBackend::initialize(gpu::Device*, std::uint32_t view_capacity) {
     host_formats_ = 0u;
+    g_host_copies.reset();
     if (vk::Context::get().host_image_copy()) {
         for (const TexelFormat format : {TexelFormat::Rgba8, TexelFormat::R8, TexelFormat::Rg8, TexelFormat::Bc1, TexelFormat::Astc4x4,
                                          TexelFormat::Rgb565, TexelFormat::Bc7}) {
@@ -291,8 +300,9 @@ bool TextureBackend::supports_rgb565() {
 namespace {
 
 // An image made for host copies (direct_written) written from staged levels by the host: the layout change and the
-// levels, nothing recorded. Any thread, for a new image no frame reads yet.
-void copy_levels_from_host(vk::Texture& texture, const TextureBackend::UploadChunk& staging, std::uint64_t offset,
+// levels, nothing recorded. Any thread, for a new image no frame reads yet. False: the driver refused a call; the image
+// is then an ordinary one with no contents (it takes copies as every texture does), and host copies are given up.
+[[nodiscard]] bool copy_levels_from_host(vk::Texture& texture, const TextureBackend::UploadChunk& staging, std::uint64_t offset,
                            std::uint32_t width, std::uint32_t height, unsigned levels, const std::uint64_t* offsets,
                            const std::uint32_t* pitches) {
     const VkDevice device = vk::Context::get().device();
@@ -301,7 +311,6 @@ void copy_levels_from_host(vk::Texture& texture, const TextureBackend::UploadChu
     transition.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     transition.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     transition.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, texture.levels, 0, 1};
-    vk::check(vkTransitionImageLayoutEXT(device, 1, &transition), "host image layout transition");
     std::vector<VkMemoryToImageCopyEXT> regions(levels);
     for (unsigned l = 0; l < levels; ++l) {
         VkMemoryToImageCopyEXT& region = regions[l];
@@ -317,8 +326,20 @@ void copy_levels_from_host(vk::Texture& texture, const TextureBackend::UploadChu
     copy.dstImageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     copy.regionCount = levels;
     copy.pRegions = regions.data();
-    vk::check(vkCopyMemoryToImageEXT(device, &copy), "host image copy");
+    const auto lost = [](VkResult result, const char* what) {
+        if (result == VK_ERROR_DEVICE_LOST) vk::check(result, what);
+        return result;
+    };
+    if (!vk::write_from_host(
+            g_host_copies,
+            [&] { return lost(vkTransitionImageLayoutEXT(device, 1, &transition), "host image layout transition"); },
+            [&] { return lost(vkCopyMemoryToImageEXT(device, &copy), "host image copy"); }, tell_refused)) {
+        texture.usage &= ~static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT);
+        texture.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        return false;
+    }
     texture.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    return true;
 }
 
 }  // namespace
@@ -337,48 +358,50 @@ TextureBackend::MadeTexture TextureBackend::make_texture(std::uint32_t width, st
                                                          TexelFormat format, bool writable, const Levels* fill) const {
     const VkFormat vk_format = vulkan_format_of(format);
     const bool host = writable && (host_formats_ & (1u << static_cast<unsigned>(format))) != 0u;
-    bool no_memory = false;
-    auto texture = vk::image_for_copies(host, [&](bool for_host) {
-        return vk::Context::get().create_texture(
+    VkResult refusal = VK_SUCCESS;       // the last attempt's
+    VkResult host_refusal = VK_SUCCESS;  // the attempt's with host copies
+    const auto make = [&](bool for_host) -> std::shared_ptr<vk::Texture> {
+        auto image = vk::Context::get().create_texture(
             width, height, levels, vk_format,
             VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | (for_host ? VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT : 0u),
-            false, nullptr, VK_SAMPLE_COUNT_1_BIT, &no_memory);
-    });
-    if (host && texture && !direct_written(texture.get())) {
-        static std::atomic<bool> told{false};
-        if (!told.exchange(true)) {
-            std::fprintf(stderr, "[textures] the device refused a %ux%u image for direct host copies: written by staged copies\n",
-                         width, height);
+            false, nullptr, VK_SAMPLE_COUNT_1_BIT, &refusal);
+        if (image && (format == TexelFormat::R8 || format == TexelFormat::Rg8)) {
+            // The value in every colour channel, alpha the value or the second byte.
+            const VkDevice device = vk::Context::get().device();
+            VkImageViewCreateInfo view_info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            view_info.image = image->image;
+            view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            view_info.format = vk_format;
+            view_info.components = {VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_R,
+                                    format == TexelFormat::R8 ? VK_COMPONENT_SWIZZLE_R : VK_COMPONENT_SWIZZLE_G};
+            view_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, levels, 0, 1};
+            VkImageView view = VK_NULL_HANDLE;
+            refusal = vkCreateImageView(device, &view_info, nullptr, &view);
+            if (refusal != VK_SUCCESS) {
+                image.reset();
+            } else {
+                vkDestroyImageView(device, image->view, nullptr);
+                image->view = view;
+            }
+        }
+        if (for_host) host_refusal = refusal;
+        return image;
+    };
+    auto texture = vk::image_for_copies(g_host_copies, host, make, [&] { tell_refused("the image", host_refusal); });
+    MadeTexture made;
+    if (texture && fill != nullptr && fill->staging != nullptr && direct_written(texture.get())) {
+        made.filled = copy_levels_from_host(*texture, *fill->staging, fill->offset, width, height, levels, fill->offsets,
+                                            fill->pitches);
+        if (!made.filled) {
+            texture = make(false);  // nothing has seen the refused one
         }
     }
     if (!texture) {
-        if (no_memory) {
+        if (refusal == VK_ERROR_OUT_OF_DEVICE_MEMORY || refusal == VK_ERROR_OUT_OF_HOST_MEMORY) {
             throw gpu::OutOfVideoMemory("out of memory: the device refused a " + std::to_string(width) + "x" +
                                         std::to_string(height) + " texture (VK_ERROR_OUT_OF_DEVICE_MEMORY)");
         }
-        throw std::runtime_error("[TextureStore] create default texture failed");
-    }
-    if (format == TexelFormat::R8 || format == TexelFormat::Rg8) {
-        // The value in every colour channel, alpha the value or the second byte.
-        const VkDevice device = vk::Context::get().device();
-        VkImageViewCreateInfo view_info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-        view_info.image = texture->image;
-        view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        view_info.format = vk_format;
-        view_info.components = {VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_R,
-                                format == TexelFormat::R8 ? VK_COMPONENT_SWIZZLE_R : VK_COMPONENT_SWIZZLE_G};
-        view_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, levels, 0, 1};
-        VkImageView view = VK_NULL_HANDLE;
-        if (vkCreateImageView(device, &view_info, nullptr, &view) != VK_SUCCESS) {
-            throw std::runtime_error("[TextureStore] create texture view failed");
-        }
-        vkDestroyImageView(device, texture->view, nullptr);
-        texture->view = view;
-    }
-    MadeTexture made;
-    if (fill != nullptr && fill->staging != nullptr && direct_written(texture.get())) {
-        copy_levels_from_host(*texture, *fill->staging, fill->offset, width, height, levels, fill->offsets, fill->pitches);
-        made.filled = true;
+        throw std::runtime_error("[TextureStore] create default texture failed (VkResult " + std::to_string(refusal) + ")");
     }
     made.allocation_bytes = texture->allocation_bytes;
     made.texture = std::move(texture);
@@ -412,11 +435,12 @@ void TextureBackend::record_upload(vk::Texture* texture, bool reused, const Uplo
     if (!reused) {
         texture->layout = VK_IMAGE_LAYOUT_UNDEFINED;
     }
+    // Host copies: the layout change and the levels are done by the host, in the staged rows; nothing is recorded. A new
+    // image no frame reads yet. Refused (now or by an earlier texture): the image is written by the copy below, as any other.
     if (direct_written(texture)) {
-        // Host copies: the layout change and the levels are done by the host, in the staged rows; nothing is recorded. A new
-        // image no frame reads yet.
-        copy_levels_from_host(*texture, staging, offset, width, height, levels, offsets, pitches);
-        return;
+        if (copy_levels_from_host(*texture, staging, offset, width, height, levels, offsets, pitches)) {
+            return;
+        }
     }
     if (!async_slots_.empty()) {
         // A texture the graphics queue has not acquired yet is written by the transfer queue (new, or rewritten before any

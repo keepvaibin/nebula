@@ -2507,10 +2507,14 @@ void Context::collect() {
 
 std::shared_ptr<Texture> Context::create_texture(std::uint32_t width, std::uint32_t height, std::uint32_t levels,
                                                  VkFormat format, VkImageUsageFlags usage, bool render_target,
-                                                 const char* name, VkSampleCountFlagBits samples, bool* no_memory) {
-    if (no_memory != nullptr) {
-        *no_memory = false;
-    }
+                                                 const char* name, VkSampleCountFlagBits samples, VkResult* refusal) {
+    const auto refused = [refusal](VkResult why) {
+        if (refusal != nullptr) {
+            *refusal = why;
+        }
+        return std::shared_ptr<Texture>{};
+    };
+    refused(VK_SUCCESS);
     auto texture = std::make_shared<Texture>();
     VkImageCreateInfo image_info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     image_info.imageType = VK_IMAGE_TYPE_2D;
@@ -2538,10 +2542,7 @@ std::shared_ptr<Texture> Context::create_texture(std::uint32_t width, std::uint3
         result = vmaCreateImage(allocator_, &image_info, &alloc_info, &texture->image, &texture->allocation, &allocated);
     }
     if (result != VK_SUCCESS) {
-        if (no_memory != nullptr) {
-            *no_memory = result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY;
-        }
-        return {};
+        return refused(result);
     }
     name_allocation(texture->allocation, name);
     texture->format = format;
@@ -2559,17 +2560,20 @@ std::shared_ptr<Texture> Context::create_texture(std::uint32_t width, std::uint3
     view_info.subresourceRange = {static_cast<VkImageAspectFlags>(depth ? VK_IMAGE_ASPECT_DEPTH_BIT
                                                                          : VK_IMAGE_ASPECT_COLOR_BIT),
                                   0, levels, 0, 1};
-    if ((usage & VK_IMAGE_USAGE_SAMPLED_BIT) != 0u &&
-        vkCreateImageView(device_, &view_info, nullptr, &texture->view) != VK_SUCCESS) {
-        return {};
+    if ((usage & VK_IMAGE_USAGE_SAMPLED_BIT) != 0u) {
+        result = vkCreateImageView(device_, &view_info, nullptr, &texture->view);
+        if (result != VK_SUCCESS) {
+            return refused(result);
+        }
     }
     if (render_target) {
         view_info.subresourceRange.levelCount = 1;
         if (format == VK_FORMAT_D24_UNORM_S8_UINT || format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
             view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
         }
-        if (vkCreateImageView(device_, &view_info, nullptr, &texture->target_view) != VK_SUCCESS) {
-            return {};
+        result = vkCreateImageView(device_, &view_info, nullptr, &texture->target_view);
+        if (result != VK_SUCCESS) {
+            return refused(result);
         }
     }
     if (name != nullptr) {
