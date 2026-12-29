@@ -886,6 +886,8 @@ private:
     [[nodiscard]] bool wants_ten_bit() const;
     void read_display_hdr();
     void apply_hdr_metadata(const PostOutput& levels);
+    void blit_picture(VkCommandBuffer commands, VkPipeline pipeline, const vk::Texture& picture, const VkRect2D& area,
+                      VkSurfaceTransformFlagBitsKHR transform);
     // The player's screenshot of `picture`, shown in `content` of the window (render/screenshot.h).
     void record_screenshot(VkCommandBuffer commands, const vk::Texture& picture, const galaxy::ContentViewport& content,
                            const vk::PostProcessorVk::SetAllocator& allocate);
@@ -1299,6 +1301,7 @@ private:
     unsigned msaa_max_samples_ = 1u;  // create_layouts: the most the scene target's formats render and sample
     VkPipeline depth_resolve_pipeline_ = VK_NULL_HANDLE;
     VkPipeline blit_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline screenshot_blit_pipeline_ = VK_NULL_HANDLE;  // the same into rgba8_pass_: made by the first screenshot with post_process = 0
     gpu::TextureRef xr_image_;  // svc.xr: the eye's picture in RGBA8 on its way to the runtime's image
     // The platform overlay over the picture (render/touch_overlay.h, G10.12): its pipeline (PresentVs, OverlayPs, blended), the
     // texture its pieces are packed into (touch_overlay::pack), the publication last taken and its sheet, and a staging buffer

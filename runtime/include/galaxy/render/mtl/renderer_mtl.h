@@ -945,6 +945,8 @@ private:
     // black, the picture in its content rectangle through the post chain's last pass or the plain blit.
     // The player's screenshot of `picture`, shown in `content` of the window (render/screenshot.h).
     void record_screenshot(const mtl::Texture& picture, const galaxy::ContentViewport& content);
+    void blit_picture(mtl::Object pass, mtl::Format format, const mtl::Texture& picture, std::uint32_t width, std::uint32_t height,
+                      const gpu::Rect& area);
     void draw_presented_picture(mtl::Object target, mtl::Format format, const mtl::Texture& picture,
                                 const galaxy::ContentViewport& content, bool window_pass);
     std::atomic<double> measured_present_hz_{0.0};

@@ -1310,6 +1310,21 @@ void RendererMtl::log_video_memory(const VideoMemoryOutside& outside) {
                  mb(outside.slot_bytes), static_cast<unsigned long long>(outside.pipelines));
 }
 
+// The picture into `area` of a `width` by `height` target as it is (no post chain).
+void RendererMtl::blit_picture(mtl::Object pass, mtl::Format format, const mtl::Texture& picture, std::uint32_t width,
+                               std::uint32_t height, const gpu::Rect& area) {
+    UtilityKey key;
+    key.vertex = mtl::UtilityShader::PresentVs;
+    key.fragment = mtl::UtilityShader::BlitPs;
+    key.colors[0] = format;
+    key.color_count = 1u;
+    key.write_mask = static_cast<std::uint8_t>(kWriteAll);
+    // The picture is not turned: the layer's drawables have the window's orientation.
+    const std::uint32_t transform[4] = {1u, 0u, 0u, 0u};
+    utility_draw(pass, utility_pipeline(key), DepthUse::None, width, height, area, transform, sizeof(transform), picture.texture,
+                 &area);
+}
+
 // The picture as the window shows it: black, then the picture in its content rectangle.
 void RendererMtl::draw_presented_picture(mtl::Object target, mtl::Format format, const mtl::Texture& picture,
                                          const galaxy::ContentViewport& content, bool) {
@@ -1324,16 +1339,7 @@ void RendererMtl::draw_presented_picture(mtl::Object target, mtl::Format format,
     if (step.pipeline != nullptr) {
         post_.finish_present(pass, step, area, layer_.hdr ? hdr_output_ : PostOutput{});
     } else if (!present_black_) {
-        UtilityKey key;
-        key.vertex = mtl::UtilityShader::PresentVs;
-        key.fragment = mtl::UtilityShader::BlitPs;
-        key.colors[0] = format;
-        key.color_count = 1u;
-        key.write_mask = static_cast<std::uint8_t>(kWriteAll);
-        // The picture is not turned: the layer's drawables have the window's orientation.
-        const std::uint32_t transform[4] = {1u, 0u, 0u, 0u};
-        utility_draw(pass, utility_pipeline(key), DepthUse::None, layer_.width, layer_.height, area, transform, sizeof(transform),
-                     picture.texture, &area);
+        blit_picture(pass, format, picture, layer_.width, layer_.height, area);
     }
     end_own_pass(pass);
 }
@@ -1346,7 +1352,7 @@ void RendererMtl::record_screenshot(const mtl::Texture& picture, const galaxy::C
         {static_cast<std::uint32_t>(content.width), static_cast<std::uint32_t>(content.height)});
     constexpr std::uint32_t kLimit = 16384u;  // the largest 2D texture of the devices Nebula runs on
     std::shared_ptr<mtl::Texture> target =
-        size.width != 0u && size.height != 0u && size.width <= kLimit && size.height <= kLimit && post_.ready()
+        size.width != 0u && size.height != 0u && size.width <= kLimit && size.height <= kLimit
             ? mtl::Context::get().create_texture(size.width, size.height, 1u, mtl::Format::Rgba8,
                                                  mtl::kUseTarget | mtl::kUseSample, mtl::Storage::Private, "screenshot")
             : nullptr;
@@ -1356,15 +1362,19 @@ void RendererMtl::record_screenshot(const mtl::Texture& picture, const galaxy::C
         screenshot::abandon();
         return;
     }
-    const mtl::PostProcessor::PresentStep step = post_.prepare_present(commands_, picture, picture.width, picture.height,
-                                                                       size.width, size.height, mtl::Format::Rgba8, layer_.hdr);
-    if (step.pipeline == nullptr) {
-        screenshot::abandon();
-        return;
+    mtl::PostProcessor::PresentStep step{};
+    if (post_.ready()) {
+        step = post_.prepare_present(commands_, picture, picture.width, picture.height, size.width, size.height, mtl::Format::Rgba8,
+                                     layer_.hdr);
     }
     const mtl::Object pass = begin_color_pass(target->texture, true, "screenshot");
-    post_.finish_present(pass, step, gpu::rect(0, 0, static_cast<int>(size.width), static_cast<int>(size.height)),
-                         capture_output(hdr_output_));
+    const gpu::Rect whole = gpu::rect(0, 0, static_cast<int>(size.width), static_cast<int>(size.height));
+    if (step.pipeline != nullptr) {
+        post_.finish_present(pass, step, whole, capture_output(hdr_output_));
+    } else {
+        // post_process = 0: the window shows the picture as it is, and the screenshot copies it as it is.
+        blit_picture(pass, mtl::Format::Rgba8, picture, size.width, size.height, whole);
+    }
     end_own_pass(pass);
     @autoreleasepool {
         id<MTLBlitCommandEncoder> const blit = [commands_of(commands_) blitCommandEncoder];

@@ -2024,7 +2024,7 @@ void RendererVk::shutdown() {
         pictures_.clear();
         for (VkPipeline* pipeline : {&conversion_pipeline_, &display_filter_pipeline_,
                                      &conversion_pipeline_wide_, &display_filter_pipeline_wide_,
-             &depth_resolve_pipeline_, &blit_pipeline_, &overlay_pipeline_, &depth_copy_pipeline_}) {
+             &depth_resolve_pipeline_, &blit_pipeline_, &screenshot_blit_pipeline_, &overlay_pipeline_, &depth_copy_pipeline_}) {
             if (*pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, *pipeline, nullptr);
             *pipeline = VK_NULL_HANDLE;
         }
@@ -4037,6 +4037,31 @@ bool RendererVk::capture_sdr_picture(VkCommandBuffer commands, const vk::Texture
     return true;
 }
 
+// The picture into `area` of the target as it is (no post chain): the D3D-style viewport's y is flipped by a negative height,
+// and `transform` turns the picture into a pre-rotated image (PresentVs).
+void RendererVk::blit_picture(VkCommandBuffer commands, VkPipeline pipeline, const vk::Texture& picture, const VkRect2D& area,
+                              VkSurfaceTransformFlagBitsKHR transform) {
+    const VkViewport viewport{static_cast<float>(area.offset.x),
+                              static_cast<float>(area.offset.y) + static_cast<float>(area.extent.height),
+                              static_cast<float>(area.extent.width), -static_cast<float>(area.extent.height), 0.0f, 1.0f};
+    vkCmdSetViewport(commands, 0, 1, &viewport);
+    vkCmdSetScissor(commands, 0, 1, &area);
+    const VkDescriptorSet set = allocate_frame_set(utility_set_layout_);
+    const VkDescriptorImageInfo image_info{VK_NULL_HANDLE, picture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = set;
+    write.dstBinding = 0;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    write.pImageInfo = &image_info;
+    vkUpdateDescriptorSets(vk::Context::get().device(), 1, &write, 0, nullptr);
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, utility_layout_, 0, 1, &set, 0, nullptr);
+    const std::uint32_t turned = static_cast<std::uint32_t>(transform);
+    vkCmdPushConstants(commands, utility_layout_, kPushStages, 0, sizeof(turned), &turned);
+    vkCmdDraw(commands, 3, 1, 0, 0);
+}
+
 // The picture at the size the game renders it (screenshot::picture_size), in SDR colours whatever the swap chain is: the
 // window pass's pipelines into an 8-bit target of that size, upright and without the window's black bars.
 void RendererVk::record_screenshot(VkCommandBuffer commands, const vk::Texture& picture, const galaxy::ContentViewport& content,
@@ -4046,12 +4071,21 @@ void RendererVk::record_screenshot(VkCommandBuffer commands, const vk::Texture& 
         {picture.width, picture.height},
         {static_cast<std::uint32_t>(content.width), static_cast<std::uint32_t>(content.height)});
     const std::uint32_t limit = context.properties().limits.maxImageDimension2D;
-    if (size.width == 0u || size.height == 0u || size.width > limit || size.height > limit || !post_.ready()) {
+    if (size.width == 0u || size.height == 0u || size.width > limit || size.height > limit) {
         screenshot::abandon();
         return;
     }
-    const vk::PostProcessorVk::PresentStep step =
-        post_.prepare_present(commands, picture, picture.width, picture.height, size.width, size.height, false, allocate);
+    vk::PostProcessorVk::PresentStep step{};
+    if (post_.ready()) {
+        step = post_.prepare_present(commands, picture, picture.width, picture.height, size.width, size.height, false, allocate);
+    }
+    if (step.pipeline == VK_NULL_HANDLE && screenshot_blit_pipeline_ == VK_NULL_HANDLE) {
+        // post_process = 0: the window shows the picture as it is (blit_pipeline_), and the screenshot copies it as it is.
+        screenshot_blit_pipeline_ = create_utility_pipeline(
+            rgba8_pass_, utility_layout_, vk::UtilitySpirv::PresentVs, vk::UtilitySpirv::BlitPs,
+            VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT, false, false,
+            false);
+    }
     std::shared_ptr<vk::Texture> target = context.create_texture(
         size.width, size.height, 1u, VK_FORMAT_R8G8B8A8_UNORM,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, true, "screenshot");
@@ -4069,7 +4103,7 @@ void RendererVk::record_screenshot(VkCommandBuffer commands, const vk::Texture& 
     }
     std::shared_ptr<vk::Buffer> readback =
         target ? capture_buffer(static_cast<std::uint64_t>(size.width) * size.height * 4u, "screenshot") : nullptr;
-    if (step.pipeline == VK_NULL_HANDLE || !readback) {
+    if (!readback) {
         screenshot::abandon();
         return;
     }
@@ -4079,7 +4113,11 @@ void RendererVk::record_screenshot(VkCommandBuffer commands, const vk::Texture& 
     begin.framebuffer = target->framebuffer;
     begin.renderArea = whole;
     vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
-    post_.finish_present(commands, step, whole, allocate, capture_output(hdr_output_), 0u);
+    if (step.pipeline != VK_NULL_HANDLE) {
+        post_.finish_present(commands, step, whole, allocate, capture_output(hdr_output_), 0u);
+    } else {
+        blit_picture(commands, screenshot_blit_pipeline_, picture, whole, VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR);
+    }
     vkCmdEndRenderPass(commands);
     image_barrier(commands, target->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -4360,33 +4398,12 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
     // the post chain's last pass, or the blit of the display picture.
     const VkRect2D scissor =
         turned_rect(swapchain_.transform, bb_w, bb_h, content.left, content.top, content.width, content.height);
-    const VkViewport viewport{static_cast<float>(scissor.offset.x),
-                              static_cast<float>(scissor.offset.y) + static_cast<float>(scissor.extent.height),
-                              static_cast<float>(scissor.extent.width), -static_cast<float>(scissor.extent.height),
-                              0.0f, 1.0f};
-    vkCmdSetViewport(commands, 0, 1, &viewport);
-    vkCmdSetScissor(commands, 0, 1, &scissor);
     if (step.pipeline != VK_NULL_HANDLE) {
         PostOutput shown = swapchain_.hdr ? hdr_output_ : PostOutput{};
         shown.ten_bit = swapchain_.ten_bit;
         post_.finish_present(commands, step, scissor, allocate, shown, quarter_turns(swapchain_.transform));
-    } else {
-        const VkDescriptorSet set = allocate_frame_set(utility_set_layout_);
-        const VkDescriptorImageInfo image_info{VK_NULL_HANDLE, shown->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        write.dstSet = set;
-        write.dstBinding = 0;
-        write.descriptorCount = 1;
-        write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-        write.pImageInfo = &image_info;
-        vkUpdateDescriptorSets(context.device(), 1, &write, 0, nullptr);
-        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, blit_pipeline_);
-        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, utility_layout_, 0, 1, &set, 0, nullptr);
-        const std::uint32_t transform = static_cast<std::uint32_t>(swapchain_.transform);
-        vkCmdPushConstants(commands, utility_layout_, kPushStages, 0, sizeof(transform), &transform);
-        if (!present_black_) {
-            vkCmdDraw(commands, 3, 1, 0, 0);
-        }
+    } else if (!present_black_) {
+        blit_picture(commands, blit_pipeline_, *shown, scissor, swapchain_.transform);
     }
 #if defined(__ANDROID__)
     if (::galaxy::diagnosing(::galaxy::kDiagnoseOverlayProbe)) {

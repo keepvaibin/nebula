@@ -1,0 +1,110 @@
+{
+  "harness": 1,
+  "name": "2247-screenshot-plain",
+  "about": "post_process = 0: the picture is shown and copied as it is, so a mod's screenshot and one saved to the player's folder come out as with the post chain",
+  "proves": [
+    "services.system"
+  ],
+  "mods": [
+    "../mods/sys-shot"
+  ],
+  "settings": [
+    "GALAXY_POST_PROCESS=0"
+  ],
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 400,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4242
+      ]
+    },
+    {
+      "at": 460,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.sys-shot.ev_status",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-shot.shot",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-shot.shot_busy",
+      "is": -14
+    },
+    {
+      "fact": "mod.sys-shot.take_outside",
+      "is": -3
+    },
+    {
+      "fact": "mod.sys-shot.wide",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-shot.take_small",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-shot.take",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-shot.take_again",
+      "is": -3
+    },
+    {
+      "fact": "mod.sys-shot.lit",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-shot.opaque",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-shot.save",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-shot.save_again",
+      "is": -14
+    },
+    {
+      "fact": "mod.sys-shot.unknown_flag",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-shot.events",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-shot.cancel",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-shot.no_fn",
+      "is": -1
+    },
+    {
+      "log": "\\[screenshot\\] saved nebula-"
+    },
+    {
+      "no_log": "no picture could be copied"
+    }
+  ]
+}
