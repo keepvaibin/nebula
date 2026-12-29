@@ -357,7 +357,7 @@ file(GLOB_RECURSE nebula_apple_importer_sources CONFIGURE_DEPENDS "${nebula_root
 add_custom_command(OUTPUT "${nebula_apple_importer}"
     COMMAND "${CMAKE_COMMAND}" -E env "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}"
             "IPHONEOS_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}"
-            "${NEBULA_CARGO}" rustc --profile dist --target "${nebula_apple_rust_triple}" -p nebula-import --lib --crate-type staticlib
+            "${NEBULA_CARGO}" rustc --locked --profile dist --target "${nebula_apple_rust_triple}" -p nebula-import --lib --crate-type staticlib
     WORKING_DIRECTORY "${nebula_root}"
     DEPENDS ${nebula_apple_importer_sources} "${nebula_root}/crates/nebula-import/Cargo.toml"
     USES_TERMINAL VERBATIM)
