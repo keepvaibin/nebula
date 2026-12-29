@@ -2,9 +2,10 @@
 
 python -X utf8 -I tools/gate/tests/ci_unit_parts_test.py
 
-On a made-up build: every test is in one part, or reads a renderer's own program and runs where those are built; a part builds its tests' programs and every helper and no renderer, the programs' job builds
-all the rest; together they build the whole default build; a test whose program the default build does not make is refused.
-And check.yml: the parts of the job are 1 to N of N, and the same N is built and run.
+On a made-up build: every test is in one part, or reads a renderer's own program and runs where that one is built; a part builds its tests'
+programs and every helper and no renderer, one renderer's job builds all the rest; together they build the whole default build; a test whose
+program the default build does not make is refused, and one that reads two renderers' programs. The long tests are dealt apart.
+And check.yml: the parts of the job are 1 to N of N, the same N is built and run, and there is a job for each renderer.
 Exit 0 when every case holds.
 """
 import importlib.util
@@ -55,14 +56,32 @@ check(tests == [("one", "one_tests.exe"), ("two words", "two_tests.exe"), ("scri
 check(everything == ["lib.lib", "one_tests.exe", "two_tests.exe", "helper.dll", "sub/four_tests.exe", "Nebula.exe", "NebulaVk.exe"],
       "the default build: %s" % everything)
 for count in (1, 2, 3, 4):
-    programs, each = parts.share(tests, everything, count)
-    check(programs == ["lib.lib", "helper.dll", "Nebula.exe", "NebulaVk.exe"], "the programs' job builds all but the tests' programs: %s" % programs)
-    check(set(programs).union(*each) == set(everything), "%d parts: nothing of the default build is left out" % count)
-    check(len(each) == count and sum(len(tests[at::count]) for at in range(count)) == len(tests), "%d parts: every test is in one" % count)
-    for at, targets in enumerate(each):
-        mine = {program for _, program in tests[at::count] if program}
+    jobs, each = parts.share(tests, everything, count)
+    check(jobs == {"nebula.exe": ["Nebula.exe"], "nebulavk.exe": ["NebulaVk.exe"], "nebulad11.exe": ["lib.lib", "helper.dll"]},
+          "each renderer's job builds its program, one all but the tests' programs too: %s" % jobs)
+    check(set().union(*jobs.values(), *each) == set(everything), "%d parts: nothing of the default build is left out" % count)
+    dealt = parts.deal(tests, count)
+    check(len(each) == count and sorted(t for part in dealt for t in part) == sorted(tests), "%d parts: every test is in one" % count)
+    for at, (mine_tests, targets) in enumerate(zip(dealt, each)):
+        mine = {program for _, program in mine_tests if program}
         check(mine <= set(targets) and {"lib.lib", "helper.dll"} <= set(targets) and not {"Nebula.exe", "NebulaVk.exe"} & set(targets)
               and not {p for _, p in tests if p} - mine & set(targets), "part %d of %d has its own programs and the helpers: %s" % (at + 1, count, targets))
+# The long ones apart, and the settings' walk together.
+heavy = [("galaxy_render_config_tests", "a.exe"), ("galaxy_menu_walk_tests", "b.exe"), ("galaxy_settings_transaction_tests", "c.exe"),
+         ("galaxy_settings_transaction_values_1_tests", "c.exe")] + [("t%d" % n, None) for n in range(6)]
+dealt = parts.deal(heavy, 3)
+check([sorted(n for n, _ in part if not n.startswith("t")) for part in dealt]
+      == [["galaxy_render_config_tests"], ["galaxy_settings_transaction_tests", "galaxy_settings_transaction_values_1_tests"], ["galaxy_menu_walk_tests"]],
+      "the long tests are dealt apart: %s" % dealt)
+check(parts.reading(CTEST, BUILD, reads, "nebulavk.exe") == [] if reads == ["galaxy_win7_imports_check"] else True, "the step's test is left to the step")
+one = 'add_test([=[one_reads]=] "py" "C:/temp/host/NebulaVk.exe")\n'
+check(parts.reading(one, BUILD, ["one_reads"], "nebulavk.exe") == ["one_reads"] and parts.reading(one, BUILD, ["one_reads"], "nebula.exe") == [],
+      "a test of one renderer runs in its job")
+try:
+    parts.reading(CTEST, BUILD, reads, "nebula.exe")
+    check(False, "planted: a test that reads two renderers' programs is refused")
+except SystemExit as said:
+    check("imports" in str(said), "it is named: %s" % said)
 try:
     parts.share(tests + [("lost", "lost_tests.exe")], everything, 2)
     check(False, "planted: a test whose program the default build does not make is refused")
@@ -83,8 +102,11 @@ check(matrix == [str(n + 1) for n in range(len(matrix))] and len(matrix) > 1, "c
 for what in (r"ci_unit_parts\.py build \$build \$\{\{ matrix\.part \}\} (\d+)\n", r"ci_unit_parts\.py test [^\n]*\$\{\{ matrix\.part \}\} (\d+)\n"):
     check(re.findall(what, unit) == [str(len(matrix))], "check.yml: a part is one of %d in: %s" % (len(matrix), what))
 check("(${{ matrix.part }} of %d)" % len(matrix) in unit, "check.yml: the job's name says how many parts there are")
-check(0 < job("windows").find("ci_unit_parts.py programs $build") < job("windows").find("ci_unit_parts.py check $build"),
-      "check.yml: the programs' job builds the rest, and runs the tests that read the programs")
+programs = job("windows")
+check("        program: [Nebula, NebulaVk, NebulaD11]\n" in programs, "check.yml: a job for each renderer")
+check(0 < programs.find("ci_unit_parts.py programs $build ${{ matrix.program }}") < programs.find("ci_unit_parts.py check $build ${{ matrix.program }}"),
+      "check.yml: a renderer's job builds its program, and runs the tests that read it")
+check('check_win7_imports.py "$RUNNER_TEMP/host/${{ matrix.program }}.exe"' in programs, "check.yml: the Windows 7 imports of every program")
 
 if failures:
     print("ci_unit_parts_test.py: FAILED:\n  " + "\n  ".join(failures))

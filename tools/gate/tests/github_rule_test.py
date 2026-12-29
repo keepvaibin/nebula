@@ -51,7 +51,7 @@ ADVISORY = [n for n, c in CLASSES.items() if c == rule.ADVISORY]
 # the parser writes out must be these.
 REAL_RUN_NAMES = [
     "Linux", "Rust tests (windows-2022)", "Rust tests (ubuntu-24.04)",
-    "Windows (three renderers)", "Linux sanitizers (thread)", "Linux sanitizers (address,undefined)",
+    "Windows (Nebula)", "Windows (NebulaVk)", "Windows (NebulaD11)", "Linux sanitizers (thread)", "Linux sanitizers (address,undefined)",
     "Linux unit tests", "Mac", "Android (arm64-v8a)", "Android (x86_64)", "Android start check (x86_64 emulator)",
     "FSR 3 shaders (Windows)",
     # From 2026-12-27: the source check, the Mac's halves, the tracer's shaders, and the Windows unit tests in jobs of their own.
@@ -213,7 +213,7 @@ class Rule(unittest.TestCase):
         # modules, Android (unexpanded name) and start check skipped.
         unexpanded = "Android (${{ matrix.abi }})"
         branch = [job(n) for n in MUSTS[:6]] + [
-            job("Windows (three renderers)", conclusion="skipped"), job("Windows unit tests (${{ matrix.part }} of 3)", conclusion="skipped"), job("Windows game modules (${{ matrix.level }})", conclusion="skipped"),
+            job("Windows (${{ matrix.program }})", conclusion="skipped"), job("Windows unit tests (${{ matrix.part }} of 3)", conclusion="skipped"), job("Windows game modules (${{ matrix.level }})", conclusion="skipped"),
             job(unexpanded, conclusion="skipped"), job("Android start check (x86_64 emulator)", conclusion="skipped")]
         r, c = make(lambda sha: [run(44901217388, "gate/x", all_green()), run(44896266079, "test/t8a-github", branch)])
         kind, detail, reading = r.wait(120, sleep=c.sleep)
@@ -471,8 +471,8 @@ class Steps(unittest.TestCase):
         r5, _ = self.rule_of(lambda sha: [run(4, "gate/x", rest("Mac") + [j])], Rerunner())
         self.assertEqual(r5.read().reds, [])
         # The start-check action of the Windows job is the check itself, not a set-up.
-        windows = rule.setup_classifier(WORKFLOW_TEXT)(with_steps(job("Windows (three renderers)", conclusion="failure"),
-                                                                   step("Start check (Direct3D 12, Vulkan and Direct3D 11)", 8, "failure")))
+        windows = rule.setup_classifier(WORKFLOW_TEXT)(with_steps(job("Windows (NebulaVk)", conclusion="failure"),
+                                                                   step("Start check of this renderer", 8, "failure")))
         self.assertIsNone(windows)
         # The same for an advisory job: run again once, red twice is told, never blocks.
         start = ADVISORY[0]
@@ -491,7 +491,7 @@ class Steps(unittest.TestCase):
         half = steps["Mac (x86_64, host)"]
         self.assertEqual((half["Build this processor's part"], half["Save libc++"], half["Build tools"]), ("run", "uses", "run"))
         self.assertEqual(steps["Android (x86_64)"]["Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"], "uses")
-        self.assertEqual(steps["Windows (three renderers)"]["Start check (Direct3D 12, Vulkan and Direct3D 11)"], "run",
+        self.assertEqual(steps["Windows (NebulaVk)"]["Start check of this renderer"], "run",
                          "the start-check action is the check itself")
         self.assertEqual(steps["Linux sanitizers (thread)"]["Unit tests"], "run")
         self.assertEqual(rule.step_kind({}, "Post Save the compiler cache"), "uses")

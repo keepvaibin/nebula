@@ -32,7 +32,9 @@ Rust tests (ubuntu-24.04)	must
 Rust tests (windows-2022)	must
 Android (arm64-v8a)	nightly
 Android (x86_64)	nightly
-Windows (three renderers)	nightly
+Windows (Nebula)	nightly
+Windows (NebulaVk)	nightly
+Windows (NebulaD11)	nightly
 Windows unit tests (1 of 3)	nightly
 Windows unit tests (2 of 3)	nightly
 Windows unit tests (3 of 3)	nightly

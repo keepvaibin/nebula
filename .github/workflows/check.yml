@@ -101,14 +101,19 @@ jobs:
         with:
           system: linux
 
+  # A runner for each renderer's program, as in release.yml: one after the other their links took 28 minutes (12-28).
   windows:
-    name: Windows (three renderers)
+    name: Windows (${{ matrix.program }})
     needs: preflight
     # Main and a start by hand, not a candidate (file 04, 8): this machine builds and tests Windows and Android itself, and a
     # landing reads only the jobs of the class must.
     if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
     runs-on: windows-2022
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        program: [Nebula, NebulaVk, NebulaD11]
     env:
       NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_REQUIRE_FSR3: 'ON'
@@ -117,8 +122,11 @@ jobs:
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
-          name: windows
-          size: 1024M
+          name: windows-${{ matrix.program }}
+          # What the one job of the three programs kept, for the first run of each.
+          also: windows
+          stages: windows
+          size: 512M
       - uses: ./.github/actions/nasm
       # dxc and fxc as the releases have them, not the runner's own SDK's.
       - uses: ./.github/actions/shader-compilers
@@ -128,8 +136,9 @@ jobs:
         run: |
           ./tools/audit_repo.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      # Everything the default build makes but the unit tests' programs: the windows-unit jobs build those.
-      - name: Build Nebula, NebulaVk, NebulaD11 and the tools
+      # This renderer's program; NebulaD11's job, the smallest, also everything else the default build makes but the unit tests'
+      # programs, which the windows-unit jobs build.
+      - name: Build ${{ matrix.program }}
         shell: pwsh
         run: |
           . .\tools\enter_msvc_environment.ps1 | Out-Null
@@ -140,28 +149,29 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 -I tools/windows_shader_compilers.py use $build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -X utf8 -I tools/ci_unit_parts.py programs $build
+          python -X utf8 -I tools/ci_unit_parts.py programs $build ${{ matrix.program }}
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # The tests that read these programs.
-          python -X utf8 -I tools/ci_unit_parts.py check $build
+          # The tests that read this program.
+          python -X utf8 -I tools/ci_unit_parts.py check $build ${{ matrix.program }}
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Each program loads on Windows 7 SP1 x64 as it ships: no DLL or function it imports at load time is one Windows 7
       # lacks (the Visual C++ runtime, which Setup installs beside it, said as such). Setup's build checks all it packs.
-      - name: Windows 7 imports (Nebula, NebulaVk, NebulaD11)
+      - name: Windows 7 imports
         shell: bash
-        run: python -X utf8 -I tools/check_win7_imports.py "$RUNNER_TEMP/host/Nebula.exe" "$RUNNER_TEMP/host/NebulaVk.exe" "$RUNNER_TEMP/host/NebulaD11.exe"
+        run: python -X utf8 -I tools/check_win7_imports.py "$RUNNER_TEMP/host/${{ matrix.program }}.exe"
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != ''
         uses: ./.github/actions/compiler-cache-save
         with:
           key: ${{ steps.cache.outputs.key }}
           stages-key: ${{ steps.cache.outputs.stages-key }}
-      # Each program starts without game data: its window and renderer on the runner's software adapter, 300 frames
+      # The program starts without game data: its window and renderer on the runner's software adapter, 300 frames
       # drawn and shown (the action: Mesa's lavapipe and the Vulkan loader for NebulaVk).
-      - name: Start check (Direct3D 12, Vulkan and Direct3D 11)
+      - name: Start check of this renderer
         uses: ./.github/actions/start-check-windows
         with:
           folder: ${{ runner.temp }}\host
+          programs: ${{ matrix.program }}
 
   # The Windows unit tests in three parts, each with the programs of its own tests. Their libraries are built without link-time code
   # generation (NEBULA_HOST_IPO=OFF): it took the parts 26 to 30 minutes of linking, one program after the other (12-28). The programs
