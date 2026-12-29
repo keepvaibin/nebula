@@ -16,9 +16,10 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
       with:
         path: ${{ runner.temp }}/host-tools
-        # Without the release's diagnostics header (tools/diag_endpoint_local.sh writes it before this step): no tool reads it, and
-        # with it the release never found what the check workflow built.
-        key: host-tools-${{ env.LLVM_VERSION }}-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'platform/sdl/**', 'platform/linux/llvm-toolchain.cmake', 'runtime/**', '!runtime/include/galaxy/diag_endpoint_local.h', 'native/include/**', 'tools/dev/**', 'third_party/**', 'tools/fetch_build_deps.sh', '.github/actions/shader-tools/action.yml') }}
+        # The files the two programs are built from, and no other (tools/gate/tests/check_workflow_test.py follows their #include lines
+        # and holds this list against them). Without the release's diagnostics header (tools/diag_endpoint_local.sh writes it before
+        # this step): no tool reads it, and with it the release never found what the check workflow built.
+        key: host-tools-${{ env.LLVM_VERSION }}-${{ hashFiles('platform/sdl/CMakeLists.txt', 'platform/linux/llvm-toolchain.cmake', 'cmake/nebula_options.cmake', 'cmake/post_shader_sources.cmake', 'cmake/vulkan_deps.cmake', 'cmake/vulkan_headers.cmake', 'runtime/include/galaxy/**', '!runtime/include/galaxy/diag_endpoint_local.h', 'native/include/**', 'runtime/src/render/**/*.hlsl', 'runtime/src/render/materials/nebula_limits.hlsli', 'runtime/src/render/renderer_common.cpp', 'runtime/src/render/vk/shader_compile_vk.cpp', 'runtime/src/render/vk/utility_spirv_sources.h', 'third_party/smaa/**', 'third_party/fidelityfx-fsr1/**', 'tools/dev/native_spirv.cpp', 'tools/dev/utility_spirv.cpp', 'tools/fetch_build_deps.sh', '.github/actions/shader-tools/action.yml') }}
     - if: steps.kept.outputs.cache-hit != 'true' || inputs.build == 'true'
       uses: ./.github/actions/ffx-sdk
     - if: steps.kept.outputs.cache-hit != 'true' || inputs.build == 'true'

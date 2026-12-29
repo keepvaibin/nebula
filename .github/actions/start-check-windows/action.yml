@@ -15,6 +15,14 @@ inputs:
 runs:
   using: composite
   steps:
+    # Mesa's archive and the loader built from its pinned commit, kept: the loader's own build fetches its dependencies from the network.
+    - id: vk
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: |
+          ${{ runner.temp }}/vk/mesa.7z
+          ${{ runner.temp }}/vk/vulkan-1.dll
+        key: start-check-vk-${{ hashFiles('.github/actions/start-check-windows/action.yml') }}
     - name: Vulkan on the CPU (Mesa lavapipe and the Vulkan loader)
       shell: pwsh
       env:
@@ -29,27 +37,39 @@ runs:
         . .\tools\enter_msvc_environment.ps1 | Out-Null
         $t = Join-Path $env:RUNNER_TEMP 'vk'
         New-Item -ItemType Directory -Force $t | Out-Null
-        curl.exe -fsSL --retry 3 -o "$t/mesa.7z" "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA_WIN_VERSION/mesa3d-$env:MESA_WIN_VERSION-release-msvc.7z"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if (-not (Test-Path "$t/mesa.7z")) {
+          curl.exe -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 10240 --speed-time 60 -o "$t/mesa.7z" "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA_WIN_VERSION/mesa3d-$env:MESA_WIN_VERSION-release-msvc.7z"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
         if ((Get-FileHash -LiteralPath "$t/mesa.7z" -Algorithm SHA256).Hash -ne $env:MESA_WIN_SHA256) { Write-Output "mesa.7z is not the pinned file (MESA_WIN_SHA256)"; exit 1 }
         7z x "$t/mesa.7z" "-o$t/mesa" x64 | Out-Null
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        git clone -q --depth 1 -b $env:VULKAN_LOADER_TAG https://github.com/KhronosGroup/Vulkan-Loader "$t/loader-src"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        if ((git -C "$t/loader-src" rev-parse HEAD) -ne $env:VULKAN_LOADER_COMMIT) { Write-Output "Vulkan-Loader $env:VULKAN_LOADER_TAG is not commit $env:VULKAN_LOADER_COMMIT"; exit 1 }
-        cmake -S "$t/loader-src" -B "$t/loader" -G Ninja -DCMAKE_BUILD_TYPE=Release -DUPDATE_DEPS=ON -DBUILD_TESTS=OFF
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build "$t/loader"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $dll = Get-ChildItem -Recurse "$t/loader" -Filter vulkan-1.dll | Select-Object -First 1
-        if (-not $dll) { Write-Output "the loader build made no vulkan-1.dll"; exit 1 }
-        Copy-Item $dll.FullName $env:FOLDER
+        if (-not (Test-Path "$t/vulkan-1.dll")) {
+          git clone -q --depth 1 -b $env:VULKAN_LOADER_TAG https://github.com/KhronosGroup/Vulkan-Loader "$t/loader-src"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((git -C "$t/loader-src" rev-parse HEAD) -ne $env:VULKAN_LOADER_COMMIT) { Write-Output "Vulkan-Loader $env:VULKAN_LOADER_TAG is not commit $env:VULKAN_LOADER_COMMIT"; exit 1 }
+          cmake -S "$t/loader-src" -B "$t/loader" -G Ninja -DCMAKE_BUILD_TYPE=Release -DUPDATE_DEPS=ON -DBUILD_TESTS=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "$t/loader"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dll = Get-ChildItem -Recurse "$t/loader" -Filter vulkan-1.dll | Select-Object -First 1
+          if (-not $dll) { Write-Output "the loader build made no vulkan-1.dll"; exit 1 }
+          Copy-Item $dll.FullName "$t/vulkan-1.dll"
+        }
+        Copy-Item "$t/vulkan-1.dll" $env:FOLDER
         $icd = (Resolve-Path "$t/mesa/x64/lvp_icd.x86_64.json").Path
         # The driver is named in the registry, where the loader looks for installed drivers: the runner's processes
         # are elevated, and an elevated process's loader ignores VK_DRIVER_FILES (seen: "Found no drivers").
         $drivers = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
         New-Item -Force -Path $drivers | Out-Null
         New-ItemProperty -Force -Path $drivers -Name $icd -PropertyType DWord -Value 0 | Out-Null
+    - if: steps.vk.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: |
+          ${{ runner.temp }}/vk/mesa.7z
+          ${{ runner.temp }}/vk/vulkan-1.dll
+        key: ${{ steps.vk.outputs.cache-primary-key }}
     - name: Start check
       shell: pwsh
       env:

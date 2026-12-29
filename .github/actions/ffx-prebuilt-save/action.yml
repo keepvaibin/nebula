@@ -1,0 +1,16 @@
+name: FidelityFX's libraries, saved
+description: >-
+  The end of a job that used the ffx-prebuilt action: on main, the folder as this build left it, when the entry was not there. Call it from
+  jobs that configure every renderer, so that the entry holds every library.
+runs:
+  using: composite
+  steps:
+    - id: there
+      shell: bash
+      run: |
+        [ -z "$(find "$RUNNER_TEMP/ffx-prebuilt" -type f 2>/dev/null | head -n 1)" ] || echo "files=true" >> "$GITHUB_OUTPUT"
+    - if: github.ref == 'refs/heads/main' && env.NEBULA_FFX_PREBUILT_HIT != 'true' && steps.there.outputs.files == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/ffx-prebuilt
+        key: ${{ env.NEBULA_FFX_PREBUILT_KEY }}

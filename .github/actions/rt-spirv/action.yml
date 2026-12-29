@@ -1,11 +1,13 @@
+# With `target: dxil` it makes the Direct3D 12 header instead (the artifact rt-dxil), by the dxc the releases are built with
+# (.github/actions/shader-compilers): every Windows job that builds Nebula took minutes to compile the same shaders.
 # The tracer's shaders for a system whose build machine has no DirectX Shader Compiler: the Mac app (platform/apple/build_macos.sh -R) and
 # the Linux package (platform/linux/build_linux.sh -r). A Windows runner compiles every tracer shader to SPIR-V: for the Mac with each
 # register at its Metal place (tools/dev/translate_rt_shaders_msl.py bound), which the Mac job turns into MSL and Apple's compiler
 # checks; for Linux as the header the renderer holds (tools/dev/compile_rt_shaders.py spirv). The workflow's env names the DXC archive and
 # its SHA-256 (check.yml, release.yml, apple.yml).
-# What a run on main made is kept under the content of everything it was made from: the whole runtime folder, where every shader and
-# every file one can include lies, the scripts that compile them, this file, and the compiler's digest. Any other byte there, and they
-# are compiled again.
+# What a run on main made is kept under the content of everything it was made from: the shaders' folders, the two tables of their
+# bindings, the scripts that compile them, this file, and the compiler's pin. Any other byte there, and they are compiled again
+# (tools/gate/tests/check_workflow_test.py derives what the scripts read and holds the key against it).
 name: The tracer's SPIR-V
 description: Compiles the ray tracer's shaders to SPIR-V, or takes them as made from the same content, and keeps them as an artifact
 inputs:
@@ -13,6 +15,10 @@ inputs:
     description: metal (the artifact rt-spirv-metal) or linux (the artifact rt-spirv-linux).
     required: false
     default: metal
+  target:
+    description: spirv (for `system`), or dxil for the Direct3D 12 header (the artifact rt-dxil; `system` is not read).
+    required: false
+    default: spirv
 runs:
   using: composite
   steps:
@@ -20,12 +26,22 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
       with:
         path: ${{ runner.temp }}/rt-spirv
-        key: rt-spirv-${{ inputs.system }}-${{ env.DXC_SHA256 }}-${{ hashFiles('runtime/**', 'tools/dev/**', 'tools/pinned_download.sh', '.github/actions/rt-spirv/action.yml') }}
+        key: rt-spirv-${{ inputs.system }}-${{ inputs.target }}-${{ env.DXC_SHA256 }}-${{ hashFiles('runtime/shaders/**', 'runtime/src/render/rt/rt_bindings.hlsli', 'runtime/src/render/mtl/rt_mtl_indices.h', 'tools/dev/compile_rt_shaders.py', 'tools/dev/shader_cache.py', 'tools/dev/translate_rt_shaders_msl.py', 'tools/windows_shader_compilers.py', 'tools/pinned_download.sh', '.github/actions/rt-spirv/action.yml', '.github/actions/dxc/action.yml') }}
     - name: DirectX Shader Compiler
-      if: steps.kept.outputs.cache-hit != 'true'
+      if: steps.kept.outputs.cache-hit != 'true' && inputs.target != 'dxil'
       uses: ./.github/actions/dxc
+    - name: The releases' own compilers
+      if: steps.kept.outputs.cache-hit != 'true' && inputs.target == 'dxil'
+      uses: ./.github/actions/shader-compilers
+    - name: Compile the tracer's shaders for Direct3D 12
+      if: steps.kept.outputs.cache-hit != 'true' && inputs.target == 'dxil'
+      shell: bash
+      run: |
+        out="$RUNNER_TEMP/rt-spirv"
+        python -X utf8 -I tools/dev/compile_rt_shaders.py dxil "$GALAXY_DXC" "$out/rt_shaders_dxil.h"
+        rm -r "$out/rt_shaders_dxil_objects" "$out/rt_shaders_dxil.h.d"
     - name: Compile the tracer's shaders
-      if: steps.kept.outputs.cache-hit != 'true'
+      if: steps.kept.outputs.cache-hit != 'true' && inputs.target != 'dxil'
       shell: bash
       env:
         SYSTEM: ${{ inputs.system }}
@@ -50,9 +66,13 @@ runs:
       shell: bash
       env:
         SYSTEM: ${{ inputs.system }}
+        TARGET: ${{ inputs.target }}
       run: |
         out="$RUNNER_TEMP/rt-spirv"
-        if [ "$SYSTEM" = metal ]; then
+        if [ "$TARGET" = dxil ]; then
+          tail -n 1 "$out/rt_shaders_dxil.h"
+          [ "$(wc -c < "$out/rt_shaders_dxil.h")" -gt 1000000 ]
+        elif [ "$SYSTEM" = metal ]; then
           # A whole run leaves the list; every shader in it has its SPIR-V.
           shaders=$(($(wc -l < "$out/bound.tsv") - 1))
           compiled=$(find "$out" -maxdepth 1 -name '*.spv' -size +0 | wc -l)
@@ -68,12 +88,22 @@ runs:
       with:
         path: ${{ runner.temp }}/rt-spirv
         key: ${{ steps.kept.outputs.cache-primary-key }}
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+    - if: inputs.target != 'dxil'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
       with:
         name: rt-spirv-${{ inputs.system }}
         path: |
           ${{ runner.temp }}/rt-spirv/bound.tsv
           ${{ runner.temp }}/rt-spirv/*.spv
           ${{ runner.temp }}/rt-spirv/rt_shaders_spirv.h
+          ${{ runner.temp }}/rt-spirv/rt_shaders_spirv.h.stamp
+        retention-days: 7
+        if-no-files-found: error
+    - if: inputs.target == 'dxil'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+      with:
+        name: rt-dxil
+        # The header, and the stamp the compile writes beside it (GALAXY_RT_SHADER_DIR_DXIL).
+        path: ${{ runner.temp }}/rt-spirv/rt_shaders_dxil.h*
         retention-days: 7
         if-no-files-found: error

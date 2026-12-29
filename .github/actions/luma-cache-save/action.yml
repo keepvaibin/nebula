@@ -1,0 +1,23 @@
+name: The row generator's results, saved
+description: >-
+  The end of a job that used the luma-cache action: what the build neither took nor wrote is dropped, and on main the folder is saved
+  when it holds something else than the kept entry (tools/ci_cache.py luma-closing). The caller says `if: always()`.
+inputs:
+  name:
+    description: The luma-cache action's `name`.
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: close
+      shell: bash
+      run: |
+        [ -n "${NEBULA_LUMA_PREFIX:-}" ] || exit 0
+        python=python3
+        [ "$RUNNER_OS" != Windows ] || python=python
+        "$python" -X utf8 -I tools/ci_cache.py luma-closing "$RUNNER_TEMP" "${{ job.status }}"
+    - if: always() && github.ref == 'refs/heads/main' && steps.close.outputs.worth == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/luma-cache
+        key: ${{ env.NEBULA_LUMA_PREFIX }}${{ steps.close.outputs.digest }}

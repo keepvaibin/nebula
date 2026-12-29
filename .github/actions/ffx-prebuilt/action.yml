@@ -1,0 +1,33 @@
+name: FidelityFX's libraries, ready built
+description: >-
+  The folder cmake/fidelityfx.cmake takes FidelityFX's Direct3D 12 and Vulkan libraries from and puts them in (NEBULA_FFX_PREBUILT), kept
+  between runs: MSBuild built them again in every Windows job. CMake holds what is there against its own stamp of everything that goes in
+  and builds what does not fit. Windows only; needs the repository checked out. The jobs pass -DNEBULA_FFX_PREBUILT="$NEBULA_FFX_PREBUILT".
+runs:
+  using: composite
+  steps:
+    # The compiler the SDK's Visual Studio projects take, and the runner's image: another of either, another entry.
+    - id: tools
+      shell: pwsh
+      run: |
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+        $version = (Get-Content -LiteralPath "$vs\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt").Trim()
+        "version=$version-$env:ImageVersion" >> $env:GITHUB_OUTPUT
+        $folder = (Join-Path $env:RUNNER_TEMP 'ffx-prebuilt').Replace('\', '/')
+        New-Item -ItemType Directory -Force $folder | Out-Null
+        "NEBULA_FFX_PREBUILT=$folder" >> $env:GITHUB_ENV
+    - id: kept
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/ffx-prebuilt
+        key: ffx-prebuilt-${{ steps.tools.outputs.version }}-${{ hashFiles('cmake/fidelityfx*.cmake', 'cmake/vulkan_deps.cmake', 'cmake/vulkan_headers.cmake', 'runtime/src/render/vk/ffx_vk_names.h', '.github/actions/ffx-prebuilt/action.yml') }}
+    # What ffx-prebuilt-save reads at the job's end.
+    - shell: bash
+      env:
+        KEY: ${{ steps.kept.outputs.cache-primary-key }}
+        HIT: ${{ steps.kept.outputs.cache-hit }}
+      run: |
+        {
+          echo "NEBULA_FFX_PREBUILT_KEY=$KEY"
+          echo "NEBULA_FFX_PREBUILT_HIT=$HIT"
+        } >> "$GITHUB_ENV"

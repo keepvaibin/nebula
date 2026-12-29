@@ -1,0 +1,40 @@
+name: The row generator's results, kept
+description: >-
+  A folder for tools/lumacore/instrument.py's results (NEBULA_LUMA_CACHE), kept between runs: it takes a result only when the source, its
+  command, the tool and every header it read are the same, and then writes the same bytes without a parse. The game module's jobs use it
+  (luma-cache-save at their end). Needs the repository checked out.
+inputs:
+  name:
+    description: "The system whose game module the job builds: windows, linux, macos or android."
+    required: true
+runs:
+  using: composite
+  steps:
+    # One line of entries for each leg of a matrix (one processor's results are not another's); a leg with none of its own yet
+    # takes the newest of the system.
+    - id: key
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        LEG: ${{ toJSON(matrix) }}
+      run: |
+        dir="$(cd "$RUNNER_TEMP" && pwd -W 2>/dev/null || pwd)/luma-cache"
+        mkdir -p "$dir"
+        echo "NEBULA_LUMA_CACHE=$dir" >> "$GITHUB_ENV"
+        leg="$(printf %s "$LEG" | git hash-object --stdin | cut -c1-8)"
+        echo "prefix=luma-$NAME-$leg-" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/luma-cache
+        key: ${{ steps.key.outputs.prefix }}none
+        restore-keys: |
+          ${{ steps.key.outputs.prefix }}
+          luma-${{ inputs.name }}-
+    - shell: bash
+      env:
+        PREFIX: ${{ steps.key.outputs.prefix }}
+      run: |
+        echo "NEBULA_LUMA_PREFIX=$PREFIX" >> "$GITHUB_ENV"
+        python=python3
+        [ "$RUNNER_OS" != Windows ] || python=python
+        "$python" -X utf8 -I tools/ci_cache.py luma-opened "$RUNNER_TEMP"
