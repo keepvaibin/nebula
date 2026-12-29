@@ -47,11 +47,15 @@ def rules_for(package, path=CASES):
 
 
 def without_mod_rows(rules):
-    """A package with no mod support (a beta): smg_game and libsmg_game are not in it, the plain module stands for them."""
+    """A package with no mod support (a beta): smg_game and libsmg_game are not in it, the plain module stands for them, and the
+    cases that play mods (mods/...) cannot run on it."""
     rows = {n for n in rules["programs"] if re.search(r"smg_game\.(dll|so)$", n)}
     plain = {n: n.replace("smg_game.", "smg_game_plain.") for n in rows}
-    cases = [dict(c, plays=list(dict.fromkeys(plain.get(n, n) for n in c["plays"]))) if "plays" in c else c for c in rules["cases"]]
-    return {**rules, "programs": {n: p for n, p in rules["programs"].items() if n not in rows}, "cases": cases}
+    of_mods = {c["id"] for c in rules["cases"] if c.get("selector", "").startswith("mods/")}
+    cases = [dict(c, plays=list(dict.fromkeys(plain.get(n, n) for n in c["plays"]))) if "plays" in c else c
+             for c in rules["cases"] if c["id"] not in of_mods]
+    require = {**rules["require"], "ids": [i for i in rules["require"]["ids"] if i not in of_mods]}
+    return {**rules, "programs": {n: p for n, p in rules["programs"].items() if n not in rows}, "cases": cases, "require": require}
 
 
 def setup_payload(path):
