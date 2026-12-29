@@ -86,6 +86,12 @@ float4 rt_fog_of(uint at_item, float3 eye) {
     }
     return float4(float(tint & 255u), float(tint >> 8u & 255u), float(tint >> 16u & 255u), 255.0f * f) / 255.0f;
 }
+// Whether that fog is the draw's own colour over its model (the player's blinks: rt_glue.cpp rt_fog, the block's word 5)
+// rather than the scene's: the one fog a traced surface takes (rt_apply.hlsl).
+bool rt_fog_own(uint at_item) {
+    const uint block = g_items.Load(at_item + 104u);
+    return block != 0u && g_items.Load(block + 20u) != 0u;
+}
 // The waves' world (rt_waves.hlsli): a point of the eye's space in the world's, g_world_from_eye from its anchor plus
 // the anchor (g_look.xyz), so every body of water shares one field whatever its model's matrix; a direction each way
 // (the view is a rotation).

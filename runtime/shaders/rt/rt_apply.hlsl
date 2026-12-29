@@ -515,7 +515,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         // The game's picture first freed of the fog its draw laid, which was painted over the end of the console's reach: what
         // lies between the eye and a glow is the traced medium alone, the water's or the air's, as for every surface.
         const float3 glow_at = place_at(pixel.xy);
-        const float4 fog = hot_item != 0u ? rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, glow_at) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+        const float4 fog = hot_item != 0u && !rt_fog_own(g_at.x + (hot_item - 1u) * kItemBytes)
+                               ? rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, glow_at) : float4(0.0f, 0.0f, 0.0f, 0.0f);
         const float3 freed = hot / max(1.0f - fog.a, 0.05f), laid = -fog.rgb * fog.a * freed;
         // The game's picture of a lamp stops at the display's white; what its own light is over that (one number with its mirror image
         // and the light it gives) comes on top by the display's curve, so a bulb is brighter than a white wall and keeps its hue.
@@ -659,6 +660,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     // The one fog is the traced medium (rt_eye_medium): the game's own, a flat colour laid over the finished picture, is not.
     float3 shown = rt_tone(shaded);
+    // The player's blinks (white for a Star Bit, blue for the spin, red after a hit) are a colour his draws lay over
+    // him, in the display's values as the raster's programs lay it: no scene's fog, so the traced picture takes it too.
+    if (own_item != 0u && rt_fog_own(own_at)) {
+        const float4 blink = rt_fog_of(own_at, place_at(pixel.xy));
+        shown = lerp(shown, blink.rgb, blink.a);
+    }
     // pixels whose light or colour is not finite (a NaN or an infinity; apply_put's rt_finite shows them black)
     // Always counted, at no cost in a sound frame: only such a pixel writes the counter.
     [branch] if (!(rt_is_finite(light) && rt_is_finite(shown))) {

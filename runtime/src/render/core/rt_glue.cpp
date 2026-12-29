@@ -4085,6 +4085,11 @@ bool RenderCore::rt_fog(const NebulaFrameList& list, const NebulaFrameItem& item
         return static_cast<std::uint32_t>(std::lround(std::clamp(std::isfinite(v) ? v : 0.0f, 0.0f, 1.0f) * 255.0f));
     };
     block[4] = byte(colour[0]) | byte(colour[1]) << 8u | byte(colour[2]) << 16u | type << 24u;
+    // Word 5: a fog anchored at the model is the draw's own colour (the player's blinks, PlayerModel.cpp), no scene's: the
+    // traced picture takes it too (rt_common.hlsli rt_fog_own).
+    block[5] = core::fog_anchor(constants.sources, constants.source_count, list.source_values, list.source_value_count) != nullptr
+                   ? 1u
+                   : 0u;
     out.insert(out.end(), std::begin(block), std::end(block));
     return true;
 }

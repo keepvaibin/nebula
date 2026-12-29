@@ -324,6 +324,11 @@ bool the_air_is_the_one_fog() {
     ok &= expect(holds(apply, "rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, glow_at)") &&
                      holds(apply, "freed = hot / max(1.0f - fog.a, 0.05f), laid = -fog.rgb * fog.a * freed;"),
                  "a glow is freed of the fog its draw laid, by the eye-space point");
+    // A model's own colour (a fog anchored at it: the player's blinks) is no scene's fog and lies over its traced surface.
+    ok &= expect(holds(body(common, "bool rt_fog_own(uint at_item)"), "g_items.Load(block + 20u) != 0u") &&
+                     holds(apply, "if (own_item != 0u && rt_fog_own(own_at)) {") &&
+                     holds(apply, "shown = lerp(shown, blink.rgb, blink.a);"),
+                 "a model's own colour lies over its traced surface");
     for (const char* pass : {"rt_apply.hlsl", "rt_clear.hlsl", "rt_clear_time.hlsl", "rt_reflect_out.hlsl", "rt_tone.hlsli"}) {
         const std::string text = shader(pass);
         ok &= expect(!text.empty() && !holds(text, "lerp(shown, fog.rgb, fog.a)"), "no pass lays the game's fog over what it traced");
