@@ -92,6 +92,13 @@ namespace NebulaScreenshotToast {
         return floor + margin + height <= screenHeight ? floor : least;
     }
 
+    // A menu's button as a box: `width` x `height`, its middle at (x, y) from the screen's middle in the menu's units, on a
+    // screen `screenHeight` of them high, `zoom` of the canvas's units each.
+    inline Box buttonBox(f32 x, f32 y, f32 width, f32 height, f32 screenHeight, f32 zoom) {
+        const f32 up = screenHeight * 0.5f + y;
+        return Box{(x - width * 0.5f) * zoom, (up - height * 0.5f) * zoom, (x + width * 0.5f) * zoom, (up + height * 0.5f) * zoom};
+    }
+
     // The height a thing that swings up and down as it waits is taken at: its highest so far (`held`, 0 before it waits).
     inline f32 holdTop(f32 held, f32 top, bool waits) {
         return waits && held > top ? held : top;

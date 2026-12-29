@@ -5559,9 +5559,7 @@ s32 NebulaSettingsScreen::getButtons(NebulaScreenshotToast::Box* pBoxes, s32 mos
     const auto add = [&](const Button& rButton) {
         const Chip& rChip = rButton.mChip;
         if (num < most && rChip.mRoot->IsVisible()) {
-            const f32 y = mHeight * 0.5f + rChip.mRoot->mTranslate.y;
-            pBoxes[num++] = NebulaScreenshotToast::Box{(rChip.mX - rChip.mWidth * 0.5f) * mZoom, (y - rChip.mHeight * 0.5f) * mZoom,
-                                                       (rChip.mX + rChip.mWidth * 0.5f) * mZoom, (y + rChip.mHeight * 0.5f) * mZoom};
+            pBoxes[num++] = NebulaScreenshotToast::buttonBox(rChip.mX, rChip.mRoot->mTranslate.y, rChip.mWidth, rChip.mHeight, mHeight, mZoom);
         }
     };
     if (!mHome && mPage->IsVisible()) {

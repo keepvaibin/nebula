@@ -3,6 +3,7 @@
 // stands: from under the screen's edge to its margin over it, above the achievement's card while that one is up, whichever
 // comes or goes first, and clear of the version, the counters and the buttons the screen shows there.
 #include "Game/Screen/NebulaAchievementToast.hpp"
+#include "Game/Screen/NebulaSettingsLayout.hpp"
 
 #include <math.h>
 #include <stdio.h>
@@ -79,6 +80,68 @@ namespace {
     }
 
     typedef NebulaScreenshotToast::Box Box;
+
+    // An update's notice, laid as the menu lays it (placeHome), with two and three answers, however long its notes: the card
+    // is clear of every answer, in the corner where there is room beside or under them, else right over their row.
+    void testNotice() {
+        namespace Menu = NebulaSettingsLayout;
+        const f32 english[3] = {32.7f, 76.0f, 24.3f};
+        const f32 german[3] = {59.5f, 125.8f, 30.6f};
+        const f32* const languages[] = {english, german};
+        const f32 cardWidth = 211.0f;
+        const f32 cardHeight = 60.0f;
+        const s32 longest = 60;
+        // The canvas and the menu's size: 16:9 and 4:3, each also in a small window, where the menu grows; 20:9, 21:9, 32:9.
+        const struct {
+            f32 mWidth;
+            f32 mHeight;
+            f32 mZoom;
+            bool mBeside;
+        } screens[] = {{811.0f, 456.0f, 1.0f, false},  {811.0f, 456.0f, 1.31f, false}, {811.0f, 608.0f, 1.0f, false}, {811.0f, 608.0f, 1.31f, false},
+                       {1013.0f, 456.0f, 1.0f, true}, {1081.0f, 456.0f, 1.0f, true},  {1621.0f, 456.0f, 1.0f, true}};
+        bool clear = true;
+        bool lowest = true;
+        bool over = true;
+        bool beside = true;
+        for (const auto& rScreen : screens) {
+            for (const f32* const words : languages) {
+                for (s32 count = 2; count <= 3; count++) {
+                    for (s32 lines = 0; lines <= longest; lines++) {
+                        const f32 menuHeight = rScreen.mHeight / rScreen.mZoom;
+                        const f32 wide = Menu::noticeWidth(rScreen.mWidth / rScreen.mZoom);
+                        const f32 high = Menu::notice(216.0f, menuHeight - Menu::cMargin * 2.0f, 26.0f, 17.0f, 52.0f, lines, 15.0f).mHeight;
+                        f32 needs[3];
+                        f32 widths[3];
+                        for (s32 i = 0; i < count; i++) {
+                            needs[i] = words[3 - count + i] + 32.0f;
+                        }
+                        (void)Menu::share(needs, count, wide - 44.0f - 10.0f * static_cast< f32 >(count - 1), widths);
+                        Box answers[3];
+                        f32 from = -wide * 0.5f + 22.0f;
+                        for (s32 i = 0; i < count; i++) {
+                            answers[i] = NebulaScreenshotToast::buttonBox(from + widths[i] * 0.5f, -high * 0.5f + 37.0f, widths[i], 30.0f, menuHeight, rScreen.mZoom);
+                            from += widths[i] + 10.0f;
+                        }
+                        const f32 right = rScreen.mWidth * 0.5f - cMargin;
+                        const f32 floor = NebulaScreenshotToast::standOn(answers, count, right - cardWidth, right, cardHeight, cMargin, rScreen.mHeight, 0.0f);
+                        // The answers' row: the window's inner margin from its right side and from its foot.
+                        const f32 side = (wide * 0.5f - 22.0f) * rScreen.mZoom;
+                        const f32 foot = ((menuHeight - high) * 0.5f + 22.0f) * rScreen.mZoom;
+                        const f32 top = foot + 30.0f * rScreen.mZoom;
+                        const f32 bottom = floor + cMargin;
+                        clear = clear && (side <= right - cardWidth || bottom >= top + cMargin - 0.01f || bottom + cardHeight <= foot);
+                        lowest = lowest && (floor == 0.0f || fabsf(floor - top) < 0.01f);
+                        over = over && (rScreen.mBeside || lines < longest || fabsf(floor - top) < 0.01f);
+                        beside = beside && (!rScreen.mBeside || floor == 0.0f);
+                    }
+                }
+            }
+        }
+        expect(clear, "the card covers no answer of an update's notice");
+        expect(lowest, "it stands in the corner or right over the notice's answers");
+        expect(over, "over them where long notes bring them down to it");
+        expect(beside, "and in the corner where there is room beside the window");
+    }
 
     f32 placeOn(const Box* pBoxes, s32 num, f32 least = 0.0f) {
         return NebulaScreenshotToast::standOn(pBoxes, num, 180.0f, 397.0f, 64.0f, cMargin, 456.0f, least);
@@ -163,6 +226,7 @@ int main() {
     expect(near(NebulaScreenshotToast::follow(10.0f, 110.0f, 72.0f), 72.0f), "and never through the other card on the way");
     testPlan();
     testPlace();
+    testNotice();
     if (sFailures == 0) {
         printf("toast stack: every case holds\n");
     }
