@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-12-28 16:09. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-12-28 18:01. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 167 of 173 (97%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -548,7 +548,7 @@ No tool was mended.
 - 2026-12-17 D-28: Compressed shader programs (locked decision 6.1, miniz in runtime/src/render) are waived for v2: shader programs ship as they are built (because the owner's sign-off of 2026-12-17 (UNIFIED-DIRECTIVE-2026-12-17, item 4) waives the optional extra)
 - 2026-12-17 D-28: BC6H sky transcoding (locked decision 6.3) is waived for v2 (because the owner's sign-off of 2026-12-17 waives it; Agent 2's retirement of the dead sky (A-002, C-02) takes its place)
 
-## Checks changed during the run (549)
+## Checks changed during the run (572)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -1099,6 +1099,29 @@ No tool was mended.
 - 2026-12-28 v2.0.2 .github/workflows/release.yml: the source check is the first step of the release job; the Windows programs, the Linux package and the Mac app are built in parts (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
 - 2026-12-28 v2.0.2 tools/gate/github_jobs.tsv: the Mac jobs by processor and half, and the Linux parts, all "must" (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
 - 2026-12-28 v2.0.2 tools/release_scan.py: new: the release check's scanner in Python, in the place of the C# one in release_check.ps1 (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 cmake/unit_tests.cmake: every unit test program is linked with a guard that gives it a settings folder of its own (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 5: the screenshot key and its card))
+- 2026-12-28 v2.0.2 tools/gate/tests/gate_github_test.py: the planted job is called "Windows game modules (avx2)" (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 tools/gate/tests/github_first_test.py: the planted job is called "Windows game modules (avx2)" (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 tools/gate/tests/pinned_tools_test.py: two more cases for pinned_download.sh: a slow network, and a slow network that gives another file (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 2: faster signing, Release and Check with every check kept))
+- 2026-12-28 v2.0.2 tools/gate/tests/release_check_test.py: the test's release notes begin with a valid summary block (allowed by the user, 2026-12-28 (order on v2.0.2, addendum 7: the summary in every release's notes))
+- 2026-12-28 order13-A2 .github/workflows/apple.yml: runs every night on main as well; takes the llvm, cargo-cache and downloads actions and pinned_download.sh in place of its own curl, requires NASM, reads check.yml's four Mac compiler caches, uploads with upload-artifact v7, installs Rosetta with sudo (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 v2.0.2 .github/workflows/release.yml: the program jobs configure one renderer each and take ready tracer headers; the x86-64-v2 game module and the Linux and Android game modules are jobs of their own with the same steps; the compiler cache's figures are printed by the build step; the Mac, Linux and Android legs take only the tools their half uses; Direct3D 11 no longer asks for FSR 3 it never held; the holes of order parts A2 and A3 are closed (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 v2.0.2 tools/gate/tests/release_graph_test.py: the rules follow the split jobs: their needs, legs and aliased steps; more kept lines and more planted faults; check-macos needs the Intel Mac job (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 v2.0.2 tools/gate/tests/release_workflow_test.py: cases for the notes and draft re-runs, the archives, pipefail, curl's flags and the statistics step; the job list names the new jobs; the planted texts follow the new lines and the narrowed cache keys (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 v2.0.2 tools/gate/tests/nasm_build_test.py: the steps a job takes from another by a YAML alias are written out before the rules read them; release.yml must hold 9 compiling jobs, not 5 (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 CHK-1 .github/workflows/check.yml: the one Windows job of three renderers became a job per renderer (matrix), each with its Windows 7 import check and start check; a new rt-dxil job; pipefail added (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 CHK-2 tools/gate/github_jobs.tsv: Windows (three renderers) replaced by Windows (Nebula), Windows (NebulaVk), Windows (NebulaD11); the tracer's Direct3D 12 shader job added, all nightly as before (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 CHK-3 tools/gate/tests/ci_unit_parts_test.py: the cases follow a job per renderer and parts dealt by measured time; new cases: a test reading two programs is refused, the long tests are dealt apart (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 CHK-4 tools/gate/tests/github_after_test.py: the set of nightly jobs also holds rt-dxil (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 CHK-5 tools/gate/tests/github_rule_test.py: job and step names follow the three renderer jobs (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 CHK-6 tools/gate/tests/pinned_tools_test.py: a compiler cache build of misses alone now saves; its old expectation changed and cases added (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 CHK-7 cmake/unit_tests.cmake: galaxy_test appends a per-test argument list; the settings walk is registered as eight parts and a parts check beside the old name (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 order13-B2 tools/lumacore/tests/harness_luma_cache_test.py: two lines of its docstring are rewrapped around a new sentence (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 order15-4 tools/gate/tests/release_workflow_test.py: two rules more: a Windows step that ends the compiler cache sets its exit code back, and the kept entries have the same names in the check and the release (allowed by the user, 2026-12-28 (orders 13 and 15 on v2.0.2))
+- 2026-12-28 v2.0.2 .github/workflows/release-join.yml: the join downloads each file up to three times, stops on the first failed command, and takes the .signature off the draft in a step of its own that always runs (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 v2.0.2 tools/gate/tests/release_finish_test.py: the stand-in GitHub knows join runs and deletes, the join test runs both steps with a stand-in gh, and new cases for the checkout, Authenticode, leftover files, retries and a failed join (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 v2.0.2 tools/gate/tests/pinned_tools_test.py: the stand-in curl also writes down its options, and new cases for the options and for denoiser_plan.py's tries and sign-in (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
+- 2026-12-28 v2.0.2 tools/release_verdict.py: a beta package is asked for no case that plays mods (selector mods/...) (allowed by the user, 2026-12-28 (order 13 on v2.0.2))
 
 ## Tool faults
 
