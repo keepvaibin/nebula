@@ -6,7 +6,9 @@ python -X utf8 -I tools/gate/tests/release_graph_test.py
   pre-release (no mod support: the LumaKit check is left out), a dry run, and each of them with each job failing in turn.
 - Everything waits for the release job, whose first steps are the source check (tools/preflight.py), which compiles nothing, and the
   guard; and no package waits for another system's, nor for the LumaKit check: a package job waits for the jobs whose files it packs and no other.
-- The Mac app's halves and the Android app's processors are built at the same time, and one that failed leaves no package.
+- The Mac app's halves, the Android app's processors and halves and the Linux package's parts are built at the same time, and one
+  that failed leaves no package. A job that takes another's steps (a YAML alias) is held to that job's steps through the alias.
+- The LumaKit check waits for the AVX2 game module alone.
 - A newer dry run ends the older one of its branch; nothing ends a tag's run.
 - A package goes on a release when its own job passed and the LumaKit check passed, or the release has no mod support and it was
   left out; whatever else failed. The Mac app also waits for its start check on an Intel Mac. A LumaKit check that failed, or was left out because the game module failed, holds all four.
@@ -87,10 +89,18 @@ def play(jobs, outputs, failing=()):
 # What holds a package back besides its own job and LumaKit.
 ALSO = {"macos": ("macos-intel",)}
 PACKAGES = {
-    "windows-setup": ("check-windows", {"release", "windows-hosts", "windows-game", "windows-importer"}),
-    "linux": ("check-linux", {"release", "ffx-shaders", "rt-spirv-linux", "linux-part"}),
+    "windows-setup": ("check-windows", {"release", "rt-dxil", "rt-spirv-linux", "windows-hosts", "windows-game", "windows-game-v2",
+                                        "windows-importer"}),
+    "linux": ("check-linux", {"release", "ffx-shaders", "rt-spirv-linux", "linux-part", "linux-game"}),
     "macos": ("check-macos", {"release", "rt-spirv", "macos-part"}),
-    "android": ("check-android", {"release", "ffx-shaders", "android-part"}),
+    "android": ("check-android", {"release", "ffx-shaders", "android-part", "android-game"}),
+}
+# What a package job takes files from: it waits for each by name.
+TAKES = {
+    "windows-setup": {"windows-hosts", "windows-game", "windows-game-v2", "windows-importer"},
+    "linux": {"linux-part", "linux-game"},
+    "android": {"android-part", "android-game"},
+    "windows-hosts": {"rt-dxil", "rt-spirv-linux"},
 }
 RELEASE = {"release": {"publish": "true", "mods": "ON", "tag": "v2.1.0"}, "denoiser-plan": {"build": "false"}}
 BETA = {"release": {"publish": "true", "mods": "OFF", "tag": "v2.1.0-beta.1"}, "denoiser-plan": {"build": "true"}}
@@ -107,15 +117,25 @@ def graph_faults(workflow):
                 bad.append("%s waits for %s" % (package, ", ".join(sorted(more))))
             if not {"lumakit", package, "release", *ALSO.get(package, ())} <= set(jobs[checks].needs):
                 bad.append("%s does not wait for its package and the LumaKit check" % checks)
-        for name in ("windows-hosts", "windows-game", "windows-importer", "ffx-shaders", "rt-spirv", "rt-spirv-linux"):
+        for name in ("windows-game", "windows-game-v2", "windows-importer", "ffx-shaders", "rt-dxil", "rt-spirv", "rt-spirv-linux",
+                     "linux-game", "android-game"):
             if before(jobs, name) != {"release"}:
                 bad.append("%s could start at once and waits for more than the release job" % name)
+        for name, taken in TAKES.items():
+            if not taken <= set(jobs[name].needs):
+                bad.append("%s does not wait for %s" % (name, ", ".join(sorted(taken - set(jobs[name].needs)))))
+        if before(jobs, "windows-hosts") - {"release", "rt-dxil", "rt-spirv-linux"}:
+            bad.append("the Windows programs wait for more than the tracer's shaders")
+        if before(jobs, "lumakit") != {"release", "windows-game"}:
+            bad.append("the LumaKit check waits for more than the AVX2 game module")
         source = jobs["release"].text.find("run: python3 -X utf8 -I tools/preflight.py\n")
         if before(jobs, "release") or jobs["release"].when or not 0 <= source < jobs["release"].text.find("gh release create"):
             bad.append("the source check does not come first")
         for name, legs in (("macos-part", "processor: [arm64, x86_64]"), ("macos-part", "build: [game, host]"),
-                           ("linux-part", "part: [host, game, game-v2]"), ("windows-hosts", "program: [Nebula, NebulaVk, NebulaD11]"),
-                           ("android-part", "abi: [arm64-v8a, x86_64]")):
+                           ("linux-part", "part: [host]"), ("linux-game", "part: [game, game-v2]"),
+                           ("windows-hosts", "program: [Nebula, NebulaVk, NebulaD11]"),
+                           ("windows-game", "level: [avx2]"), ("windows-game-v2", "level: [x86-64-v2]"),
+                           ("android-part", "abi: [arm64-v8a, x86_64]"), ("android-game", "abi: [arm64-v8a, x86_64]")):
             if "        %s\n" % legs not in jobs[name].text or "      fail-fast: false\n" not in jobs[name].text:
                 bad.append("%s does not build its parts at the same time" % name)
         if before(jobs, "macos-part") - {"release", "rt-spirv"} or before(jobs, "android-part") - {"release", "ffx-shaders"}:
@@ -157,7 +177,16 @@ check(not graph_faults(WORKFLOW), "release.yml: %s" % graph_faults(WORKFLOW)[:6]
 KIT = "(needs.lumakit.result == 'success' || (needs.lumakit.result == 'skipped' && needs.release.outputs.mods == 'OFF'))"
 for what, taken, given in (
         ("a Linux package that waits for LumaKit", "needs: [release, ffx-shaders, rt-spirv-linux]", "needs: [release, lumakit, ffx-shaders, rt-spirv-linux]"),
-        ("a Linux build without its x86-64-v2 part", "part: [host, game, game-v2]", "part: [host, game]"),
+        ("a Linux build without its x86-64-v2 part", "part: [game, game-v2]", "part: [game]"),
+        ("a Linux package that does not wait for its game modules", "needs: [release, linux-part, linux-game]", "needs: [release, linux-part]"),
+        ("an Android app that does not wait for its game modules", "needs: [release, android-part, android-game]", "needs: [release, android-part]"),
+        ("a Setup that does not wait for the x86-64-v2 game module", "windows-game, windows-game-v2, windows-importer]",
+         "windows-game, windows-importer]"),
+        ("a LumaKit check that waits for both game modules", "    needs: [release, windows-game]\n",
+         "    needs: [release, windows-game, windows-game-v2]\n"),
+        ("Windows programs that do not wait for their tracer", "    needs: [release, rt-dxil, rt-spirv-linux]\n", "    needs: release\n"),
+        ("a game module job that waits for a shader", "    needs: release\n    runs-on: ubuntu-24.04\n    timeout-minutes: 240\n",
+         "    needs: [release, ffx-shaders]\n    runs-on: ubuntu-24.04\n    timeout-minutes: 240\n"),
         ("Windows programs without one of the three", "program: [Nebula, NebulaVk, NebulaD11]", "program: [Nebula, NebulaVk]"),
         ("a Mac app without its game modules' half", "build: [game, host]", "build: [host]"),
         ("an Android app that waits for the Windows programs", "    needs: [release, ffx-shaders]\n    runs-on: ubuntu-24.04\n",
@@ -197,9 +226,22 @@ KEPT = (
     ("release", "is published already: a release is built once"),
     ("release", "--verify-tag --draft"),
     ("windows-hosts", "NEBULA_REQUIRE_FSR3: 'ON'"),
+    ("windows-hosts", "name: ${{ format('{0}-{1}', matrix.cache, matrix.program) }}"),
+    ("windows-hosts", "Nebula    = @('-DNEBULA_VULKAN=OFF', '-DNEBULA_D3D11=OFF', \"-DGALAXY_RT_SHADER_DIR_DXIL=$headers\""),
+    ("windows-hosts", "NebulaVk  = @('-DNEBULA_VULKAN=ON', '-DNEBULA_D3D11=OFF', \"-DGALAXY_RT_SHADER_DIR_SPIRV=$headers\""),
+    ("windows-hosts", "NebulaD11 = @('-DNEBULA_VULKAN=OFF', '-DNEBULA_D3D11=ON', '-DNEBULA_FSR3=OFF', '-DNEBULA_REQUIRE_FSR3=OFF')"),
+    ("windows-hosts", "\"-DNEBULA_FFX_PREBUILT=$env:NEBULA_FFX_PREBUILT\""),
+    ("windows-hosts", "uses: ./.github/actions/ffx-prebuilt"),
+    ("windows-hosts", "name: rt-dxil\n"),
+    ("windows-hosts", "name: rt-spirv-linux\n"),
+    ("windows-hosts", "-eq 'avx2 NebulaVk'"),
+    ("windows-hosts", "$targets += 'nebula_glslang'"),
+    ("windows-hosts", "sccache --start-server"),
+    ("windows-hosts", "sccache --show-stats; sccache --stop-server"),
+    ("rt-dxil", "uses: ./.github/actions/rt-spirv\n        with:\n          target: dxil"),
     ("windows-hosts", "bash tools/diag_endpoint_local.sh"),
     ("windows-hosts", '"-DGALAXY_DXC=$env:GALAXY_DXC" "-DGALAXY_FXC=$env:GALAXY_FXC"'),
-    ("windows-hosts", "python -X utf8 -I tools/windows_shader_compilers.py use $build\n          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"),
+    ("windows-hosts", "python -X utf8 -I tools/windows_shader_compilers.py use $build\n            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"),
     ("windows-hosts", "uses: ./.github/actions/shader-compilers"),
     ("windows-hosts", "level: x86-64-v2"),
     ("windows-hosts", "cmake --build $build --target $targets"),
@@ -213,7 +255,27 @@ KEPT = (
     ("windows-game", "-Pgo -Llvm $llvm"),
     ("windows-game", "python -X utf8 -I tools/gate/pgo.py check $log"),
     ("windows-game", "else { exit $LASTEXITCODE }"),
-    ("windows-game", "level: [avx2, x86-64-v2]"),
+    ("windows-game", "level: [avx2]"),
+    ("windows-game", "steps: &windows-game-steps"),
+    ("windows-game", "uses: ./.github/actions/luma-cache"),
+    ("windows-game", "size: 1600M"),
+    ("windows-game-v2", "level: [x86-64-v2]"),
+    ("windows-game-v2", "steps: *windows-game-steps"),
+    ("windows-game-v2", "NEBULA_REQUIRE_NASM: 'ON'"),
+    ("linux-part", "steps: &linux-part-steps"),
+    ("linux-part", "uses: ./.github/actions/luma-cache"),
+    ("linux-part", 'build_linux.sh -o "${{ matrix.part }}" -l "$RUNNER_TEMP/llvm" -w "$RUNNER_TEMP/work"\n'),
+    ("linux-game", "steps: *linux-part-steps"),
+    ("linux-game", "NEBULA_REQUIRE_NASM: 'ON'"),
+    ("macos-part", "uses: ./.github/actions/luma-cache"),
+    ("android-part", "steps: &android-part-steps"),
+    ("android-part", "uses: ./.github/actions/luma-cache"),
+    ("android-part", "-Only host "),
+    ("android-part", "-Only game "),
+    ("android-part", "HALF: host"),
+    ("android-game", "HALF: game"),
+    ("android-game", "steps: *android-part-steps"),
+    ("android-game", "NEBULA_REQUIRE_NASM: 'ON'"),
     ("windows-game", "uses: ./.github/actions/llvm"),
     ("lumakit", "--verify installer/lumakit/lumakit.luma"),
     ("lumakit", "tools/lumacore/lumalink.commit"),

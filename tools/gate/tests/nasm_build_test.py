@@ -32,6 +32,12 @@ HAS = {"windows": "      - uses: ./.github/actions/nasm\n", "ubuntu": "apt-get i
 ON = "      NEBULA_REQUIRE_NASM: 'ON'\n"
 
 
+def expand(text):
+    """The workflow with every job's aliased steps written out: a job that says `steps: *name` compiles what its anchor's job does."""
+    anchors = {m.group(1): m.group(2) for m in re.finditer(r"(?m)^    steps: &([\w-]+)\n((?:(?:      .*)?\n)+)", text)}
+    return re.sub(r"(?m)^    steps: \*([\w-]+)\n", lambda m: "    steps:\n" + anchors[m.group(1)], text)
+
+
 def jobs(text):
     return {m.group(1): m.group(0) for m in re.finditer(r"(?ms)^  ([a-z0-9-]+):\n.*?(?=^  [a-z0-9-]+:\n|\Z)", text.split("\njobs:\n", 1)[1])}
 
@@ -53,8 +59,8 @@ def faults(text):
     return bad, seen
 
 
-for file, least in (("check.yml", 7), ("release.yml", 5)):
-    text = (TREE / ".github" / "workflows" / file).read_text(encoding="utf-8").replace("\r\n", "\n")
+for file, least in (("check.yml", 7), ("release.yml", 9)):
+    text = expand((TREE / ".github" / "workflows" / file).read_text(encoding="utf-8").replace("\r\n", "\n"))
     bad, seen = faults(text)
     check(not bad, "%s: %s" % (file, bad))
     check(seen >= least, "%s: %d jobs that compile a program were found, not %d" % (file, seen, least))

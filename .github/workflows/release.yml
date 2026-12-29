@@ -27,9 +27,12 @@ name: Release
 # switches and test parts, Nintendo file names, the ray tracer in the Windows and Linux programs) and after the LumaKit check
 # passed: a package that was not checked is not handed out.
 # Every package builds from the first minute: none waits for another platform's, nor for the LumaKit check, which holds back
-# only what goes on the release. The Windows Setup waits for the programs and the game module it packs, the Linux and Android
-# builds for the few shader headers only Windows can make (ffx-shaders, rt-spirv-linux), the Mac's for rt-spirv. The tracer's
-# shaders are kept by the content of all they are made from (.github/actions/rt-spirv): unchanged, they are not compiled again.
+# only what goes on the release. The Windows Setup waits for the programs and the game modules it packs, the programs for the
+# tracer's shaders (rt-dxil, rt-spirv-linux), the Linux and Android programs for the few shader headers only Windows can make
+# (ffx-shaders, rt-spirv-linux), the Mac's for rt-spirv; the Linux and Android game modules wait for nothing. The LumaKit
+# check waits for the AVX2 game module alone. The tracer's shaders are kept by the content of all they are made from
+# (.github/actions/rt-spirv): unchanged, they are not compiled again. The game modules' translated sources are kept the same
+# way (.github/actions/luma-cache), and FidelityFX's built libraries (.github/actions/ffx-prebuilt).
 # The compilers' results, the pinned LLVM and the pinned downloads come from main's caches (.github/actions/compiler-cache,
 # llvm, downloads, cargo-cache): what one gives back is held against its digest, or keyed by the content it was made from. A
 # tag's run reads them and writes none. A dry run on main writes those the check workflow does not (the x86-64-v2 programs, the
@@ -232,13 +235,14 @@ jobs:
 
   windows-hosts:
     name: Windows programs (${{ matrix.level }}, ${{ matrix.program }})
-    needs: release
+    needs: [release, rt-dxil, rt-spirv-linux]
     runs-on: windows-2022
     timeout-minutes: 300
     env:
       NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_MODS: ${{ needs.release.outputs.mods }}
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
+      # Direct3D 11 has no FSR 3 (its configure says so); the other two programs stop without it.
       NEBULA_REQUIRE_FSR3: 'ON'
     strategy:
       fail-fast: false
@@ -261,15 +265,29 @@ jobs:
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
-          name: ${{ matrix.level == 'avx2' && matrix.cache || format('{0}-{1}', matrix.cache, matrix.program) }}
-          # What the one job of the three programs kept, for the first run of each (12-28).
-          also: ${{ matrix.level != 'avx2' && matrix.cache || '' }}
+          # One cache for each program, under the names check.yml's Windows jobs write; what the one job of the three kept is read first.
+          name: ${{ format('{0}-{1}', matrix.cache, matrix.program) }}
+          also: ${{ matrix.cache }}
           stages: windows
           size: 1024M
       - uses: ./.github/actions/nasm
       # dxc and fxc by their SHA-256: GitHub's own Windows SDK made other DXIL than the PC the releases are tested on.
       - uses: ./.github/actions/shader-compilers
-      - uses: ./.github/actions/ffx-sdk
+      - if: matrix.program != 'NebulaD11'
+        uses: ./.github/actions/ffx-sdk
+      - if: matrix.program != 'NebulaD11'
+        uses: ./.github/actions/ffx-prebuilt
+      # The tracer's shaders, made once for both CPU levels (the rt-dxil and rt-spirv-linux jobs).
+      - if: matrix.program == 'Nebula'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: rt-dxil
+          path: ${{ runner.temp }}/rt-header
+      - if: matrix.program == 'NebulaVk'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: rt-spirv-linux
+          path: ${{ runner.temp }}/rt-header
       - name: Diagnostics address
         shell: bash
         env:
@@ -281,30 +299,40 @@ jobs:
         run: |
           . .\tools\enter_msvc_environment.ps1 | Out-Null
           $build = Join-Path $env:RUNNER_TEMP 'host'
-          cmake -S . -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNEBULA_VULKAN=ON -DNEBULA_D3D11=ON `
-            "-DGALAXY_DXC=$env:GALAXY_DXC" "-DGALAXY_FXC=$env:GALAXY_FXC" "-DNEBULA_HOST_BASELINE=${{ matrix.baseline }}"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -X utf8 -I tools/windows_shader_compilers.py use $build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # glslang's compiler goes with NebulaD11, the smallest of the three.
-          $targets = @('${{ matrix.program }}')
-          if ('${{ matrix.program }}' -eq 'NebulaD11') { $targets += 'nebula_glslang' }
-          cmake --build $build --target $targets
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The compiler cache's server is started and asked here: GitHub ends it with the step that started it.
+          if ($env:SCCACHE_DIR) { sccache --start-server | Out-Null }
+          try {
+            # Each program is configured with its own renderer alone, and takes the tracer's shaders as they were made.
+            $headers = (Join-Path $env:RUNNER_TEMP 'rt-header').Replace([string][char]92, '/')
+            $renderer = @{
+              Nebula    = @('-DNEBULA_VULKAN=OFF', '-DNEBULA_D3D11=OFF', "-DGALAXY_RT_SHADER_DIR_DXIL=$headers", "-DNEBULA_FFX_PREBUILT=$env:NEBULA_FFX_PREBUILT")
+              NebulaVk  = @('-DNEBULA_VULKAN=ON', '-DNEBULA_D3D11=OFF', "-DGALAXY_RT_SHADER_DIR_SPIRV=$headers", "-DNEBULA_FFX_PREBUILT=$env:NEBULA_FFX_PREBUILT")
+              NebulaD11 = @('-DNEBULA_VULKAN=OFF', '-DNEBULA_D3D11=ON', '-DNEBULA_FSR3=OFF', '-DNEBULA_REQUIRE_FSR3=OFF')
+            }['${{ matrix.program }}']
+            cmake -S . -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release @renderer `
+              "-DGALAXY_DXC=$env:GALAXY_DXC" "-DGALAXY_FXC=$env:GALAXY_FXC" "-DNEBULA_HOST_BASELINE=${{ matrix.baseline }}"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -X utf8 -I tools/windows_shader_compilers.py use $build
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            # glslang's compiler goes with the AVX2 NebulaVk, which builds glslang anyway.
+            $glslang = '${{ matrix.level }} ${{ matrix.program }}' -eq 'avx2 NebulaVk'
+            $targets = @('${{ matrix.program }}')
+            if ($glslang) { $targets += 'nebula_glslang' }
+            cmake --build $build --target $targets
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            if ($env:SCCACHE_DIR) { sccache --show-stats; sccache --stop-server | Out-Null }
+          }
           # What the Setup takes: the programs, the Agility SDK's runtime and glslang's compiler.
           $out = Join-Path $env:RUNNER_TEMP 'out'
           New-Item -ItemType Directory -Force $out | Out-Null
           Get-ChildItem -LiteralPath $build -Filter 'Nebula*.exe' | Copy-Item -Destination $out
           if (Test-Path (Join-Path $build 'D3D12')) { Copy-Item -Recurse -LiteralPath (Join-Path $build 'D3D12') -Destination (Join-Path $out 'D3D12') }
-          if ('${{ matrix.program }}' -eq 'NebulaD11') {
+          if ($glslang) {
             New-Item -ItemType Directory -Force (Join-Path $out 'glslang') | Out-Null
             Copy-Item (Join-Path $build 'glslang-tool\glslang.exe'), (Join-Path $build 'glslang-tool\LICENSE.txt') (Join-Path $out 'glslang')
           }
           Get-ChildItem -Recurse -File $out | ForEach-Object { '{0,12:N0}  {1}' -f $_.Length, $_.FullName.Substring($out.Length + 1) }
-      - name: The compiler cache's hits and misses
-        if: always() && steps.cache.outputs.key != '' && matrix.level == 'avx2'
-        shell: bash
-        run: sccache --show-stats || true
       - name: The compiler cache's hits and misses, kept by a dry run on main (the check workflow keeps the avx2 one)
         if: always() && steps.cache.outputs.key != '' && matrix.level != 'avx2'
         uses: ./.github/actions/compiler-cache-save
@@ -325,12 +353,12 @@ jobs:
       NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_MODS: ${{ needs.release.outputs.mods }}
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
-    # Both CPU levels at once, as the programs' are.
+    # Both CPU levels at once, as the programs' are: two jobs with the same steps, since the LumaKit check waits for this one alone.
     strategy:
       fail-fast: false
       matrix:
-        level: [avx2, x86-64-v2]
-    steps:
+        level: [avx2]
+    steps: &windows-game-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
@@ -338,7 +366,10 @@ jobs:
         uses: ./.github/actions/compiler-cache
         with:
           name: windows-game-pgo-${{ matrix.level }}
-          size: 640M
+          size: 1600M
+      - uses: ./.github/actions/luma-cache
+        with:
+          name: windows
       - uses: ./.github/actions/nasm
       - name: LLVM
         uses: ./.github/actions/llvm
@@ -359,8 +390,14 @@ jobs:
           $targets = 'smg_game smg_game_plain'
           if (-not $v2) { $targets += ' luma_self_description luma_services_file' }
           if ($env:NEBULA_MODS -eq 'OFF') { $targets = 'smg_game_plain' }
-          & .\native\build.ps1 -Petari native\petari -Build $build -Pgo -Llvm $llvm -Target $targets @one *>&1 | Tee-Object -FilePath $log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:SCCACHE_DIR) { sccache --start-server | Out-Null }
+          try {
+            & .\native\build.ps1 -Petari native\petari -Build $build -Pgo -Llvm $llvm -Target $targets @one *>&1 | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            if ($env:SCCACHE_DIR) { sccache --show-stats; sccache --stop-server | Out-Null }
+          }
+          $global:LASTEXITCODE = 0
           python -X utf8 -I tools/gate/pgo.py check $log
           if ($LASTEXITCODE -ne 0) {
             # A pre-release (a version with a label) is built with the profile it has: the check says how stale it is and the
@@ -451,7 +488,9 @@ jobs:
         shell: bash
         run: |
           cd "$RUNNER_TEMP/lumalink"
+          [ -z "${SCCACHE_DIR:-}" ] || sccache --start-server > /dev/null || true
           cargo build --release --locked -p lumalink
+          [ -z "${SCCACHE_DIR:-}" ] || { sccache --show-stats; sccache --stop-server > /dev/null; } || true
       - if: steps.lumalink.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
@@ -480,6 +519,21 @@ jobs:
           LUMALINK_CLANG="$RUNNER_TEMP/llvm/bin/clang.exe" python tools/build_lumakit.py \
             --lumalink "$RUNNER_TEMP/lumalink/target/release/lumalink.exe" --kit "$RUNNER_TEMP/lumalink/lumakit" \
             --names "$self" --verify installer/lumakit/lumakit.luma
+
+  windows-game-v2:
+    name: Windows game module (${{ matrix.level }})
+    needs: release
+    runs-on: windows-2022
+    timeout-minutes: 300
+    env:
+      NEBULA_REQUIRE_NASM: 'ON'
+      NEBULA_MODS: ${{ needs.release.outputs.mods }}
+      NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
+    strategy:
+      fail-fast: false
+      matrix:
+        level: [x86-64-v2]
+    steps: *windows-game-steps
 
   # The game importer the Setup packs (Rust): beside the programs' build, not after it.
   windows-importer:
@@ -510,7 +564,13 @@ jobs:
         env:
           VERSION: ${{ needs.release.outputs.version }}
         run: |
-          .\installer\build-native-setup.ps1 -Version $env:VERSION -ImporterOnly (Join-Path $env:RUNNER_TEMP 'importer')
+          if ($env:SCCACHE_DIR) { sccache --start-server | Out-Null }
+          try {
+            .\installer\build-native-setup.ps1 -Version $env:VERSION -ImporterOnly (Join-Path $env:RUNNER_TEMP 'importer')
+          } finally {
+            if ($env:SCCACHE_DIR) { sccache --show-stats; sccache --stop-server | Out-Null }
+          }
+          $global:LASTEXITCODE = 0
       - name: The compiler cache's hits and misses, kept by a dry run on main
         if: always() && steps.cache.outputs.key != ''
         uses: ./.github/actions/compiler-cache-save
@@ -525,7 +585,7 @@ jobs:
 
   windows-setup:
     name: Windows Setup
-    needs: [release, windows-hosts, windows-game, windows-importer]
+    needs: [release, windows-hosts, windows-game, windows-game-v2, windows-importer]
     runs-on: windows-2022
     timeout-minutes: 60
     env:
@@ -660,8 +720,22 @@ jobs:
         with:
           system: metal
 
+  # The tracer's DXIL for the Direct3D 12 program, once for both CPU levels.
+  rt-dxil:
+    name: The tracer's shaders for the Windows programs
+    needs: release
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ needs.release.outputs.ref }}
+      - uses: ./.github/actions/rt-spirv
+        with:
+          target: dxil
+
   rt-spirv-linux:
-    name: The tracer's shaders for the Linux build
+    name: The tracer's shaders for the Linux and Windows Vulkan builds
     needs: release
     runs-on: windows-latest
     timeout-minutes: 20
@@ -673,7 +747,8 @@ jobs:
         with:
           system: linux
 
-  # The Linux build's three parts at the same time: the program with the importer, and the game module for each CPU level.
+  # The Linux build's three parts at the same time: the program with the importer (linux-part), and the game module for each CPU
+  # level (linux-game), which needs no shader, no dependency and no window system and so waits for nothing.
   linux-part:
     name: Linux package (${{ matrix.part }})
     needs: [release, ffx-shaders, rt-spirv-linux]
@@ -682,14 +757,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [host, game, game-v2]
+        part: [host]
     env:
       NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_MODS: ${{ needs.release.outputs.mods }}
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
       NEBULA_REQUIRE_FSR3: 'ON'
       NEBULA_REQUIRE_RT: 'ON'
-    steps:
+    steps: &linux-part-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
@@ -706,7 +781,13 @@ jobs:
           NEBULA_DIAG_ENDPOINT: ${{ vars.NEBULA_DIAG_ENDPOINT }}
           NEBULA_DIAG_PUBLIC_KEY: ${{ vars.NEBULA_DIAG_PUBLIC_KEY }}
         run: bash tools/diag_endpoint_local.sh
+      - name: Build tools
+        if: matrix.part != 'host'
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build nasm pkg-config
       - name: Build tools and SDL's system libraries
+        if: matrix.part == 'host'
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build nasm pkg-config \
@@ -732,18 +813,28 @@ jobs:
         if: matrix.part == 'host'
         run: sh tools/fetch_build_deps.sh "$RUNNER_TEMP/deps"
       # FSR 3's shader headers, made by the ffx-shaders job (its compiler runs on Windows only).
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+      - if: matrix.part == 'host'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: ffx-vk-shaders
           path: ${{ runner.temp }}/ffx-vk-shaders
       # The tracer's SPIR-V, made by the rt-spirv-linux job.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+      - if: matrix.part == 'host'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: rt-spirv-linux
           path: ${{ runner.temp }}/rt-header
       - if: matrix.part == 'host'
         uses: ./.github/actions/ffx-sdk
+      - if: matrix.part != 'host'
+        uses: ./.github/actions/luma-cache
+        with:
+          name: linux
+      - name: Build this game module
+        if: matrix.part != 'host'
+        run: sh platform/linux/build_linux.sh -o "${{ matrix.part }}" -l "$RUNNER_TEMP/llvm" -w "$RUNNER_TEMP/work"
       - name: Build this part
+        if: matrix.part == 'host'
         # NEBULA_MODS=OFF (no mod support) is read by the script and by every CMake project; NEBULA_REQUIRE_FSR3 and
         # NEBULA_REQUIRE_RT by the script and by CMake: without the shader headers, FSR 3's or the tracer's, the build stops.
         run: sh platform/linux/build_linux.sh -o "${{ matrix.part }}" -d "$RUNNER_TEMP/deps" -l "$RUNNER_TEMP/llvm" -w "$RUNNER_TEMP/work" -s "$RUNNER_TEMP/ffx-vk-shaders" -r "$RUNNER_TEMP/rt-header"
@@ -758,9 +849,24 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  linux-game:
+    name: Linux package (${{ matrix.part }})
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [game, game-v2]
+    env:
+      NEBULA_REQUIRE_NASM: 'ON'
+      NEBULA_MODS: ${{ needs.release.outputs.mods }}
+      NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
+    steps: *linux-part-steps
+
   linux:
     name: Linux package
-    needs: [release, linux-part]
+    needs: [release, linux-part, linux-game]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -974,11 +1080,14 @@ jobs:
         run: |
           echo "TOOLS=$HOME/nebula-tools" >> "$GITHUB_ENV"
           echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
-          brew install ninja nasm
           # The row generator's libclang (native/CMakeLists.txt: a cross build looks under LLVM_ROOT).
           echo "LLVM_ROOT=$HOME/nebula-tools/toolchain/llvm" >> "$GITHUB_ENV"
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          brew install ninja nasm
+          # The game modules need no Rust; the program needs the Rust of its own processor alone.
+          if [ "${{ matrix.build }}" = host ]; then
+            rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+            rustup target add "${{ matrix.processor == 'arm64' && 'aarch64-apple-darwin' || 'x86_64-apple-darwin' }}"
+          fi
       - if: matrix.build == 'host'
         uses: ./.github/actions/cargo-cache
         with:
@@ -1022,6 +1131,10 @@ jobs:
       - name: Dependencies
         if: matrix.build == 'host'
         run: sh tools/fetch_build_deps.sh "$TOOLS/deps" apple
+      - if: matrix.build == 'game'
+        uses: ./.github/actions/luma-cache
+        with:
+          name: macos
       - name: The tracer's shaders (SPIR-V at their Metal places, from the rt-spirv job)
         if: matrix.build == 'host'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
@@ -1206,8 +1319,9 @@ jobs:
 
   # No runner starts the release app; its code is the test app's, which check.yml's emulator job starts (--start-check through
   # tools/lumacore/luma_test_android.py).
+  # Each processor's libraries in two halves on two runners (build_apk.ps1 -Only): the program here, the game modules in android-game.
   android-part:
-    name: Android app (${{ matrix.abi }})
+    name: Android app (${{ matrix.abi }}, host)
     # On Linux, the NDK's own host, as check.yml builds it (N-1045): no Windows build is waited for. The two shader tools are built
     # here, and FSR 3's Vulkan shaders come from the ffx-shaders job (their compiler runs on Windows only).
     needs: [release, ffx-shaders]
@@ -1218,12 +1332,14 @@ jobs:
       fail-fast: false
       matrix:
         abi: [arm64-v8a, x86_64]
+    # Which half this job builds: not in the matrix, whose values name the leg's caches, as Check's jobs name theirs.
     env:
+      HALF: host
       NEBULA_REQUIRE_NASM: 'ON'
       NEBULA_MODS: ${{ needs.release.outputs.mods }}
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
       NEBULA_REQUIRE_FSR3: 'ON'
-    steps:
+    steps: &android-part-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
@@ -1232,6 +1348,8 @@ jobs:
         uses: ./.github/actions/compiler-cache
         with:
           name: android-${{ matrix.abi }}
+          # The compiled program stages are the same for both processors.
+          stages: android
           size: 2560M
       - name: Diagnostics address
         shell: bash
@@ -1240,14 +1358,22 @@ jobs:
           NEBULA_DIAG_PUBLIC_KEY: ${{ vars.NEBULA_DIAG_PUBLIC_KEY }}
         run: bash tools/diag_endpoint_local.sh
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
+        if: env.HALF == 'host'
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-          targets: aarch64-linux-android,x86_64-linux-android
-      - uses: ./.github/actions/cargo-cache
+          targets: ${{ matrix.abi == 'arm64-v8a' && 'aarch64-linux-android' || 'x86_64-linux-android' }}
+      - if: env.HALF == 'host'
+        uses: ./.github/actions/cargo-cache
         with:
           name: nebula
+      - name: Build tools
+        if: env.HALF == 'game'
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build nasm pkg-config
       # Ninja, and the system libraries SDL's project looks for when it is configured for this machine (the shader tools).
       - name: Build tools and SDL's system libraries
+        if: env.HALF == 'host'
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build nasm pkg-config \
@@ -1271,23 +1397,36 @@ jobs:
           name: deps-android
           pins: ${{ hashFiles('tools/fetch_build_deps.sh') }}
       - name: Dependencies
+        if: env.HALF == 'host'
         run: sh tools/fetch_build_deps.sh "$RUNNER_TEMP/deps" android
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+      - if: env.HALF == 'host'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: ffx-vk-shaders
           path: ${{ runner.temp }}/ffx-vk-shaders
-      - uses: ./.github/actions/ffx-sdk
+      - if: env.HALF == 'host'
+        uses: ./.github/actions/ffx-sdk
       # galaxy_native_spirv and galaxy_utility_spirv for this machine, which the Android builds take from NEBULA_HOST_TOOLS: what
       # the check workflow built of this commit, else built here.
       - name: Shader tools
+        if: env.HALF == 'host'
         uses: ./.github/actions/shader-tools
+      - if: env.HALF == 'game'
+        uses: ./.github/actions/luma-cache
+        with:
+          name: android
       - name: Build this processor's libraries
         shell: pwsh
         run: |
           # No mod support (NEBULA_MODS=OFF) is read by the script.
           $temp = $env:RUNNER_TEMP
-          ./platform/android/build_apk.ps1 -Deps (Join-Path $temp 'deps') -Work (Join-Path $temp 'apk') -Abis '${{ matrix.abi }}' `
-            -HostTools (Join-Path $temp 'host-tools') -FfxShaders (Join-Path $temp 'ffx-vk-shaders') -PartsOnly (Join-Path $temp 'parts')
+          if ($env:HALF -eq 'game') {
+            ./platform/android/build_apk.ps1 -Only game -Deps (Join-Path $temp 'deps') -Work (Join-Path $temp 'apk') -Abis '${{ matrix.abi }}' `
+              -HostTools (Join-Path $temp 'host-tools') -PartsOnly (Join-Path $temp 'parts')
+          } else {
+            ./platform/android/build_apk.ps1 -Only host -Deps (Join-Path $temp 'deps') -Work (Join-Path $temp 'apk') -Abis '${{ matrix.abi }}' `
+              -HostTools (Join-Path $temp 'host-tools') -FfxShaders (Join-Path $temp 'ffx-vk-shaders') -PartsOnly (Join-Path $temp 'parts')
+          }
       - name: The compiler cache's hits and misses, and the disk
         if: always() && steps.cache.outputs.key != ''
         shell: bash
@@ -1296,15 +1435,32 @@ jobs:
           df -h /
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
-          name: part-android-${{ matrix.abi }}
+          name: part-android-${{ matrix.abi }}-${{ env.HALF }}
           path: ${{ runner.temp }}/parts
           retention-days: 7
           if-no-files-found: error
 
+  # The game modules of each processor: their translation needs no shader and no shader tool, so they wait for nothing.
+  android-game:
+    name: Android app (${{ matrix.abi }}, game)
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    env:
+      HALF: game
+      NEBULA_REQUIRE_NASM: 'ON'
+      NEBULA_MODS: ${{ needs.release.outputs.mods }}
+      NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
+    steps: *android-part-steps
+
   # Both processors' libraries in one app, as players get it.
   android:
     name: Android app
-    needs: [release, android-part]
+    needs: [release, android-part, android-game]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:

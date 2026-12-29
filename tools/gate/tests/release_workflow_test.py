@@ -165,7 +165,8 @@ with tempfile.TemporaryDirectory(prefix="release-workflow-") as folder:
     check(code != 0, "a dry run's version of another project version is refused: %s" % said)
 
     # ---- the jobs
-    for job in ("windows-hosts", "windows-game", "windows-importer", "windows-setup", "linux", "macos-part", "macos", "android-part", "android"):
+    for job in ("windows-hosts", "windows-game", "windows-game-v2", "windows-importer", "windows-setup", "linux-part", "linux-game", "linux",
+                "macos-part", "macos", "android-part", "android-game", "android"):
         text = job_text(job)
         check("NEBULA_MODS: ${{ needs.release.outputs.mods }}" in text and "NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}" in text,
               "the %s job takes the mod switch and the version's label from the release job" % job)
@@ -404,7 +405,7 @@ def linux_tracer_faults(workflow, action=RT_ACTION):
         return match.group(1) if match else ""
 
     makes, linux, bad = job("rt-spirv-linux"), job("linux-part"), []
-    head = linux.partition("\n    steps:\n")[0]
+    head = linux.partition("\n    steps:")[0]
     if not re.search(r'compile_rt_shaders\.py spirv "\$dxc" "\$out/rt_shaders_spirv\.h"', action) or not re.search(
             r"uses: \./\.github/actions/rt-spirv\n\s+with:\n\s+system: linux\n", makes):
         bad.append("nothing makes the tracer's shaders for Linux")
@@ -441,7 +442,8 @@ def kept_shader_faults(action):
     bad = []
     key = re.search(r"(?m)^        key: (rt-spirv-.*)$", action)
     if not key or "${{ inputs.system }}" not in key.group(1) or "${{ env.DXC_SHA256 }}" not in key.group(1) or not {
-            "'runtime/**'", "'tools/dev/**'", "'.github/actions/rt-spirv/action.yml'"} <= set(re.findall(r"'[^']*'", key.group(1))):
+            "'runtime/shaders/**'", "'runtime/src/render/rt/rt_bindings.hlsli'", "'tools/dev/compile_rt_shaders.py'",
+            "'.github/actions/rt-spirv/action.yml'"} <= set(re.findall(r"'[^']*'", key.group(1))):
         bad.append("the key leaves out something they are made from")
     if "restore-keys" in action:
         bad.append("shaders of another key are taken")
@@ -452,7 +454,7 @@ def kept_shader_faults(action):
 
 
 check(not kept_shader_faults(RT_ACTION), "the rt-spirv action: %s" % kept_shader_faults(RT_ACTION))
-for what, taken, given in (("the sources in the key", "'runtime/**', ", ""), ("the compiler in the key", "-${{ env.DXC_SHA256 }}", ""),
+for what, taken, given in (("the sources in the key", "'runtime/shaders/**', ", ""), ("the compiler in the key", "-${{ env.DXC_SHA256 }}", ""),
                            ("the count", "    - name: Every shader is there\n", "    - name: Every shader is there\n      if: steps.kept.outputs.cache-hit != 'true'\n"),
                            ("an exact key", "    - name: DirectX Shader Compiler\n", "        restore-keys: rt-spirv-\n    - name: DirectX Shader Compiler\n")):
     planted = RT_ACTION.replace(taken, given, 1)
@@ -716,7 +718,7 @@ def ipo_faults(check_yml, release_yml):
 check(not ipo_faults(CHECK, WORKFLOW), str(ipo_faults(CHECK, WORKFLOW)))
 for what, planted in (("unit tests with it", (CHECK.replace(" -DNEBULA_HOST_IPO=OFF", ""), WORKFLOW)),
                       ("the check's programs without it", (CHECK.replace("-DNEBULA_D3D11=ON `", "-DNEBULA_D3D11=ON -DNEBULA_HOST_IPO=OFF `"), WORKFLOW)),
-                      ("the release's programs without it", (CHECK, WORKFLOW.replace("-DNEBULA_D3D11=ON `", "-DNEBULA_D3D11=ON -DNEBULA_HOST_IPO=OFF `")))):
+                      ("the release's programs without it", (CHECK, WORKFLOW.replace("'-DNEBULA_D3D11=ON', ", "'-DNEBULA_D3D11=ON', '-DNEBULA_HOST_IPO=OFF', ")))):
     check(planted != (CHECK, WORKFLOW) and ipo_faults(*planted), "planted: %s is refused" % what)
 
 
@@ -779,7 +781,7 @@ TOOLS_ACTION = (TREE / ".github" / "actions" / "shader-tools" / "action.yml").re
 
 def tools_key_faults(action):
     key = re.search(r"(?m)^        key: (host-tools-.*)$", action)
-    return [] if key and "'runtime/**', '!runtime/include/galaxy/diag_endpoint_local.h'," in key.group(1) else [
+    return [] if key and "'runtime/include/galaxy/**', '!runtime/include/galaxy/diag_endpoint_local.h'," in key.group(1) else [
         "the shader tools' key holds the release's diagnostics header"]
 
 
