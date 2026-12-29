@@ -219,6 +219,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/luma_input.cpp
     ${rt}/achievements.cpp
     ${rt}/achievement_hook.cpp
+    ${rt}/recomp_achievements.cpp
     ${rt}/live_pause.cpp
     ${rt}/stats.cpp
     ${rt}/input_bindings.cpp
