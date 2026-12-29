@@ -13,6 +13,7 @@ Each JSON file holds the wording of one page.
 | `play-graphics.json`    | Graphics                 |
 | `play-mods.json`        | Mods                     |
 | `play-saves.json`       | Saves                    |
+| `mods.json`             | Curated mods             |
 | `help.json`             | Help and troubleshooting |
 | `help-error-codes.json` | Error code guide         |
 | `credits.json`          | Credits                  |

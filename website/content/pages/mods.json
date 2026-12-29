@@ -1,0 +1,83 @@
+{
+  "page": "/mods/",
+  "metadata": {
+    "title": "Verified mods — Nebula",
+    "description": "Mods for Nebula, the native PC port of Super Mario Galaxy, each checked and added by keepvaibin."
+  },
+  "text": {
+    "general": {
+      "link_1": "Skip to content"
+    },
+    "header": {
+      "aria_label_1": "Nebula home",
+      "link_1": "nebula",
+      "button_1": "Menu",
+      "label_2": "☰",
+      "aria_label_2": "Main navigation",
+      "link_2": "v2",
+      "link_3": "Setup",
+      "link_4": "Player guide",
+      "link_5": "Modding",
+      "link_10": "Mods",
+      "link_6": "Help",
+      "link_8": "Blog",
+      "link_9": "Support keepvaibin",
+      "link_7": "Download"
+    },
+    "page": {
+      "link_1": "Nebula /",
+      "paragraph_1": "COMMUNITY",
+      "title_1": "Mods",
+      "paragraph_2": "A short list of mods for Nebula, each checked and added by keepvaibin."
+    },
+    "catalog": {
+      "div_1": "VERIFIED MODS",
+      "heading_1": "Verified mods",
+      "paragraph_1": "Mods are .luma files. Drag one onto the Nebula window, then turn it on under Settings > Mods.",
+      "link_1": "How mods work",
+      "label_1": "Search mods",
+      "placeholder_1": "Try camera or a mod’s name",
+      "paragraph_2": "No mods match, so try another word.",
+      "label_author": "by",
+      "label_github": "GitHub",
+      "label_gamebanana": "GameBanana",
+      "label_download": "Direct download",
+      "label_play": "Play trailer",
+      "label_video": "trailer",
+      "label_close": "Close"
+    },
+    "footer": {
+      "link_1": "nebula",
+      "paragraph_1": "A little closer to the stars.",
+      "subheading_1": "Explore",
+      "link_2": "Nebula v2",
+      "link_3": "Player guide",
+      "subheading_2": "Start playing",
+      "link_4": "Modding docs",
+      "link_15": "Developer Blog",
+      "link_5": "Download",
+      "link_6": "Setup & requirements",
+      "link_7": "Controls",
+      "subheading_3": "Get help",
+      "link_8": "Troubleshooting",
+      "link_9": "Report a bug",
+      "link_10": "Join Discord ↗",
+      "subheading_4": "Nebula",
+      "link_12": "Credits",
+      "link_13": "Legal & privacy",
+      "link_16": "Support keepvaibin",
+      "link_14": "GitHub ↗",
+      "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.",
+      "credit_1": "Made by",
+      "credit_2": "keepvaibin",
+      "credit_3": ". Website and artwork by",
+      "credit_4": "laihco",
+      "credit_5": "."
+    }
+  },
+  "messages": {
+    "downloadCountTitle": "Downloads of Nebula for every system across {releases} releases, not unique players.",
+    "modsCountOne": "1 mod",
+    "modsCount": "{count} mods"
+  }
+}

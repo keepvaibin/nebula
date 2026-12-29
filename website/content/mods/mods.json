@@ -1,0 +1,15 @@
+[
+  {
+    "id": "nebula-free-cam",
+    "title": "Nebula Free Cam",
+    "author": "keepvaibin",
+    "tags": ["camera", "pointerless", "controller", "mouse and keyboard", "touch", "gyro"],
+    "description": "A free 3D camera and pointerless play mod for Nebula 2.0.1 and newer. You can turn the camera however you want on every planet, and you don’t need a pointer for Star Bits, Pull Stars, Sling Pods, bubbles or cannons.\n\nIt works with a controller, mouse and keyboard, touch, gyro and a Wii Remote.\n\nTo install it, drag the downloaded file onto the Nebula window, turn on Nebula Free Cam under Settings > Mods, choose Apply and restart the game.",
+    "icon": "mod-media/nebula-free-cam/icon.webp",
+    "media": { "type": "banner", "src": "mod-media/nebula-free-cam/banner.webp" },
+    "links": {
+      "github": "https://github.com/keepvaibin/NebulaFreeCam",
+      "download": "https://github.com/keepvaibin/NebulaFreeCam/releases/download/v1.0.0/nebula-free-cam-1.0.0.luma"
+    }
+  }
+]

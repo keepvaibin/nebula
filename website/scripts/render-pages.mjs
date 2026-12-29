@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import {
   shareTags,
@@ -18,7 +18,7 @@ import {
 
 /** A page's file: its folder's index.html, or the file it names (404.html). */
 export const pageFile = (path) => (path.endsWith('.html') ? path : `${path}index.html`);
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { format } from 'prettier';
 import { fetchDownloadStats, fetchRepoStars } from '../download-stats.js';
@@ -95,6 +95,7 @@ export async function renderPages({ refreshDownloads = true } = {}) {
       ].join('\n');
       html = html.replace('</head>', `${head}\n</head>`);
     }
+    await mkdir(dirname(resolve(root, pageFile(route.path))), { recursive: true });
     await writeFile(
       resolve(root, pageFile(route.path)),
       await format(html, { ...formatOptions, parser: 'html' }),
@@ -141,7 +142,10 @@ export function sitemapEntries(routes, dates, today = new Date().toISOString().s
       .pop() || today;
   const pages = routes
     .filter((route) => !route.path.endsWith('.html'))
-    .map((route) => [route.path, newest([`website/${route.copy}`, `website/${route.template}`])]);
+    .map((route) => [
+      route.path,
+      newest([route.copy, route.template, route.data].filter(Boolean).map((f) => `website/${f}`)),
+    ]);
   const docs = docSources().map(([path, files]) => [path, newest(files)]);
   const blog = blogRoutes().map((path) => {
     const folder = path === 'blog/' ? '' : path.slice('blog/'.length);

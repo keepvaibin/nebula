@@ -44,7 +44,11 @@ export default defineConfig(({ mode }) => {
           if (normalized.includes('/docs/modding/')) return rerender(renderDocs);
           if (normalized.includes('/content/blog/') || normalized.includes('/templates/blog/'))
             return rerender(() => renderBlog({ strict: false }));
-          if (!normalized.includes('/content/pages/') && !normalized.includes('/templates/pages/'))
+          if (
+            !normalized.includes('/content/mods/') &&
+            !normalized.includes('/content/pages/') &&
+            !normalized.includes('/templates/pages/')
+          )
             return;
           return rerender(() => renderPages({ refreshDownloads: false }));
         },

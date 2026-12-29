@@ -1061,3 +1061,239 @@ kbd {
     outline-offset: 3px;
   }
 }
+
+/* The Mods page. Without scripting every mod stands written out; mods.js makes the grid of small cards. */
+.mod-search {
+  margin-top: 26px;
+}
+.mod-count,
+.mod-author {
+  font:
+    13px/1.6 'Trebuchet MS',
+    Arial,
+    sans-serif;
+  color: #3f5f80;
+}
+.mod-count {
+  margin: -14px 0 0;
+}
+.mod-grid {
+  list-style: none;
+  padding: 0;
+  margin: 22px 0 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.mod-grid > .mod-item {
+  display: block;
+  min-width: 0;
+  margin: 0;
+  padding: 20px;
+  background: #f4faff;
+  border: 2px solid #fff;
+  border-radius: 18px;
+  box-shadow: 0 3px 0 #829fbd66;
+  scroll-margin-top: 24px;
+}
+.section-body a.mod-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: #344760;
+  text-decoration: none;
+  /* The list style of the player pages boxes a link in a list item; this one is the card itself. */
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font-size: inherit;
+}
+.mod-card img {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  border-radius: 14px;
+}
+.mod-card h3 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.mod-grid .mod-detail {
+  margin-top: 16px;
+}
+.mod-grid.is-enhanced {
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
+}
+.mod-grid.is-enhanced > .mod-item {
+  display: flex;
+  padding: 0;
+  transition: transform 0.18s;
+}
+.mod-grid.is-enhanced > .mod-item:hover {
+  transform: translateY(-3px);
+  background: #fff;
+}
+.is-enhanced a.mod-card {
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 20px 14px;
+  border-radius: 16px;
+  text-align: center;
+}
+.is-enhanced .mod-card img {
+  width: 96px;
+  height: 96px;
+}
+.is-enhanced .mod-card h3 {
+  font-size: 17px;
+}
+.is-enhanced a.mod-card:focus-visible {
+  outline: 3px solid #147494;
+  outline-offset: 3px;
+}
+.is-enhanced .mod-detail {
+  display: none;
+}
+.mod-media {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 4px solid #fff;
+  border-radius: 20px;
+  background: #08101f;
+  box-shadow: 0 5px 0 #7f9dbd;
+}
+.mod-media img,
+.mod-media video,
+.mod-media iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  object-fit: cover;
+}
+.mod-media video {
+  object-fit: contain;
+}
+.mod-media .mod-play {
+  position: relative;
+  text-decoration: none;
+}
+.mod-author {
+  margin: 18px 0 0;
+}
+.mod-description p {
+  margin: 12px 0 0;
+  font:
+    15px/1.7 'Trebuchet MS',
+    Arial,
+    sans-serif;
+  color: #3d526d;
+}
+.mod-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  margin: 18px 0 0;
+  list-style: none;
+}
+.mod-tags > li {
+  margin: 0;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 12px;
+  box-shadow: none;
+  background: #e4ddfa;
+  color: #524076;
+  font:
+    12px 'Trebuchet MS',
+    Arial,
+    sans-serif;
+}
+.mod-detail .actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 12px;
+  margin: 22px 0 4px;
+}
+.mod-detail .actions .button {
+  text-decoration: none;
+}
+html:has(.mod-dialog[open]) {
+  overflow: hidden;
+}
+.mod-dialog {
+  box-sizing: border-box;
+  width: min(680px, calc(100% - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow-y: auto;
+  border: 5px solid #fff;
+  border-radius: 28px;
+  background: linear-gradient(135deg, #d5e9fa, #c4ddf1);
+  color: var(--ui-ink);
+  box-shadow:
+    inset 0 0 0 2px #effaff,
+    0 14px 40px #0008;
+}
+.mod-dialog::backdrop {
+  background: #030716cc;
+}
+.mod-dialog-inner {
+  display: flex;
+  flex-direction: column;
+  padding: 24px;
+}
+.mod-dialog-inner form {
+  align-self: flex-end;
+  margin: 0;
+}
+.mod-dialog-inner h2 {
+  margin: 4px 0 18px;
+  overflow-wrap: anywhere;
+}
+.mod-dialog .button {
+  font-size: 14px;
+  min-height: 44px;
+  padding: 0 22px;
+}
+.mod-dialog-body .actions .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+@media (max-width: 700px) {
+  .mod-dialog-inner {
+    padding: 16px;
+  }
+  .mod-detail .actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mod-grid.is-enhanced > .mod-item {
+    transition: none;
+  }
+  .mod-grid.is-enhanced > .mod-item:hover {
+    transform: none;
+  }
+}
+/* A link inside the Mods card's introduction stays in its line. */
+#catalog .section-body > p .text-link {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+}

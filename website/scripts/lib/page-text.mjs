@@ -1,4 +1,5 @@
 import { videoEmbed } from './video-embed.mjs';
+import { catalogHtml } from './mods.mjs';
 
 const escapeHtml = (value) =>
   String(value)
@@ -18,6 +19,7 @@ export function renderPageText(template, copy, downloads) {
       const json = JSON.stringify(copy.messages || {}).replaceAll('<', '\\u003c');
       return `<script id="page-messages" type="application/json">${json}</script>`;
     }
+    if (key === 'mods_catalog') return catalogHtml(copy);
     if (key === 'downloads.total')
       return downloads ? downloads.total.toLocaleString('en-US') : 'Unavailable';
     if (key === 'downloads.stars')

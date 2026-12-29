@@ -45,6 +45,12 @@
     "copy": "content/pages/play-saves.json"
   },
   {
+    "path": "mods/",
+    "template": "templates/pages/mods.html",
+    "copy": "content/pages/mods.json",
+    "data": "content/mods/mods.json"
+  },
+  {
     "path": "help/",
     "template": "templates/pages/help.html",
     "copy": "content/pages/help.json"
