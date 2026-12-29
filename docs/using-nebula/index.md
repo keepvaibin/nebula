@@ -25,4 +25,5 @@ These guides cover installing, configuring, playing, and troubleshooting Nebula.
 | [Installing Nebula](installing-nebula.md) | Install Nebula on Windows, Linux, macOS, or Android from your Super Mario Galaxy disc image. |
 | [Keyboard and controller controls](keyboard-and-controller-controls.md) | Play with a keyboard and mouse or controller, rebind inputs, and tune pointer, gyro, and vibration settings. |
 | [Nebula on iPhone and iPad](ios.md) | Build Nebula on your Mac, install it on your iPhone or iPad, and copy your game to it. |
+| [RetroAchievements](retroachievements.md) | Sign in to earn the original game's achievements in casual mode, and see what is sent and stored. |
 | [Using a Wii Remote](using-a-wii-remote.md) | Play Nebula with a real Wii Remote using an IR sensor bar or Wii MotionPlus. |

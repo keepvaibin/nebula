@@ -16,6 +16,9 @@ object GameSwap {
     const val INSTALL = "install.properties"
     const val NEW = "game.pak.new"
     const val INSTALL_NEW = "install.properties.new"
+    /** The disc's RetroAchievements hash, which the importer writes beside the pak it builds; it moves with its pak. */
+    const val HASH = "$PAK.rahash"
+    const val NEW_HASH = "$NEW.rahash"
     /** The importer's file while it builds game.pak.new (nebula-import's write_pak: ".<name>.importing", renamed when whole). */
     const val IMPORTING = ".$NEW.importing"
     /** There while a setup runs. One left behind says the app was ended during it (Android, the player, the battery). */
@@ -85,8 +88,10 @@ object GameSwap {
         val record = File(folder, INSTALL_NEW)
         if (record.isFile) {
             val swapped = !new.exists() && pak.isFile && recordBytes(record) == pak.length()
+            if (swapped) moveHash(folder)
             if (!swapped || !replaceFile(record, File(folder, INSTALL))) record.delete()
         }
+        File(folder, NEW_HASH).delete()
         for (left in listOf(new, File(folder, IMPORTING))) {
             if (left.isFile) {
                 val bytes = left.length()
@@ -96,6 +101,7 @@ object GameSwap {
         if (pak.isFile && !File(folder, INSTALL).isFile) {
             val bytes = pak.length()
             if (pak.delete()) freed += bytes
+            File(folder, HASH).delete()
         }
         return freed
     }
@@ -104,6 +110,7 @@ object GameSwap {
     fun removeInPlace(folder: File) {
         File(folder, INSTALL).delete()
         File(folder, PAK).delete()
+        File(folder, HASH).delete()
     }
 
     /**
@@ -116,11 +123,23 @@ object GameSwap {
     fun commit(folder: File, writeRecord: (File) -> Unit): Boolean {
         val record = File(folder, INSTALL_NEW)
         writeRecord(record)
+        // A new game without a hash takes the earlier one's away too: an empty one moves over it, also after a cut.
+        val hash = File(folder, NEW_HASH)
+        if (!hash.exists() && File(folder, HASH).exists()) hash.writeText("")
         if (!replaceFile(File(folder, NEW), File(folder, PAK))) {
             record.delete()
+            hash.delete()
             return false
         }
+        moveHash(folder)
         return replaceFile(record, File(folder, INSTALL))
+    }
+
+    /** The new pak is in place: its hash follows it. */
+    private fun moveHash(folder: File) {
+        val hash = File(folder, NEW_HASH)
+        if (hash.length() > 0L) replaceFile(hash, File(folder, HASH))
+        else if (hash.delete()) File(folder, HASH).delete()
     }
 
     /** The pak's size a record names (its "bytes"); -1 when it names none or cannot be read. */
@@ -131,6 +150,7 @@ object GameSwap {
     /** A setup that failed or was cancelled: its new game goes, the game in place stays. */
     fun abandon(folder: File) {
         File(folder, NEW).delete()
+        File(folder, NEW_HASH).delete()
         File(folder, IMPORTING).delete()
     }
 

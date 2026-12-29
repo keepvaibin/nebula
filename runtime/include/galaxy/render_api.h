@@ -357,6 +357,8 @@ enum class NativeSettingsStatus : unsigned {
     ModResetAsk,         // reset a mod's settings to their defaults? status_text the mod (yes: Apply, no: Close)
     ModColor,            // a mod's colour picker: status_text the option's name and value, long_text the pick's state
                          // (native/include/nebula_color_wheel.h); keep: Apply, put back: Close
+    RetroPhone,          // sign in to RetroAchievements with a phone: long_text what to do, the picture the QR code
+                         // (back: Close)
 };
 // A picture the menu shows (a mod's icon or one of its pictures): RGBA8 rows, tightly packed, straight alpha.
 struct NativeSettingsPicture {

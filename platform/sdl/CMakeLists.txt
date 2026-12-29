@@ -126,6 +126,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/ui/settings_display_page.cpp
     ${rt}/ui/settings_access_page.cpp
     ${rt}/ui/settings_general_page.cpp
+    ${rt}/ui/settings_retro_page.cpp
     ${rt}/ui/settings_graphics_page.cpp
     ${rt}/ui/settings_save_model.cpp
     ${rt}/ui/settings_transaction.cpp
@@ -220,6 +221,14 @@ add_library(galaxy_render_vk STATIC
     ${rt}/achievements.cpp
     ${rt}/achievement_hook.cpp
     ${rt}/recomp_achievements.cpp
+    ${rt}/retro_achievements.cpp
+    ${rt}/retro_achievements_core.cpp
+    ${rt}/retro_achievements_crypto.cpp
+    ${rt}/retro_achievements_memory.cpp
+    ${rt}/retro_achievements_net_bssl.cpp
+    ${rt}/retro_achievements_phone.cpp
+    ${rt}/retro_achievements_phone_server.cpp
+    ${rt}/retro_achievements_qr.cpp
     ${rt}/live_pause.cpp
     ${rt}/stats.cpp
     ${rt}/input_bindings.cpp
@@ -286,6 +295,14 @@ include("${nebula_root}/third_party/boringssl.cmake")
 include("${nebula_root}/third_party/zlib_inflate.cmake")
 include("${nebula_root}/third_party/libwebp.cmake")
 target_link_libraries(galaxy_render_vk PRIVATE nebula_bssl_ssl nebula_zinflate nebula_webpdec)
+# RetroAchievements (runtime/src/retro_achievements*): rcheevos, and on Apple's systems NSURLSession for its requests.
+include("${nebula_root}/third_party/rcheevos.cmake")
+target_link_libraries(galaxy_render_vk PRIVATE nebula_rcheevos)
+if(APPLE)
+    target_sources(galaxy_render_vk PRIVATE ${rt}/retro_achievements_net_apple.mm)
+    set_source_files_properties(${rt}/retro_achievements_net_apple.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(galaxy_render_vk PRIVATE "-framework Foundation")
+endif()
 # Save import (save_transfer.cpp) checks a GameData.bin with the game's own check (SaveFileFormat.hpp).
 set_property(SOURCE ${rt}/save_transfer.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${nebula_root}/native/petari/include")
 target_include_directories(galaxy_render_vk PUBLIC "${nebula_root}/runtime/src")

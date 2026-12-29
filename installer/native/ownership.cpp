@@ -109,7 +109,7 @@ bool RemoveVersion(const wstring& versionDir) {
 }
 
 bool RemoveContent(const wstring& content) {
-    return RemoveNamed(content, {L".game.pak.importing", L".game.pak.importing.lock", L"game.pak", L"content.json"});
+    return RemoveNamed(content, {L".game.pak.importing", L".game.pak.importing.lock", L"game.pak", L"game.pak.rahash", L"content.json"});
 }
 
 bool IsStagingName(const wstring& name) {

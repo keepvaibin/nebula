@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 191u
+#define NEBULA_GAME_API_VERSION 192u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -827,6 +827,8 @@ enum {
     NEBULA_SETTINGS_STATUS_MOD_COLOR,     /* a mod's colour picker: `status_text` the option's name and value,
                                                 `long_text` the pick (nebula_color_wheel.h). keep: APPLY, put back:
                                                 CLOSE; a press on its picture: PICK */
+    NEBULA_SETTINGS_STATUS_RETRO_PHONE,   /* sign in to RetroAchievements with a phone: `long_text` what to do, the
+                                             picture the QR code. back: CLOSE */
 };
 /* A line of the leave question's list: which of its words are shown as they are, not translated. */
 #define NEBULA_SETTINGS_LEAVE_LINES 8
@@ -1127,6 +1129,40 @@ typedef struct NebulaXrSample {
     NebulaXrEye eyes[2];
     NebulaXrHand hands[2];
 } NebulaXrSample;
+
+/* What RetroAchievements reads of the game (retro_frame), as the game holds it at the end of a step. The host lays it out
+   as the Wii's memory would hold it (runtime/src/retro_achievements_memory.cpp). */
+#define NEBULA_RETRO_GALAXIES 64u
+#define NEBULA_RETRO_FLAG_BYTES 64u
+#define NEBULA_RETRO_VALUES 64u
+typedef struct NebulaRetroGalaxy {
+    char name[48];
+    int32_t star_num;
+    uint8_t stars_owned;   /* a bit for each scenario, bit n for scenario n */
+    uint8_t visited;
+    uint8_t pad[2];
+    uint16_t max_coins[8];
+} NebulaRetroGalaxy;
+typedef struct NebulaRetroState {
+    uint32_t in_play;          /* 1: a save file is in play on a stage that has finished loading */
+    uint32_t file_generation;  /* changes whenever another file, or another copy of one, is in play */
+    char scene[32];
+    char stage[32];
+    int32_t scenario;
+    int32_t selected_scenario;
+    uint8_t mario;             /* 1 Mario, 0 Luigi */
+    uint8_t story_progress;
+    uint16_t lives;
+    uint32_t star_bits;        /* stored in the save */
+    int32_t stage_star_bits;   /* collected in the stage in play */
+    int32_t stage_coins;
+    uint32_t galaxy_count;
+    uint32_t flag_bits;        /* the game event flags' count */
+    uint32_t value_count;
+    uint8_t flags[NEBULA_RETRO_FLAG_BYTES];
+    uint16_t values[NEBULA_RETRO_VALUES];
+    NebulaRetroGalaxy galaxies[NEBULA_RETRO_GALAXIES];
+} NebulaRetroState;
 
 typedef struct NebulaHostServices {
     uint32_t version;
@@ -1446,6 +1482,12 @@ typedef struct NebulaHostServices {
        `opens` 1 when a click on it is to open the pictures' folder. 0: not now, a screenshot is about to be taken, and none
        may show the card. `sides` null: the card is off the screen. Game thread. */
     uint32_t (*screenshot_card)(void* user, const float* sides, uint32_t opens);
+    /* RetroAchievements (off unless the player turns it on). Game thread. retro_wanted: 1 while the game is to give
+       retro_frame each step. retro_unlocked: an unlock not yet shown, its title as UTF-8 with its 0 into `title`, taken
+       once; 0 when none waits. */
+    uint32_t (*retro_wanted)(void* user);
+    void (*retro_frame)(void* user, const NebulaRetroState* state);
+    int32_t (*retro_unlocked)(void* user, char* title, uint32_t capacity);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

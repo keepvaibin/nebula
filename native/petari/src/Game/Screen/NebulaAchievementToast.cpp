@@ -406,7 +406,9 @@ void NebulaAchievementToast::start(const char16_t* pName, const NebulaAchievemen
     mFrame = 0;
     place(0.0f, 0.0f, 0.0f);
     mToast->SetVisible(true);
-    MR::startSystemSE("SE_SY_LETTER_APPEAR");
+    if (!NebulaAchievements::isWaitingSilent()) {
+        MR::startSystemSE("SE_SY_LETTER_APPEAR");
+    }
 }
 
 // `rise` 0: just below the screen's bottom edge; 1: `cMargin` above it, as far in from the right edge. The canvas

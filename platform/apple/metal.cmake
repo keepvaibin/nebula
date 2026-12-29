@@ -253,6 +253,8 @@ target_link_libraries(galaxy_render_mtl PRIVATE nebula_msl)
 # hashes and inflate (save_transfer.cpp), and the game's GameData.bin check (a source property is its folder's, so
 # platform/sdl's does not reach this folder's target); mods' WebP pictures (texture_pack_codecs.cpp).
 target_link_libraries(galaxy_render_mtl PRIVATE nebula_bssl_ssl nebula_zinflate nebula_webpdec)
+target_link_libraries(galaxy_render_mtl PRIVATE nebula_rcheevos)
+set_source_files_properties("${nebula_root}/runtime/src/retro_achievements_net_apple.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 set_property(SOURCE "${nebula_root}/runtime/src/save_transfer.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES
     "${nebula_root}/native/petari/include")
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")

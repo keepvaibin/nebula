@@ -142,6 +142,7 @@ galaxy_test(galaxy_launch_payload_tests SOURCES ${rt}/launch_payload_tests.cpp)
 galaxy_test(galaxy_session_saves_tests SOURCES ${rt}/session_saves_tests.cpp)
 target_include_directories(galaxy_session_saves_tests PRIVATE "${galaxy_root}/native/include")
 galaxy_test(galaxy_achievements_tests SOURCES ${rt}/achievements_tests.cpp LIBS galaxy_runtime_settings)
+galaxy_test(galaxy_retro_achievements_tests SOURCES ${rt}/retro_achievements_tests.cpp LIBS galaxy_retro)
 galaxy_test(galaxy_achievement_hook_tests SOURCES ${rt}/achievement_hook_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_recomp_achievements_tests SOURCES ${rt}/recomp_achievements_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_live_pause_tests SOURCES ${rt}/live_pause_tests.cpp LIBS galaxy_runtime_settings)
@@ -327,7 +328,8 @@ galaxy_test(galaxy_colour_assist_tests SOURCES ${rt}/render/colour_assist_tests.
     ARGS ${galaxy_root}/runtime/src/render/post_process.hlsl)
 galaxy_test(galaxy_spin_hold_tests SOURCES ${rt}/input/spin_hold_tests.cpp)
 galaxy_test(galaxy_settings_general_page_tests SOURCES ${rt}/ui/settings_general_page_tests.cpp
-    ${rt}/ui/settings_general_page.cpp ${rt}/ui/settings_model.cpp)
+    ${rt}/ui/settings_general_page.cpp ${rt}/ui/settings_retro_page.cpp
+    ${rt}/ui/settings_model.cpp)
 galaxy_test(galaxy_settings_display_page_tests SOURCES ${rt}/ui/settings_display_page_tests.cpp
     ${rt}/ui/settings_display_page.cpp ${rt}/ui/settings_model.cpp)
 galaxy_test(galaxy_settings_advanced_page_tests SOURCES ${rt}/ui/settings_advanced_page_tests.cpp

@@ -97,6 +97,20 @@ namespace NebulaHost {
         return nebula_host()->mod_achievement_unlocked(nebula_host()->user);
     }
 
+    // RetroAchievements (off unless the player turns it on): whether the host wants each step's state, the state, and
+    // an unlock's title not yet shown.
+    inline bool retroWanted() {
+        return nebula_host()->retro_wanted(nebula_host()->user) != 0;
+    }
+
+    inline void retroFrame(const NebulaRetroState* pState) {
+        nebula_host()->retro_frame(nebula_host()->user, pState);
+    }
+
+    inline bool retroUnlocked(char* pTitle, u32 capacity) {
+        return nebula_host()->retro_unlocked(nebula_host()->user, pTitle, capacity) != 0;
+    }
+
     inline void statAdd(const char* pName, u64 delta) {
         nebula_host()->stat_add(nebula_host()->user, pName, delta);
     }

@@ -292,6 +292,11 @@ namespace {
          {"SettingsChoicePrevious", "SettingsChoiceNext", "SettingsBack"},
          {NEBULA_SETTINGS_REVERT, NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE},
          {KeyUndo, KeyApply, KeyBack}},
+        // Sign in to RetroAchievements with a phone: what to do, the QR code under it.
+        {NEBULA_SETTINGS_STATUS_RETRO_PHONE, "SettingsModPictureLoading", "SettingsModPictureLoading", 1,
+         {"SettingsBack", nullptr, nullptr},
+         {NEBULA_SETTINGS_CLOSE, 0, 0},
+         {KeyBack, 0, 0}},
         // To the recycle bin (1) or deleted (0); a modpack with all its members, deleted (2) or to the recycle bin (3).
         {NEBULA_SETTINGS_STATUS_MOD_REMOVE_ASK, "SettingsModRemoveAsk", "SettingsModRemoveAskBin", 2,
          {"SettingsChoiceRemove", "SettingsChoiceKeep", nullptr},
@@ -3254,10 +3259,13 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         fillHdr(rView, rQuestion);
         return;
     }
-    if (rView.status == NEBULA_SETTINGS_STATUS_LICENSE || rView.status == NEBULA_SETTINGS_STATUS_MOD_ABOUT) {
+    if (rView.status == NEBULA_SETTINGS_STATUS_LICENSE || rView.status == NEBULA_SETTINGS_STATUS_MOD_ABOUT ||
+        rView.status == NEBULA_SETTINGS_STATUS_RETRO_PHONE) {
         static MR::GrowBuffer< char16_t > shown;
         MR::Text16 pageText;
-        if (rView.status_number > 0) {
+        if (rView.status == NEBULA_SETTINGS_STATUS_RETRO_PHONE) {
+            fromUtf8(pageText, 0, rView.long_text);
+        } else if (rView.status_number > 0) {
             // Its number, then the page.
             getNumbered(pageText, "SettingsLicensePage", rView.status_number);
             u32 used = static_cast< u32 >(MR::textLength(pageText.c_str()));
@@ -6549,7 +6557,7 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         const f32 picture = cCapHeight * cTextSize + cJoyConLetterGap +
                             (NebulaIcons::cJoyConShoulder + NebulaIcons::cJoyConBody[1]) * cJoyConUnit;
         const f32 gap = cQuestionMargin - cQuestionRing;
-        const bool about = rView.status == NEBULA_SETTINGS_STATUS_MOD_ABOUT;
+        const bool about = rView.status == NEBULA_SETTINGS_STATUS_MOD_ABOUT || rView.status == NEBULA_SETTINGS_STATUS_RETRO_PHONE;
         const bool results = rView.status == NEBULA_SETTINGS_STATUS_BENCHMARK_RESULTS;
         const bool color = rView.status == NEBULA_SETTINGS_STATUS_MOD_COLOR;
         const bool license = rView.status == NEBULA_SETTINGS_STATUS_LICENSE || about || results;
@@ -6655,7 +6663,8 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
 // The ABOUT window's picture from the host's view, copied into the game's own texture when it
 // is another one; none on another screen. Read while the host's pointer is good (the view of this step).
 void NebulaSettingsScreen::takeModPicture(const NebulaSettingsView& rView) {
-    const bool about = rView.open && rView.status == NEBULA_SETTINGS_STATUS_MOD_ABOUT;
+    const bool about = rView.open && (rView.status == NEBULA_SETTINGS_STATUS_MOD_ABOUT ||
+                                      rView.status == NEBULA_SETTINGS_STATUS_RETRO_PHONE);
     const u8* pFrom = about ? rView.picture : nullptr;
     u32 width = pFrom != nullptr ? rView.picture_width : 0;
     u32 height = pFrom != nullptr ? rView.picture_height : 0;

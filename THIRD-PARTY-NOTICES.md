@@ -201,6 +201,13 @@ used under the MIT alternative: `third_party/stb/LICENSE`.
 Game Tools and Valve Software, Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC. License:
 `third_party/miniz/LICENSE`.
 
+## rcheevos 12.5.0 (MIT)
+
+`third_party/rcheevos/` holds unmodified files of rcheevos 12.5.0 from <https://github.com/RetroAchievements/rcheevos>
+(tag v12.5.0; release file and SHA-256 in `third_party/vendor.tsv`): the client, the server API and the achievement
+runtime, built by `third_party/rcheevos.cmake`. Nebula uses it to evaluate RetroAchievements when a player turns that
+on. Copyright (c) 2018 RetroAchievements.org. License: `third_party/rcheevos/LICENSE`.
+
 ## bcdec (MIT or Unlicense)
 
 `third_party/bcdec/bcdec.h` from <https://github.com/iOrange/bcdec> decodes texture packs' BC1-BC5 and BC7 DDS
