@@ -1,8 +1,9 @@
 // RenderCore: takes the game's records and drives the renderer.
 // render_api.cpp exposes it through the galaxy::render API in render_api.h.
 
-#if defined(_WIN32)
 #include "galaxy/thread_wait.h"
+
+#if defined(_WIN32)
 #include "galaxy/windows_api.h"
 #pragma warning(push, 0)
 #include "galaxy/portable.h"
