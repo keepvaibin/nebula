@@ -56,6 +56,19 @@ function(nebula_archive_dep name source)
         endif()
     endif()
     message(STATUS "Building ${name} for the mods importer")
+    # A compiler cache in front of this build's compiler stands in front of these too. It cannot keep a compile that writes
+    # a shared PDB, which MSVC's checks in these projects' configure do (/Zi in their Debug flags): inside each object (/Z7).
+    set(cached)
+    set(launcher "${CMAKE_C_COMPILER_LAUNCHER}")
+    if(NOT launcher)
+        set(launcher "$ENV{CMAKE_C_COMPILER_LAUNCHER}")
+    endif()
+    if(launcher)
+        list(APPEND cached "-DCMAKE_C_COMPILER_LAUNCHER=${launcher}")
+        if(MSVC)
+            list(APPEND cached -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded)
+        endif()
+    endif()
     # From an empty folder: a configured one keeps its check results (libarchive's HAVE_POSIX_SPAWNP found at Android
     # API 31 stayed when the API became 26, where the call is not declared).
     file(REMOVE_RECURSE "${build}")
@@ -72,7 +85,7 @@ function(nebula_archive_dep name source)
                 "-DCMAKE_PREFIX_PATH=${NEBULA_ARCHIVE_PREFIX}"
                 "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"
                 "-DBUILD_SHARED_LIBS=OFF"
-                ${toolchain} ${ARGN}
+                ${toolchain} ${cached} ${ARGN}
         RESULT_VARIABLE result OUTPUT_QUIET ERROR_VARIABLE errors)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "Configuring ${name} failed:\n${errors}")
