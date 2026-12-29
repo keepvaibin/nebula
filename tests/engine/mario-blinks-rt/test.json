@@ -1,0 +1,171 @@
+{
+  "harness": 1,
+  "name": "mario-blinks-rt",
+  "about": "Mario's colour blinks reach the picture in the Ray Traced look (issue 143): white for a collected Star Bit, blue when the spin is ready again, red while he cannot be hurt after a hit. All three are the draw's own fog (MarioActor::calcFogLighting) over materials whose own fog is of no kind, which were drawn in a form with no fog lines. The reads show the game asked for each blink; the boxes are on Mario. Needs a card that traces and the denoiser's plug-in beside the program (plugins/nrd).",
+  "renderers": [
+    "d3d12"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "limit_seconds": 900,
+  "settings": [
+    "GALAXY_LOOK=ray_traced",
+    "GALAXY_DYNAMIC_RESOLUTION=0",
+    "GALAXY_UPSCALER=off",
+    "GALAXY_FRAME_GENERATION=off"
+  ],
+  "steps": [
+    {
+      "at": 400,
+      "picture": "rest"
+    },
+    {
+      "at": 410,
+      "call": "MR::getStarPiecePlayer",
+      "signature": "void()"
+    },
+    {
+      "at": 422,
+      "read": "MarioActor.mFogRate",
+      "of": "player",
+      "type": "f32",
+      "fact": "starbit_rate"
+    },
+    {
+      "at": 422,
+      "picture": "starbit"
+    },
+    {
+      "at": 480,
+      "shake": 1
+    },
+    {
+      "at": 566,
+      "read": "MarioActor.mFogRate",
+      "of": "player",
+      "type": "f32",
+      "fact": "spin_rate"
+    },
+    {
+      "at": 566,
+      "picture": "spin"
+    },
+    {
+      "at": 660,
+      "call": "MR::resetPosition",
+      "signature": "void(LiveActor *, const Vec3f &)",
+      "args": [
+        "object:クリボー#0",
+        [
+          -3303.3,
+          -13000.0,
+          -15500.0
+        ]
+      ]
+    },
+    {
+      "at": 846,
+      "read": "MarioActor.mFogRate",
+      "of": "player",
+      "type": "f32",
+      "fact": "damage_rate"
+    },
+    {
+      "at": 846,
+      "picture": "damage"
+    },
+    {
+      "at": 870,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "starbit_rate",
+      "more": 0.5
+    },
+    {
+      "fact": "spin_rate",
+      "more": 0.6
+    },
+    {
+      "fact": "damage_rate",
+      "more": 0.6
+    },
+    {
+      "picture": "rest",
+      "box": [
+        632,
+        376,
+        16,
+        20
+      ],
+      "mean_rgb": [
+        8,
+        51,
+        149
+      ],
+      "within": 30
+    },
+    {
+      "picture": "starbit",
+      "box": [
+        632,
+        376,
+        16,
+        20
+      ],
+      "mean_rgb": [
+        153,
+        169,
+        208
+      ],
+      "within": 30
+    },
+    {
+      "picture": "spin",
+      "box": [
+        632,
+        376,
+        16,
+        20
+      ],
+      "mean_rgb": [
+        63,
+        193,
+        190
+      ],
+      "within": 30
+    },
+    {
+      "picture": "damage",
+      "box": [
+        584,
+        482,
+        14,
+        20
+      ],
+      "mean_rgb": [
+        167,
+        52,
+        109
+      ],
+      "within": 30
+    },
+    {
+      "log": "\\[rt\\] ray tracing started"
+    },
+    {
+      "no_log": "DEVICE REMOVED"
+    }
+  ]
+}
