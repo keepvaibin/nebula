@@ -807,6 +807,19 @@ jobs:
         with:
           name: rt-spirv-metal
           path: ${{ runner.temp }}/rt-spirv
+      # The Metal libraries, each kept by the content it is compiled from (cmake/metal_kept.cmake): the same for both
+      # processors, and taken by any later build of the same texts.
+      - id: metal
+        if: matrix.build == 'host'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        with:
+          path: ${{ runner.temp }}/metal-prebuilt
+          key: metal-prebuilt-none
+          restore-keys: metal-prebuilt-
+      - if: matrix.build == 'host'
+        run: |
+          mkdir -p "$RUNNER_TEMP/metal-prebuilt"
+          echo "NEBULA_METAL_PREBUILT=$RUNNER_TEMP/metal-prebuilt" >> "$GITHUB_ENV"
       - name: Build this processor's part
         run: |
           if [ "${{ matrix.build }}" = game ]; then
@@ -821,6 +834,18 @@ jobs:
         uses: ./.github/actions/luma-cache-save
         with:
           name: macos
+      # Named by what the folder holds; over 300 MB the longest kept entries leave first.
+      - id: metal-now
+        if: matrix.build == 'host'
+        run: |
+          cd "$RUNNER_TEMP/metal-prebuilt"
+          while [ "$(du -sm . | cut -f1)" -gt 300 ]; do rm -rf "$(ls -tr | head -n 1)"; done
+          [ -z "$(ls)" ] || echo "key=metal-prebuilt-$(ls | shasum -a 256 | cut -c1-32)" >> "$GITHUB_OUTPUT"
+      - if: matrix.build == 'host' && github.ref == 'refs/heads/main' && steps.metal-now.outputs.key != '' && steps.metal-now.outputs.key != steps.metal.outputs.cache-matched-key
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        with:
+          path: ${{ runner.temp }}/metal-prebuilt
+          key: ${{ steps.metal-now.outputs.key }}
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != ''
         uses: ./.github/actions/compiler-cache-save

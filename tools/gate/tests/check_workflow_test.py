@@ -76,6 +76,9 @@ def faults(t):
         for action in ("luma-cache", "luma-cache-save"):
             if not any("uses: ./.github/actions/%s\n" % action in step and "name: %s\n" % system in step for step in steps(mine)):
                 bad.append("%s: no %s of %s" % (name, action, system))
+    mine = job(text, "macos-part")
+    if "NEBULA_METAL_PREBUILT=$RUNNER_TEMP/metal-prebuilt" not in mine or "restore-keys: metal-prebuilt-" not in mine or "key: ${{ steps.metal-now.outputs.key }}" not in mine:
+        bad.append("the Mac's Metal libraries are compiled again in every run")
     return bad
 
 
@@ -88,6 +91,7 @@ for what, key, old, new in (
         ("no Objective-C++ launcher", "cache", "CMAKE_OBJCXX_COMPILER_LAUNCHER", "OTHER"),
         ("a failed build hidden by the figures", "check", "if ($built -ne 0) { exit $built }", ""),
         ("Windows compiling the shaders", "check", "-DGALAXY_RT_SHADER_DIR_DXIL=", "-DOTHER="),
+        ("Metal libraries not kept", "check", "restore-keys: metal-prebuilt-", "restore-keys: other-"),
         ("a game job without its results", "check", "uses: ./.github/actions/luma-cache\n", "uses: ./.github/actions/other\n")):
     planted = dict(TEXT, **{key: TEXT[key].replace(old, new, 1)})
     check(planted != TEXT and faults(planted), "planted: %s is refused" % what)
