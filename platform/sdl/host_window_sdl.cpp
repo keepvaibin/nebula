@@ -813,6 +813,8 @@ void feed_pad_motion(std::size_t index, const float (&gyro)[3], const std::array
                                                          settings.shake_sensitivity);
     }
 #endif
+    settings.sticks = {axis(g_gamepads[index], SDL_GAMEPAD_AXIS_LEFTX), axis(g_gamepads[index], SDL_GAMEPAD_AXIS_LEFTY),
+                       axis(g_gamepads[index], SDL_GAMEPAD_AXIS_RIGHTX), axis(g_gamepads[index], SDL_GAMEPAD_AXIS_RIGHTY)};
     const sw::SwitchMotion::Output out = g_motion[index].feed(imu, dt, now_us, settings);
     PadMotion& motion = g_input.motion[index];
     motion.imu_live = true;

@@ -243,16 +243,20 @@ void apply_gamecube_triggers(std::span<const std::uint8_t> report, std::array<st
 // Rates under kGyroNoiseGate are scaled down toward zero so resting noise
 // does not drift the pointer.
 //
-// Shake: the linear acceleration |a - gravity| averaged over two samples
+// Shake: the linear acceleration |a - gravity| averaged over two looks
 // crossing the sensitivity threshold, or a wrist flick faster than the gyro
 // threshold, starts a shake; it is held kShakeHoldUs and another cannot start
-// for kShakeCooldownUs.
+// for kShakeCooldownUs. A look is one sample, or the mean of the samples of
+// kShakeLookSeconds from a controller that reports faster (up to 8000 a
+// second): two samples in a row there are a quarter millisecond, and a stick
+// meeting its stop would pass for a hand's shake.
 struct MotionSettings {
     bool shake = true;
     std::uint8_t shake_sensitivity = 3;  // 1 (hard) .. 5 (light)
     bool gyro_pointer = true;
     float gyro_sensitivity = 1.0f;       // multiplier on 40 degrees per picture width
     bool by_screen = false;              // the sensors sit behind the screen itself (input/device_motion.h)
+    std::array<float, 4> sticks{};       // the controller's sticks with this sample (StickFlick)
 };
 
 // Another program holding the same controller can change its report mode or turn its sensors off: Steam does, 1 to 3 s
@@ -270,10 +274,31 @@ struct ReportModeWatch {
     bool update(std::uint8_t report_id, std::size_t imu_count, bool wants_motion, std::uint64_t now_us) noexcept;
 };
 
+// Whether a stick is thrown fast. With the pointer on a stick (MotionSettings::gyro_pointer off) the thumbs move the
+// controller itself, and its accelerometer reads that as a shake; so none starts from a throw until kQuietUs after it.
+// `sticks`: left x, y, right x, y, -1..1.
+class StickFlick {
+public:
+    static constexpr std::uint64_t kLookUs = 4'000;    // how far apart the kept positions are
+    static constexpr std::size_t kLooks = 8;           // and how many: 32 ms
+    static constexpr float kTravel = 0.35f;            // of the way from the middle to the edge, within them
+    static constexpr std::uint64_t kQuietUs = 150'000;
+    bool update(const std::array<float, 4>& sticks, std::uint64_t now_us) noexcept;
+
+private:
+    std::array<std::array<float, 4>, kLooks> kept_{};
+    std::array<std::uint64_t, kLooks> at_{};  // 0: none
+    std::size_t next_ = 0;
+    std::uint64_t quiet_until_us_ = 0;
+};
+
 class SwitchMotion {
 public:
     static constexpr std::uint64_t kShakeHoldUs = 60'000;
     static constexpr std::uint64_t kShakeCooldownUs = 280'000;
+    // Under the 4 ms of the slowest-reporting pads (250 a second) and the 5 ms of a Pro Controller: each of their
+    // samples is a look of its own.
+    static constexpr float kShakeLookSeconds = 0.0035f;
     static constexpr float kDegreesPerPictureWidth = 40.0f;
     static constexpr float kRestGyroSd = 0.0175f;    // rad/s (1 deg/s)
     static constexpr float kGyroNoiseGate = 0.026f;  // rad/s (1.5 deg/s)
@@ -308,7 +333,12 @@ private:
     float window_time_ = 0.0f;
     unsigned window_samples_ = 0;
     unsigned rest_windows_ = 0;
-    // Shake.
+    StickFlick flick_{};
+    // Shake: the look being gathered, and the last one's size.
+    std::array<float, 3> look_linear_{};
+    std::array<float, 3> look_rate_{};
+    float look_time_ = 0.0f;
+    unsigned look_samples_ = 0;
     float previous_linear_ = 0.0f;
     float previous_rate_ = 0.0f;
     std::uint64_t shake_hold_until_us_ = 0;

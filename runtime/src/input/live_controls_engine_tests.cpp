@@ -7,6 +7,7 @@
 #error Live controls tests must not include Windows.h
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -423,8 +424,41 @@ void phone_gyro_aims() {
     check(result.pointer_owner != PointerSource::Gyro && !result.input.pointer_on, "with its setting off nothing moves");
 }
 
+// The pointer on a stick, motion shake off, 8000 samples a second: the stick thrown from edge to edge moves the pointer
+// and never shakes; the bound button does (issue 145).
+void stick_pointer_never_shakes() {
+    auto config = default_controls_config();
+    for (const auto scheme : {ControlScheme::Xbox, ControlScheme::SwitchPro, ControlScheme::SwitchPro2,
+                              ControlScheme::PlayStation, ControlScheme::Steam, ControlScheme::Generic}) {
+        config.tune(scheme).gyro_pointer = false;
+        config.tune(scheme).motion_shake = MotionShake::Off;
+        config.table(scheme)[GameInput::Shake] = {InputSource{SourceKind::Button, pad::kWestBit}};
+        LiveControlsEngine engine; Host host;
+        LivePad pad; pad.sample.connected = true; pad.sample.scheme = scheme; pad.device_slot = 0;
+        LiveControlsFrame frame{config}; frame.pads = std::span(&pad, 1); frame.use_pads = true; frame.window_focused = true;
+        float left = 0.0f, right = 0.0f;
+        bool shaken = false;
+        for (int i = 0; i < 8000; ++i) {  // a second: a throw every 20 ms, 2 ms from edge to edge
+            const float moved = std::min(1.0f, static_cast<float>(i % 160) / 16.0f);
+            const float to = (i / 160) % 2 == 0 ? 1.0f : -1.0f;
+            pad.sample.axes[2] = -to + 2.0f * to * moved;
+            pad.sample.axes[3] = 0.5f * pad.sample.axes[2];
+            host.advance(125);
+            const auto result = engine.sample(frame, host);
+            shaken = shaken || result.input.shake;
+            left = std::min(left, result.input.pointer_x);
+            right = std::max(right, result.input.pointer_x);
+        }
+        check(!shaken, "a thrown stick never shakes with motion shake off");
+        check(right > left, "and it moves the pointer");
+        pad.sample.buttons = pad::bit(pad::kWestBit); host.advance();
+        check(engine.sample(frame, host).input.shake, "the bound button shakes");
+    }
+}
+
 int main() {
     try {
+        stick_pointer_never_shakes();
         gyro_shows_a_pointer_it_did_not_hide();
         resting_gyro_keeps_icons();
         gesture_pictures_by_device();

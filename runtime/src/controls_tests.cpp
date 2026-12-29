@@ -850,6 +850,93 @@ void test_motion() {
            "higher sensitivity needs less motion");
 }
 
+// A controller that reports 8000 times a second, its sticks thrown from edge to edge as fast as a thumb can, the pointer
+// on a stick (issue 145). Each throw ends on the stick's stop: a knock of 3 g for a millisecond that rings out through the
+// shell, and the thumbs' push rocks it at half a g. None of it is a shake; a hand's shake on the same controller is.
+void test_stick_throws_are_no_shake() {
+    using namespace switch_hid;
+    constexpr float kPi = 3.14159265f;
+    constexpr std::uint64_t kStepUs = 125;
+    constexpr float kStep = 125e-6f;
+    struct Run {
+        int throws = 0;  // shakes started while the sticks were thrown
+        int hand = 0;    // and by a hand's shake after it, the sticks at rest
+        int held = 0;    // and by a hand's shake with a stick held at its edge
+    };
+    const auto run = [&](MotionSettings settings, std::uint64_t step_us) {
+        SwitchMotion motion{};
+        Run out{};
+        ImuSample s{};
+        const float dt = static_cast<float>(step_us) * 1e-6f;
+        std::uint64_t t = 1'000'000;
+        const auto feed = [&](float side, float stick) {
+            s.accel = {side, 1.0f, 0.0f};
+            settings.sticks = {0.0f, 0.0f, stick, 0.0f};
+            const bool started = motion.feed(s, dt, t, settings).shake_started;
+            t += step_us;
+            return started;
+        };
+        for (std::uint64_t at = 0; at < 500'000; at += step_us) (void)feed(0.0f, 0.0f);
+        // Twenty throws a quarter second apart, 12 ms from edge to edge.
+        float from = 0.0f;
+        for (int k = 0; k < 20; ++k) {
+            const float to = k % 2 == 0 ? 1.0f : -1.0f;
+            for (std::uint64_t at = 0; at < 250'000; at += step_us) {
+                const float ms = static_cast<float>(at) * 1e-3f;
+                const float moved = std::min(1.0f, ms / 12.0f);
+                float side = ms < 12.0f ? 0.5f * to : 0.0f;
+                if (ms >= 12.0f) side = -3.0f * to * std::exp(-(ms - 12.0f) / 2.0f) * std::cos(2.0f * kPi * (ms - 12.0f) / 9.0f);
+                out.throws += feed(side, from + (to - from) * moved) ? 1 : 0;
+            }
+            from = to;
+        }
+        const auto by_hand = [&](float stick) {
+            int starts = 0;
+            for (std::uint64_t at = 0; at < 500'000; at += step_us) (void)feed(0.0f, stick);
+            for (std::uint64_t at = 0; at < 300'000; at += step_us) {
+                starts += feed(2.0f * std::sin(2.0f * kPi * 6.0f * static_cast<float>(at) * 1e-6f), stick) ? 1 : 0;
+            }
+            return starts;
+        };
+        out.hand = by_hand(0.0f);
+        out.held = by_hand(1.0f);
+        return out;
+    };
+    MotionSettings settings{};
+    settings.gyro_pointer = false;
+    for (const std::uint64_t step_us : {kStepUs, std::uint64_t{1000}, std::uint64_t{4000}, std::uint64_t{5000}}) {
+        for (std::uint8_t sensitivity = 1; sensitivity <= kShakeSensitivitySteps; ++sensitivity) {
+            settings.shake_sensitivity = sensitivity;
+            const Run got = run(settings, step_us);
+            if (got.throws != 0) std::printf("  %llu us, sensitivity %u: %d\n", static_cast<unsigned long long>(step_us), sensitivity, got.throws);
+            expect(got.throws == 0, "sticks thrown with the pointer on a stick: never a shake");
+            expect(got.hand > 0 && got.held > 0, "a hand's shake still is, with the sticks at rest or one held");
+        }
+    }
+    // MOTION SHAKE off: nothing at all, the hand's shake neither.
+    settings.shake = false;
+    settings.shake_sensitivity = kShakeSensitivitySteps;
+    const Run off = run(settings, kStepUs);
+    expect(off.throws == 0 && off.hand == 0 && off.held == 0, "motion shake off: no motion is a shake");
+
+    // One sample's knock (a tap on the shell) at 8000 a second is no shake with the gyro pointer either; at 200 a second
+    // nothing changed (test_motion).
+    settings.shake = true;
+    settings.gyro_pointer = true;
+    settings.shake_sensitivity = 3;
+    SwitchMotion motion{};
+    ImuSample s{};
+    s.accel = {0.0f, 1.0f, 0.0f};
+    std::uint64_t t = 0;
+    for (int i = 0; i < 4000; ++i, t += kStepUs) (void)motion.feed(s, kStep, t, settings);
+    int started = 0;
+    for (int i = 0; i < 4000; ++i, t += kStepUs) {
+        s.accel = {i % 800 < 4 ? 2.5f : 0.0f, 1.0f, 0.0f};
+        started += motion.feed(s, kStep, t, settings).shake_started ? 1 : 0;
+    }
+    expect(started == 0, "a knock of half a millisecond is no shake");
+}
+
 void test_pointer_ownership() {
     PointerOwner owner{};
     std::uint64_t t = 1'000'000;
@@ -2413,6 +2500,7 @@ int main(int argc, char** argv) {
     time_joycon_reports();
     test_switch2_decoding();
     test_motion();
+    test_stick_throws_are_no_shake();
     test_pointer_ownership();
     test_stick_pointer();
     test_jump_back();

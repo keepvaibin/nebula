@@ -2397,6 +2397,8 @@ private:
         motion.shake_sensitivity = tuning.shake_sensitivity;
         motion.gyro_pointer = tuning.gyro_pointer && pointing;
         motion.gyro_sensitivity = tuning.gyro_sensitivity;
+        std::copy_n(sw::pad_sample_from(decoded, target->scheme, target->partner != nullptr ? target->partner->left : target->left,
+                                        target->right, 0.0f, 0.0f).axes.begin(), 4, motion.sticks.begin());
         for (std::size_t i = 0; i < moved.imu_count; ++i) {
             // Switch Pro: three samples 5 ms apart; the others one per report,
             // timed by the controller's clock where it has one.

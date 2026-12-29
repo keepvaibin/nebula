@@ -574,6 +574,26 @@ bool ReportModeWatch::update(std::uint8_t report_id, std::size_t imu_count, bool
     return true;
 }
 
+bool StickFlick::update(const std::array<float, 4>& sticks, std::uint64_t now_us) noexcept {
+    float travel = 0.0f;
+    std::uint64_t newest = 0;
+    for (std::size_t k = 0; k < kLooks; ++k) {
+        if (at_[k] == 0u) continue;
+        newest = std::max(newest, at_[k]);
+        if (now_us - at_[k] > kLooks * kLookUs + kLookUs) continue;  // before a gap in the reports
+        for (std::size_t s = 0; s < 4u; s += 2u) {
+            travel = std::max(travel, std::hypot(sticks[s] - kept_[k][s], sticks[s + 1u] - kept_[k][s + 1u]));
+        }
+    }
+    if (newest == 0u || now_us - newest >= kLookUs) {
+        kept_[next_] = sticks;
+        at_[next_] = std::max<std::uint64_t>(now_us, 1u);
+        next_ = (next_ + 1u) % kLooks;
+    }
+    if (travel >= kTravel) quiet_until_us_ = now_us + kQuietUs;
+    return now_us < quiet_until_us_;
+}
+
 float SwitchMotion::shake_accel_threshold_g(std::uint8_t sensitivity) noexcept {
     static constexpr float kThresholds[kShakeSensitivitySteps] = {1.50f, 1.20f, 0.95f, 0.75f, 0.60f};
     return kThresholds[std::clamp<int>(sensitivity, 1, kShakeSensitivitySteps) - 1];
@@ -657,19 +677,32 @@ SwitchMotion::Output SwitchMotion::feed(const ImuSample& sample, float dt, std::
         window_samples_ = 0u;
     }
 
-    // Shake: linear acceleration (gravity removed) or a fast flick.
+    // Shake: linear acceleration (gravity removed) or a fast flick, by looks of kShakeLookSeconds.
+    if (settings.shake && gravity_ready_) {
+        for (std::size_t i = 0; i < 3; ++i) look_linear_[i] += sample.accel[i] - gravity_[i];
+    }
+    // The pointer on a stick: a stick thrown shakes the controller, and is no shake of the player's.
+    const bool thrown = settings.shake && !settings.gyro_pointer && flick_.update(settings.sticks, time_us);
     if (settings.shake) {
-        Vec3 linear{};
-        for (std::size_t i = 0; i < 3; ++i) linear[i] = sample.accel[i] - gravity_[i];
-        const float linear_g = gravity_ready_ ? length(linear) : 0.0f;
-        const float speed = length(rate);
+        for (std::size_t i = 0; i < 3; ++i) look_rate_[i] += rate[i];
+        look_time_ += dt;
+        ++look_samples_;
+    }
+    if (settings.shake && look_time_ >= kShakeLookSeconds) {
+        const float share = 1.0f / static_cast<float>(look_samples_);
+        const float linear_g = length(look_linear_) * share;
+        const float speed = length(look_rate_) * share;
+        look_linear_ = {};
+        look_rate_ = {};
+        look_time_ = 0.0f;
+        look_samples_ = 0u;
         const float linear_mean = 0.5f * (linear_g + previous_linear_);
         const float rate_min = std::min(speed, previous_rate_);
         previous_linear_ = linear_g;
         previous_rate_ = speed;
         const bool triggered = linear_mean >= shake_accel_threshold_g(settings.shake_sensitivity) ||
                                rate_min >= shake_gyro_threshold(settings.shake_sensitivity);
-        if (triggered && time_us >= shake_cooldown_until_us_) {
+        if (triggered && !thrown && time_us >= shake_cooldown_until_us_) {
             shake_active_ = true;
             shake_hold_until_us_ = time_us + kShakeHoldUs;
             shake_cooldown_until_us_ = time_us + kShakeCooldownUs;
