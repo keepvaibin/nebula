@@ -1,11 +1,15 @@
 name: Apple
 
-# The Apple track's own check (docs/plan/apple): a push to an apple/* branch, or a start by hand. Check (check.yml) builds the
+# The Apple track's own check (docs/plan/apple): a push to an apple/* branch, every night on main (no push to main starts it, and
+# without this the iPhone and iPad build could stop working unseen), or a start by hand. Check (check.yml) builds the
 # Mac app on main; this one also runs the unit tests on Apple silicon, starts the app with Metal's validation layer, and builds
 # the iPhone and iPad app for the Simulator and for a device, then starts it in the Simulator. Nothing here needs the game's data.
 on:
   push:
     branches: ['apple/**']
+  # A scheduled run is of the default branch, main.
+  schedule:
+    - cron: '17 9 * * *'
   workflow_dispatch:
 
 permissions:
@@ -69,6 +73,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 300
     env:
+      NEBULA_REQUIRE_NASM: 'ON'
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
     steps:
@@ -76,25 +81,35 @@ jobs:
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
-          name: macos-arm64
-          also: macos-x86_64
+          name: macos-arm64-game
+          also: macos-arm64-host
           stages: macos
-          size: 1536M
+          # Four of check.yml's caches are read into one folder here (below); this job saves none.
+          size: 4G
+      # What check.yml keeps of the app's Intel half.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-macos-x86_64-game-${{ runner.os }}-${{ github.sha }}
+          restore-keys: sccache-macos-x86_64-game-${{ runner.os }}-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-macos-x86_64-host-${{ runner.os }}-${{ github.sha }}
+          restore-keys: sccache-macos-x86_64-host-${{ runner.os }}-
       - name: Build tools
         run: |
           echo "TOOLS=$HOME/nebula-tools" >> "$GITHUB_ENV"
           echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
-          brew install ninja
-          llvm="$HOME/nebula-tools/toolchain/llvm"
-          mkdir -p "$llvm"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
-            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-macOS-ARM64.tar.xz"
-          echo "$LLVM_SHA256_MACOS  $RUNNER_TEMP/llvm.tar.xz" | shasum -a 256 -c -
-          tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$llvm" --strip-components=1
-          rm "$RUNNER_TEMP/llvm.tar.xz"
-          echo "LLVM_ROOT=$llvm" >> "$GITHUB_ENV"
+          brew install ninja nasm
+          # The row generator's libclang (native/CMakeLists.txt: a cross build looks under LLVM_ROOT).
+          echo "LLVM_ROOT=$HOME/nebula-tools/toolchain/llvm" >> "$GITHUB_ENV"
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
           rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
+      - name: LLVM
+        uses: ./.github/actions/llvm
+        with:
+          folder: ~/nebula-tools/toolchain/llvm
       - name: Restore libc++ (Mac)
         id: libcxx-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
@@ -112,9 +127,10 @@ jobs:
         run: |
           src="$RUNNER_TEMP/llvm-src"
           mkdir -p "$src"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm-project.tar.xz" \
-            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/llvm-project-$LLVM_VERSION.src.tar.xz"
-          echo "$LLVM_SHA256_SOURCE  $RUNNER_TEMP/llvm-project.tar.xz" | shasum -a 256 -c -
+          LLVM_SOURCE_SHA256="$LLVM_SHA256_SOURCE"
+          sh tools/pinned_download.sh \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/llvm-project-$LLVM_VERSION.src.tar.xz" \
+            "$LLVM_SOURCE_SHA256" "$RUNNER_TEMP/llvm-project.tar.xz"
           tar -xJf "$RUNNER_TEMP/llvm-project.tar.xz" -C "$src" --strip-components 1
           if [ "${{ steps.libcxx-cache.outputs.cache-hit }}" != true ]; then
             for arch in arm64 x86_64; do
@@ -134,6 +150,13 @@ jobs:
         with:
           path: ~/nebula-tools/libcxx-ios
           key: ${{ steps.libcxx-ios-cache.outputs.cache-primary-key }}
+      - uses: ./.github/actions/cargo-cache
+        with:
+          name: nebula
+      - uses: ./.github/actions/downloads
+        with:
+          name: deps-apple
+          pins: ${{ hashFiles('tools/fetch_build_deps.sh') }}
       - name: Dependencies
         run: |
           sh tools/fetch_build_deps.sh "$TOOLS/deps" apple
@@ -185,7 +208,7 @@ jobs:
           set -o pipefail
           d="$RUNNER_TEMP/start-x86"
           mkdir -p "$d/data" "$d/settings"
-          softwareupdate --install-rosetta --agree-to-license > /dev/null 2>&1 || true
+          arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
           arch -x86_64 "$WORK/Nebula.app/Contents/MacOS/Nebula" --start-check 300 --data "$d/data" --settings "$d/settings" \
             --crash-dumps "$d" 2>&1 | tee "$d/start.log"
       - name: Module check and the app's files
@@ -222,7 +245,7 @@ jobs:
         run: sccache --show-stats
       - name: Logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: apple-logs
           path: |
