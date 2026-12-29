@@ -76,7 +76,10 @@ runs:
       with:
         path: ${{ runner.temp }}/program-stages
         key: ${{ steps.key.outputs.stages-key }}
-        restore-keys: ${{ steps.key.outputs.stages-prefix }}
+        # The second line: what the job named in `also` kept, for the first run under a name of its own.
+        restore-keys: |
+          ${{ steps.key.outputs.stages-prefix }}
+          program-stages-${{ inputs.also }}-${{ runner.os }}-
     - shell: bash
       run: |
         python=python3

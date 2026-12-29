@@ -27,7 +27,8 @@ def read(path):
 
 
 FILES = ("check", ".github/workflows/check.yml"), ("start", ".github/actions/start-check-windows/action.yml"), \
-    ("save", ".github/actions/compiler-cache-save/action.yml"), ("cache", ".github/actions/compiler-cache/action.yml")
+    ("save", ".github/actions/compiler-cache-save/action.yml"), ("cache", ".github/actions/compiler-cache/action.yml"), \
+    ("luma", ".github/actions/luma-cache/action.yml")
 TEXT = {key: read(path) for key, path in FILES}
 
 
@@ -76,6 +77,19 @@ def faults(t):
         for action in ("luma-cache", "luma-cache-save"):
             if not any("uses: ./.github/actions/%s\n" % action in step and "name: %s\n" % system in step for step in steps(mine)):
                 bad.append("%s: no %s of %s" % (name, action, system))
+    for name, system, leg in (("windows-game", "windows", "level"), ("linux-part", "linux", "part"), ("macos-part", "macos", "processor"),
+                              ("android", "android", "abi")):
+        if "name: %s\n          leg: ${{ matrix.%s }}\n" % (system, leg) not in job(text, name):
+            bad.append("%s: luma-cache is not told its leg" % name)
+    if "toJSON(matrix)" in t["luma"] or "LEG: ${{ inputs.leg }}" not in t["luma"]:
+        bad.append("luma-cache reads its leg itself, not the input")
+    for name in ("windows", "windows-unit", "windows-game"):
+        for step in steps(job(text, name)):
+            after = step.partition("if ($built -ne 0) { exit $built }")[2]
+            if after and not re.search(r"(?m)^\s+exit 0$|exit \$LASTEXITCODE", after):
+                bad.append("%s: sccache's exit code is left as the step's" % name)
+    if "stages: windows-${{ matrix.program }}\n" not in job(text, "windows") or "program-stages-${{ inputs.also }}-" not in cache:
+        bad.append("the renderers' program stages share one entry, or the first run does not find the old one")
     mine = job(text, "macos-part")
     if "NEBULA_METAL_PREBUILT=$RUNNER_TEMP/metal-prebuilt" not in mine or "restore-keys: metal-prebuilt-" not in mine or "key: ${{ steps.metal-now.outputs.key }}" not in mine:
         bad.append("the Mac's Metal libraries are compiled again in every run")
@@ -92,6 +106,9 @@ for what, key, old, new in (
         ("a failed build hidden by the figures", "check", "if ($built -ne 0) { exit $built }", ""),
         ("Windows compiling the shaders", "check", "-DGALAXY_RT_SHADER_DIR_DXIL=", "-DOTHER="),
         ("Metal libraries not kept", "check", "restore-keys: metal-prebuilt-", "restore-keys: other-"),
+        ("a leg read from the matrix inside the action", "luma", "LEG: ${{ inputs.leg }}", "LEG: ${{ toJSON(matrix) }}"),
+        ("a green build red by sccache", "check", "          # sccache's own exit code is not the step's.\n          exit 0\n", ""),
+        ("one entry for three renderers", "check", "stages: windows-${{ matrix.program }}", "stages: windows"),
         ("a game job without its results", "check", "uses: ./.github/actions/luma-cache\n", "uses: ./.github/actions/other\n")):
     planted = dict(TEXT, **{key: TEXT[key].replace(old, new, 1)})
     check(planted != TEXT and faults(planted), "planted: %s is refused" % what)
@@ -175,6 +192,19 @@ for what, action, files in (("the tracer's shaders", ".github/actions/rt-spirv/a
     check(patterns and len(files) > 5 and not lost, "%s: the key leaves out %s (of %d files)" % (what, lost[:8], len(files)))
     one = sorted(files)[len(files) // 2]
     check(not covered(one, [p for p in patterns if not matcher(p).match(one)]), "planted: a key without %s does not cover it" % one)
+
+# FidelityFX's libraries: the key names every file whose content CMake's own stamp holds (cmake/fidelityfx_prebuilt.cmake),
+# or an entry that no longer fits stays under its key and is never replaced.
+stamp = TREE / "cmake" / "fidelityfx_prebuilt.cmake"
+check(stamp.is_file(), "cmake/fidelityfx_prebuilt.cmake is not there")
+if stamp.is_file():
+    said = read("cmake/fidelityfx_prebuilt.cmake")
+    read_by_it = {p.relative_to(TREE).as_posix() for p in (TREE / "cmake").glob("fidelityfx*.cmake")}
+    for more in re.findall(r"list\(APPEND sources ([^)]*)\)", said):
+        read_by_it |= set(more.split())
+    patterns = key_patterns(".github/actions/ffx-prebuilt/action.yml")
+    lost = sorted(f for f in read_by_it if not covered(f, patterns))
+    check("cmake/nebula_options.cmake" in read_by_it and len(read_by_it) > 3 and not lost, "ffx-prebuilt: the key leaves out %s" % lost)
 
 if failures:
     print("check_workflow_test.py: FAILED:\n  " + "\n  ".join(failures))

@@ -7,6 +7,12 @@ inputs:
   name:
     description: "The system whose game module the job builds: windows, linux, macos or android."
     required: true
+  leg:
+    description: >-
+      The matrix value that tells this job from its siblings (a CPU level, a part, a processor, an ABI). The check and the release
+      pass the same value for the same module, so that the release reads what the check kept.
+    required: false
+    default: all
 runs:
   using: composite
   steps:
@@ -16,13 +22,12 @@ runs:
       shell: bash
       env:
         NAME: ${{ inputs.name }}
-        LEG: ${{ toJSON(matrix) }}
+        LEG: ${{ inputs.leg }}
       run: |
         dir="$(cd "$RUNNER_TEMP" && pwd -W 2>/dev/null || pwd)/luma-cache"
         mkdir -p "$dir"
         echo "NEBULA_LUMA_CACHE=$dir" >> "$GITHUB_ENV"
-        leg="$(printf %s "$LEG" | git hash-object --stdin | cut -c1-8)"
-        echo "prefix=luma-$NAME-$leg-" >> "$GITHUB_OUTPUT"
+        echo "prefix=luma-$NAME-$LEG-" >> "$GITHUB_OUTPUT"
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
       with:
         path: ${{ runner.temp }}/luma-cache

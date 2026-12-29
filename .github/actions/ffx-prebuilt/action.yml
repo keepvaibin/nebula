@@ -20,7 +20,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
       with:
         path: ${{ runner.temp }}/ffx-prebuilt
-        key: ffx-prebuilt-${{ steps.tools.outputs.version }}-${{ hashFiles('cmake/fidelityfx*.cmake', 'cmake/vulkan_deps.cmake', 'cmake/vulkan_headers.cmake', 'runtime/src/render/vk/ffx_vk_names.h', '.github/actions/ffx-prebuilt/action.yml') }}
+        key: ffx-prebuilt-${{ steps.tools.outputs.version }}-${{ hashFiles('cmake/fidelityfx*.cmake', 'cmake/nebula_options.cmake', 'cmake/vulkan_deps.cmake', 'cmake/vulkan_headers.cmake', 'runtime/src/render/vk/ffx_vk_names.h', '.github/actions/ffx-prebuilt/action.yml') }}
     # What ffx-prebuilt-save reads at the job's end.
     - shell: bash
       env:

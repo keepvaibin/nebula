@@ -139,7 +139,8 @@ jobs:
           name: windows-${{ matrix.program }}
           # What the one job of the three programs kept, for the first run of each.
           also: windows
-          stages: windows
+          # One for each renderer: under one name the first leg to end kept its own and the two others' were lost.
+          stages: windows-${{ matrix.program }}
           size: 512M
       - uses: ./.github/actions/nasm
       # dxc and fxc as the releases have them, not the runner's own SDK's.
@@ -229,7 +230,7 @@ jobs:
         uses: ./.github/actions/compiler-cache
         with:
           name: windows-unit-${{ matrix.part }}
-          stages: windows
+          stages: windows-NebulaD11
           size: 1G
       - uses: ./.github/actions/nasm
       - uses: ./.github/actions/shader-compilers
@@ -296,6 +297,7 @@ jobs:
       - uses: ./.github/actions/luma-cache
         with:
           name: windows
+          leg: ${{ matrix.level }}
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
@@ -318,6 +320,8 @@ jobs:
           sccache --show-stats
           sccache --stop-server
           if ($built -ne 0) { exit $built }
+          # sccache's own exit code is not the step's.
+          exit 0
       - if: always()
         uses: ./.github/actions/luma-cache-save
         with:
@@ -536,6 +540,7 @@ jobs:
         uses: ./.github/actions/luma-cache
         with:
           name: linux
+          leg: ${{ matrix.part }}
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
@@ -740,6 +745,7 @@ jobs:
         uses: ./.github/actions/luma-cache
         with:
           name: macos
+          leg: ${{ matrix.processor }}
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
@@ -935,6 +941,7 @@ jobs:
       - uses: ./.github/actions/luma-cache
         with:
           name: android
+          leg: ${{ matrix.abi }}
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
