@@ -56,7 +56,7 @@ LumaLink resolves the active target using the following precedence order:
 
 ## Adding a target
 
-Every Nebula release publishes a Mod SDK archive named `Nebula-<version>-ModSDK.zip` on its release page. Pass that `.zip` archive or its extracted folder to `lumalink target add`. LumaLink rejects any SDK archive containing game files, executables, or symbolic links and leaves existing targets unchanged.
+Nebula 2.0.0 and 2.0.1 have a Mod SDK archive named `Nebula-<version>-ModSDK.zip` on their release pages. For Nebula 2.0.2, install the game, and LumaLink uses the metadata and headers that come with it. To add an SDK archive, pass the `.zip` or its extracted folder to `lumalink target add`. LumaLink rejects any SDK archive containing game files, executables, or symbolic links and leaves existing targets unchanged.
 
 `lumalink target sync` registers the installed Nebula release as a target using its installed metadata, headers, and bundled mods. This lets you target a newer Nebula release immediately without waiting for a LumaLink update. Nebula builds too old to expose target metadata are rejected.
 

@@ -99,8 +99,10 @@ AFTER = {
         "`lumalink target list` marks the chosen target with `*`. For each target it shows where its SDK is, whether "
         "its game files are imported and whether the installed Nebula matches it.", "",
         "## Adding a target", "",
-        "Each Nebula release publishes its mod SDK as `Nebula-<version>-ModSDK.zip` on its release page. `lumalink "
-        "target add` takes that .zip or its unpacked folder. LumaLink refuses an SDK that holds game files, programs "
+        "Nebula 2.0.0 and 2.0.1 have a mod SDK named `Nebula-<version>-ModSDK.zip` on their release pages. For Nebula "
+        "2.0.2, install the game, and LumaLink uses the metadata and headers that come with it. `lumalink target "
+        "add` takes an SDK's .zip or its "
+        "unpacked folder. LumaLink refuses an SDK that holds game files, programs "
         "or links, and it adds nothing then.", "",
         "`lumalink target sync` adds the installed Nebula's own target the same way, from the self-description, "
         "headers and mods it installed. A Nebula newer than every target LumaLink has is then a target with no "

@@ -178,6 +178,18 @@
                   <td>Keep on unless you prefer the original outlines.</td>
                 </tr>
                 <tr>
+                  <th scope="row">Draw distance</th>
+                  <td>
+                    How far scenery is drawn. Original draws as far as the Wii did, Auto adds
+                    distant scenery and draws less of it when the frame rate drops, and Unrestricted
+                    always draws all of it.
+                  </td>
+                  <td>
+                    Choose Original if the game runs slowly. The Ray Traced look always draws
+                    distant scenery, because its shadows and reflections need it.
+                  </td>
+                </tr>
+                <tr>
                   <th scope="row">Texture filtering</th>
                   <td>Anisotropic filtering up to 16×.</td>
                   <td>Raise it for clearer floors and walls.</td>
@@ -270,8 +282,9 @@
               for 60 FPS or more.
             </li>
             <li>
-              The Performance preset on the GRAPHICS page lowers resolution and turns off optional
-              effects.
+              The Performance preset on the GRAPHICS page lowers the resolution, turns off optional
+              effects, sets the draw distance to Original and the frame rate to 60. The Normal
+              preset next to it puts those settings back to the defaults for your device.
             </li>
             <li>Choose a lower interpolation target, such as 120 instead of 240.</li>
             <li>Turn off ambient occlusion or lower MSAA.</li>
