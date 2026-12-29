@@ -127,6 +127,49 @@ class GameSwapTest {
     }
 
     @Test
+    fun theDiscsHashMovesAndGoesWithItsPak() {
+        val folder = folder()
+        val hash = File(folder, GameSwap.HASH)
+        val newHash = File(folder, GameSwap.NEW_HASH)
+        assertEquals("game.pak.new.rahash", GameSwap.NEW_HASH)
+        installed(folder, "old")
+        hash.writeText("old hash")
+
+        // A failed setup: the game in place keeps its hash.
+        File(folder, GameSwap.NEW).writeText("half")
+        newHash.writeText("new hash")
+        GameSwap.abandon(folder)
+        assertFalse(newHash.exists())
+        assertEquals("old hash", hash.readText())
+
+        // A whole new game brings its own.
+        File(folder, GameSwap.NEW).writeText("new")
+        newHash.writeText("new hash")
+        assertTrue(GameSwap.commit(folder) { file -> file.writeText(record("new")) })
+        assertEquals("new hash", hash.readText())
+        assertFalse(newHash.exists())
+
+        // One without a hash does not keep the earlier one's.
+        File(folder, GameSwap.NEW).writeText("third")
+        assertTrue(GameSwap.commit(folder) { file -> file.writeText(record("third")) })
+        assertFalse(hash.exists())
+        assertFalse(newHash.exists())
+
+        // Cut between the pak's rename and the hash's: the next sweep finishes both.
+        hash.writeText("stale")
+        newHash.writeText("cut hash")
+        File(folder, GameSwap.PAK).writeText("cut")
+        File(folder, GameSwap.INSTALL_NEW).writeText(record("cut"))
+        GameSwap.sweep(folder)
+        assertEquals("cut hash", hash.readText())
+        assertFalse(newHash.exists())
+
+        GameSwap.removeInPlace(folder)
+        assertFalse(hash.exists())
+        folder.deleteRecursively()
+    }
+
+    @Test
     fun aModImportsLeftoverCopiesAreFound() {
         val data = folder()
         File(data, "${GameSwap.MOD_INCOMING}123").mkdirs()
