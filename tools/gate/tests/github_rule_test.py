@@ -59,6 +59,7 @@ REAL_RUN_NAMES = [
     "Windows unit tests (1 of 3)", "Windows unit tests (2 of 3)", "Windows unit tests (3 of 3)",
     # From 2026-12-28: the Linux build's parts, and each Mac half's game modules and program.
     "Linux (host)", "Linux (game)", "Linux (game-v2)", "Windows game modules (avx2)", "Windows game modules (x86-64-v2)",
+    "The tracer's shaders for Direct3D 12",
 ]
 
 COUNTER = [1000]

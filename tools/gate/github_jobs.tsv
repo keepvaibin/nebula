@@ -21,6 +21,7 @@ Mac (x86_64, host)	must
 The tracer's shaders for the Mac build	must
 The tracer's shaders for the Linux build	must
 FSR 3 shaders (Windows)	must
+The tracer's shaders for Direct3D 12	nightly
 Linux	must
 Linux (host)	must
 Linux (game)	must

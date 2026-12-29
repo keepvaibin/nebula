@@ -830,7 +830,7 @@ class WorkflowTest(unittest.TestCase):
             pattern = ".+".join(re.escape(p) for p in parts)
             return {name: klass for name, klass in CLASSES.items() if re.fullmatch(pattern, name)}
         nightly_ids = {ident for ident, block in jobs.items() if set(classes_of(block["name"]).values()) == {"nightly"}}
-        self.assertEqual(nightly_ids, {"windows", "windows-unit", "windows-game", "android"},
+        self.assertEqual(nightly_ids, {"rt-dxil", "windows", "windows-unit", "windows-game", "android"},
                          "the Windows jobs and the Android build (a matrix is several table rows)")
         candidate, main_push, hand, pull = ("refs/heads/gate/20261121-1-abc", "push"), ("refs/heads/main", "push"), \
             ("refs/heads/some-branch", "workflow_dispatch"), ("refs/pull/1/merge", "pull_request")
