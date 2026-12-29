@@ -6061,7 +6061,7 @@ void start_recomp_achievements(bool benchmark, std::string changed) {
             log_line("achievements:", "RecompLauncher: nothing is told in a test run");
             return;
         }
-        changed = "A test run";
+        if (changed.empty()) changed = "A test run";
     }
     galaxy::recomp::Options options;
     options.session = std::move(session);
