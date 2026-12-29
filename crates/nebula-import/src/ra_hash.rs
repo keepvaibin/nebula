@@ -180,10 +180,13 @@ mod tests {
         put(0x40024, 1);
         put(0x40028, 0x52000 >> 2);
         put(0x4002C, 0);
+        put(0x502A4, 0x10); // the update partition has metadata too, which is not to be taken
+        put(0x502A8, 0x400 >> 2);
         put(0x522A4, 0x40); // tmd size, offset
         put(0x522A8, 0x400 >> 2);
         put(0x522B8, 0x60000 >> 2); // data offset, size: two clusters
         put(0x522BC, 0x10000 >> 2);
+        image[0x50400..0x50410].fill(5);
         image[0x52400..0x52440].fill(7);
         image[0x60000..].fill(9);
         let mut expected = image[..0x80].to_vec();
