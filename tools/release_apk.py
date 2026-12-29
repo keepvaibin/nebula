@@ -5,13 +5,17 @@
 
     release_apk.py signature UNSIGNED SIGNED OUT              what SIGNED has that UNSIGNED has not, as one small file
     release_apk.py join UNSIGNED SIGNATURE OUT                the signed app again, byte for byte, or nothing
-    release_apk.py put TAG SIGNED --unsigned FILE [--repo OWNER/NAME] [--dry-run]
+    release_apk.py put TAG SIGNED --unsigned FILE [--repo OWNER/NAME] [--dry-run] [--no-wait STATE]
+    release_apk.py wait TAG SIGNED --state STATE [--repo OWNER/NAME]
+    release_apk.py stop TAG --state STATE [--repo OWNER/NAME]
 
 apksigner leaves every entry of the app as it is and adds the certificates, the signing block and new headers: some 100 KB of
 200 MB. Sent whole from a home line, the signed app was cut off again and again (2.0.0: an upload over some 60 MB broke). So `put`,
 which installer/sign-release.ps1 runs on the release PC, sends the small file to the draft, starts the workflow
 release-join.yml, which makes the signed app on GitHub from it and the unsigned app already there, and waits until the draft
-has the app with the SHA-256 it has here. The key and the signing stay on the release PC; GitHub gets nothing an app's
+has the app with the SHA-256 it has here; a run of that workflow that ends without it ends the waiting at once. --no-wait starts
+the workflow and leaves the waiting to `wait`, so the signing script signs the other packages meanwhile; `stop` cancels that run
+when the script fails in between. The key and the signing stay on the release PC; GitHub gets nothing an app's
 download does not show anyone.
 
 The file: "NBAPKSIG1\\n", one line of JSON (both files' size and SHA-256, and the steps: bytes to copy from the unsigned app, or
@@ -23,6 +27,7 @@ import io
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,6 +38,7 @@ MAGIC = b"NBAPKSIG1\n"
 MOST = 8 << 20  # a signature is far smaller; more means these are two builds
 NAME = re.compile(r"^Nebula(?:-Beta)?-Android\.apk$")
 WORKFLOW = "release-join.yml"
+TRIES = 3
 
 
 class Wrong(Exception):
@@ -105,21 +111,69 @@ def join(unsigned, small):
 
 
 def gh(*args):
-    done = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8")
+    done = subprocess.run([shutil.which("gh") or "gh", *args], capture_output=True, text=True, encoding="utf-8")
     if done.returncode != 0:
         raise Wrong("gh %s: %s" % (" ".join(args[:3]), (done.stderr or done.stdout).strip()[-300:]))
     return done.stdout
 
 
+def tried(*args, pause=5):
+    """A gh call that may be made again: a question, or an upload with --clobber (the same file under the same name)."""
+    for attempt in range(1, TRIES + 1):
+        try:
+            return gh(*args)
+        except Wrong as wrong:
+            if attempt == TRIES:
+                raise
+            print("%s (attempt %d of %d)" % (wrong, attempt, TRIES), file=sys.stderr, flush=True)
+            time.sleep(pause * attempt)
+
+
 def release(repo, tag):
-    return json.loads(gh("release", "view", tag, "--repo", repo, "--json", "isDraft,assets"))
+    return json.loads(tried("release", "view", tag, "--repo", repo, "--json", "isDraft,assets"))
+
+
+def join_runs(repo, tag):
+    """The runs of release-join.yml on the tag."""
+    listed = json.loads(tried("run", "list", "--repo", repo, "--workflow", WORKFLOW, "--event", "workflow_dispatch", "--limit", "20",
+                              "--json", "databaseId,headBranch,status,conclusion"))
+    return [r for r in listed if r["headBranch"] == tag]
 
 
 def digest_of(state, name):
     return next((a.get("digest") or "" for a in state["assets"] if a["name"] == name), "")
 
 
-def put(tag, signed, unsigned, repo, dry_run, wait=900):
+def on_it(repo, tag, name, want):
+    """Whether the draft has the app, and the small file is gone."""
+    state = release(repo, tag)
+    return digest_of(state, name) == want and not digest_of(state, name + ".signature")
+
+
+def await_join(tag, name, want, repo, before, wait=900):
+    """Waits for the app on the draft. `before`: the join's runs there were before it was started; None: it was not started."""
+    until = time.monotonic() + wait
+    while time.monotonic() < until:
+        if before is None and digest_of(release(repo, tag), name) == want or before is not None and on_it(repo, tag, name, want):
+            print("%s on %s has the SHA-256 it has here" % (name, tag))
+            return
+        ended = [r for r in join_runs(repo, tag) if before is not None and r["databaseId"] not in before and r["status"] == "completed"]
+        if ended and not on_it(repo, tag, name, want):
+            raise Wrong("run %d of %s ended %s and %s is not on %s as it is here: https://github.com/%s/actions/runs/%d" % (
+                ended[0]["databaseId"], WORKFLOW, ended[0]["conclusion"], name, tag, repo, ended[0]["databaseId"]))
+        time.sleep(10)
+    raise Wrong("%s has no %s with %s after %d minutes: see the runs of %s, then run this again" % (tag, name, want, wait // 60, WORKFLOW))
+
+
+def stop(tag, repo, before):
+    """Cancels the join that was started, when the signing around it failed."""
+    for run in join_runs(repo, tag):
+        if before is not None and run["databaseId"] not in before and run["status"] != "completed":
+            gh("run", "cancel", str(run["databaseId"]), "--repo", repo)
+            print("run %d of %s is cancelled" % (run["databaseId"], WORKFLOW))
+
+
+def put(tag, signed, unsigned, repo, dry_run, wait=900, state_file=None):
     signed = pathlib.Path(signed)
     if not NAME.match(signed.name):
         raise Wrong("%s is no name of the Android app" % signed.name)
@@ -139,22 +193,23 @@ def put(tag, signed, unsigned, repo, dry_run, wait=900):
         return
     if digest_of(state, signed.name) == want:
         print("%s has it already" % tag)
+        if state_file:
+            pathlib.Path(state_file).write_text(json.dumps({"before": None}), encoding="ascii")
         return
     with tempfile.TemporaryDirectory(prefix="release-apk-") as folder:
         path = pathlib.Path(folder, signed.name + ".signature")
         path.write_bytes(small)
-        gh("release", "upload", tag, str(path), "--repo", repo, "--clobber")
+        tried("release", "upload", tag, str(path), "--repo", repo, "--clobber")
     if digest_of(release(repo, tag), signed.name + ".signature") != "sha256:" + sha256(small):
         raise Wrong("the signature on %s is not the one made here: run this again" % tag)
-    gh("workflow", "run", WORKFLOW, "--repo", repo, "-f", "tag=" + tag, "-f", "name=" + signed.name, "-f", "sha256=" + want[7:])
+    before = [r["databaseId"] for r in join_runs(repo, tag)]
+    # --ref: the workflow and its script as they are in the tag, not as main has them now. Started once: two would be two runs.
+    gh("workflow", "run", WORKFLOW, "--repo", repo, "--ref", tag, "-f", "tag=" + tag, "-f", "name=" + signed.name, "-f", "sha256=" + want[7:])
     print("GitHub joins them (%s)..." % WORKFLOW, flush=True)
-    until = time.monotonic() + wait
-    while time.monotonic() < until:
-        if digest_of(release(repo, tag), signed.name) == want:
-            print("%s on %s has the SHA-256 it has here" % (signed.name, tag))
-            return
-        time.sleep(10)
-    raise Wrong("%s has no %s with %s after %d minutes: see the runs of %s, then run this again" % (tag, signed.name, want, wait // 60, WORKFLOW))
+    if state_file:
+        pathlib.Path(state_file).write_text(json.dumps({"before": before}), encoding="ascii")
+        return
+    await_join(tag, signed.name, want, repo, before, wait)
 
 
 def main():
@@ -170,10 +225,25 @@ def main():
     s.add_argument("--unsigned", required=True)
     s.add_argument("--repo", default="keepvaibin/nebula")
     s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--no-wait", metavar="STATE", help="start the join and write what `wait` needs to STATE")
+    for name, names in (("wait", ("tag", "signed")), ("stop", ("tag",))):
+        s = sub.add_parser(name)
+        for each in names:
+            s.add_argument(each)
+        s.add_argument("--state", required=True)
+        s.add_argument("--repo", default="keepvaibin/nebula")
     a = p.parse_args()
     try:
         if a.command == "put":
-            put(a.tag, a.signed, a.unsigned, a.repo, a.dry_run)
+            put(a.tag, a.signed, a.unsigned, a.repo, a.dry_run, state_file=a.no_wait)
+            return
+        if a.command in ("wait", "stop"):
+            before = json.loads(pathlib.Path(a.state).read_text(encoding="ascii"))["before"]
+            if a.command == "stop":
+                stop(a.tag, a.repo, before)
+            else:
+                signed = pathlib.Path(a.signed)
+                await_join(a.tag, signed.name, "sha256:" + sha256(signed.read_bytes()), a.repo, before)
             return
         data = signature(a.unsigned, a.signed) if a.command == "signature" else join(
             pathlib.Path(a.unsigned).read_bytes(), pathlib.Path(a.signature).read_bytes())

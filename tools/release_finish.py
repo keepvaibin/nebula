@@ -3,12 +3,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """The release PC's part of a release, after the release workflow ended green (docs/releasing.md has the whole way).
 
-    release_finish.py TAG --dry-run [--run ID] [--work FOLDER]
-    release_finish.py TAG [--run ID] [--reuse FOLDER] -- -AndroidSigning <signing.properties> -Evidence <folder>
+    release_finish.py TAG --dry-run [--run ID] [--work FOLDER] [--allow-dirty]
+    release_finish.py TAG [--run ID] [--reuse FOLDER] [--allow-dirty] -- -AndroidSigning <signing.properties> -Evidence <folder>
     release_finish.py --tool fetch|send|hash|verdicts ...          (installer/sign-release.ps1's helpers, below)
 
 GitHub builds, checks and uploads every package; this PC holds the keys and signs. Both ways first ask GitHub, and stop at the
-first answer that is not right:
+first answer that is not right. This checkout, whose scripts check and sign, has to be the tag's commit with nothing changed
+(--allow-dirty leaves that out).
 
 1. the release workflow's run for this tag, on the tag's commit, ended with success: every job of it, the denoiser's archives and
    the Intel Mac too;
@@ -24,19 +25,26 @@ the signatures; of the Android app only its signature, tools/release_apk.py). It
 against them. --reuse FOLDER, a dry run's --work folder, gives it those downloads instead: each is copied, hashed again and held
 against the run's SHA-256 (a wrong, extra or missing file ends it), and Defender does not scan them a second time when its
 definitions are the ones that found them clean. Then the draft is held against what was signed:
-every package still the run's, every signature there, SHA256SUMS naming what GitHub has. The release stays a draft: publishing it
-is a person's last step.
+every package still the run's, every signature there, SHA256SUMS naming what GitHub has, no `.signature` left. The release stays
+a draft: publishing it is a person's last step.
+
+With -AuthenticodeCert after `--`, the draft's Setup and its manifest are no longer the run's. They are taken only when the Setup,
+downloaded, has a valid Authenticode signature of that certificate, is byte for byte the run's Setup apart from that signature,
+and the manifest is the one of the signed file.
 """
 import argparse
+import array
 import concurrent.futures
 import hashlib
 import json
+import os
 import pathlib
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 TREE = pathlib.Path(__file__).resolve().parent.parent
@@ -61,16 +69,22 @@ def gh(*args, limit=None):
 
 
 def transfer(calls, limit=None, pause=5):
-    """gh calls beside each other, each tried up to TRIES times with a time limit; the first that keeps failing ends the run."""
+    """gh calls beside each other, each tried up to TRIES times with a time limit; the first that keeps failing ends the run: no
+    other starts, or tries again, after it."""
+    stopped = threading.Event()
+
     def one(args):
         for attempt in range(1, TRIES + 1):
+            if stopped.is_set():
+                return None
             try:
                 return gh(*args, limit=limit or LIMIT)
             except Wrong as wrong:
                 print("%s (attempt %d of %d)" % (wrong, attempt, TRIES), file=sys.stderr, flush=True)
                 if attempt == TRIES:
+                    stopped.set()
                     raise
-                time.sleep(pause)
+                time.sleep(pause * attempt)
 
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         list(pool.map(one, calls))
@@ -171,6 +185,133 @@ def the_draft(repo, tag):
     return {a["name"]: (a.get("digest") or "").replace("sha256:", "") for a in state["assets"]}, state["body"]
 
 
+def delete_asset(repo, tag, name, pause=5):
+    """Takes a file off the draft. One that is gone already counts as taken off."""
+    for attempt in range(1, TRIES + 1):
+        try:
+            gh("release", "delete-asset", tag, name, "--repo", repo, "--yes")
+            return
+        except Wrong:
+            try:
+                if name not in the_draft(repo, tag)[0]:
+                    return
+            except Wrong:
+                if attempt == TRIES:
+                    raise
+            if attempt == TRIES:
+                raise
+            time.sleep(pause * attempt)
+
+
+def the_checkout(commit, tree=TREE):
+    """The scripts that check and sign are this folder's: it has to be the tag's commit, with nothing changed."""
+    clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+
+    def git(*args):
+        done = subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, encoding="utf-8", env=clean)
+        if done.returncode != 0:
+            raise Wrong("git %s: %s" % (args[0], done.stderr.strip()[-300:]))
+        return done.stdout.strip()
+
+    head = git("rev-parse", "HEAD")
+    if head != commit:
+        raise Wrong("this checkout is %s, the release is %s: check the tag out, or pass --allow-dirty" % (head, commit))
+    changed = git("status", "--porcelain")
+    if changed:
+        raise Wrong("this checkout has changes (commit them, or pass --allow-dirty):\n  " + "\n  ".join(changed.splitlines()[:10]))
+
+
+def option_of(more, name):
+    """The value installer/sign-release.ps1 is given for -name (PowerShell takes any case, a shortened name and name:value)."""
+    for at, word in enumerate(more):
+        key, colon, value = word.partition(":")
+        if len(key) > 4 and key.startswith("-") and name.lower().startswith(key[1:].lower()):
+            return value if colon else (more[at + 1] if at + 1 < len(more) else "")
+    return ""
+
+
+def authenticode_of(path):
+    """(Status, signer's thumbprint) of a file, as Windows judges it."""
+    done = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                           "$s = Get-AuthenticodeSignature -LiteralPath $env:NEBULA_FILE; \"$($s.Status) $($s.SignerCertificate.Thumbprint)\""],
+                          capture_output=True, text=True, env=dict(os.environ, NEBULA_FILE=str(path)))
+    if done.returncode != 0:
+        raise Wrong("Get-AuthenticodeSignature: %s" % done.stderr.strip()[-300:])
+    status, _, thumbprint = done.stdout.strip().partition(" ")
+    return status, thumbprint.strip().upper()
+
+
+def signed_from(data, digest):
+    """Whether `data` is the program of SHA-256 `digest` with an Authenticode signature added and nothing else changed.
+    Signing pads the file to 8 bytes, appends the certificate table, writes where it lies into the PE header and writes the
+    header's checksum: taking those back has to give the checked file."""
+    try:
+        if data[:2] != b"MZ":
+            return False
+        pe = int.from_bytes(data[60:64], "little")
+        optional = pe + 24
+        magic = int.from_bytes(data[optional:optional + 2], "little")
+        if data[pe:pe + 4] != b"PE\0\0" or magic not in (0x10B, 0x20B):
+            return False
+        checksum, entry = optional + 64, optional + (96 if magic == 0x10B else 112) + 32
+        offset, size = (int.from_bytes(data[entry + i:entry + i + 4], "little") for i in (0, 4))
+        if not size or offset + size != len(data) or offset < entry + 8:
+            return False
+    except IndexError:
+        return False
+    body = bytearray(data[:offset])
+    body[entry:entry + 8] = bytes(8)
+
+    def computed(length):
+        words = array.array("H", bytes(body[:length]) + bytes(length & 1))
+        total = sum(words)
+        while total >> 16:
+            total = (total & 0xFFFF) + (total >> 16)
+        return total + length
+
+    lengths = [offset]
+    while len(lengths) < 8 and body[lengths[-1] - 1] == 0:
+        lengths.append(lengths[-1] - 1)
+    for given in (lambda length: 0, computed):
+        for length in lengths:
+            body[checksum:checksum + 4] = bytes(4)
+            body[checksum:checksum + 4] = given(length).to_bytes(4, "little")
+            if hashlib.sha256(memoryview(body)[:length]).hexdigest() == digest:
+                return True
+    return False
+
+
+def with_authenticode(repo, tag, files, assets, thumbprint, folder, after):
+    """`files` with the draft's Authenticode-signed Setup and its manifest in place of the run's, once both are shown to be what
+    they claim. `after` the signing, the manifest has to be the signed Setup's; before it, a signing that broke off may have left
+    the run's manifest beside the signed Setup (installer/sign-release.ps1 writes it again)."""
+    setup = next((n for n in files if n.endswith("-Setup.exe")), "")
+    manifest = setup + ".manifest"
+    if not setup or assets.get(setup) in (None, files[setup]):
+        return files
+    folder.mkdir(parents=True)
+    fetch(repo, tag, [setup], folder)
+    path = folder / setup
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != assets[setup]:
+        raise Wrong("%s as downloaded is not the draft's: run this again" % setup)
+    want = re.sub(r"[^0-9A-Fa-f]", "", thumbprint).upper()
+    status, by = authenticode_of(path)
+    if status != "Valid" or by != want:
+        raise Wrong("%s on the draft is not the run's, and its Authenticode signature is not %s's (%s %s)" % (setup, want, status, by or "no signer"))
+    if not signed_from(data, files[setup]):
+        raise Wrong("%s on the draft is not the file that was checked with a signature added: nothing of it is taken" % setup)
+    taken = {**files, setup: assets[setup]}
+    if after or assets.get(manifest) != files.get(manifest):
+        fetch(repo, tag, [manifest], folder)
+        said = (folder / manifest).read_bytes()
+        right = "version=%s\nasset=%s\nsize=%d\nsha256=%s\n" % (tag.removeprefix("v"), setup, len(data), assets[setup])
+        if said != right.encode() or hashlib.sha256(said).hexdigest() != assets.get(manifest):
+            raise Wrong("%s on the draft is not the signed Setup's manifest" % manifest)
+        taken[manifest] = assets[manifest]
+    return taken
+
+
 def compare(files, assets, signed=False):
     """What is not right with the draft's files; and those this does not know."""
     bad, apk = [], next((n for n in files if n.endswith("-Android-unsigned.apk")), "")
@@ -220,7 +361,8 @@ def dry_run(repo, tag, files, assets, body, work):
           "To be signed: the Android app, and %s" % ", ".join(n[:-4] for n in signatures_wanted(files)))
 
 
-def sign(repo, tag, files, more, work, reuse=None):
+def sign(repo, tag, files, more, work, reuse=None, thumbprint="", of_run=None):
+    """`files`: what installer/sign-release.ps1 holds the draft against; `of_run`: what the run checked, when those differ."""
     checked = work / "checked.txt"
     checked.write_text("".join("%s *%s\n" % (digest, name) for name, digest in sorted(files.items())), encoding="ascii", newline="\n")
     given = ["-Checked", str(checked)]
@@ -233,7 +375,10 @@ def sign(repo, tag, files, more, work, reuse=None):
     if done.returncode != 0:
         raise Wrong("installer/sign-release.ps1 ended with %d: read what it says above, then run this again" % done.returncode)
     assets, _ = the_draft(repo, tag)
+    if thumbprint:
+        files = with_authenticode(repo, tag, of_run or files, assets, thumbprint, work / "signed", after=True)
     bad, _ = compare(files, assets, signed=True)
+    bad += ["%s is still on the release" % n for n in assets if n.endswith(".signature")]
     bad += ["%s is not on the release" % n for n in signatures_wanted(files) + ["SHA256SUMS"] if n not in assets]
     bad += ["%s is still on the release" % n for n in files if n.endswith("-unsigned.apk") and n in assets]
     with tempfile.TemporaryDirectory(prefix="release-sums-") as folder:
@@ -262,6 +407,7 @@ def main():
     p.add_argument("--work", type=pathlib.Path, help="a new folder for the downloads (a dry run keeps them there)")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--reuse", type=pathlib.Path, help="a dry run's --work folder: its downloads are checked again and signed")
+    p.add_argument("--allow-dirty", action="store_true", help="this checkout may be another commit than the tag's, or have changes")
     own, more = sys.argv[1:], []
     if "--" in own:
         own, more = own[:own.index("--")], own[own.index("--") + 1:]
@@ -275,9 +421,27 @@ def main():
         if a.work:
             work.mkdir(parents=True)
         commit = gh("api", "repos/%s/commits/%s" % (a.repo, a.tag), "--jq", ".sha").strip()
+        if a.allow_dirty:
+            print("--allow-dirty: this checkout is not held against %s" % commit[:10], flush=True)
+        else:
+            the_checkout(commit)
         run = the_run(a.repo, a.tag, commit, a.run)
         files = checked_files(a.repo, run, work / "checked")
         assets, body = the_draft(a.repo, a.tag)
+        # The small file a signing that broke off sent for release-join.yml (tools/release_apk.py). The next signing sends its own.
+        for left in [n for n in assets if n.endswith("-Android.apk.signature") and n[:-len(".signature")].replace(".apk", "-unsigned.apk") in files]:
+            print("%s is left from a signing that broke off: %s" % (left, "a signing takes it away" if a.dry_run else "taken away"), flush=True)
+            if not a.dry_run:
+                delete_asset(a.repo, a.tag, left)
+            del assets[left]
+        thumbprint = option_of(more, "AuthenticodeCert")
+        reuse, of_run = a.reuse, files
+        if thumbprint:
+            taken = with_authenticode(a.repo, a.tag, files, assets, thumbprint, work / "draft", after=False)
+            if taken != files and reuse:
+                print("the draft's Setup is Authenticode-signed since the dry run: --reuse is left out, every package is downloaded again", flush=True)
+                reuse = None
+            files = taken
         bad, unknown = compare(files, assets)
         if bad or unknown:
             raise Wrong("the draft is not what run %d checked:\n  %s" % (run, "\n  ".join(bad + ["%s: nobody here made it" % n for n in unknown])))
@@ -285,7 +449,7 @@ def main():
         if a.dry_run:
             dry_run(a.repo, a.tag, files, assets, body, work)
         else:
-            sign(a.repo, a.tag, files, more, work, a.reuse)
+            sign(a.repo, a.tag, files, more, work, reuse, thumbprint, of_run)
     except (Wrong, OSError, ValueError, KeyError) as wrong:
         sys.exit("release_finish.py: %s" % wrong)
     finally:

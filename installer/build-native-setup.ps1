@@ -43,6 +43,8 @@ saves and the settings and installs this version (installer\native\setup_engine.
           Setup itself are signed with it, before the payload is packed and before the release-key signature, so
           Windows Smart App Control runs them (it refuses unsigned ones it does not know: error 4551)
   -TimestampServer  the RFC 3161 time-stamp server the Authenticode signatures use (the certificate authority's)
+  -RequireClean  a tree with uncommitted changes ends the build instead of a warning, since the package records HEAD as what it was
+          built from. On in GitHub Actions unless -RequireClean:$false is given
 
 Requires Git, Python, Rust (stable, MSVC target; not with -Importer) and Visual Studio 2022 with the C++ tools. Cargo builds into
 CARGO_TARGET_DIR when it is set, else target\ in this tree.
@@ -62,6 +64,7 @@ param(
     [string]$Repository = 'keepvaibin/nebula',
     # Test builds only: Setup opens its first window off screen, saves it as setup-choose.bmp beside itself and exits.
     [switch]$UiSnapshots,
+    [switch]$RequireClean,
     # The release key's private half (RSA XML). Updates run only a Setup it signed; the default is the release key's
     # usual place. -SigningKey '' builds an unsigned Setup.
     [string]$SigningKey = (Join-Path $env:USERPROFILE '.nebula-release-key\nebula-release-private.xml'),
@@ -70,6 +73,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($env:NEBULA_MODS -eq 'OFF') { $NoMods = $true }
+if (-not $PSBoundParameters.ContainsKey('RequireClean')) { $RequireClean = $env:GITHUB_ACTIONS -eq 'true' }
 if (-not $ImporterOnly -and -not $NoMods -and (-not $Names -or -not $ShippedMods)) { throw '-Names and -ShippedMods are needed (or -NoMods)' }
 $installer = Split-Path -Parent $PSCommandPath
 $repo = Split-Path -Parent $installer
@@ -90,6 +94,15 @@ function Invoke-Checked([string]$File, [string[]]$Arguments) {
     # The tools' output goes to the console, never into a function's result.
     & $File @Arguments | ForEach-Object { Write-Host $_ }
     if ($LASTEXITCODE -ne 0) { throw "$File failed with exit code $LASTEXITCODE" }
+}
+
+# The package records HEAD: a changed or new file in the tree makes that record wrong.
+function Assert-CleanTree([string]$Tree, [bool]$Require) {
+    $changed = @(& git -C $Tree status --porcelain)
+    if ($LASTEXITCODE -ne 0) { throw "git status failed in $Tree" }
+    if (-not $changed.Count) { return }
+    if ($Require) { throw "The tree has uncommitted changes (-RequireClean):`n$($changed -join "`n")" }
+    Write-Warning 'The tree has uncommitted changes; the package records HEAD.'
 }
 
 function Wide([string]$Text) { return 'L"' + $Text.Replace('\', '\\').Replace('"', '\"') + '"' }
@@ -183,7 +196,7 @@ try {
     }
     # Every platform's release items (permissions, usage texts, file and link associations) are in the tree.
     Invoke-Checked python @((Join-Path $repo 'tools\check_platform_items.py'), $repo)
-    if ((& git -C $repo status --porcelain).Length -ne 0) { Write-Warning 'The tree has uncommitted changes; the package records HEAD.' }
+    Assert-CleanTree $repo $RequireClean
     foreach ($name in 'bin\x64\dxc.exe', 'bin\x64\dxcompiler.dll', 'bin\x64\dxil.dll', 'LICENSE-MS.txt', 'LICENCE-MIT.txt', 'LICENSE-LLVM.txt') {
         if (-not (Test-Path -LiteralPath (Join-Path $Dxc $name))) { throw "The compiler folder has no $name" }
     }

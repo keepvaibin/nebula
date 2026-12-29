@@ -39,6 +39,8 @@ as it is: signing it now would break that signature. The programs inside Setup a
 What the release already has signed is checked: a signature that is not its file's as it is now (the workflow put a package
 there again after an earlier signing) is made again, and an unsigned app beside a signed one replaces it. A release that
 lacks a package or manifest is named and the script ends with an error: run it again once the workflow adds it. The
+While GitHub joins the app (some minutes), the other packages' signatures are made and sent. A failure on the way cancels that
+join, and the script says which files of this run the release has and that it is half signed: run it again. The
 release stays a draft: publish it on GitHub, or with gh release edit <tag> --repo keepvaibin/nebula --draft=false. A beta's files are named Nebula-Beta-...
 
 Each package is hashed when it is in this script's own folder, and that SHA-256 is the one its manifest, its signature and
@@ -155,6 +157,22 @@ function Test-Signature([string]$Path, [Security.Cryptography.RSACryptoServicePr
     return $Rsa.VerifyData([IO.File]::ReadAllBytes($Path), [Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256'), $signature)
 }
 
+# A Setup that is Authenticode-signed by this certificate with the manifest of the unsigned one, as a run leaves it that broke
+# off between the two uploads: the manifest is written again from the Setup here (step 1b then sends it).
+function Repair-SetupManifest([string]$Path, [string]$Thumbprint, [string]$Version) {
+    $signed = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signed.Status -ne 'Valid' -or $signed.SignerCertificate.Thumbprint -ne $Thumbprint) { return $false }
+    Invoke-Checked python @('-X', 'utf8', '-I', (Join-Path (Split-Path -Parent $installer) 'tools\release_manifest.py'), $Path, $Version) | Out-Host
+    return $true
+}
+
+# The last word on the signatures: each of these has to have its .sig on the release, and the one here has to be the release
+# key's over the file. A run that left one out must not end well.
+function Assert-Signatures([string[]]$Names, [string[]]$There, [string]$Folder, [Security.Cryptography.RSACryptoServiceProvider]$Rsa) {
+    $bad = @($Names | Where-Object { $There -notcontains "$_.sig" -or -not (Test-Signature (Join-Path $Folder $_) $Rsa) })
+    if ($bad.Count) { throw "Not signed: no verifying signature on the release of $($bad -join ', ')" }
+}
+
 # The release check on the packages as downloaded: private paths and secrets, this PC's private terms, test switches and
 # parts, Nintendo file names, the ray tracer in the programs, Defender; and on the notes: no figure left to fill in, no
 # empty table. -NotSignedYet: the packages' signatures are made below.
@@ -184,6 +202,11 @@ if (-not (Test-Path -LiteralPath $SigningKey)) { throw "No release key at $Signi
 $publicKey = (Get-Content -LiteralPath (Join-Path $installer 'release-public-key.xml') -Raw).Trim()
 $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
 $rsa.PersistKeyInCsp = $false
+$releaseApk = Join-Path (Split-Path -Parent $installer) 'tools\release_apk.py'
+# What this run has put on the release, for the word about a run that broke off.
+$sent = @()
+$done = $false
+$joining = $false
 $folder = Join-Path ([IO.Path]::GetTempPath()) ('nebula-sign-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $folder | Out-Null
 $notesFile = "$folder.notes.md"
@@ -230,6 +253,12 @@ try {
     foreach ($name in @($digest.Keys)) {
         if ($said.ContainsKey($name) -and $digest[$name] -ne $said[$name]) { throw "Nothing was signed. $name is not the file the run checked (SHA-256 $($digest[$name]), checked $($said[$name]))" }
     }
+    if ($AuthenticodeCert -and ($taken -contains $setup) -and $digest.ContainsKey("$setup.manifest") -and
+        $assets -notcontains "$setup.sig" -and $assets -notcontains "$setup.manifest.sig") {
+        if (Repair-SetupManifest (Join-Path $folder $setup) (Get-AuthenticodeCertificate $AuthenticodeCert).Thumbprint $version) {
+            $digest["$setup.manifest"] = (Get-Digests @(Join-Path $folder "$setup.manifest"))["$setup.manifest"]
+        }
+    }
     # Every package on the release, tested as it is, before anything is signed. The app is tested by the programs in it: its unsigned file
     # and its signed one hold the same. All packages are judged at once.
     $judged = @()
@@ -265,14 +294,16 @@ try {
         if ($assets -contains $apk) { Write-Host "$unsignedApk is newer than $apk (the workflow ran again): it replaces it." }
         Sign-Apk (Join-Path $folder $unsignedApk) (Join-Path $folder $apk) (Read-Properties $AndroidSigning)
         $digest[$apk] = (Get-Digests @(Join-Path $folder $apk))[$apk]
-        if ($WholeApp) { Invoke-Tool @('send', $Repository, $Tag, (Join-Path $folder $apk)) }
-        else {
-            # It throws, and the unsigned app stays, unless the draft then holds the app with the SHA-256 it has here.
-            Invoke-Checked python @('-X', 'utf8', '-I', (Join-Path (Split-Path -Parent $installer) 'tools\release_apk.py'), 'put', $Tag, (Join-Path $folder $apk),
-                                    '--unsigned', (Join-Path $folder $unsignedApk), '--repo', $Repository)
+        if ($WholeApp) {
+            Invoke-Tool @('send', $Repository, $Tag, (Join-Path $folder $apk))
+            $sent += $apk
+        } else {
+            # GitHub joins it while the other packages are signed below; the app is waited for after that.
+            $joinState = "$folder.join.json"
+            $joining = $true
+            Invoke-Checked python @('-X', 'utf8', '-I', $releaseApk, 'put', $Tag, (Join-Path $folder $apk),
+                                    '--unsigned', (Join-Path $folder $unsignedApk), '--repo', $Repository, '--no-wait', $joinState)
         }
-        Invoke-Checked gh @('release', 'delete-asset', $Tag, $unsignedApk, '--repo', $Repository, '--yes')
-        $assets = @($assets | Where-Object { $_ -ne $unsignedApk -and $_ -ne $apk }) + $apk
     } elseif ($assets -contains $apk) {
         Invoke-Checked (Find-ApkSigner) @('verify', (Join-Path $folder $apk))
         Write-Host "$apk is signed already (apksigner verifies it)."
@@ -289,10 +320,12 @@ try {
             } else {
                 Invoke-Authenticode @($local) $AuthenticodeCert $TimestampServer
                 Invoke-Tool @('send', $Repository, $Tag, $local)
+                $sent += $setup
             }
             # The manifest names the file as it is now: written again, it agrees with the signed Setup.
             Invoke-Checked python @('-X', 'utf8', '-I', (Join-Path (Split-Path -Parent $installer) 'tools\release_manifest.py'), $local, $version)
             Invoke-Tool @('send', $Repository, $Tag, "$local.manifest")
+            $sent += "$setup.manifest"
             $new = Get-Digests @($local, "$local.manifest")
             $digest[$setup] = $new[$setup]
             $digest["$setup.manifest"] = $new["$setup.manifest"]
@@ -301,29 +334,47 @@ try {
     }
 
     # 2. The release-key signatures. One there already is checked against the file as it is now, and made again if it is
-    # another file's (a package the workflow put there again after an earlier signing).
+    # another file's (a package the workflow put there again after an earlier signing). First everything but the app, which
+    # GitHub is still joining; the app's signature once it is there.
     $missing = @()
-    $sigs = @(@($setup, $apk) + $manifests | Where-Object { $assets -contains $_ -and $assets -contains "$_.sig" } | ForEach-Object { "$_.sig" })
-    if ($sigs.Count) { Invoke-Tool (@('fetch', $Repository, $Tag, $folder) + $sigs) | Out-Null }
-    foreach ($name in @($setup, $apk) + $manifests) {
-        if ($assets -notcontains $name) { Write-Host "Not on $Tag yet (run this again once the release workflow adds it): $name"; $missing += $name; continue }
-        $local = Join-Path $folder $name
-        if ($assets -contains "$name.sig") {
-            if (Test-Signature $local $rsa) { Write-Host "$name.sig is there already and is this file's."; continue }
-            Write-Host "$name.sig there is not this file's (it was made for an older $name): signed again."
+    $addSignatures = {
+        param([string[]]$Names)
+        $upload = @()
+        $sigs = @($Names | Where-Object { $assets -contains $_ -and $assets -contains "$_.sig" } | ForEach-Object { "$_.sig" })
+        if ($sigs.Count) { Invoke-Tool (@('fetch', $Repository, $Tag, $folder) + $sigs) | Out-Null }
+        foreach ($name in $Names) {
+            if ($assets -notcontains $name) { Write-Host "Not on $Tag yet (run this again once the release workflow adds it): $name"; $missing += $name; continue }
+            $local = Join-Path $folder $name
+            if ($assets -contains "$name.sig") {
+                if (Test-Signature $local $rsa) { Write-Host "$name.sig is there already and is this file's."; continue }
+                Write-Host "$name.sig there is not this file's (it was made for an older $name): signed again."
+            }
+            if ($name.EndsWith('.manifest')) {
+                # A manifest names this release's version: one for another release would be refused by every update.
+                $named = ((Get-Content -LiteralPath $local) | Where-Object { $_ -like 'version=*' }) -replace '^version=', ''
+                if ($named -ne $version) { throw "$name names version $named, not $version" }
+            }
+            Write-Signature $local $rsa $digest[$name]
+            $upload += "$local.sig"
         }
-        if ($name.EndsWith('.manifest')) {
-            # A manifest names this release's version: one for another release would be refused by every update.
-            $named = ((Get-Content -LiteralPath $local) | Where-Object { $_ -like 'version=*' }) -replace '^version=', ''
-            if ($named -ne $version) { throw "$name names version $named, not $version" }
+        if ($upload.Count) {
+            Invoke-Tool (@('send', $Repository, $Tag) + $upload)
+            $sent += @($upload | ForEach-Object { Split-Path -Leaf $_ })
+            Write-Host "Uploaded $($upload.Count) signatures to $Tag."
         }
-        Write-Signature $local $rsa $digest[$name]
-        $upload += "$local.sig"
     }
-    if ($upload.Count) {
-        Invoke-Tool (@('send', $Repository, $Tag) + $upload)
-        Write-Host "Uploaded $($upload.Count) signatures to $Tag."
+    . $addSignatures (@($setup) + $manifests)
+    if ($joining) {
+        # It throws, and the unsigned app stays, unless the draft then holds the app with the SHA-256 it has here.
+        Invoke-Checked python @('-X', 'utf8', '-I', $releaseApk, 'wait', $Tag, (Join-Path $folder $apk), '--state', $joinState, '--repo', $Repository)
+        $joining = $false
+        $sent += $apk
     }
+    if ($assets -contains $unsignedApk) {
+        Invoke-Checked gh @('release', 'delete-asset', $Tag, $unsignedApk, '--repo', $Repository, '--yes')
+        $assets = @($assets | Where-Object { $_ -ne $unsignedApk -and $_ -ne $apk }) + $apk
+    }
+    . $addSignatures @($apk)
 
     # 3. The packages' SHA-256.
     $present = @($packages | Where-Object { $assets -contains $_ })
@@ -335,14 +386,28 @@ try {
         $sumsFile = Join-Path $folder 'SHA256SUMS'
         [IO.File]::WriteAllText($sumsFile, (($sums -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
         Invoke-Tool @('send', $Repository, $Tag, $sumsFile)
+        $sent += 'SHA256SUMS'
         Write-Host "SHA256SUMS lists $($present.Count) packages."
     }
+    $there = @(Invoke-Checked gh @('release', 'view', $Tag, '--repo', $Repository, '--json', 'assets', '--jq', '.assets[].name'))
+    Assert-Signatures @(@($setup, $apk) + $manifests | Where-Object { $assets -contains $_ }) $there $folder $rsa
+    $done = $true
     # Not ready while a package or its manifest is not there: the draft is not to be published yet.
     if ($missing.Count) { throw "Not ready to publish: $Tag has no $($missing -join ', ') yet. Run this again once the release workflow adds them." }
     Write-Host "The release is still a draft: gh release edit $Tag --repo $Repository --draft=false publishes it."
 }
 finally {
     $rsa.Dispose()
+    if (-not $done) {
+        if ($joining -and (Test-Path -LiteralPath $joinState)) {
+            try { Invoke-Checked python @('-X', 'utf8', '-I', $releaseApk, 'stop', $Tag, '--state', $joinState, '--repo', $Repository) }
+            catch { Write-Host "The join on GitHub could not be cancelled: $_" }
+        }
+        if ($sent.Count -or $joining) {
+            Write-Host "HALF SIGNED: $Tag is not ready to publish. This run put on it: $(if ($sent.Count) { $sent -join ', ' } else { 'no finished file' }). Run this again."
+        }
+    }
+    Remove-Item -LiteralPath "$folder.join.json" -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath "$folder.tested" -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $notesFile -Force -ErrorAction SilentlyContinue
