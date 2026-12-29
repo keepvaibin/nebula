@@ -1,0 +1,141 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Nebula",
+  "repo": "keepvaibin/Nebula",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Super Mario Galaxy disc image",
+      "help": "A disc image of your own copy (.iso, .rvz, .wia, .wbfs, .ciso or .gcz), or the folder it was extracted to. USA, Europe and Japan discs are verified. The Korean disc is experimental.",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "iso",
+            "rvz",
+            "wia",
+            "wbfs",
+            "ciso",
+            "gcz"
+          ]
+        },
+        {
+          "type": "folder"
+        }
+      ],
+      "check": {
+        "ids": [
+          "RMGE01",
+          "RMGP01",
+          "RMGJ01",
+          "RMGK01"
+        ]
+      }
+    }
+  ],
+  "start": {
+    "program": [
+      "Nebula-Linux-x86_64.AppImage"
+    ],
+    "env": {
+      "NEBULA_DISC": "{input:game}"
+    },
+    "opens": "game"
+  },
+  "saves": [
+    "{data}/saves",
+    "{data}/achievements.ini",
+    "{data}/stats.ini"
+  ],
+  "folders": {
+    "mods": [
+      {
+        "path": "{data}/mods"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}/logs"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": "mods",
+      "label": "Open Mods Folder",
+      "help": "Where .luma mod files go.",
+      "open": "mods"
+    },
+    {
+      "id": "logs",
+      "label": "Open Log Folder",
+      "open": "logs"
+    }
+  ],
+  "handles_discord_presence": true,
+  "config": [
+    {
+      "id": "runtime",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/runtime_settings.ini"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "show_fps",
+      "label": "Show FPS",
+      "in": "runtime",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "show_fps": "off"
+          }
+        },
+        {
+          "label": "Frame rate",
+          "set": {
+            "show_fps": "fps"
+          }
+        },
+        {
+          "label": "Frame rate and frame time",
+          "set": {
+            "show_fps": "fps_frame_time"
+          }
+        }
+      ],
+      "defaults": {
+        "show_fps": "off"
+      }
+    },
+    {
+      "id": "discord_status",
+      "label": "Discord status",
+      "help": "Nebula's own Discord status.",
+      "in": "runtime",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "discord_status": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "discord_status": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "discord_status": "0"
+      }
+    }
+  ]
+}

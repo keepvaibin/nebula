@@ -25,9 +25,15 @@ program=$appdir/nebula
 #   portable.txt           the data is in the folder data beside it, as in a portable copy of Setup and install.sh
 #   <name>.AppImage.home   the AppImage runtime's own: the folder is the home folder, the data is in .local/share/Nebula in it
 # An image that was unpacked has portable.txt in its own folder, where the game itself looks (platform_paths.h).
+# RecompLauncher (recomplauncher.json) runs the image unpacked and names the data folder itself (RECOMPLAUNCHER_DATA), which
+# wins over all of these; the disc image the player picked there is NEBULA_DISC, taken where one would be asked for.
 image=${APPIMAGE:-}
 marker=
-if [ -n "$image" ] && [ -d "$image.data" ]; then
+launcher=${RECOMPLAUNCHER_DATA:-}
+if [ -n "$launcher" ]; then
+    marker=$launcher
+    data=$launcher
+elif [ -n "$image" ] && [ -d "$image.data" ]; then
     marker=$image.data
     data=$marker
 elif [ -n "$image" ] && [ -f "$(dirname "$image")/portable.txt" ]; then
@@ -155,6 +161,7 @@ done
 . "$appdir/nebula-game.sh"
 # A portable folder that cannot be written is said, never exchanged for the usual one: the saves would be in two places.
 if [ -n "$marker" ] && ! (mkdir -p "$data" && : > "$data/.write-test" && rm -f "$data/.write-test") 2>/dev/null; then
+    [ -z "$launcher" ] || stop "Nebula cannot write to the folder RecompLauncher gave it, $data. Check that the drive is not read-only or full."
     stop "Nebula cannot write to its portable folder $data. Check that the drive is not read-only or full and that you may write to the folder. To keep Nebula's files in your home folder instead, remove $marker."
 fi
 mkdir -p "$data" || stop "The folder $data cannot be made, so the game cannot be prepared there."
@@ -166,8 +173,9 @@ if [ ! -f "$data/content/game.pak" ] || [ "$stale" = 1 ]; then
     disc=
     [ "$stale" = 0 ] || disc=$(game_source "$data")
     if [ -z "$disc" ]; then
-        [ "$stale" = 0 ] || tell info "This version of Nebula reads the game files in a newer form. Choose your Super Mario Galaxy disc image to prepare them again (a few minutes, once)."
-        disc=$(choose_disc)
+        [ "$stale" = 0 ] || [ -n "${NEBULA_DISC:-}" ] || tell info "This version of Nebula reads the game files in a newer form. Choose your Super Mario Galaxy disc image to prepare them again (a few minutes, once)."
+        disc=${NEBULA_DISC:-}
+        [ -n "$disc" ] || disc=$(choose_disc)
     fi
     [ -n "$disc" ] || stop "Nebula needs your Super Mario Galaxy disc image (.iso, .rvz or .wbfs) to prepare the game once. Start Nebula again and choose it."
     [ -f "$disc" ] || [ -d "$disc" ] || stop "$disc is not a disc image or folder. Start Nebula again and choose your Super Mario Galaxy disc image."

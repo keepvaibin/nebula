@@ -309,6 +309,7 @@ package="$work/Nebula-macOS"
 rm -rf "$package" "$work/Nebula-macOS.zip"
 mkdir -p "$package"
 ditto --norsrc --noextattr "$app" "$package/Nebula.app"
+cp "$here/recomplauncher.json" "$package/recomplauncher.json"  # RecompLauncher reads it from beside the app
 case " $ordered " in
     *" arm64 "*" x86_64 "* | *" x86_64 "*" arm64 "*) macs="Intel and Apple silicon" ;;
     *" arm64 "*) macs="Apple silicon" ;;

@@ -16,7 +16,8 @@ game and the importer. $APPIMAGE names a planted image file in a folder of its o
   named          a start that names its own --data keeps it; a start check and another pak get the portable folder's settings
   not_writable   a folder that cannot be written is said, with its name and the marker's, and the usual folder is left alone
   updated        the image replaced under its own name (update_install_linux.cpp): the same folder
-Six planted faults are refused. Exit 0 when every case holds.
+  launcher       RECOMPLAUNCHER_DATA wins over portable.txt, and NEBULA_DISC is prepared without asking for a disc image
+Eight planted faults are refused. Exit 0 when every case holds.
 """
 import os
 import pathlib
@@ -70,8 +71,10 @@ class Image:
             (root / "galaxy.iso").as_posix(), (root / "said.txt").as_posix()))
         script(root / "tools" / "notify-send", "#!/bin/sh\n")  # never the desktop's own: without one it waits for minutes
 
-    def run(self, *arguments, image=True, xdg=None):
-        env = {k: v for k, v in os.environ.items() if k not in ("APPIMAGE", "XDG_DATA_HOME", "WAYLAND_DISPLAY", "NEBULA_TERMINAL")}
+    def run(self, *arguments, image=True, xdg=None, launcher=None):
+        env = {k: v for k, v in os.environ.items() if k not in ("APPIMAGE", "XDG_DATA_HOME", "WAYLAND_DISPLAY", "NEBULA_TERMINAL",
+                                                                "RECOMPLAUNCHER_DATA", "NEBULA_DISC")}
+        env.update(launcher or {})
         env.update(APPDIR=self.app.as_posix(), HOME=self.home.as_posix(), DISPLAY=":9")
         if image:
             env["APPIMAGE"] = self.image.as_posix()
@@ -178,6 +181,19 @@ def cases(shell, text):
         check("order", i.given()[1:2] == [str(i.image).replace("\\", "/") + ".data/content/game.pak"], ".data first", i.given())
 
         i = new()
+        (i.beside / "portable.txt").write_text("", encoding="utf-8")
+        data = i.root / "library" / "recompdata"
+        (i.root / "picked.iso").write_bytes(b"disc")
+        given = {"RECOMPLAUNCHER_DATA": data.as_posix(), "NEBULA_DISC": (i.root / "picked.iso").as_posix()}
+        (i.root / "tools" / "zenity").unlink()
+        script(i.root / "tools" / "zenity", '#!/bin/sh\nprintf \'%%s\\n\' "$*" >> "%s"\n' % (i.root / "said.txt").as_posix())
+        code = i.run("--data", data.as_posix(), launcher=given)
+        check("launcher", code == 0 and i.given() == folders(data) + ["--data", data.as_posix()], code, i.given())
+        check("launcher", i.imports() == 1 and "file-selection" not in i.read("said.txt") and
+              "picked.iso" in (data / "game-source.txt").read_text(encoding="utf-8") if (data / "game-source.txt").is_file() else False,
+              i.imports(), i.read("said.txt"), i.written(data))
+
+        i = new()
         home = pathlib.Path(str(i.image) + ".home")
         home.mkdir()
         lies_in("home_folder", i, home / ".local/share/Nebula", xdg=i.root / "xdg")
@@ -217,6 +233,8 @@ FAULTS = (
     ("a restart keeps the --data it was given", planted('{ [ -n "$marker" ] && [ "$argument" = --data ] && [ "$1" = "$data" ]; }', "false"), "started_again"),
     ("a folder that cannot be written goes unsaid", planted('if [ -n "$marker" ] && ! (', 'if false && ! ('), "not_writable"),
     ("portable.txt before the folder of the image's name", planted('if [ -n "$image" ] && [ -d "$image.data" ]; then', 'if [ -n "$image" ] && [ ! -f "$(dirname "$image")/portable.txt" ] && [ -d "$image.data" ]; then'), "order"),
+    ("the launcher's folder is not taken", planted('launcher=${RECOMPLAUNCHER_DATA:-}', 'launcher='), "launcher"),
+    ("the launcher's disc is not taken", planted('disc=${NEBULA_DISC:-}', 'disc='), "launcher"),
 )
 
 failures = []
@@ -231,4 +249,4 @@ for what, text, case in FAULTS:
 if failures:
     print("linux_portable_appimage_test.py: FAILED:\n  " + "\n  ".join(failures))
     sys.exit(1)
-print("linux_portable_appimage_test.py: pass (11 cases under %s, %d planted faults refused)" % (", ".join(found), len(FAULTS)))
+print("linux_portable_appimage_test.py: pass (12 cases under %s, %d planted faults refused)" % (", ".join(found), len(FAULTS)))

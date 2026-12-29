@@ -205,6 +205,7 @@ if [ -n "$appimagetool" ]; then
     cp -R "$files" "$appdir"
     cp "$here/linux/AppRun" "$appdir/AppRun"
     chmod 755 "$appdir/AppRun"
+    cp "$here/../recomplauncher.json" "$appdir/recomplauncher.json"  # RecompLauncher reads it from the image's root
     sed -e 's#^Exec=nebula-launch#Exec=nebula#' -e '/^#/d' "$support/dev.nebula.galaxy.desktop" > "$appdir/dev.nebula.galaxy.desktop"
     cp "$support/dev.nebula.galaxy.png" "$appdir/dev.nebula.galaxy.png"
     ln -s dev.nebula.galaxy.png "$appdir/.DirIcon"
