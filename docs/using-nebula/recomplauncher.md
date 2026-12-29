@@ -26,7 +26,7 @@ Nebula started on its own does none of this. It opens no connection and writes n
 
 ## Where the files are
 
-Under the launcher, Nebula keeps the prepared game, saves, settings, mods and logs in the folder the launcher gives it (`recompdata` in the game's folder). A copy of Nebula you installed yourself keeps its own folder, and its saves are not moved. To carry a save over, export it from **Settings** in one copy and import it in the other. An imported save ends Ranked for that session.
+On Linux and the Mac, under the launcher, Nebula keeps the prepared game, saves, settings, mods and logs in the folder the launcher gives it (`recompdata` in the game's folder). The Android app keeps its files in the app's own storage, as always. A copy of Nebula you installed yourself keeps its own folder, and its saves are not moved. To carry a save over, export it from **Settings** in one copy and import it in the other. An imported save ends Ranked for that session.
 
 The launcher installs new versions of Nebula, so Nebula does not look for updates of its own there.
 
