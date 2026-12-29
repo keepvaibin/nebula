@@ -446,4 +446,6 @@ unit/game	native_widen_line_tests
 unit/game	native_win7_imports_check
 unit/game	native_window_coords_tests
 unit/windows	galaxy_launch_payload_tests
+unit/windows	galaxy_mod_fetch_tests
+unit/windows	galaxy_mod_link_tests
 unit/windows	galaxy_session_saves_tests

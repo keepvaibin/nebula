@@ -44,7 +44,16 @@ struct Sink {
     bool over = false;
     const std::atomic_bool* cancel = nullptr;
     const std::function<void(std::uint64_t)>* progress = nullptr;
+    const std::function<bool(const std::string&)>* allowed = nullptr;  // fetch: asked about each redirect's address
 };
+
+std::string narrow(std::wstring_view text) {
+    if (text.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<std::size_t>(size > 0 ? size : 0), '\0');
+    if (size > 0) WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size, nullptr, nullptr);
+    return out;
+}
 
 std::FILE* open_file(const std::filesystem::path& file, const wchar_t* mode) {
     std::FILE* out = nullptr;
@@ -95,7 +104,7 @@ int perform(const std::string& url, Sink& sink, std::uint64_t range_from, int ti
         if (post != nullptr) {
             headers = L"Content-Type: " + wide(content_type) + L"\r\n";
         } else {
-            headers = L"Accept: application/vnd.github+json\r\n";
+            headers = sink.allowed != nullptr ? L"Accept: */*\r\n" : L"Accept: application/vnd.github+json\r\n";
             if (range_from > 0u) headers += L"Range: bytes=" + std::to_wstring(range_from) + L"-\r\n";
         }
         LPVOID data = post != nullptr ? const_cast<std::uint8_t*>(post->data()) : WINHTTP_NO_REQUEST_DATA;
@@ -120,6 +129,7 @@ int perform(const std::string& url, Sink& sink, std::uint64_t range_from, int ti
                 return -1;
             }
             location.resize(length / sizeof(wchar_t));
+            if (sink.allowed != nullptr && !(*sink.allowed)(narrow(location))) return kRedirectRefused;
             target = std::move(location);  // checked for HTTPS by the next hop's crack
             continue;
         }
@@ -186,6 +196,23 @@ public:
         sink.cancel = &cancel;
         sink.progress = &progress;
         int status = perform(url, sink, have, 15000);
+        if (std::fflush(out) != 0) status = -1;
+        std::fclose(out);
+        return status;
+    }
+
+    int fetch(const std::string& url, const std::filesystem::path& file, std::uint64_t max_bytes,
+              const std::function<bool(const std::string&)>& allowed, const std::atomic_bool& cancel,
+              const std::function<void(std::uint64_t)>& progress) override {
+        std::FILE* out = open_file(file, L"wb");
+        if (out == nullptr) return -1;
+        Sink sink;
+        sink.file = out;
+        sink.limit = max_bytes;
+        sink.cancel = &cancel;
+        sink.progress = &progress;
+        sink.allowed = &allowed;
+        int status = perform(url, sink, 0u, 15000);
         if (std::fflush(out) != 0) status = -1;
         std::fclose(out);
         return status;

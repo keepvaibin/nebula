@@ -1,0 +1,68 @@
+{
+  "harness": 1,
+  "name": "6111-link-not-now",
+  "about": "GameBanana's 1-Click link at the start: the question shows the site and the file; NOT NOW downloads nothing and goes back to the lists",
+  "proves": [
+    "import.check"
+  ],
+  "link": "nebula:https://gamebanana.com/mmdl/1234567,Mod,54321",
+  "steps": [
+    {
+      "wait": {
+        "screen": "mod_link",
+        "limit_ms": 10000
+      }
+    },
+    {
+      "press": "S.NOT_NOW"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
+      "at": 60,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "modscreen.link",
+      "has": {
+        "line": 1,
+        "label": "SERVER",
+        "value": "gamebanana.com"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modscreen.link",
+      "has": {
+        "line": 2,
+        "label": "FILE",
+        "value": "mmdl/1234567"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modscreen.link",
+      "has": {
+        "line": 3,
+        "buttons": [
+          "INSTALL",
+          "NOT NOW"
+        ]
+      },
+      "when": "any"
+    }
+  ]
+}

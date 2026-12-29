@@ -1,0 +1,21 @@
+{
+  "harness": 1,
+  "name": "6112-link-refused",
+  "about": "a link to a site Nebula does not download from asks nothing",
+  "proves": [
+    "import.check"
+  ],
+  "link": "nebula:https://gamebanana.com.example.org/mmdl/1234567",
+  "steps": [
+    {
+      "at": 120,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "modscreen.link",
+      "count": 0
+    }
+  ]
+}

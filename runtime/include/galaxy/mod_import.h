@@ -25,6 +25,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace galaxy::mods {
@@ -58,6 +59,9 @@ struct ImportResult {
     // many, and the first kSkippedNamed of them, fit to show.
     std::uint64_t skipped = 0;
     std::vector<std::string> skipped_names;
+    // Programs and scripts an archive had among a loose mod's files: left out, the first of them by name.
+    std::uint64_t programs = 0;
+    std::vector<std::string> program_names;
     // A package's check (ImportCheck): whether it ran, refused it, and what it found, in the played language.
     struct Finding {
         bool error = false;
@@ -84,6 +88,8 @@ namespace detail {
 
 // Tests: called with each file an import wrote, once it is closed (a disk that ran full leaves it short).
 extern void (*g_import_file_closed)(const std::filesystem::path& file);
+// Tests: stands in for the size of each file a folder's import counts before it copies (a drive that cannot say one).
+extern std::uintmax_t (*g_import_file_size)(const std::filesystem::path& file, std::error_code& error);
 
 }  // namespace detail
 
@@ -168,6 +174,10 @@ struct ShippedMod {
 // nothing: for the mods tool (--list-mods), so the launcher's Mods page leaves out a library that comes with the game
 // as the game's own page does.
 void note_shipped_mods(const std::filesystem::path& shipped, const std::filesystem::path& mods_folder);
+
+// A new name for a folder in `mods_folder` that something is written to before it is a mod: hidden, and removed by a later
+// start when its game closed before it was done (apply_pending_updates). Nothing is made.
+[[nodiscard]] std::filesystem::path import_staging_folder(const std::filesystem::path& mods_folder, const std::string& name);
 
 // Removes a mod's folder, to the recycle bin where there is one. Its settings stay until the next save. A folder in
 // use is left untouched (IN USE); a mod is never half removed.

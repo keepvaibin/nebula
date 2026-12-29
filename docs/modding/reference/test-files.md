@@ -77,6 +77,7 @@ Unrecognized keys or mistyped values anywhere in `test.json` abort the test imme
 | `clock` | No | `title` (default) or `start`, for tests without `stage`. See [The test clock](#the-test-clock). |
 | `saves` | No | Relative directory of pre-seeded save files matching Nebula's save layout (for example, `RMGE/Nebula.sav`). |
 | `invite` | No | Starts Nebula with `--invite` and this text, as an invitation from another player does. A mod reads it with `system.take_launch_payload`. On computers only. |
+| `link` | No | Starts Nebula with this `nebula:` link, as a web page's link does. |
 | `visible` | No | `true` displays the game window instead of running hidden. Intended for presentation-pacing tests. |
 | `settings` | No | List of `"GALAXY_NAME=value"` overrides validated against `tools/verify/settings_args.py` (for example, `"GALAXY_VSYNC_INTERVAL=1"`). Unknown names fail with `harness-error`. |
 | `diagnostics` | No | List of `--diagnostics` recorder names (such as `present-stats`, `frame-times`, or `timeline`, which writes `timeline.bin` to the run folder). |
@@ -211,7 +212,7 @@ Menu steps drive Nebula's Settings UI and modal prompts semantically by text ID 
 | `wait` | `{"wait": {"screen": "consent"}}` | Waits for a screen/page, row (`{"row": "S.REMOVED_MODS"}`), active button (`{"button": "S.UNBLOCK"}`), or menu dismissal (`{"closed": true}`). |
 | `expect` | `{"expect": {"fact": "modscreen.gold-throw", "has": "OFF"}}` | Waits until a fact satisfies a check from [Fact checks](#fact-checks) (except `far`). |
 
-Valid `wait.screen` targets are the eight Settings pages plus `leave`, `joy_con`, `arrange`, `keep_display`, `restart`, `download`, `mod_question`, `benchmark`, `calibration`, `capture`, `text`, `mod_offer`, `mod_install`, `import_result`, `mod_crash`, `mod_common`, `consent`, `mod_log`, `mod_page`, `importing`, `save_ask`, `save_writing`, and `mod_stack`.
+Valid `wait.screen` targets are the eight Settings pages plus `leave`, `joy_con`, `arrange`, `keep_display`, `restart`, `download`, `mod_question`, `benchmark`, `calibration`, `capture`, `text`, `mod_offer`, `mod_install`, `import_result`, `mod_crash`, `mod_common`, `consent`, `mod_log`, `mod_page`, `importing`, `save_ask`, `save_writing`, `mod_stack`, `mod_link` and `mod_download`.
 
 Text IDs come from the first column of `localization/NebulaText.tsv`. Built-in settings labels use `S.` followed by uppercase English words with `_` for spaces and `#` for numbers (for example, `S.REMOVED_MODS`; trailing counts like `(2)` are stripped, so `LOG (2)` is `S.LOG`). Footer buttons are `SettingsBack` and `SettingsApply`. Unknown text IDs abort the test before launch.
 

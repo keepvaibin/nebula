@@ -17,6 +17,9 @@
 
 namespace galaxy::update::detail {
 
+// Transport::fetch: the server sent the request on to an address its caller refused.
+inline constexpr int kRedirectRefused = -3;
+
 // HTTP over the platform's own stack (its TLS, its proxy settings). Status codes as HTTP gives them; a negative value for
 // a request that got no answer (no network, no name, refused, timed out, canceled).
 class Transport {
@@ -28,6 +31,15 @@ public:
     // `max_bytes` in all. `progress` gets the file's length.
     virtual int download(const std::string& url, const std::filesystem::path& file, std::uint64_t max_bytes,
                          const std::atomic_bool& cancel, const std::function<void(std::uint64_t)>& progress) = 0;
+    // GET `url` into a new `file`, at most `max_bytes` (more: -2). At a redirect `allowed` is asked about the next address
+    // before it is contacted: refused, nothing more is requested (kRedirectRefused). At most 6 redirects, https only.
+    // Nothing of an answer that is no 200 is written.
+    virtual int fetch(const std::string& url, const std::filesystem::path& file, std::uint64_t max_bytes,
+                      const std::function<bool(const std::string&)>& allowed, const std::atomic_bool& cancel,
+                      const std::function<void(std::uint64_t)>& progress) {
+        (void)url, (void)file, (void)max_bytes, (void)allowed, (void)cancel, (void)progress;
+        return -1;
+    }
     // True when the server of `url` cannot be reached directly: no network, its name not resolving, its port refusing.
     // False when it can, or when a proxy stands between (only the request can tell then).
     virtual bool unreachable(const std::string& url) = 0;

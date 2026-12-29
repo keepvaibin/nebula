@@ -133,7 +133,8 @@ std::vector<wstring> CommandLineArgs();      // without the program name
 // %1 stands, so a quote in it makes further words. The command starts with --link so that the starter knows them for a link's.
 wstring LinkOpenCommand(const wstring& starter);
 // The starter's own arguments as they go to the game. Of a link's only one mod's name goes on, as --import
-// nebula://<name>: a letter or digit, then letters, digits, - _ . up to 64. A link with anything else opens nothing.
+// nebula://<name>: a letter or digit, then letters, digits, - _ . up to 64; or a download galaxy/mod_link.h allows, as
+// --import nebula:https://... (the game asks before it downloads). A link with anything else opens nothing.
 std::vector<wstring> StarterArguments(std::vector<wstring> passed);
 
 // ---- paths and files ---------------------------------------------------------------------------------------------

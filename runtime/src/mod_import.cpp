@@ -48,6 +48,7 @@ namespace fs = std::filesystem;
 
 namespace detail {
 void (*g_import_file_closed)(const std::filesystem::path& file) = nullptr;
+std::uintmax_t (*g_import_file_size)(const std::filesystem::path& file, std::error_code& error) = nullptr;
 }
 
 namespace {
@@ -296,12 +297,17 @@ void forget_checks(const fs::path& mods_folder, const std::string& id) {
     for (const fs::path& file : old) fs::remove(file, error);
 }
 
-// Notes that may sit beside an archive's one top folder (it is still the mod's folder).
+// Notes and pictures that may sit beside an archive's one top folder (it is still the mod's folder) or beside its .luma.
 bool note_file(const fs::path& file) {
     const std::string extension = lower(utf8(file.extension()));
-    for (const char* known : {".txt", ".md", ".pdf", ".url", ".htm", ".html", ".rtf", ".png", ".jpg", ".jpeg",
-                              ".webp", ".gif", ".nfo"}) {
+    for (const char* known : {".txt", ".md", ".markdown", ".pdf", ".url", ".htm", ".html", ".rtf", ".png", ".jpg", ".jpeg",
+                              ".webp", ".gif", ".bmp", ".nfo"}) {
         if (extension == known) return true;
+    }
+    if (!extension.empty()) return false;
+    const std::string name = lower(utf8(file.filename()));
+    for (const char* known : {"license", "licence", "copying", "readme", "changelog", "changes", "credits", "authors", "notice"}) {
+        if (name == known) return true;
     }
     return false;
 }
@@ -351,7 +357,85 @@ bool lift_top_folder(const fs::path& staging) {
     return true;
 }
 
-// A file's path inside its mod folder, '/'-separated UTF-8.
+// Programs and scripts: no mod has one, and an archive that brings one never puts it into the mods folder. `loose`: a mod
+// that is no .luma, which has no libraries either (a .luma's own are the validator's to judge).
+bool program_file(const fs::path& file, bool loose) {
+    const std::string extension = lower(utf8(file.extension()));
+    for (const char* known : {".exe", ".bat", ".cmd", ".com", ".ps1", ".psm1", ".scr", ".pif", ".msi", ".msix", ".appx", ".vbs", ".vbe",
+                              ".wsf", ".hta", ".lnk", ".reg", ".jar", ".cpl", ".sh", ".command", ".app", ".apk"}) {
+        if (extension == known) return true;
+    }
+    return loose && (extension == ".dll" || extension == ".so" || extension == ".dylib" || extension == ".sys");
+}
+
+// What an unpacked archive is (sites that take no .luma have it in a .zip, with a readme and pictures).
+struct ArchiveShape {
+    enum class Kind { Loose, Package, Folder, Refused } kind = Kind::Loose;
+    fs::path at;                        // Package: the .luma. Folder: the folder with the mod's luma.json
+    std::string why;                    // Refused: the message
+    std::vector<fs::path> programs;     // Loose: what is left out
+};
+
+ArchiveShape shape_of(const fs::path& staging) {
+    ArchiveShape shape;
+    std::error_code error;
+    std::vector<fs::path> files;
+    std::vector<fs::path> packages;
+    std::vector<fs::path> roots;  // folders with a luma.json, the outermost ones only
+    bool pack = false;
+    for (auto it = fs::recursive_directory_iterator(staging, error); !error && it != fs::recursive_directory_iterator(); it.increment(error)) {
+        std::error_code kind;
+        if (!it->is_regular_file(kind)) continue;
+        files.push_back(it->path());
+        const std::string extension = lower(utf8(it->path().extension()));
+        if (extension == ".luma") packages.push_back(it->path());
+        pack = pack || extension == ".lumas";
+        if (it->path().filename() == "luma.json") roots.push_back(it->path().parent_path());
+    }
+    const auto refuse = [&](std::string why, const std::vector<fs::path>& names) {
+        for (std::size_t i = 0u; i < names.size() && i < 3u; ++i) why += (i == 0u ? ": " : ", ") + shown_name(utf8(names[i].filename()));
+        shape.kind = ArchiveShape::Kind::Refused;
+        shape.why = std::move(why);
+        return shape;
+    };
+    if (error) return refuse("CANNOT MOVE THE MOD INTO PLACE", {});
+    const auto inside = [](const fs::path& path, const fs::path& folder) {
+        return std::mismatch(folder.begin(), folder.end(), path.begin(), path.end()).first == folder.end();
+    };
+    std::erase_if(roots, [&](const fs::path& root) {
+        return std::any_of(roots.begin(), roots.end(), [&](const fs::path& other) { return other != root && inside(root, other); });
+    });
+    if (!roots.empty()) std::erase_if(packages, [&](const fs::path& file) { return inside(file, roots.front()); });
+    if (roots.empty() && packages.empty()) {
+        if (pack) return refuse("THIS ARCHIVE HOLDS A MODPACK. UNPACK IT AND IMPORT THE .LUMAS FILE", {});
+        bool more = false;
+        for (const fs::path& file : files) {
+            if (program_file(file, true)) {
+                shape.programs.push_back(file);
+            } else {
+                // Pictures may be a texture pack; a readme alone is none.
+                const std::string extension = lower(utf8(file.extension()));
+                more = more || !note_file(file) || extension == ".png" || extension == ".jpg" || extension == ".jpeg" || extension == ".webp";
+            }
+        }
+        return more ? shape : refuse("THIS ARCHIVE HOLDS NO MOD", {});
+    }
+    if (roots.size() + packages.size() > 1u || pack) {
+        std::vector<fs::path> names = packages;
+        names.insert(names.end(), roots.begin(), roots.end());
+        return refuse("THIS ARCHIVE HOLDS MORE THAN ONE MOD", names);
+    }
+    shape.at = roots.empty() ? packages.front() : roots.front();
+    std::vector<fs::path> junk;
+    for (const fs::path& file : files) {
+        const bool own = roots.empty() ? file == shape.at : inside(file, shape.at);
+        if (own ? !roots.empty() && program_file(file, false) : !note_file(file)) junk.push_back(file);
+    }
+    if (!junk.empty()) return refuse("THIS ARCHIVE HOLDS FILES THAT DO NOT BELONG TO A MOD", junk);
+    shape.kind = roots.empty() ? ArchiveShape::Kind::Package : ArchiveShape::Kind::Folder;
+    return shape;
+}
+
 std::string relative_key(const fs::path& file, const fs::path& root) {
     return galaxy::generic_path_text(file.lexically_relative(root));
 }
@@ -474,7 +558,12 @@ ArchiveReader open_archive(const fs::path& source, std::size_t block, std::strin
     ArchiveReader reader(archive_read_new());
     if (reader == nullptr) return nullptr;
     archive* const a = reader.get();
-    bool ok = read_mod_archive_formats(a);
+    char start[8]{};
+    std::ifstream in(source, std::ios::binary);
+    in.read(start, sizeof(start));
+    const std::string_view named(start, static_cast<std::size_t>(in.gcount()));
+    in.close();
+    bool ok = read_mod_archive_formats(a, named);
 #if defined(_WIN32)
     ok = ok && archive_read_open_filename_w(a, source.c_str(), block) == ARCHIVE_OK;
 #else
@@ -620,7 +709,15 @@ bool copy_folder(const fs::path& source, Writer& writer, ImportResult& result) {
     std::error_code error;
     for (auto it = fs::recursive_directory_iterator(source, fs::directory_options::skip_permission_denied, error);
          !error && it != fs::recursive_directory_iterator(); it.increment(error)) {
-        if (it->is_regular_file(error)) writer.state.total += it->file_size(error);
+        // The same files as the copy below. A size that cannot be read counts nothing: file_size() then gives the largest number there is.
+        if (system_clutter(utf8(it->path().filename()))) {
+            if (it->is_directory(error)) it.disable_recursion_pending();
+            continue;
+        }
+        if (it->is_symlink(error) || !it->is_regular_file(error)) continue;
+        std::error_code unread;
+        const std::uintmax_t size = detail::g_import_file_size != nullptr ? detail::g_import_file_size(it->path(), unread) : it->file_size(unread);
+        if (!unread) writer.state.total += size;
     }
     error.clear();
     if (writer.state.total > import_room(writer.staging)) {
@@ -806,6 +903,10 @@ ImportResult import_pack(const fs::path& source, const fs::path& mods_folder, co
     return result;
 }
 
+fs::path import_staging_folder(const fs::path& mods_folder, const std::string& name) {
+    return staging_folder(mods_folder, folder_name(name));
+}
+
 bool is_mod_archive(const fs::path& path) {
     std::error_code error;
     if (!fs::is_regular_file(path, error)) return false;
@@ -901,11 +1002,50 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
         result.ok = false;
         return result;
     }
-    if (!folder && !lift_top_folder(writer.staging)) {
-        fs::remove_all(writer.staging, error);
-        result.ok = false;
-        result.message = "CANNOT MOVE THE MOD INTO PLACE";
-        return result;
+    if (!folder && !luma_file) {
+        const auto refuse = [&](std::string why) {
+            fs::remove_all(writer.staging, error);
+            result.ok = false;
+            result.id.clear();
+            result.title = utf8(source.filename());
+            result.message = std::move(why);
+            return result;
+        };
+        const ArchiveShape shape = shape_of(writer.staging);
+        if (shape.kind == ArchiveShape::Kind::Refused) {
+            result.refused = true;
+            return refuse(shape.why);
+        }
+        if (shape.kind != ArchiveShape::Kind::Loose && result.skipped != 0u) {
+            // A package is placed whole or not at all.
+            refuse_skipped(result, utf8(source.filename()));
+            return refuse("NOT IMPORTED: " + utf8(source.filename()));
+        }
+        if (shape.kind == ArchiveShape::Kind::Package) {
+            // As if the .luma had been given alone; what lies beside it is not the mod's.
+            ImportResult of_package = import_mod(shape.at, mods_folder, progress, cancel, check, allow_older);
+            fs::remove_all(writer.staging, error);
+            return of_package;
+        }
+        if (shape.kind == ArchiveShape::Kind::Folder) {
+            if (shape.at != writer.staging) {
+                // The mod's folder alone, without the folders and notes around it.
+                const fs::path mod = staging_folder(mods_folder, result.id);
+                io::Patience patience;
+                io::move_path(shape.at, mod, error, patience);
+                if (error) return refuse("CANNOT MOVE THE MOD INTO PLACE");
+                fs::remove_all(writer.staging, error);
+                writer.staging = mod;
+            }
+        } else {
+            for (const fs::path& program : shape.programs) {
+                fs::remove(program, error);
+                if (error) return refuse("CANNOT MOVE THE MOD INTO PLACE");
+                if (result.program_names.size() < kSkippedNamed) result.program_names.push_back(shown_name(utf8(program.filename())));
+                ++result.programs;
+            }
+            if (!lift_top_folder(writer.staging)) return refuse("CANNOT MOVE THE MOD INTO PLACE");
+        }
     }
     if (result.skipped != 0u && (luma_file || fs::is_regular_file(writer.staging / "luma.json", error))) {
         // A package is placed whole or not at all.

@@ -139,6 +139,11 @@ galaxy_test(galaxy_crash_report_tests SOURCES ${rt}/crash_report_tests.cpp ${rt}
 galaxy_test(galaxy_runtime_settings_tests SOURCES ${rt}/runtime_settings_tests.cpp LIBS galaxy_runtime_settings)
 # A mod's session save (save.session): where the game's save requests go.
 galaxy_test(galaxy_launch_payload_tests SOURCES ${rt}/launch_payload_tests.cpp)
+# One-click install links: the addresses taken, and every other refused (galaxy/mod_link.h); their download over a stand-in server.
+galaxy_test(galaxy_mod_link_tests SOURCES ${rt}/mod_link_tests.cpp)
+galaxy_test(galaxy_mod_fetch_tests SOURCES ${rt}/mod_fetch_tests.cpp ${rt}/mod_fetch.cpp ${rt}/game_module.cpp ${rt}/mod_xml.cpp ${rt}/mods.cpp
+    ${rt}/mod_consent.cpp ${rt}/luma.cpp ${rt}/mod_import.cpp ${rt}/texture_categories.cpp ${rt}/dolphin_pack.cpp ${rt}/asset_store.cpp
+    LIBS galaxy_atomic_file nebula_archive)
 galaxy_test(galaxy_session_saves_tests SOURCES ${rt}/session_saves_tests.cpp)
 target_include_directories(galaxy_session_saves_tests PRIVATE "${galaxy_root}/native/include")
 galaxy_test(galaxy_achievements_tests SOURCES ${rt}/achievements_tests.cpp LIBS galaxy_runtime_settings)

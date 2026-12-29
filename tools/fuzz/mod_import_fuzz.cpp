@@ -14,7 +14,7 @@
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     archive* const reader = archive_read_new();
     if (reader == nullptr) return 0;
-    if (galaxy::mods::read_mod_archive_formats(reader) && archive_read_open_memory(reader, data, size) == ARCHIVE_OK) {
+    if (galaxy::mods::read_mod_archive_formats(reader, {reinterpret_cast<const char*>(data), size < 8u ? size : 8u}) && archive_read_open_memory(reader, data, size) == ARCHIVE_OK) {
         archive_entry* entry = nullptr;
         static char buffer[1 << 16];
         // Bounded as an import is: a little archive that claims a great many entries or bytes is still read only so far.

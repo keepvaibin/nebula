@@ -161,7 +161,7 @@ MENU_LIMIT_MOST_MS = 10000
 # Where a menu step can wait for the menu to be (menu_steps.cpp kWindows, kScreens, kPages).
 MENU_SCREENS = {"leave", "joy_con", "arrange", "keep_display", "restart", "download", "mod_question", "benchmark", "calibration",
                 "capture", "text", "mod_offer", "mod_install", "import_result", "mod_crash", "mod_common", "consent", "mod_log",
-                "mod_page", "importing", "save_ask", "save_writing", "mod_stack"} | set(SETTINGS_PAGES)
+                "mod_page", "importing", "save_ask", "save_writing", "mod_stack", "mod_link", "mod_download"} | set(SETTINGS_PAGES)
 # Nebula's own words (localization/NebulaText.tsv), where a test names a row or a button by its id.
 TEXT_TABLE = pathlib.Path(__file__).resolve().parents[2] / "localization" / "NebulaText.tsv"
 # Revision 6: a mod's own fact is mod.<id>.<key>; the id is luma.md's (3 to 64 of a-z 0-9 - .,
@@ -509,7 +509,7 @@ def read_test(folder, types=None):
                        "renderers", "limit_seconds", "bare", "save", "stage", "player", "steps", "expect",
                        "faults", "hide_game_files", "safe_start", "device", "ends", "starts", "fresh", "keeps_cache", "window",
                        "time", "visible", "settings", "diagnostics", "disc", "memory", "census", "callers", "saves", "clock", "rate", "paths",
-                       "systems", "near", "sanitizers_find", "dev", "invite"})
+                       "systems", "near", "sanitizers_find", "dev", "invite", "link"})
     for key in ("harness", "name", "about", "steps", "expect"):
         if key not in t:
             raise HarnessError("the test has no %s" % key)
@@ -799,7 +799,9 @@ def read_test(folder, types=None):
             # "dev": the start is one of Official Dev Mode's, with a session as LumaLink writes it (dev_session_arguments).
             "dev": boolean(t, "dev", "") if "dev" in t else False,
             # "invite": the start has --invite with this text (system.take_launch_payload reads it).
-            "invite": text(t, "invite", "") if "invite" in t else None}
+            "invite": text(t, "invite", "") if "invite" in t else None,
+            # "link": the start is a nebula: link's, given as the system gives it (--import).
+            "link": text(t, "link", "") if "link" in t else None}
 
 
 def dev_session_arguments(run_folder, env):
@@ -2470,6 +2472,8 @@ def run_one(test, renderer, args, run_folder, previous):
         command += dev_session_arguments(run_folder, env)
     if test.get("invite") is not None:
         command += ["--invite", test["invite"]]
+    if test.get("link") is not None:
+        command += ["--import", test["link"]]
     # No game of a test run takes the player's keyboard focus, hidden or visible (docs/using-nebula/command-line-arguments.md).
     command += ["--no-focus", "1"]
     diagnostics = run_diagnostics(test, args)

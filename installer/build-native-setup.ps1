@@ -342,7 +342,8 @@ inline constexpr long long kRoomNeeded = $roomNeeded;
     # The native programs. miniz (third_party/miniz) reads and writes Setup's zip files.
     $miniz = Join-Path $repo 'third_party\miniz'
     $cxx = @('/nologo', '/c', '/std:c++20', '/O2', '/MT', '/DNDEBUG', '/EHsc', '/W4', '/WX', '/permissive-', '/utf-8', '/Zc:__cplusplus', '/GS',
-        '/guard:cf', '/Brepro', '/DUNICODE', '/D_UNICODE', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00', "/I$gen", "/I$native", "/I$miniz")
+        '/guard:cf', '/Brepro', '/DUNICODE', '/D_UNICODE', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00', "/I$gen", "/I$native", "/I$miniz",
+        "/I$(Join-Path $repo 'runtime\include')")
     if ($UiSnapshots) { $cxx += '/DNEBULA_UI_SNAPSHOTS' }
     if ($NoMods) { $cxx += '/DNEBULA_NO_MODS' }
     $linkFlags = @('/nologo', '/SUBSYSTEM:WINDOWS', '/DYNAMICBASE', '/NXCOMPAT', '/HIGHENTROPYVA', '/guard:cf', '/OPT:REF', '/OPT:ICF',
