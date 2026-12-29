@@ -6056,7 +6056,7 @@ void start_recomp_achievements(bool benchmark, std::string changed) {
     const galaxy::LaunchArgs& args = galaxy::launch_args();
     std::string session = args.rl_session.empty() ? environment_of("RL_SESSION") : args.rl_session;
     if (session.empty()) return;
-    if (!args.ordinary_start() || benchmark) {
+    if (!galaxy::ordinary_start() || benchmark) {
         if (environment_of("NEBULA_RL_IN_TEST_RUNS") != "1") {
             log_line("achievements:", "RecompLauncher: nothing is told in a test run");
             return;
