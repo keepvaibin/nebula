@@ -60,6 +60,8 @@ namespace NebulaAchievements {
     // Its pop-up was on screen: the next one waits.
     void popWaiting();
     bool isMoreWaiting();
+    // Its pop-up makes no sound of its own (it came with another achievement's).
+    bool isWaitingSilent();
 
     // Tests (GALAXY_TEST_EVENT_FLAGS=Achievement:<id>): its pop-up, whether unlocked or not.
 

@@ -61,6 +61,33 @@ add_library(galaxy_runtime_settings STATIC
 target_link_libraries(galaxy_runtime_settings PUBLIC galaxy_runtime_abi galaxy_atomic_file galaxy_host_extension)
 galaxy_runtime_lib_options(galaxy_runtime_settings)
 
+# RetroAchievements: the session, the Wii memory it reads and the phone sign-in (runtime/src/retro_achievements*).
+include("${galaxy_root}/third_party/rcheevos.cmake")
+add_library(galaxy_retro STATIC
+    ${galaxy_rt}/retro_achievements_memory.cpp
+    ${galaxy_rt}/retro_achievements_core.cpp
+    ${galaxy_rt}/retro_achievements_crypto.cpp
+    ${galaxy_rt}/retro_achievements_qr.cpp
+    ${galaxy_rt}/retro_achievements_phone.cpp
+    ${galaxy_rt}/retro_achievements_phone_server.cpp
+    ${galaxy_rt}/retro_achievements.cpp
+    ${galaxy_rt}/retro_achievements_net_bssl.cpp)
+# The one HTTPS request: the system's own client on Windows and Apple's systems, BoringSSL elsewhere (and in the test).
+if(WIN32)
+    target_sources(galaxy_retro PRIVATE ${galaxy_rt}/retro_achievements_net_winhttp.cpp)
+    target_link_libraries(galaxy_retro PUBLIC winhttp crypt32)
+elseif(APPLE)
+    target_sources(galaxy_retro PRIVATE ${galaxy_rt}/retro_achievements_net_apple.mm)
+    set_source_files_properties(${galaxy_rt}/retro_achievements_net_apple.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(galaxy_retro PUBLIC "-framework Foundation")
+endif()
+target_include_directories(galaxy_retro PUBLIC "${galaxy_root}/native/include")
+target_link_libraries(galaxy_retro PUBLIC galaxy_runtime_abi galaxy_atomic_file PRIVATE nebula_rcheevos nebula_bssl_ssl)
+if(WIN32)
+    target_link_libraries(galaxy_retro PUBLIC ws2_32 bcrypt)
+endif()
+galaxy_runtime_lib_options(galaxy_retro)
+
 add_library(galaxy_host_pointer_events STATIC ${galaxy_rt}/host_pointer_events.cpp)
 target_link_libraries(galaxy_host_pointer_events PUBLIC galaxy_runtime_abi)
 galaxy_runtime_lib_options(galaxy_host_pointer_events)

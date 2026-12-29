@@ -84,6 +84,7 @@
 #include "Game/Screen/NebulaModToast.hpp"
 #include "Game/Screen/NebulaModPanels.hpp"
 #include "Game/System/NebulaAchievements.hpp"
+#include "Game/System/NebulaRetroAchievements.hpp"
 #include "Game/Util/MessageUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/SoundUtil.hpp"
@@ -332,6 +333,7 @@ void GameScene::start() {
     AudWrap::getSceneMgr()->startScene();
     sBoardRequested = false;
     reportPresence();
+    NebulaRetroAchievements::sceneStart();
     NebulaAchievements::evaluate();
 
     if (!MR::hasRetryGalaxySequence()) {

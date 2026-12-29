@@ -271,6 +271,7 @@ target_link_libraries(galaxy_native_host
         galaxy_runtime_abi
         galaxy_asset_store
         galaxy_runtime_settings
+        galaxy_retro
         galaxy_native_input
         galaxy_audio_mixer
         galaxy_atomic_file
@@ -487,6 +488,7 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/ui/settings_display_page.cpp
     runtime/src/ui/settings_access_page.cpp
     runtime/src/ui/settings_general_page.cpp
+    runtime/src/ui/settings_retro_page.cpp
     runtime/src/ui/settings_graphics_page.cpp
     runtime/src/ui/settings_save_model.cpp
     runtime/src/ui/settings_transaction.cpp
@@ -1037,6 +1039,7 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/ui/settings_display_page.cpp
     runtime/src/ui/settings_access_page.cpp
     runtime/src/ui/settings_general_page.cpp
+    runtime/src/ui/settings_retro_page.cpp
     runtime/src/ui/settings_graphics_page.cpp
     runtime/src/ui/settings_save_model.cpp
     runtime/src/ui/settings_transaction.cpp
@@ -1201,6 +1204,7 @@ if(NEBULA_D3D11)
         runtime/src/ui/settings_display_page.cpp
         runtime/src/ui/settings_access_page.cpp
         runtime/src/ui/settings_general_page.cpp
+        runtime/src/ui/settings_retro_page.cpp
         runtime/src/ui/settings_graphics_page.cpp
         runtime/src/ui/settings_save_model.cpp
         runtime/src/ui/settings_transaction.cpp

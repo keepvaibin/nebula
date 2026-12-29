@@ -89,6 +89,8 @@
 #include "galaxy/ui/upscaler_start.h"
 #include "galaxy/ui/settings_access_page.h"
 #include "galaxy/ui/settings_general_page.h"
+#include "galaxy/ui/settings_retro_page.h"
+#include "galaxy/retro_achievements.h"
 #include "galaxy/ui/menu_keys.h"
 #include "galaxy/ui/settings_diff.h"
 #include "galaxy/ui/settings_display_page.h"
@@ -225,6 +227,10 @@ bool dlss_prompt_key(std::uintptr_t key, bool was_down);
 bool restart_ask_key(std::uintptr_t key, bool was_down);
 bool mod_question_key(std::uintptr_t key, bool was_down);
 bool mod_question_up();
+void close_retro_phone();
+bool retro_phone_key(std::uintptr_t key, bool was_down);
+extern std::atomic<bool> s_retro_phone;
+extern std::atomic<bool> s_retro_ask_sign_out;
 bool mods_page_key(std::uintptr_t key, bool accept, bool was_down);
 // The MODS page's screen of its own, in the order mods_page_rows picks them (ui::SettingsScreen's Mod ones); None: the
 // lists, or another page.
@@ -1739,6 +1745,8 @@ void set_native_settings_visible(bool visible) {
         // A mod's request screen left unanswered is the player's no (services/mods.md 9, services/save.md 8).
         deny_asks();
         end_text_edit(false);
+        close_retro_phone();
+        s_retro_ask_sign_out.store(false, std::memory_order_relaxed);
         // Closing discards an unapplied draft, an unconfirmed display, an
         // unanswered DLSS question and controls being arranged.
         close_joycon_pairing();
@@ -2175,7 +2183,7 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
     // below.
     if (s_native_settings_visible.load(std::memory_order_relaxed) &&
         ((key != VK_F1 && ui::hdr_calibration::key(accept ? galaxy::input::settings_pad::kKeyAccept : key, was_down)) ||
-         mod_question_key(key, was_down) || dlss_prompt_key(key, was_down) || restart_ask_key(key, was_down) ||
+         retro_phone_key(key, was_down) || mod_question_key(key, was_down) || dlss_prompt_key(key, was_down) || restart_ask_key(key, was_down) ||
          (key != VK_F1 && ui::benchmark_menu::key(accept ? galaxy::input::settings_pad::kKeyAccept : key, was_down,
                                                   show_controls_message)))) {
         // Run benchmark started the run: the menu closes, its draft not applied (the run measures the settings in use).
@@ -3831,6 +3839,17 @@ std::mutex s_text_mutex;
 std::optional<TextEdit> s_text_edit;
 std::atomic<bool> s_text_editing{false};
 
+// RetroAchievements' sign-in typed in the menu (ui/settings_retro_page.h) is the text editor's too, under this mod id:
+// "pu" then "p" (user name, password), "tu" then "t" (user name, token).
+constexpr std::string_view kRetroEdit = "\x01retro";
+std::string s_retro_user;  // typed first; under s_text_mutex
+std::atomic<bool> s_retro_ask_sign_out{false};
+void retro_edit_ended(TextEdit edit, bool keep);
+
+// The characters a pad steps through for a sign-in, where a small letter and a capital are two things.
+constexpr std::string_view kPadSecret =
+    " abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+
 // The characters a pad steps through (the overlay's font draws capitals).
 constexpr std::string_view kPadCharacters = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?-_'";
 constexpr std::string_view kPadDigits = "0123456789.-";
@@ -3885,6 +3904,7 @@ void drop_last_point(std::string& text) {
 void begin_text_edit(std::string mod, std::string key, std::string text, std::uint32_t max_length, bool pad, bool number = false) {
     const std::lock_guard<std::mutex> lock(s_text_mutex);
     s_text_edit = TextEdit{std::move(mod), std::move(key), std::move(text), number ? kNumberTyped : max_length, pad, number};
+    s_text_edit->text.reserve(512u);  // a secret is not left behind by the text growing
     s_text_editing.store(true, std::memory_order_release);
 }
 
@@ -3896,6 +3916,10 @@ void end_text_edit(bool keep) {
         const std::lock_guard<std::mutex> lock(s_text_mutex);
         edit.swap(s_text_edit);
         s_text_editing.store(false, std::memory_order_release);
+    }
+    if (edit && edit->mod == kRetroEdit) {
+        retro_edit_ended(std::move(*edit), keep);
+        return;
     }
     if (!keep || !edit) return;
     const std::lock_guard<std::mutex> lock(s_mods_mutex);
@@ -3953,11 +3977,13 @@ bool text_edit_key(std::uintptr_t key, bool was_down, bool accept, bool from_pad
     if (key == VK_BACK || key == VK_LEFT) {
         drop_last_point(text);
     } else if (key == VK_RIGHT) {
-        const char first = s_text_edit->number ? '0' : 'A';
+        const char first = s_text_edit->number ? '0' : s_text_edit->mod == kRetroEdit ? 'a' : 'A';
         std::string next = text + (text.empty() ? first : text.back() & 0x80 ? first : text.back());
         if (galaxy::mods::text_option_fits(next, s_text_edit->max_length)) text = std::move(next);
     } else if (key == VK_UP || key == VK_DOWN) {
-        const std::string_view characters = s_text_edit->number ? kPadDigits : kPadCharacters;
+        const std::string_view characters = s_text_edit->number              ? kPadDigits
+                                            : s_text_edit->mod == kRetroEdit ? kPadSecret
+                                                                            : kPadCharacters;
         if (text.empty()) {
             const std::string first(1u, characters[s_text_edit->number ? 0u : 1u]);
             if (galaxy::mods::text_option_fits(first, s_text_edit->max_length)) text = first;
@@ -6347,7 +6373,7 @@ ui::SettingsWindow settings_window() {
     if (settings_display_confirming()) return Window::KeepDisplay;
     if (restart_asking()) return Window::Restart;
     if (vendor_prompting()) return Window::Vendor;
-    if (mod_question_up()) return Window::ModQuestion;
+    if (mod_question_up() || s_retro_phone.load(std::memory_order_acquire)) return Window::ModQuestion;
     if (ui::benchmark_menu::up()) return Window::Benchmark;
     if (ui::hdr_calibration::up()) return Window::Calibration;
     if (controls_capturing()) return Window::Capture;
@@ -7228,9 +7254,139 @@ public:
     }
 };
 
+// RetroAchievements' rows and its "sign in with your phone" screen.
+std::atomic<bool> s_retro_phone{false};
+std::mutex s_retro_phone_mutex;
+std::shared_ptr<const NativeSettingsPicture> s_retro_phone_picture;
+
+void open_retro_phone() {
+    const auto words = [](const char* row) { return galaxy::modlog::row_words(row, {}, {}); };
+    galaxy::retro::PhonePage page;
+    page.language = words("Retro.PageLanguage");
+    page.title = words("Retro.PageTitle");
+    page.intro = words("Retro.PageIntro");
+    page.user = words("Retro.PageUser");
+    page.password = words("Retro.PagePassword");
+    page.button = words("Retro.PageButton");
+    page.sent = words("Retro.PageSent");
+    page.failed = words("Retro.PageFailed");
+    page.expired = words("Retro.PageExpired");
+    page.warning = words("Retro.PageWarning");
+    const std::string url = galaxy::retro::phone_start(page);
+    const galaxy::retro::QrPicture code = galaxy::retro::qr_picture(url, 8u);
+    if (url.empty() || code.width == 0u) {
+        galaxy::retro::phone_stop();
+        show_controls_message("NO LOCAL NETWORK WAS FOUND");
+        return;
+    }
+    auto picture = std::make_shared<NativeSettingsPicture>();
+    picture->width = picture->height = code.width;
+    picture->rgba.assign(code.rgba.begin(), code.rgba.end());
+    {
+        const std::lock_guard<std::mutex> lock(s_retro_phone_mutex);
+        s_retro_phone_picture = std::move(picture);
+    }
+    s_retro_phone.store(true, std::memory_order_release);
+}
+
+void close_retro_phone() {
+    if (!s_retro_phone.exchange(false)) return;
+    galaxy::retro::phone_stop();
+    const std::lock_guard<std::mutex> lock(s_retro_phone_mutex);
+    s_retro_phone_picture.reset();
+}
+
+// The screen's keys: Escape, B, Enter or F1 close it, and with it the page; every other key waits.
+bool retro_phone_key(std::uintptr_t key, bool was_down) {
+    if (!s_retro_phone.load(std::memory_order_acquire)) return false;
+    if (!was_down && (key == VK_ESCAPE || key == VK_BACK || key == VK_RETURN || key == VK_SPACE || key == VK_F1)) {
+        close_retro_phone();
+    }
+    return true;
+}
+
+bool fill_retro_phone_view(NativeSettingsView& view) {
+    if (!s_retro_phone.load(std::memory_order_acquire)) return false;
+    const bool waiting = galaxy::retro::phone_waiting();
+    if (galaxy::retro::phone_arrived()) {
+        close_retro_phone();
+        return false;
+    }
+    view.status = NativeSettingsStatus::RetroPhone;
+    view.long_text = galaxy::modlog::row_words(waiting ? "Retro.PhoneScreen" : "Retro.PhoneExpired", {}, {});
+    if (waiting) {
+        const std::lock_guard<std::mutex> lock(s_retro_phone_mutex);
+        view.picture = s_retro_phone_picture;
+    }
+    return true;
+}
+
+void retro_edit_ended(TextEdit edit, bool keep) {
+    const bool user = edit.key == "pu" || edit.key == "tu";
+    if (keep && user && !edit.text.empty()) {
+        {
+            const std::lock_guard<std::mutex> lock(s_text_mutex);
+            s_retro_user = edit.text;
+        }
+        begin_text_edit(std::string(kRetroEdit), edit.key == "pu" ? "p" : "t", {}, 128u, edit.pad);
+        return;
+    }
+    std::string name;
+    {
+        const std::lock_guard<std::mutex> lock(s_text_mutex);
+        name.swap(s_retro_user);
+    }
+    if (keep && !user && !name.empty() && !edit.text.empty()) {
+        if (edit.key == "p") galaxy::retro::sign_in_password(name, edit.text);
+        else galaxy::retro::sign_in_token(name, edit.text);
+    }
+    std::fill(edit.text.begin(), edit.text.end(), '\0');
+}
+
+class WindowRetroPageHost final : public ui::RetroPageHost {
+public:
+    ui::RetroPageState query() const override {
+        ui::RetroPageState state;
+        state.view = galaxy::retro::view();
+        state.asking_sign_out = s_retro_ask_sign_out.load(std::memory_order_relaxed);
+        const std::lock_guard<std::mutex> lock(s_text_mutex);
+        if (s_text_edit && s_text_edit->mod == kRetroEdit) {
+            const std::string& key = s_text_edit->key;
+            state.typing_help = galaxy::modlog::row_words(s_text_edit->pad ? "Mods.OptionTypingPad" : "Mods.OptionTyping", {}, {});
+            state.field = key == "pu"  ? ui::RetroField::PasswordUser
+                          : key == "tu" ? ui::RetroField::TokenUser
+                          : key == "p"  ? ui::RetroField::Password
+                                        : ui::RetroField::Token;
+            if (key == "pu" || key == "tu") {
+                state.typed = s_text_edit->text;
+            } else if (!s_text_edit->text.empty()) {
+                state.typed.assign(code_points(s_text_edit->text), '*');
+                // A pad steps through the last character: it is the one shown.
+                if (s_text_edit->pad && !(s_text_edit->text.back() & 0x80)) state.typed.back() = s_text_edit->text.back();
+            }
+        }
+        return state;
+    }
+    void set_enabled(bool on) const override { galaxy::retro::set_enabled(on); }
+    void type(ui::RetroField first) const override {
+        begin_text_edit(std::string(kRetroEdit), first == ui::RetroField::TokenUser ? "tu" : "pu", {}, 64u,
+                        s_last_key_from_pad.load(std::memory_order_relaxed));
+    }
+    void phone() const override { open_retro_phone(); }
+    void ask_sign_out(bool asking) const override { s_retro_ask_sign_out.store(asking, std::memory_order_relaxed); }
+    void sign_out(bool drop_unsent) const override {
+        s_retro_ask_sign_out.store(false, std::memory_order_relaxed);
+        galaxy::retro::sign_out(drop_unsent);
+    }
+};
+
 std::vector<SettingsRow> game_page(const RuntimeSettings& runtime) {
     static const WindowGeneralPageHost host;
-    return ui::general_page(runtime, s_runtime_draft, host);
+    static const WindowRetroPageHost retro_host;
+    std::vector<SettingsRow> rows = ui::general_page(runtime, s_runtime_draft, host);
+    // Not on the save import's own screen, which holds its rows alone.
+    if (!saves_import_asking() && !saves_import_holds_menu()) ui::add_retro_rows(rows, retro_host);
+    return rows;
 }
 
 // ADVANCED: any galaxy and star, entered with the game's own stage change (names in its own words), and the Grand
@@ -9271,6 +9427,8 @@ NativeSettingsView build_native_settings_view() {
         if (s_joycon_paired_ms != 0u && now_ms - s_joycon_paired_ms >= kJoyConPairedShowMs) {
             close_joycon_pairing();
         }
+    } else if (fill_retro_phone_view(view)) {
+        // RetroAchievements' sign-in with a phone.
     } else if (tab == kModsTab && fill_mod_question_view(view)) {
         // The mod page's ABOUT or REMOVE.
     } else if (ui::hdr_calibration::fill(view)) {

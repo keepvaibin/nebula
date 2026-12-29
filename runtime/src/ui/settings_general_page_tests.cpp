@@ -1,4 +1,5 @@
 #include "galaxy/ui/settings_general_page.h"
+#include "galaxy/ui/settings_retro_page.h"
 
 #if defined(_WINDOWS_) || defined(_INC_WINDOWS)
 #error The shared General page must not include Windows.h
@@ -9,6 +10,20 @@
 #include <stdexcept>
 
 namespace {
+class RetroHost final : public galaxy::ui::RetroPageHost {
+public:
+    galaxy::ui::RetroPageState state;
+    mutable std::string did;
+    galaxy::ui::RetroPageState query() const override { return state; }
+    void set_enabled(bool on) const override { did = on ? "on" : "off"; }
+    void type(galaxy::ui::RetroField first) const override {
+        did = first == galaxy::ui::RetroField::TokenUser ? "token" : "password";
+    }
+    void phone() const override { did = "phone"; }
+    void ask_sign_out(bool asking) const override { did = asking ? "ask" : "no-ask"; }
+    void sign_out(bool drop) const override { did = drop ? "drop" : "keep"; }
+};
+
 // A language's column, as a system in France would have it.
 std::string_view column_of(std::string_view language) {
     for (const galaxy::TextLanguage& own : galaxy::kTextLanguages) {
@@ -398,6 +413,54 @@ int main() {
         rows = galaxy::ui::general_page(runtime, runtime, host);
         row(rows, "WHOLE SAVE").press(render, 0);
         check(host.action == static_cast<int>(galaxy::ui::GeneralPageAction::ReplaceAllSaves), "the whole save beside the choice");
+        {
+            RetroHost retro;
+            std::vector<galaxy::ui::SettingsRow> list;
+            const auto make = [&] {
+                list.clear();
+                galaxy::ui::add_retro_rows(list, retro);
+            };
+            make();
+            check(list.size() == 2u && list[1].value == "OFF", "off shows the heading and the switch alone");
+            row(list, "RETROACHIEVEMENTS").change(render, 1);
+            check(retro.did == "on", "the switch turns it on");
+            retro.state.view.enabled = true;
+            retro.state.view.connection = galaxy::retro::Connection::SignedOut;
+            make();
+            check(row(list, "STATUS").value == "NOT SIGNED IN", "signed out is said");
+            row(list, "SIGN IN").press(render, 0);
+            check(retro.did == "password", "password");
+            row(list, "SIGN IN").press(render, 1);
+            check(retro.did == "token", "token");
+            row(list, "SIGN IN").press(render, 2);
+            check(retro.did == "phone", "phone");
+            check(std::none_of(list.begin(), list.end(), [](const auto& r) { return r.label == "SIGN OUT"; }),
+                  "no sign out without an account");
+            retro.state.field = galaxy::ui::RetroField::Password;
+            retro.state.typed = "***";
+            make();
+            check(row(list, "PASSWORD").value == "***_" && !row(list, "PASSWORD").waiting, "the field typed, masked, its text shown");
+            retro.state.field = galaxy::ui::RetroField::None;
+            retro.state.view.connection = galaxy::retro::Connection::Ready;
+            retro.state.view.user = "someone";
+            retro.state.view.supported = 3;
+            retro.state.view.total = 9;
+            retro.state.view.unsent = 2;
+            make();
+            check(row(list, "ACCOUNT").value == "someone" && row(list, "CAN BE TRACKED").value == "3 OF 9" &&
+                      row(list, "WAITING TO BE SENT").value == "2",
+                  "the account and its numbers");
+            check(std::none_of(list.begin(), list.end(), [](const auto& r) { return r.label == "SIGN IN"; }),
+                  "signed in: no sign in");
+            row(list, "SIGN OUT").press(render, 0);
+            check(retro.did == "ask", "unsent unlocks are asked about first");
+            retro.state.asking_sign_out = true;
+            make();
+            row(list, "SIGN OUT").press(render, 1);
+            check(retro.did == "drop", "delete them");
+            row(list, "SIGN OUT").press(render, 0);
+            check(retro.did == "keep", "keep them");
+        }
         std::cout << "General page: passed\n";
         return 0;
     } catch (const std::exception& error) {

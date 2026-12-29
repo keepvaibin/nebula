@@ -138,6 +138,7 @@
 #include "galaxy/input/wiimote_motion.h"
 #include "galaxy/achievements.h"
 #include "galaxy/achievement_hook.h"
+#include "galaxy/retro_achievements.h"
 #include "galaxy/stats.h"
 #if (defined(_WIN32) && !defined(NEBULA_HOST_SDL)) || defined(__ANDROID__) || defined(NEBULA_HOST_NATIVE_APPLE)
 // A real Wii Remote (wiimote_hid.h): over Windows HID, on a DolphinBar through Android's USB host, or through a Mac's
@@ -461,6 +462,7 @@ FILE* open_for_writing(const fs::path& file) {
 // platform: the thread that failed may hold the lock of one of them, and the report must not wait on it for ever.
 void flush_progress() {
     galaxy::achievements::flush();
+    galaxy::retro::flush();
     galaxy::stats::flush();
 }
 galaxy::BoundedCall gFlushProgress{flush_progress};
@@ -3135,6 +3137,39 @@ int svc_achievement(void*, const char* id, uint16_t* name, uint32_t capacity) {
 #endif
 }
 
+// RetroAchievements (galaxy/retro_achievements.h). A benchmark and a mod's session save give it nothing: neither is the
+// player's game.
+uint32_t svc_retro_wanted(void*) {
+#if defined(NEBULA_HOST_RENDERER)
+    return galaxy::retro::wanted() && !galaxy::bench::running() && gSessionSaves.mode() == NEBULA_SAVE_SESSION_OFF ? 1u : 0u;
+#else
+    return 0u;
+#endif
+}
+
+void svc_retro_frame(void*, const NebulaRetroState* state) {
+#if defined(NEBULA_HOST_RENDERER)
+    if (state != nullptr) galaxy::retro::frame(*state);
+#else
+    (void)state;
+#endif
+}
+
+int32_t svc_retro_unlocked(void*, char* title, uint32_t capacity) {
+#if defined(NEBULA_HOST_RENDERER)
+    std::string text;
+    if (title == nullptr || capacity == 0u || !galaxy::retro::take_unlock(text)) return 0;
+    std::size_t bytes = std::min<std::size_t>(text.size(), capacity - 1u);
+    while (bytes != 0u && bytes < text.size() && (static_cast<unsigned char>(text[bytes]) & 0xc0u) == 0x80u) --bytes;
+    std::memcpy(title, text.data(), bytes);
+    title[bytes] = '\0';
+    return 1;
+#else
+    (void)title, (void)capacity;
+    return 0;
+#endif
+}
+
 int32_t svc_achievement_date(void*, const char* id) {
 #if !defined(NEBULA_HOST_RENDERER)
     (void)id;
@@ -3301,6 +3336,7 @@ static_assert(static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::Prepar
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::ModForgetAsk) == NEBULA_SETTINGS_STATUS_MOD_FORGET_ASK &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::ModResetAsk) == NEBULA_SETTINGS_STATUS_MOD_RESET_ASK &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::ModColor) == NEBULA_SETTINGS_STATUS_MOD_COLOR &&
+              static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::RetroPhone) == NEBULA_SETTINGS_STATUS_RETRO_PHONE &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsInput::Pick) == NEBULA_SETTINGS_PICK &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::BenchmarkAsk) == NEBULA_SETTINGS_STATUS_BENCHMARK_ASK &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::BenchmarkResults) ==
@@ -6002,6 +6038,31 @@ void start_achievement_hook() {
     (void)galaxy::achievement_hook::start(target);
 }
 
+// RetroAchievements: the player's choice read; it connects only when the player turned it on, and never in a test run
+// (a hidden, timed or start-check start, one with extensions, a benchmark).
+void start_retro_achievements(const std::string& disc_id, const fs::path& pak) {
+    const galaxy::LaunchArgs& args = galaxy::launch_args();
+    galaxy::retro::Config config;
+    config.folder = galaxy::runtime_settings_folder();
+    config.disc_id = disc_id;
+    config.pak = pak;
+#if defined(_WIN32)
+    config.user_agent = "Nebula/" NEBULA_VERSION " (Windows)";
+#elif defined(__ANDROID__)
+    config.user_agent = "Nebula/" NEBULA_VERSION " (Android)";
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+    config.user_agent = "Nebula/" NEBULA_VERSION " (iOS)";
+#elif defined(__APPLE__)
+    config.user_agent = "Nebula/" NEBULA_VERSION " (macOS)";
+#else
+    config.user_agent = "Nebula/" NEBULA_VERSION " (Linux)";
+#endif
+    config.test_run = args.started_hidden || args.timed || args.start_check != 0u || !args.extensions.empty() ||
+                      galaxy::bench::running();
+    config.log = [](const std::string& line) { log_line("achievements:", line.c_str()); };
+    galaxy::retro::configure(std::move(config));
+}
+
 // The benchmark in the running game (bench::Options::here), from the settings menu's Run benchmark or the home screen's
 // Benchmark: the game goes back to its title for it (NEBULA_HOME_MENU_RESET) and again at its end, then the settings
 // menu opens on its result. It measures the built-in stages as the player plays them, and nothing else: no probe, and no
@@ -6811,6 +6872,7 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
     }
 #if defined(NEBULA_HOST_RENDERER)
     galaxy::achievements::flush();
+    galaxy::retro::flush();
     galaxy::stats::flush();
     // The achievements' event stream: a listener that stopped reading is given up, never waited for (INST-03).
     if (!galaxy::achievement_hook::shutdown(std::chrono::milliseconds(500))) {
@@ -8892,6 +8954,7 @@ int main(int argc, char** argv) {
     // ends waits for it on the store's lock and reads no file of its own.
     galaxy::live_pause::set_benchmark_check([]() { return galaxy::bench::running(); });
     start_achievement_hook();
+    start_retro_achievements(std::string(gPak.store.game_id()), pak);
     std::thread([] {
         galaxy::achievements::load();
         galaxy::stats::load();
@@ -9191,6 +9254,9 @@ int main(int argc, char** argv) {
     services.device_sign = svc_device_sign;
     services.screenshot_notice = svc_screenshot_notice;
     services.screenshot_card = svc_screenshot_card;
+    services.retro_wanted = svc_retro_wanted;
+    services.retro_frame = svc_retro_frame;
+    services.retro_unlocked = svc_retro_unlocked;
     // The worker threads: threads_for the processors the process may use (galaxy::logical_cores), or a test's count.
     {
         const std::uint32_t tested = galaxy::extensions::worker_threads();
