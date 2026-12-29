@@ -21,7 +21,8 @@ else()
     set(NEBULA_MSVC_DEBUG_INFO /Zi)
 endif()
 include(cmake/nebula_options.cmake)
-add_compile_definitions(NEBULA_VERSION="${PROJECT_VERSION}${NEBULA_VERSION_SUFFIX}")
+include(cmake/nebula_version.cmake)
+nebula_version_define()
 
 # Coverage builds (the gate's long run, tools/gate/coverage.py, N-1042): every program, library and test counts the lines
 # and functions it runs (clang's source-based coverage), each process writing them where LLVM_PROFILE_FILE says when it

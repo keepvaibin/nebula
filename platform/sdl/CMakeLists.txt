@@ -8,11 +8,9 @@ project(NebulaSDL LANGUAGES C CXX)
 # AVX2): a tablet's stick then differed from a computer's by one ulp, and its replay from the computer's (N-1064). The
 # game module is built the same way (native/CMakeLists.txt). MSVC fuses none at /fp:precise without /fp:contract.
 add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>)
-# The game's version, from the main project's file.
-file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../../CMakeLists.txt" nebula_project_line REGEX "^project\\(Nebula VERSION ")
-string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" nebula_version "${nebula_project_line}")
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/nebula_options.cmake")
-add_compile_definitions(NEBULA_VERSION="${nebula_version}${NEBULA_VERSION_SUFFIX}")
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/nebula_version.cmake")
+nebula_version_define()
 # Settings > ADVANCED without dev mode: test builds only (the main project's NEBULA_TEST_TOOLS).
 option(NEBULA_TEST_TOOLS "Show the testing tools in Settings without dev mode (test builds, never a release)" OFF)
 if(NEBULA_TEST_TOOLS)

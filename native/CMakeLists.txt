@@ -11,11 +11,8 @@ if(NEBULA_PROFILE_GENERATE)
     string(APPEND CMAKE_CXX_FLAGS " -fprofile-instr-generate")
     string(APPEND CMAKE_SHARED_LINKER_FLAGS " -fprofile-instr-generate")
 endif()
-# The game's version, from the main project's file.
-file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../CMakeLists.txt" nebula_project_line REGEX "^project\\(Nebula VERSION ")
-string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" nebula_version "${nebula_project_line}")
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/nebula_options.cmake")
-add_compile_definitions(NEBULA_VERSION="${nebula_version}${NEBULA_VERSION_SUFFIX}")
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/nebula_version.cmake")
 
 if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     message(FATAL_ERROR "The game module is built with clang's GNU driver (clang++, not clang-cl).")
@@ -100,6 +97,18 @@ foreach(source IN LISTS game_sources)
         list(APPEND module_sources "${source}")
     endif()
 endforeach()
+
+# The version (cmake/nebula_version.cmake): the title screen's file and the copy of it the rows module compiles.
+set(nebula_title_source "${petari}/src/Game/Screen/TitleSequenceProduct.cpp")
+set(nebula_title_files)
+list(FIND luma_copied_sources "${nebula_title_source}" nebula_title_at)
+if(NOT nebula_title_at EQUAL -1)
+    list(GET luma_copied_copies ${nebula_title_at} nebula_title_files)
+endif()
+if(NOT petari STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/petari")
+    list(APPEND nebula_title_files "${nebula_title_source}")
+endif()
+nebula_version_define(${nebula_title_files})
 
 # The type rows (docs/modding/reference/lumascript/the-game-by-name.md): every record, field, base, alias and global of the game's headers,
 # from one libclang parse of all of them with a game unit's command (tools/lumacore/gen_types.py). The numbers are the
