@@ -25,7 +25,7 @@ lumalink lsp [OPTIONS]
 
 | Option | Description |
 |---|---|
-| `--names <FOLDER>` | Path to the game metadata directory (function tables and type definitions) used to validate mod code. Default: the installed Nebula's metadata if it matches the target release, otherwise the target's bundled metadata. |
+| `--names <FOLDER>` | Path to the game metadata directory (function tables and type definitions) used to validate mod code. Default: the installed Nebula's metadata if it matches the target release and is not older than the Mod SDK that comes with LumaLink, otherwise the metadata in that SDK. |
 | `--sdk <FOLDER>` | Path to the directory containing `luma.h`, used to resolve SDK service signatures. Resolution order: `--sdk`, `LUMA_INCLUDE`, then the metadata directory's `sdk` folder. |
 | `--no-installed` | Ignore the installed copy of Nebula. Reads only the paths passed via `--game` and `--names`, and reports skipped rules whose inputs were omitted. |
 | `-h, --help` | Print help information. |

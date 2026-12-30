@@ -38,7 +38,7 @@ lumalink build [OPTIONS] <FOLDER>
 
 | Option | Description |
 |---|---|
-| `--names <FOLDER>` | Path to the game metadata directory (function tables and type definitions) used to validate mod code. Default: the installed Nebula's metadata if it matches the target release, otherwise the target's bundled metadata. |
+| `--names <FOLDER>` | Path to the game metadata directory (function tables and type definitions) used to validate mod code. Default: the installed Nebula's metadata if it matches the target release and is not older than the Mod SDK that comes with LumaLink, otherwise the metadata in that SDK. |
 | `--sdk <FOLDER>` | Path to the directory containing `luma.h`. Resolution order: `--sdk`, `LUMA_INCLUDE`, then the metadata directory's `sdk` folder. |
 | `--clang <FILE>` | Path to the `clang` executable. Resolution order: `--clang`, `LUMALINK_CLANG`, the `clang` bundled with LumaLink, the standard LLVM installation directory, then `PATH`. |
 | `--work <FOLDER>` | Directory to retain generated C intermediate files. Default: a temporary directory that is deleted after the build finishes. |
