@@ -22,8 +22,8 @@
 #      .dmg, ...), fails: its files were not checked. The checks: a test's environment name (the
 #      prefixes below: GALAXY_TEST_, NEBULA_OPTION_TEST_, NEBULA_TEST_, NEBULA_DEV and others), a Windows or Unix user-profile path (drive:\Users\<name>\, /Users/<name>/, /home/<name>/), an
 #      e-mail address other than a GitHub noreply one (a one-letter name right after a control byte is binary data, such
-#      as a float constant's last byte "@" before a string, and a name right after another "@" is part of a decorated C++
-#      name; the sums of a Mac program's pages in its code signature are left out, each held to its page first; a license
+#      as a float constant's last byte "@" before a string, after a tab or a line's end only with another control
+#      byte close before it, and a name right after another "@" is part of a decorated C++ name; the sums of a Mac program's pages in its code signature are left out, each held to its page first; a license
 #      text's own authors are theirs to name: a file in a
 #      licenses folder, or named LICENSE, NOTICE, COPYING or THIRD-PARTY-NOTICES), a MAC address (six hex pairs joined by colons or
 #      hyphens, three hex quads joined by dots, or 12 hex digits after "mac"/"bdaddr"/"bluetooth"), or a personal term from the release key's

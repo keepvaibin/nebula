@@ -278,6 +278,19 @@ def page_hashes(folder):
     tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/nebula": sums + b"\0" + TRACER.encode()}))
 
 
+def code_like_a_line(folder):
+    """Bytes of an Android app's code, one of them a line's end before what reads as an address of a one-letter name (12-30)."""
+    # release-check: allow (made up here: the bytes of code)
+    code = b"\x03\x06\xb6\x83\"\x08\x94\np@k.vxz\x00i\n"
+    tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/nebula": code + b"\0" + TRACER.encode()}))
+
+
+def planted_line_start(folder):
+    """The same one-letter name at the start of a line of text: a finding."""
+    # release-check: allow (made up here)
+    tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/nebula": b"written to\nq@kd.vx\0" + TRACER.encode()}))
+
+
 def mac_program(tail, page=None, name=b"dev.nebula.galaxy"):
     """A Mac program of two pages with its code signature: a header page and `tail`, whose sum stands in the signature (or `page`'s, a lie)."""
     code = 4096 + len(tail)
@@ -467,6 +480,8 @@ case("an entry that is not its page's sum is read", false_sums, False, ["Nebula-
 case("an address in a Mac program's page is found", address_in_page, False, ["Nebula-macOS/one: e-mail address", "MacOS/Nebula: e-mail address"])
 case("an address in a Mac program's signature is found", address_in_signature, False, ["Nebula-macOS/one: e-mail address", "MacOS/Nebula: e-mail address"])
 case("a one-letter address after readable text is found", planted_after_text, False, ["files/nebula: e-mail address"])
+case("an app's code that reads as a line with an address is none", code_like_a_line, True)
+case("a one-letter address at the start of a line is found", planted_line_start, False, ["files/nebula: e-mail address"])
 check(MAIL.encode() not in payload(True) and MAIL.encode() in payload(False),
       "the planted payload shows its address only unpacked; the clean one only in its compressed bytes")
 case("a Setup in the folder: its payload's compressed bytes are not read as text", clean_setup, True)

@@ -5,6 +5,8 @@
 
 #include "galaxy/windows_api.h"
 
+// Its error reports would otherwise carry the SDK headers' paths on the machine that built this into the program.
+#define WINRT_NO_SOURCE_LOCATION
 #include <winrt/Windows.Devices.Bluetooth.Advertisement.h>
 #include <winrt/Windows.Devices.Bluetooth.GenericAttributeProfile.h>
 #include <winrt/Windows.Devices.Bluetooth.h>

@@ -178,8 +178,11 @@ def binary_email(m, view):
     if len(m.group(1)) != 1 or at == 0:
         return False
     before = view[at - 1]
+    if before in (9, 10, 13):
+        # A line's start, or a byte of code of that value: no text holds the other control bytes just before it.
+        return any(0 < c < 32 and c not in (9, 10, 13) for c in view[max(0, at - 9):at - 1])
     if before < 32:
-        return before not in (9, 10, 13)
+        return True
     # After a byte that is not ASCII, with no readable text before it, it is compressed or hashed data.
     return before > 126 and sum(32 <= c <= 126 for c in view[max(0, at - 9):at - 1]) < 7
 
