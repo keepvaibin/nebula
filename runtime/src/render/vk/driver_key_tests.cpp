@@ -107,6 +107,32 @@ bool quirks_follow_the_driver() {
     return ok;
 }
 
+// Intel's own driver on Windows is given no graphics pipeline libraries, at any version; every other driver, and Intel's on
+// Linux (Mesa), keeps what it reports.
+bool intel_on_windows_has_no_pipeline_libraries() {
+    const auto with = [](DriverKind kind, DriverVersion version, bool windows) {
+        DeviceIdentity id;
+        id.driver = kind;
+        id.driver_version = version;
+        return quirks_for(id, windows);
+    };
+    bool ok = true;
+    for (const DriverVersion version : {DriverVersion{101u, 5000u, 0u}, DriverVersion{101u, 9261u, 0u}, DriverVersion{102u, 0u, 0u}}) {
+        ok &= expect(with(DriverKind::IntelProprietary, version, true).no_pipeline_libraries, "Intel on Windows: no pipeline libraries");
+        ok &= expect(!with(DriverKind::IntelProprietary, version, false).no_pipeline_libraries, "only on Windows");
+    }
+    for (const DriverKind other : {DriverKind::NvidiaProprietary, DriverKind::AmdProprietary, DriverKind::MesaOther,
+                                   DriverKind::MesaTurnip, DriverKind::QualcommProprietary, DriverKind::ArmProprietary,
+                                   DriverKind::SwiftShader, DriverKind::MoltenVK, DriverKind::Unknown}) {
+        ok &= expect(!with(other, {101u, 9261u, 0u}, true).no_pipeline_libraries && !with(other, {101u, 9261u, 0u}, false).no_pipeline_libraries,
+                     "every other driver keeps its pipeline libraries, on either system");
+    }
+    ok &= expect(galaxy::render::vk::describe(with(DriverKind::IntelProprietary, {101u, 9261u, 0u}, true)).find("no-pipeline-libraries") !=
+                     std::string::npos,
+                 "the log names the workaround");
+    return ok;
+}
+
 // NVIDIA's own driver outside Windows is not asked for present wait at any version, 620.85.02 (the version run both ways,
 // P-344) and later included: the table says so there, and not on Windows or for any other driver.
 bool nvidia_on_linux_has_no_present_wait() {
@@ -322,6 +348,7 @@ int main() {
     ok &= bloom_level_1_is_capped_on_shared_memory();
     ok &= the_allocator_gets_the_version_in_use();
     ok &= quirks_follow_the_driver();
+    ok &= intel_on_windows_has_no_pipeline_libraries();
     ok &= nvidia_on_linux_has_no_present_wait();
     ok &= the_key_holds_every_part();
     ok &= different_devices_and_drivers_have_different_keys();

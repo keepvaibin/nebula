@@ -79,6 +79,10 @@ struct DeviceQuirks {
     // 60.24 steps a second at 240 Hz, against 60.00 with the frame fences. On Wayland the swap chain's present ids come from
     // present timing, and its wait is unchanged by this. So it stays, for X11's sake.
     bool no_present_wait = false;
+    // No graphics pipeline libraries, whatever the driver says of them: Intel's own driver on Windows. An Arc B580 with
+    // 101.9261.0 crashed inside igvk64.dll (0xC0000005) on a pipeline worker at every first start, about 2 s in, with no mods.
+    // Each pipeline is then built whole, as on a driver without fast linking.
+    bool no_pipeline_libraries = false;
     // Each draw's own image tables, never the image array (descriptor indexing left unused): SwiftShader walks every
     // bound set's image binding to the layout's bound at each draw (DescriptorSet::ParseDescriptors, its
     // prepareForSampling pass), not to the length the set was allocated with, so a variable-length array is read far past

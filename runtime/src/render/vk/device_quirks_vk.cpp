@@ -114,6 +114,8 @@ DeviceQuirks quirks_for(const DeviceIdentity& id, bool windows) {
     // NVIDIA's own driver on Linux (SteamOS and the Deck are AMD), every version: see DeviceQuirks::no_present_wait. Windows'
     // driver, which the program has run on since the start of the native work, keeps present wait.
     quirks.no_present_wait = id.driver == DriverKind::NvidiaProprietary && !windows;
+    // Intel's own driver on Windows, every version: see DeviceQuirks::no_pipeline_libraries. Mesa's on Linux keeps them.
+    quirks.no_pipeline_libraries = id.driver == DriverKind::IntelProprietary && windows;
     const bool qualcomm = id.driver == DriverKind::QualcommProprietary;
     const bool arm = id.driver == DriverKind::ArmProprietary;
     // ANGLE preferDrawClearOverVkCmdClearAttachments: vkCmdClearAttachments races with draws on Qualcomm drivers
@@ -202,6 +204,7 @@ std::string describe(const DeviceQuirks& quirks) {
     add(quirks.depth_d24_untraced, "depth-d24-untraced");
     add(quirks.no_cache_file, "no-cache-file");
     add(quirks.no_present_wait, "no-present-wait");
+    add(quirks.no_pipeline_libraries, "no-pipeline-libraries");
     add(quirks.bound_tables, "bound-tables");
     add(quirks.no_secondary_passes, "no-secondary-passes");
     add(quirks.robust_buffers, "robust-buffers");

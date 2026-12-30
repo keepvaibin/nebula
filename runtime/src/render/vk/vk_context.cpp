@@ -1325,9 +1325,9 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     }
     // Graphics pipeline libraries (core/pipelines_vk.cpp): the four parts of a pipeline made once and linked quickly at a draw's
     // first use. Taken only where the driver says linking is fast (graphicsPipelineLibraryFastLinking): else a library is a
-    // detour, and the monolithic pipeline stays.
+    // detour, and the monolithic pipeline stays. A driver known to crash with them is not asked (no_pipeline_libraries).
     VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT pipeline_library{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
-    if (has_device_extension(physical_, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) &&
+    if (!quirks_.no_pipeline_libraries && has_device_extension(physical_, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) &&
         has_device_extension(physical_, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME)) {
         VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         features.pNext = &pipeline_library;
