@@ -32,7 +32,7 @@ children:
 
 > [!TIP]
 > **[HD cutscenes & Switch (Hagi) assets](../../get-started/hd-cutscenes-and-switch-assets.md)**
-> How to use the HD cutscenes from your own Switch copy or Wii cutscenes you upscaled yourself, and why Switch textures don't work in Nebula yet.
+> How to use the HD textures and cutscenes from your own Switch copy in Nebula, and how to add cutscenes you upscaled yourself.
 
 Run `lumalink COMMAND --help` to display help for a specific command, or `lumalink --help` to list all commands.
 
@@ -56,6 +56,7 @@ The LumaLink desktop app runs the same underlying commands through its UI. For a
 | [`format`](format.md) | Format LumaScript files with four-space indentation per open delimiter, at most one consecutive blank line, and LF line endings, leaving strings and comments untouched. |
 | [`add`](add.md) | Add a validated entry, asset, or component to a mod folder (for example, `add need lumakit <folder>`, `add option balls <folder> --kind number --default 3 --name Balls`, `add file title.arc <folder> --at LayoutData/Title.arc`, or `add character <model.glb> <folder> --replaces mario`). |
 | [`convert`](convert.md) | Convert an existing Wii mod (Riivolution pack, disc-layout folder, loose files, texture pack, or Gecko code list) into a Nebula mod folder with assets cooked for Nebula. |
+| [`switch`](switch.md) | Make one `.luma` mod from the HD textures and cutscenes of your own copy of the Switch version, for personal use. |
 | [`lsp`](lsp.md) | Start the Language Server Protocol server over `stdin` and `stdout` for LumaScript editor integration (diagnostics, completion, hover, go to definition, and rename). |
 | [`services`](services.md) | List every SDK service function and its availability: `script` (callable from LumaScript), `native` (C mods only, by design), or `c` (C mods only). |
 | [`target`](target.md) | List, select, install, or synchronize game targets (the Nebula releases that mods target). |

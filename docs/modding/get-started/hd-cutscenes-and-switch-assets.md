@@ -1,7 +1,7 @@
 ---
 title: HD cutscenes & Switch (Hagi) assets
 shortTitle: HD cutscenes & Switch assets
-intro: How to use the HD cutscenes from your own Switch copy or Wii cutscenes you upscaled yourself, and why Switch textures don't work in Nebula yet.
+intro: How to use the HD textures and cutscenes from your own Switch copy in Nebula, and how to add cutscenes you upscaled yourself.
 contentType: get-started
 ---
 
@@ -9,22 +9,87 @@ contentType: get-started
 
 You need:
 
-* Nebula, set up with your own Super Mario Galaxy disc.
+* Nebula 2.0.3 or newer, set up with your own Super Mario Galaxy disc.
 * Your own dump of the Switch 1 or Switch 2 version, extracted so you can open its `romfs` folder.
-* [FFmpeg](https://ffmpeg.org/download.html) (free) if you need to convert a video.
 
 > [!IMPORTANT]
-> Please only use files from games you own, and don't share Nintendo's videos or textures with other people, including cutscenes you upscaled.
+> Please only use files from games you own, and don't share Nintendo's videos or textures with other people. This includes cutscenes you upscaled and any mod you make with the steps on this page.
 
-## Using the HD cutscenes from Switch
+There are two ways to use the files from the Switch version:
 
-In your Switch dump, open this folder:
+| | LumaLink | Nebula's import |
+|---|---|---|
+| What you do | Run one command, then import the `.luma` file it makes. | Import the folder on the **Mods** page. |
+| HD textures | On every system | On every system |
+| HD cutscenes | On every system, if you have FFmpeg | On Windows only |
+| Best for | Phones, Macs, Linux, and using the same file on several devices | A quick setup on a Windows PC |
 
-```text
-romfs/data/video_replace/MarioGalaxy/MovieData/
-```
+Both keep the sound and subtitles from your Wii disc, and both leave your dump unchanged.
 
-It has nine HD cutscenes in 1080p at 60 FPS. Don't rename them, since Nebula uses the file name to know which cutscene to replace:
+## Making one .luma file with LumaLink
+
+This is the best way for most people, since the HD textures and cutscenes end up in a single file that works on every system.
+
+1. [Install LumaLink](installing-lumalink.md) 1.0.3 or newer.
+1. Install [FFmpeg](https://ffmpeg.org/download.html), which LumaLink uses to convert the cutscenes. Close and reopen your terminal afterwards.
+
+   On Windows:
+
+   ```powershell
+   winget install Gyan.FFmpeg
+   ```
+
+   On macOS:
+
+   ```sh
+   brew install ffmpeg
+   ```
+
+   On Ubuntu and Debian:
+
+   ```sh
+   sudo apt install ffmpeg
+   ```
+
+1. Open a terminal and run this command with the path to your own `romfs` folder:
+
+   ```sh
+   lumalink switch "path/to/romfs" -o switch-hd.luma
+   ```
+
+   LumaLink finds the textures, converts the nine cutscenes, checks the finished mod, and writes `switch-hd.luma`. The textures only take a few seconds. The cutscenes take longer, depending on your computer.
+
+1. In Nebula, open **Settings** and select the **Mods** page. Select **Import file** and choose `switch-hd.luma`, or drag the file onto the Nebula window.
+1. Restart Nebula.
+
+To use the same file on your phone, copy `switch-hd.luma` to it and import it on the **Mods** page there.
+
+You can add these options to the command:
+
+| Option | What it does |
+|---|---|
+| `--skip-movies` | Makes a smaller mod with only the HD textures. |
+| `--windows-only` | Keeps the cutscenes in their original format. This is faster and doesn't need FFmpeg, but the cutscenes only play on Windows. |
+
+If LumaLink can't find FFmpeg, it still makes the mod with the cutscenes in their original format and shows you the command to install FFmpeg. For every option, see [lumalink switch](../reference/lumalink-commands/switch.md).
+
+## Importing the folder in Nebula
+
+You can also import the files without LumaLink:
+
+1. In Nebula, open **Settings** and select the **Mods** page.
+1. Select **Import folder** and choose the `romfs` folder of your dump, or drag that folder onto the Nebula window. The folder that contains `romfs` works too.
+1. Wait until Nebula says how many textures and cutscenes it added, then restart Nebula.
+
+The new mod is called **Switch HD**, and you can turn it on and off like any other mod.
+
+On Windows, the import includes the nine HD cutscenes. On macOS, Linux, and Android, Nebula only plays cutscenes in its own `.nmov` format, so the import adds the textures and tells you that the cutscenes were left out. To get the cutscenes on those systems as well, use [LumaLink](#making-one-luma-file-with-lumalink).
+
+## What you get
+
+The Switch version has 1,974 HD pictures, and Nebula uses the 1,226 that certainly belong to a texture in the Wii game. It leaves out the others, so you never see a wrong picture. Textures with text on them match the language you play in wherever the Switch version has a picture for that language.
+
+The nine cutscenes play in 1080p at 60 FPS:
 
 | Cutscene | Luigi's version |
 |---|---|
@@ -35,7 +100,17 @@ It has nine HD cutscenes in 1080p at 60 FPS. Don't rename them, since Nebula use
 | `EndingA.webm` | `EndingALuigi.webm` |
 | `EndingB.webm` | |
 
-Then follow the steps for the system you play on.
+If you use another texture pack at the same time, the mod higher in your list is used wherever both have the same texture.
+
+## Adding single cutscenes by hand
+
+If you only want some of the cutscenes, or made your own, you can put the videos in Nebula's Movies folder. In a Switch dump, the cutscenes are in this folder:
+
+```text
+romfs/data/video_replace/MarioGalaxy/MovieData/
+```
+
+Don't rename them, since Nebula uses the file name to know which cutscene to replace.
 
 ### On Windows
 
@@ -70,8 +145,7 @@ On these systems, Nebula can only play cutscenes in its own `.nmov` format, whic
    ```sh
    mkdir av1
    for f in *.webm; do
-     ffmpeg -nostdin -i "$f" -vf scale=out_color_matrix=bt709:out_range=tv \
-       -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+     ffmpeg -nostdin -i "$f" -vf setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709 \
        -c:v libsvtav1 -crf 20 -preset 6 -pix_fmt yuv420p -an "av1/$f"
    done
    ```
@@ -80,7 +154,7 @@ On these systems, Nebula can only play cutscenes in its own `.nmov` format, whic
 
    ```powershell
    New-Item -ItemType Directory av1
-   Get-ChildItem *.webm | ForEach-Object { ffmpeg -i $_.Name -vf scale=out_color_matrix=bt709:out_range=tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:v libsvtav1 -crf 20 -preset 6 -pix_fmt yuv420p -an "av1\$($_.Name)" }
+   Get-ChildItem *.webm | ForEach-Object { ffmpeg -i $_.Name -vf setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709 -c:v libsvtav1 -crf 20 -preset 6 -pix_fmt yuv420p -an "av1\$($_.Name)" }
    ```
 
 1. Turn each AV1 video into a `.nmov` file with `nebula-import`, which comes with Nebula on Windows and Linux:
@@ -95,7 +169,7 @@ On these systems, Nebula can only play cutscenes in its own `.nmov` format, whic
    |---|---|
    | Linux | `files/nebula-import` in the extracted `Nebula-Linux-x64.tar.gz` |
    | Windows | `nebula-import.exe` in the `versions\<version>` folder of your Nebula installation |
-   | macOS | The Mac app doesn't include `nebula-import`. You can build it from Nebula's source with `cargo build --release --locked -p nebula-import`, make the files on a Windows or Linux computer, or [make a `.luma` mod](#making-a-luma-mod-with-lumalink) instead. |
+   | macOS | The Mac app doesn't include `nebula-import`. You can build it from Nebula's source with `cargo build --release --locked -p nebula-import`, make the files on a Windows or Linux computer, or [let LumaLink convert the cutscenes](#making-one-luma-file-with-lumalink) instead. |
 
    To convert all nine at once, use one of these commands with the full path in place of `nebula-import`.
 
@@ -118,7 +192,7 @@ On these systems, Nebula can only play cutscenes in its own `.nmov` format, whic
 
 Nebula keeps the sound and subtitles from your Wii disc on these systems as well.
 
-## Making a .luma mod with LumaLink
+## Making a mod with your own cutscene
 
 If you made your own video and want to share it as a mod, you can pack it into a `.luma` file with [LumaLink](installing-lumalink.md). The same `.luma` file works on every system, and Nebula converts the AV1 video to `.nmov` when the game starts.
 
@@ -167,25 +241,18 @@ You can also upscale the original cutscenes from your Wii disc. For this you nee
 
 1. Upscale the video. Keep its length and speed the same, so it still matches the sound from the disc.
 1. Save the upscaled video with the same name as the original, for example `PrologueA.mp4`.
-1. On Windows, put the video in the Movies folder and restart Nebula. On other systems, convert it to `.nmov` first by following the [steps above](#on-macos-linux-and-android) with your own file name in place of `*.webm`. The AV1 file still needs to end in `.webm`.
+1. On Windows, put the video in the Movies folder and restart Nebula. On other systems, convert it to `.nmov` first by following the [steps above](#on-macos-linux-and-android) with this FFmpeg command, which also converts the colors of the Wii video:
 
-## Using Switch (Hagi) textures
-
-Nebula can't use the HD textures from the Switch version yet. Hagi is the emulator Nintendo made to run the Wii game on Switch, and it keeps its HD textures in these two folders:
-
-* `romfs/data/texture_replace/`, which has `.har` and `.hix` files
-* `romfs/data/ondemand_texture_replace/`
-
-Every texture pack needs a way to say which original texture each new texture replaces. This is done with a hash, which is a short code calculated from the original texture. Dolphin texture packs have Dolphin's hash in their file names (`tex1_...`), and Nebula can read it, so Dolphin packs with PNG or DDS files work.
-
-Hagi calculates its hashes in a different way and stores the textures in its own file format, so Nebula can't match them to the textures of the Wii game. Renaming the files or converting them by hand doesn't change that.
-
-I'm planning to add an importer for Hagi textures in a future update. Until then, you can use a Dolphin texture pack by following [Installing mods](installing-mods.md).
+   ```sh
+   ffmpeg -i PrologueA.mp4 -vf scale=out_color_matrix=bt709:out_range=tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:v libsvtav1 -crf 20 -preset 6 -pix_fmt yuv420p -an PrologueA.webm
+   ```
 
 ## Troubleshooting
 
 | Problem | What to try |
 |---|---|
+| Nebula or LumaLink can't find the Switch files. | Choose the `romfs` folder itself. It needs to have a `data` folder with `texture_replace` in it. |
+| The textures look the same as before. | Check that **Switch HD** is turned on under **Settings** > **Mods**, then restart Nebula. |
 | The old cutscene still plays. | Check that the file has the exact name from the table above, then close Nebula and open it again. |
 | The old cutscene still plays on macOS, Linux, or Android. | Check that the file is a `.nmov` file, since only Windows can play `.webm` and `.mp4` files from the Movies folder. |
 | The old cutscene still plays on Windows. | Convert the video to MP4 with the command above. |
@@ -198,4 +265,5 @@ If you're still stuck, feel free to ask on [Discord](https://discord.gg/2fJEdhAw
 
 * [Installing mods](installing-mods.md)
 * [Installing LumaLink](installing-lumalink.md)
+* [lumalink switch](../reference/lumalink-commands/switch.md)
 * [movie service](../reference/services/movie.md)

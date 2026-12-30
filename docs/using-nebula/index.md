@@ -11,7 +11,7 @@ These guides cover installing, configuring, playing, and troubleshooting Nebula.
 
 > [!TIP]
 > **[HD cutscenes & Switch (Hagi) assets](../modding/get-started/hd-cutscenes-and-switch-assets.md)**
-> How to use the HD cutscenes from your own Switch copy or Wii cutscenes you upscaled yourself, and why Switch textures don't work in Nebula yet.
+> How to use the HD textures and cutscenes from your own Switch copy in Nebula, and how to add cutscenes you upscaled yourself.
 
 ## Articles
 

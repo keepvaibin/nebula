@@ -23,7 +23,7 @@ Every chapter follows the same hands-on rhythm:
 ## Before you start
 
 * **Install LumaLink.** See [Installing LumaLink](../installing-lumalink.md).
-* **Install Nebula 2.0.0** via Nebula Setup so you can run and hot-reload your mods in-game. (`lumalink build` and `lumalink check` work even without Nebula installed.)
+* **Install Nebula 2.0.3 or newer** via Nebula Setup so you can run and hot-reload your mods in-game. (`lumalink build` and `lumalink check` work even without Nebula installed.)
 * **Set up your editor.** Any text editor works, and Visual Studio Code with the LumaScript extension adds syntax highlighting and live diagnostics as you type. See [Setting up an editor](../../how-tos/setting-up-an-editor.md).
 
 ## Chapters
