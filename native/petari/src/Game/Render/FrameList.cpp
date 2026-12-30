@@ -2033,7 +2033,7 @@ namespace Frame {
     // ---- svc.display: a display's picture as a list of its own ----
 
     // The most lists of one output the renderer holds at once; past them the display misses a picture.
-    const u32 cDisplayListsOut = 4u;
+    const u32 cScreenListsOut = 4u;
     Writer* sDisplayWriter = nullptr;
 
     bool displayBegin(u32 output) {
@@ -2041,7 +2041,7 @@ namespace Frame {
         for (Store* p = sStores; p != nullptr; p = p->mNext) {
             out += p->mOutput == output + 1u && nebula_frame_list_released(&p->mList) == 0 ? 1u : 0u;
         }
-        if (out >= cDisplayListsOut || sRecorder != &sMainRecorder || sChunk != nullptr) {
+        if (out >= cScreenListsOut || sRecorder != &sMainRecorder || sChunk != nullptr) {
             return false;
         }
         if (sDisplayWriter == nullptr) {

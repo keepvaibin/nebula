@@ -253,10 +253,10 @@ u32 Material::instanceOf() {
     // said as it is, so the main screen's lists are what they are with no display open.
     const bool display = luma::display::current() >= 0;
     if (display) {
-        if (mInstance.mDisplayList == Frame::listId()) {
+        if (mInstance.mScreenList == Frame::listId()) {
             return mInstance.mId;
         }
-        mInstance.mDisplayList = Frame::listId();
+        mInstance.mScreenList = Frame::listId();
     } else if (!mInstance.mFresh && mInstance.mFrame == frame) {
         return mInstance.mId;
     }

@@ -704,7 +704,7 @@ bool RendererVk::take_display_chain(DisplayOutput& out) {
     std::cerr << "[display] swap chain " << extent.width << 'x' << extent.height << ", " << count << " images, "
               << (mode == VK_PRESENT_MODE_MAILBOX_KHR     ? "mailbox"
                   : mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate"
-                                                          : "fifo")
+                                                          : "vsync")
               << '\n';
     return true;
 }

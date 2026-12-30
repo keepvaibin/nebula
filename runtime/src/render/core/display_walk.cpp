@@ -93,7 +93,7 @@ void RenderCore::wake_displays() noexcept {
 
 // ---- The render thread: what arrives and what goes ----
 
-void RenderCore::display_done(std::unique_ptr<DisplayList> list) noexcept {
+void RenderCore::display_done(std::unique_ptr<DisplayPicture> list) noexcept {
     if (list == nullptr) {
         return;
     }
@@ -104,7 +104,7 @@ void RenderCore::display_done(std::unique_ptr<DisplayList> list) noexcept {
 }
 
 // The list and every one before it have their operations applied.
-bool RenderCore::display_ready(const DisplayList& list) const noexcept {
+bool RenderCore::display_ready(const DisplayPicture& list) const noexcept {
     const std::uint32_t serial = list.data.serial;
     return std::none_of(deferred_ops_.begin(), deferred_ops_.end(), [serial](const DeferredOps& d) { return d.serial <= serial; }) &&
            std::none_of(lists_.begin(), lists_.end(), [serial](const std::unique_ptr<ListEntry>& entry) {
@@ -117,7 +117,7 @@ void RenderCore::display_arrived(DisplayChunk& chunk) {
         release_list(chunk.list);  // of the device that was lost: its operations went with it
         return;
     }
-    auto entry = std::make_unique<DisplayList>();
+    auto entry = std::make_unique<DisplayPicture>();
     if (!display_free_.empty()) {
         entry->data = emptied_list_data(std::move(display_free_.back()));
         display_free_.pop_back();
@@ -166,7 +166,7 @@ void RenderCore::displays_before_ops(std::uint32_t serial, bool frees) noexcept 
             state.lists.pop_front();
         }
         if (frees) {
-            for (const std::unique_ptr<DisplayList>& list : state.lists) {
+            for (const std::unique_ptr<DisplayPicture>& list : state.lists) {
                 list->outlived = list->outlived || list->data.serial < serial;
             }
         }
@@ -236,7 +236,7 @@ bool RenderCore::displays_turn(double left_ms, double slot_ms) {
         DisplayState& state = displays_[output];
         // The newest that is ready, and none older than it.
         auto newest = std::find_if(state.lists.rbegin(), state.lists.rend(),
-                                   [this](const std::unique_ptr<DisplayList>& list) { return display_ready(*list); });
+                                   [this](const std::unique_ptr<DisplayPicture>& list) { return display_ready(*list); });
         if (newest == state.lists.rend()) {
             continue;
         }
@@ -244,7 +244,7 @@ bool RenderCore::displays_turn(double left_ms, double slot_ms) {
             display_done(std::move(state.lists.front()));
             state.lists.pop_front();
             newest = std::find_if(state.lists.rbegin(), state.lists.rend(),
-                                  [this](const std::unique_ptr<DisplayList>& list) { return display_ready(*list); });
+                                  [this](const std::unique_ptr<DisplayPicture>& list) { return display_ready(*list); });
         }
         display::Target target;
         if (!outputs.target(output, target)) {
@@ -294,7 +294,7 @@ void RenderCore::prepare_display_pipelines() {
 
 bool RenderCore::draw_display(std::uint32_t output, const display::Target& target) {
     DisplayState& state = displays_[output];
-    DisplayList& list = *state.lists.front();
+    DisplayPicture& list = *state.lists.front();
     if (!list.checked) {
         list.checked = true;
         if (const std::string bad = registries_.bad_id(*list.data.list); !bad.empty()) [[unlikely]] {

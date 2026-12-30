@@ -989,7 +989,7 @@ struct OwnPlay {
 
 enum class Panel { Sixty, OneTwenty, Flipping };
 
-OwnPlay play_own_frames(Panel panel, bool fifo) {
+OwnPlay play_own_frames(Panel panel, bool queued) {
     constexpr std::int64_t kBase = 1'000'000'000;
     constexpr std::int64_t kFine = 8'333'333;  // the 120 Hz grid; 60 Hz is every second vsync of it
     constexpr std::int64_t kStep = 2 * kFine;
@@ -1018,7 +1018,7 @@ OwnPlay play_own_frames(Panel panel, bool fifo) {
         const auto wake = static_cast<std::int64_t>(3e6 + random.next() * 3e6);
         const auto gpu = static_cast<std::int64_t>(8.4e6 + random.next() * 4.6e6);
         Present p{start, 0, start + wake + kCpuNs + gpu, 0, 0, vsync_at(start)};
-        if (fifo) {
+        if (queued) {
             PresentClock clock;
             clock.frame_start = start;
             clock.period = kStep;
@@ -1040,7 +1040,7 @@ OwnPlay play_own_frames(Panel panel, bool fifo) {
         }
         made.push_back(p);
         // The past presentation times, a few presents late, as display timing gives them.
-        if (fifo && made.size() > kFeedbackLag) {
+        if (queued && made.size() > kFeedbackLag) {
             const Present& q = made[made.size() - 1u - kFeedbackLag];
             const Told t = told(q.actual, q.ready, kLatchNs, q.vsync);
             slots.allow(i < 120u, false);  // a load, then play: the depth holds
@@ -1053,7 +1053,7 @@ OwnPlay play_own_frames(Panel panel, bool fifo) {
     double delay = 0.0;
     std::int64_t last = 0;
     for (std::size_t i = 600u; i < made.size(); ++i) {
-        if (!fifo && i + 1u < made.size() && made[i + 1u].actual == made[i].actual) continue;
+        if (!queued && i + 1u < made.size() && made[i + 1u].actual == made[i].actual) continue;
         if (last != 0) gaps.push_back(static_cast<double>(made[i].actual - last) / 1e6);
         last = made[i].actual;
         delay += static_cast<double>(made[i].actual - made[i].start) / 1e6;

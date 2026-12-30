@@ -127,7 +127,7 @@ namespace {
     }
 
     // svc.display: the display lists handed over, by output, and the pictures asked for them.
-    NebulaFrameList* sDisplayLists[16];
+    NebulaFrameList* sScreenLists[16];
     NebulaOutputPicture sDisplayPicture;
     u32 sDisplayOutput;
     u32 sDisplayCount;
@@ -135,7 +135,7 @@ namespace {
     void outputSubmit(void*, uint32_t output, const NebulaOutputPicture* pPicture, NebulaFrameList* pList) {
         sDisplayOutput = output;
         sDisplayPicture = *pPicture;
-        sDisplayLists[sDisplayCount % 16] = pList;
+        sScreenLists[sDisplayCount % 16] = pList;
         sDisplayCount++;
     }
 
@@ -611,7 +611,7 @@ int main() {
         Frame::displayEnd(picture);
         expect(sDisplayCount == 1 && sDisplayOutput == 1 && sDisplayPicture.width == 640 && sDisplayPicture.clear == 0x010203FF,
                "the list goes to its output with its picture");
-        const NebulaFrameList* const pDisplay = sDisplayLists[0];
+        const NebulaFrameList* const pDisplay = sScreenLists[0];
         expect(pDisplay->item_count == 1 && pDisplay->items[0].mesh == 99 && pDisplay->camera_count == 1, "it holds its own draws");
         expect(Frame::number() == before, "a display's list is no step of its own");
         NebulaFrameList* const pAfter = step();
@@ -631,12 +631,12 @@ int main() {
         expect(Frame::displayBegin(2), "another output's are counted apart");
         Frame::show();
         Frame::displayEnd(picture);
-        sDisplayLists[1]->released = 1;
+        sScreenLists[1]->released = 1;
         expect(Frame::displayBegin(1), "one let go, the next is written");
         Frame::show();
         Frame::displayEnd(picture);
         for (u32 i = 0; i < sDisplayCount; i++) {
-            sDisplayLists[i]->released = 1;
+            sScreenLists[i]->released = 1;
         }
         pAlone->released = 1;
         pAfter->released = 1;

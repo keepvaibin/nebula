@@ -1327,7 +1327,7 @@ private:
         std::uint32_t output = 0u;
         NebulaOutputPicture picture{};
     };
-    struct DisplayList {
+    struct DisplayPicture {
         core::ListData data;
         NebulaOutputPicture picture{};
         unsigned tries = 0u;    // walks that had no room for it
@@ -1347,7 +1347,7 @@ private:
     struct DisplayState {
         // Oldest first: the newest that is ready is drawn next. A newer one may wait for its operations, which the next main
         // frame applies, so the one before it stays until that is ready.
-        std::deque<std::unique_ptr<DisplayList>> lists;
+        std::deque<std::unique_ptr<DisplayPicture>> lists;
         RingBytes ring;  // what its last list took: kept free in every main frame while the display is open
         DisplayPictures pictures;
         bool made = false;  // `pictures` is initialized
@@ -1380,8 +1380,8 @@ private:
     // none known). True when a picture was drawn.
     [[nodiscard]] bool displays_turn(double left_ms, double slot_ms);
     void display_arrived(DisplayChunk& chunk);
-    void display_done(std::unique_ptr<DisplayList> list) noexcept;
-    [[nodiscard]] bool display_ready(const DisplayList& list) const noexcept;
+    void display_done(std::unique_ptr<DisplayPicture> list) noexcept;
+    [[nodiscard]] bool display_ready(const DisplayPicture& list) const noexcept;
     [[nodiscard]] static std::string display_snapshot_path(std::uint32_t output);  // a test's picture of it, or none
     [[nodiscard]] bool draw_display(std::uint32_t output, const display::Target& target);
     void prepare_display_pipelines();
