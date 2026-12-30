@@ -5,10 +5,12 @@
 #include "Game/Effect/EffectSystemUtil.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Screen/CinemaFrame.hpp"
+#include "Game/Screen/NebulaModPanels.hpp"
 #include "Game/Screen/ScenarioSelectLayout.hpp"
 #include "Game/System/GalaxyStatusAccessor.hpp"
 #include "Game/System/GameSequenceFunction.hpp"
 #include "Game/System/GameSystemFunction.hpp"
+#include "Game/System/LumaUi.hpp"
 #include "Game/Util/LayoutUtil.hpp"
 #include "Game/Util/NerveUtil.hpp"
 #include "Game/Util/SceneUtil.hpp"
@@ -63,6 +65,7 @@ void ScenarioSelectScene::init() {
 }
 
 void ScenarioSelectScene::start() {
+    NebulaModPanels::starSelectEnd();
     mEffectSystem->startScene();
     mIsBackground = false;
     mIsCanceled = false;
@@ -86,6 +89,17 @@ void ScenarioSelectScene::update() {
         mCinemaFrame->movement();
         MR::Effect::checkEffectSceneUpdate(mEffectSystem);
     }
+
+    // The mods' screens and corner panels (svc.ui), which no stage runs here. A screen's handle lasts as long as the
+    // layout: a mod that opens its screen from the layout's own steps, whenever it is not open, would else open one in
+    // the stage while the layout leaves.
+    const bool onScreen = isOnScreen();
+    luma::ui::starSelectMovement(isRunning() && !MR::isDead(mScenarioLayout), onScreen);
+    if (onScreen) {
+        NebulaModPanels::starSelectUpdate();
+    } else {
+        NebulaModPanels::starSelectEnd();
+    }
 }
 
 void ScenarioSelectScene::calcAnim() {
@@ -94,6 +108,7 @@ void ScenarioSelectScene::calcAnim() {
         mCameraContext->updateProjectionMtx();
         mScenarioLayout->calcAnim();
         mCinemaFrame->calcAnim();
+        luma::ui::starSelectCalcAnim();
         MR::Effect::movementEffectNormal(mEffectSystem);
         calcViewAndEntry();
     }
@@ -119,7 +134,22 @@ void ScenarioSelectScene::draw() const {
         mScenarioLayout->draw();
         MR::Effect::drawEffect2D(mEffectSystem);
         mCinemaFrame->draw();
+        // Over Star Select, in a stage's order: the mods' HUD screens, their corner panels, their pause-layer screens.
+        if (isOnScreen()) {
+            Frame::scene2D(true);
+            luma::ui::starSelectDraw(LUMA_UI_HUD);
+            NebulaModPanels::starSelectDraw();
+            luma::ui::starSelectDraw(LUMA_UI_PAUSE);
+            Frame::scene2D(false);
+        }
     }
+}
+
+// Shown to the player: from its layout's appearing until the layout starts to leave (a star chosen and its stage
+// loaded) or is gone (the choice canceled). Not while it only chooses a scenario behind another screen.
+bool ScenarioSelectScene::isOnScreen() const {
+    return isRunning() && !MR::isDead(mScenarioLayout) &&
+           !isNerve(GET_NERVE(ScenarioSelectScene, ScenarioSelectSceneNrvWaitDisappearLayout));
 }
 
 bool ScenarioSelectScene::isActive() const {

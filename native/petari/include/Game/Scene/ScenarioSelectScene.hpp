@@ -26,6 +26,7 @@ public:
         return isExecForeground() && mIsResetRequested == 0;
     }
     bool isScenarioSelecting() const;
+    bool isOnScreen() const;
     void validateScenarioSelect();
     void requestReset(bool waitForInitialize);
     bool isResetEnd() const;

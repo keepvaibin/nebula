@@ -17,6 +17,23 @@ Screens are drawn by the game's own layout drawer, with its picture and text pan
 
 The header is `native/include/luma_ui.h`. In LumaScript, a service is called by the last part of its name, such as `ui.` for `ui`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
 
+### Where screens and panels show
+
+| Screen of the game | `open` | Corner panels |
+|---|---|---|
+| A stage, the Observatory included | Works. The game draws your screen with the stage's layouts. | Shown |
+| The title screen and File Select | Works, as in a stage. | Shown. File Select's window is drawn over a panel where they meet. |
+| Star Select, where you choose a galaxy's star | Works | Shown |
+| Loading, and the start before the game's fonts are read | `LUMA_E_BUSY` | `panel_open` works, and the panel shows with the next screen above |
+
+On Star Select:
+
+- Your screens are drawn over the game's: the HUD layer first, then the corner panels, then the pause layer. Nothing pauses there, so screens of both layers move.
+- A screen opened there ends when Star Select does, as at the end of a scene: `alive` gives false and its panes give `LUMA_E_HANDLE`. Open it again if you want it in the stage. A corner panel stays.
+- While Star Select fades into the stage, its screens are no longer drawn and take no input, though they are still open.
+- The stage behind Star Select loads while you watch. `open` called from inside that load, for example from a hook on an object of the stage, gives `LUMA_E_BUSY`.
+- The player's presses reach Star Select as well as your mod. A screen with buttons should use `menu_rows`, so that A takes your row and not a star.
+
 ### Notices, the HUD and pictures
 
 This mod tells the player a lap time, hides the coin counter and puts a picture of its own into a layout.
@@ -59,7 +76,7 @@ on start {
 
 | Name | Declaration | Description |
 |---|---|---|
-| `LumaUiScreen` | `typedef LumaHandle LumaUiScreen;` | An open screen: owned by the mod, ended by close, by its scene's end, or by the mod's. |
+| `LumaUiScreen` | `typedef LumaHandle LumaUiScreen;` | An open screen: owned by the mod, ended by close, by its scene's end (Star Select's for one opened there), or by the mod's. |
 | `LumaUiPane` | `typedef LumaHandle LumaUiPane;` | A pane of an open screen: ends with its screen. |
 | `LumaUiPanel` | `typedef LumaHandle LumaUiPanel;` | 1.4. A corner panel: owned by the mod, ended by panel_close or the mod's end (not by a scene's end). |
 
@@ -165,7 +182,7 @@ ui.open(layout: text, layer: ui.Layer) -> ui.Screen?
 int32_t open(const LumaMod* mod, const char* layout, LumaUiLayer layer, LumaUiScreen* out);
 ```
 
-Game thread, in a scene. The layout `layout` (LayoutData/&lt;layout&gt;.arc: the mod's cooked one, 3.8, or the game's) opened on `layer`, shown. It returns `LUMA_OK` and sets `*out`. A layout in no store: `LUMA_E_NOT_FOUND`, `Ui.MissingLayout` in the mod log. No scene running (the game is loading one, or at boot its fonts): `LUMA_E_BUSY` (reported) (`Ui.NoScene`). An empty or null name, a layer outside the enum, a null out: `LUMA_E_ARGUMENT` (reported); `LUMA_UI_MOST_SCREENS` open: `LUMA_E_LIMIT` (reported); the scene's memory full: `LUMA_E_MEMORY`. Off the game thread: `LUMA_E_THREAD` (reported); while the game takes the mod out: `LUMA_E_CANCELLED`. A layout opened again on the layer after this mod closed it may be that screen again: its panes' visibility is the layout's again, their text as the mod left it.
+Game thread, in a scene or on Star Select ([Where screens and panels show](#where-screens-and-panels-show)). The layout `layout` (LayoutData/&lt;layout&gt;.arc: the mod's cooked one, 3.8, or the game's) opened on `layer`, shown. It returns `LUMA_OK` and sets `*out`. A layout in no store: `LUMA_E_NOT_FOUND`, `Ui.MissingLayout` in the mod log. No scene running and Star Select not showing (the game is loading, or at boot its fonts), or a call from inside the load of the stage behind Star Select: `LUMA_E_BUSY` (reported) (`Ui.NoScene`). An empty or null name, a layer outside the enum, a null out: `LUMA_E_ARGUMENT` (reported); `LUMA_UI_MOST_SCREENS` open: `LUMA_E_LIMIT` (reported); the scene's memory full: `LUMA_E_MEMORY`. Off the game thread: `LUMA_E_THREAD` (reported); while the game takes the mod out: `LUMA_E_CANCELLED`. A layout opened again on the layer after this mod closed it may be that screen again: its panes' visibility is the layout's again, their text as the mod left it.
 
 ### `pane`
 
@@ -265,7 +282,7 @@ int32_t alive(const LumaMod* mod, LumaUiScreen screen, bool* out);
 
 Needs `ui` 1.1 or later.
 
-Call it on the game thread. Whether `screen` is still open: `*out` true until close, its scene's end or the mod's end ended it (then false: open it again). `LUMA_OK`; a handle this run never gave: `LUMA_E_HANDLE` (reported); a null out: `LUMA_E_ARGUMENT` (reported). Thread and taking out as open.
+Call it on the game thread. Whether `screen` is still open: `*out` true until close, its scene's end (Star Select's) or the mod's end ended it (then false: open it again). `LUMA_OK`; a handle this run never gave: `LUMA_E_HANDLE` (reported); a null out: `LUMA_E_ARGUMENT` (reported). Thread and taking out as open.
 
 ### `set_scale`
 
@@ -379,7 +396,7 @@ int32_t panel_open(const LumaMod* mod, LumaUiCorner corner, LumaUiPanel* out);
 
 Needs `ui` 1.4 or later.
 
-Call it on the game thread. A corner panel in `corner`, empty and shown, drawn by Nebula in its own panel style (a rounded dark frame with a shadow, pill bars, keycaps) at the window's full resolution inside its safe area, over the HUD, and hidden while Settings or the HOME menu is open. Panels of several mods in one corner stack toward the window's middle in the Mods list's order. It returns `LUMA_OK` and sets `*out`. A corner outside the enum, a null out: `LUMA_E_ARGUMENT` (reported); this mod already has a panel in that corner, or `LUMA_UI_PANELS_MOST` open: `LUMA_E_LIMIT` (reported). Off the game thread: `LUMA_E_THREAD` (reported).
+Call it on the game thread. A corner panel in `corner`, empty and shown, drawn by Nebula in its own panel style (a rounded dark frame with a shadow, pill bars, keycaps) at the window's full resolution inside its safe area, over the HUD (and over Star Select), and hidden while Settings or the HOME menu is open. Panels of several mods in one corner stack toward the window's middle in the Mods list's order. It returns `LUMA_OK` and sets `*out`. A corner outside the enum, a null out: `LUMA_E_ARGUMENT` (reported); this mod already has a panel in that corner, or `LUMA_UI_PANELS_MOST` open: `LUMA_E_LIMIT` (reported). Off the game thread: `LUMA_E_THREAD` (reported).
 
 ### `panel_rows`
 

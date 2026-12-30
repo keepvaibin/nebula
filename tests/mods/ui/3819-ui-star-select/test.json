@@ -1,0 +1,415 @@
+{
+  "harness": 1,
+  "name": "3819-ui-star-select",
+  "about": "ju-select on Star Select (asked for from the Observatory): it opens CoinCounter on the HUD (Counter set to 34), StarPieceCounter on the pause layer and a top-right panel: LUMA_OK, all drawn (ui.screen drawn, and the boxes on the pictures like the references a person kept). With a menu on the first screen the pointer on a star and A take the menu's row, not the star. B cancels: the screens end and their handles read as ended. Star Select again, a star taken: in the stage the Star Select screens are ended (LUMA_E_HANDLE, ui.end why scene), the panel is still the mod's, a screen opened there is a new one. ui.open from inside the stage's load is LUMA_E_BUSY",
+  "proves": [
+    "ui.open",
+    "ui.panels"
+  ],
+  "mods": [
+    "../mods/ju-select"
+  ],
+  "renderers": [
+    "d3d12",
+    "vulkan",
+    "d3d11"
+  ],
+  "save": {
+    "spin": true,
+    "power_stars": {
+      "EggStarGalaxy": [
+        1,
+        2,
+        3
+      ],
+      "HeavensDoorGalaxy": [
+        1
+      ]
+    },
+    "flags": [
+      "PlayHeavensDoorGalaxy1",
+      "PlayEggStarGalaxy1",
+      "PlayEggStarGalaxy2"
+    ]
+  },
+  "stage": {
+    "name": "AstroDome",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::requestStartScenarioSelect",
+      "signature": "void(const char *)",
+      "args": [
+        "EggStarGalaxy"
+      ]
+    },
+    {
+      "at": 600,
+      "picture": "select"
+    },
+    {
+      "at": 610,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3801
+      ]
+    },
+    {
+      "at": 620,
+      "pointer": [
+        0.5,
+        0.53
+      ],
+      "frames": 60
+    },
+    {
+      "at": 640,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 780,
+      "picture": "menu"
+    },
+    {
+      "at": 790,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3802
+      ]
+    },
+    {
+      "at": 800,
+      "hold": [
+        "B"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 1200,
+      "call": "MR::requestStartScenarioSelect",
+      "signature": "void(const char *)",
+      "args": [
+        "EggStarGalaxy"
+      ]
+    },
+    {
+      "at": 1700,
+      "picture": "again"
+    },
+    {
+      "at": 1720,
+      "pointer": [
+        0.5,
+        0.53
+      ],
+      "frames": 60
+    },
+    {
+      "at": 1740,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 2690,
+      "picture": "stage"
+    },
+    {
+      "at": 2692,
+      "call": "MR::getCurrentStageName",
+      "signature": "const char *()",
+      "args": [],
+      "fact": "stage.name"
+    },
+    {
+      "at": 2700,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3803
+      ]
+    },
+    {
+      "at": 2720,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3804
+      ]
+    },
+    {
+      "at": 2760,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ju-select.open",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.pane",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.text",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.pause",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.panel",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.rows",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.menu",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.menu_off",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.old_alive_status",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.old_alive",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.stage_alive",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.stage_alive_pause",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.panel_stays",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.stage_open",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.stage_close",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.panel_close",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-select.opens",
+      "is": 2
+    },
+    {
+      "fact": "mod.ju-select.chosen",
+      "is": 1
+    },
+    {
+      "fact": "mod.ju-select.load_open",
+      "is": -14
+    },
+    {
+      "fact": "mod.ju-select.old_text",
+      "is": -3
+    },
+    {
+      "fact": "mod.ju-select.stage_text",
+      "is": -3
+    },
+    {
+      "fact": "mod.ju-select.stage_show",
+      "is": -3
+    },
+    {
+      "fact": "mod.ju-select.panel_close_again",
+      "is": -3
+    },
+    {
+      "fact": "stage.name",
+      "is": "EggStarGalaxy"
+    },
+    {
+      "fact": "ui.open.1",
+      "has": {
+        "mod": "ju-select",
+        "layout": "CoinCounter",
+        "layer": "hud",
+        "reused": false,
+        "star_select": true
+      },
+      "when": "any"
+    },
+    {
+      "fact": "ui.open.3",
+      "has": {
+        "layout": "StarPieceCounter",
+        "layer": "pause",
+        "star_select": true
+      },
+      "when": "any"
+    },
+    {
+      "fact": "ui.text.2",
+      "has": {
+        "pane": "Counter",
+        "text": "34"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "ui.screen.1",
+      "field": "drawn",
+      "is": true,
+      "when": "any"
+    },
+    {
+      "fact": "ui.screen.3",
+      "field": "drawn",
+      "is": true,
+      "when": "any"
+    },
+    {
+      "fact": "ui.open.5",
+      "has": {
+        "layout": "CoinCounter",
+        "reused": false,
+        "star_select": true
+      },
+      "when": "any"
+    },
+    {
+      "fact": "ui.screen.5",
+      "field": "drawn",
+      "is": true,
+      "when": "any"
+    },
+    {
+      "fact": "ui.end.1",
+      "has": {
+        "why": "scene"
+      }
+    },
+    {
+      "fact": "ui.end.3",
+      "has": {
+        "why": "scene"
+      }
+    },
+    {
+      "fact": "ui.end.5",
+      "has": {
+        "why": "scene"
+      }
+    },
+    {
+      "fact": "ui.end.7",
+      "has": {
+        "why": "scene"
+      }
+    },
+    {
+      "fact": "ui.open.8",
+      "has": {
+        "layout": "CoinCounter",
+        "layer": "hud",
+        "reused": false
+      },
+      "when": "any"
+    },
+    {
+      "fact": "ui.screen.8",
+      "field": "drawn",
+      "is": true,
+      "when": "any"
+    },
+    {
+      "fact": "ui.end.8",
+      "has": {
+        "why": "close"
+      }
+    },
+    {
+      "fact": "ui.panel.4",
+      "has": {
+        "state": "closed"
+      }
+    },
+    {
+      "picture": "select",
+      "like": "3819-{renderer}-select.png",
+      "box": [
+        995,
+        540,
+        190,
+        125
+      ],
+      "within": {
+        "rmse": 12
+      }
+    },
+    {
+      "picture": "select",
+      "like": "3819-{renderer}-select.png",
+      "box": [
+        840,
+        28,
+        412,
+        108
+      ],
+      "within": {
+        "rmse": 8
+      }
+    },
+    {
+      "log": "ju-select called ui\\.open while no scene was running"
+    },
+    {
+      "no_log": "DEVICE REMOVED"
+    },
+    {
+      "fact": "modlog",
+      "matching": {
+        "mod": "ju-select",
+        "code": 570
+      },
+      "absent": true
+    },
+    {
+      "fact": "modlog",
+      "matching": {
+        "mod": "ju-select",
+        "code": 571
+      },
+      "absent": true
+    }
+  ]
+}

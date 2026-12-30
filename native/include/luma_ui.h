@@ -30,7 +30,8 @@ extern "C" {
 /* A text pane's text: at most this many UTF-16 units (a longer text is shown cut, with a note). */
 #define LUMA_UI_TEXT_MOST 255u
 
-/* An open screen: owned by the mod, ended by close, by its scene's end, or by the mod's. */
+/* An open screen: owned by the mod, ended by close, by its scene's end (Star Select's for one opened there), or by the
+   mod's. */
 typedef LumaHandle LumaUiScreen;
 /* A pane of an open screen: ends with its screen. */
 typedef LumaHandle LumaUiPane;
@@ -90,6 +91,7 @@ typedef struct LumaUiPanelRow {
 typedef enum LumaUiLayer {
     LUMA_UI_HUD = 0,   /* with the game's HUD: drawn and moving while the game runs, stopped under its pause menu */
     LUMA_UI_PAUSE = 1  /* drawn and moving while the game is paused as well, over its pause menu */
+    /* On Star Select nothing pauses: screens of both layers move, the pause layer's drawn over the HUD's. */
 } LumaUiLayer;
 
 /* 1.5. A toast's title and body: at most this many UTF-16 units (longer: cut with an ellipsis); the toasts one mod has
@@ -113,10 +115,10 @@ typedef enum LumaUiHudPart {
 
 typedef struct LumaUiService {
     LumaServiceTable base;
-    /* 1.0. Game thread, in a scene. The layout `layout` (LayoutData/<layout>.arc: the mod's cooked one, 3.8, or the
+    /* 1.0. Game thread, in a scene or on Star Select. The layout `layout` (LayoutData/<layout>.arc: the mod's cooked one, 3.8, or the
        game's) opened on `layer`, shown. LUMA_OK and *out. A layout in no store: LUMA_E_NOT_FOUND, Ui.MissingLayout
-       in the mod log. No scene running (the game is loading one, or at boot its fonts): LUMA_E_BUSY, reported
-       (Ui.NoScene). An empty or null name, a layer outside the enum, a null out: LUMA_E_ARGUMENT, reported;
+       in the mod log. No scene running and Star Select not showing (the game is loading, or at boot its fonts), or a
+       call from inside the load of the stage behind Star Select: LUMA_E_BUSY, reported (Ui.NoScene). An empty or null name, a layer outside the enum, a null out: LUMA_E_ARGUMENT, reported;
        LUMA_UI_MOST_SCREENS open: LUMA_E_LIMIT, reported; the scene's memory full: LUMA_E_MEMORY. Off the game thread:
        LUMA_E_THREAD, reported; while the game takes the mod out: LUMA_E_CANCELLED. A layout opened again on the
        layer after this mod closed it may be that screen again: its panes' visibility is the layout's again, their
@@ -158,8 +160,8 @@ typedef struct LumaUiService {
     /* 1.0. Game thread. The playing animation stops where it is (its end event: LUMA_E_CANCELLED). LUMA_OK, also with
        none playing; an ended screen: LUMA_E_HANDLE, reported. Thread and taking out as open. */
     int32_t (*stop)(const LumaMod* mod, LumaUiScreen screen);
-    /* 1.1. Game thread. Whether `screen` is still open: *out true until close, its scene's end or the mod's end ended
-       it (then false: open it again). LUMA_OK; a handle this run never gave: LUMA_E_HANDLE, reported; a null out:
+    /* 1.1. Game thread. Whether `screen` is still open: *out true until close, its scene's end (Star Select's) or the
+       mod's end ended it (then false: open it again). LUMA_OK; a handle this run never gave: LUMA_E_HANDLE, reported; a null out:
        LUMA_E_ARGUMENT, reported. Thread and taking out as open. */
     int32_t (*alive)(const LumaMod* mod, LumaUiScreen screen, bool* out);
     /* 1.1. Game thread. The pane drawn scaled by x across and y down about its own origin, with the panes under it (1
@@ -224,7 +226,7 @@ typedef struct LumaUiService {
                          LumaEventFn fn, void* user);
     /* 1.4. Game thread. A corner panel in `corner`, empty and shown, drawn by Nebula in its own panel style (a rounded
        dark frame with a shadow, pill bars, keycaps) at the window's full resolution inside its safe area, over the
-       HUD, and hidden while Settings or the HOME menu is open. Panels of several mods in one corner stack toward the
+       HUD (and over Star Select), and hidden while Settings or the HOME menu is open. Panels of several mods in one corner stack toward the
        window's middle in the Mods list's order. LUMA_OK and *out. A corner outside the enum, a null out:
        LUMA_E_ARGUMENT, reported; this mod already has a panel in that corner, or LUMA_UI_PANELS_MOST open:
        LUMA_E_LIMIT, reported. Off the game thread: LUMA_E_THREAD, reported. */

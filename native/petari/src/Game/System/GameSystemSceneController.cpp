@@ -173,6 +173,7 @@ void GameSystemSceneController::initializeScene() {
     NebulaArena::CurrentScope restorer(NebulaArena::current());
     mSceneInitializeState = SceneInitializeState_Init;
     mSceneInitializeHeld = false;
+    mInitializingStage = true;
 
     if (Arenas::sceneFiles() == nullptr || !isSameAtNextSceneAndStage()) {
         Arenas::createSceneFiles();
@@ -198,6 +199,7 @@ void GameSystemSceneController::initializeScene() {
         SceneFunction::allocateDrawBufferActorList();
         mSceneInitializeDone = true;
     }
+    mInitializingStage = false;
 }
 
 // The scene's load goes no further until a scenario is chosen (GameScene::init).
@@ -211,7 +213,9 @@ bool GameSystemSceneController::resumeSceneInitialize() {
     }
     NebulaArena::CurrentScope restorer(Arenas::scene());
     bool complete = false;
+    mInitializingStage = true;
     NebulaLoadTrace::measure("initAfterScenarioChosen", [&] { complete = mScene->initAfterScenarioChosen(); });
+    mInitializingStage = false;
     if (!complete) return false;
     mSceneInitializeHeld = false;
     SceneFunction::allocateDrawBufferActorList();
@@ -286,6 +290,10 @@ bool GameSystemSceneController::isStopSound() const {
 bool GameSystemSceneController::isReadyToStartScene() const {
     return isCurrentNerve(GET_NERVE(GameSystemSceneController, GameSystemSceneControllerReadyToStartScene)) &&
            !mScenarioSelectScene->isScenarioSelecting();
+}
+
+bool GameSystemSceneController::isStarSelectOnScreen() const {
+    return !mInitializingStage && mScenarioSelectScene->isOnScreen();
 }
 
 bool GameSystemSceneController::isNerveNormal() const {

@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "ju-select",
+  "name": "ju-select",
+  "version": "1.0.0",
+  "summary": "J's test mod ju-select.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

@@ -9,10 +9,12 @@
 #include "Game/Screen/NebulaPaneKit.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
 #include "Game/Screen/NebulaUi.hpp"
+#include "Game/System/Arenas.hpp"
 #include "Game/System/LumaLoader.hpp"
 #include "Game/System/LumaModLog.hpp"
 #include "Game/System/LumaUi.hpp"
 #include "Game/System/NebulaHost.hpp"
+#include "Game/System/NebulaArena.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include <Game/Ui/Layout.hpp>
 #include <cstring>
@@ -608,14 +610,17 @@ private:
 
 namespace {
     NebulaModPanelsScreen* sScreen = nullptr;
+    // Star Select's own: the stage behind it makes its screen (make) while Star Select still shows.
+    NebulaModPanelsScreen* sStarSelectScreen = nullptr;
     u32 sSteppedFrame = 0;
+    u32 sStarSelectSteppedFrame = 0;
 
     // Once a frame, by the frame clock (Nebula's own screens are never moved by the world clock).
-    void stepOncePerFrame() {
+    void stepOncePerFrame(NebulaModPanelsScreen* pScreen, u32& rSteppedFrame) {
         const u32 frame = NebulaFrameClock::count();
-        if (frame != sSteppedFrame) {
-            sSteppedFrame = frame;
-            sScreen->step();
+        if (frame != rSteppedFrame) {
+            rSteppedFrame = frame;
+            pScreen->step();
         }
     }
 };  // namespace
@@ -633,14 +638,41 @@ namespace NebulaModPanels {
 
     void update() {
         if (sScreen != nullptr) {
-            stepOncePerFrame();
+            stepOncePerFrame(sScreen, sSteppedFrame);
         }
     }
 
     void draw() {
         if (sScreen != nullptr) {
-            stepOncePerFrame();
+            stepOncePerFrame(sScreen, sSteppedFrame);
             sScreen->drawScreen();
+        }
+    }
+
+    void starSelectUpdate() {
+        if (sStarSelectScreen == nullptr) {
+            if (luma::ui::panels::high() == 0) {
+                return;  // no panel was ever opened
+            }
+            // With the scene's other layouts: it goes with the arena of the stage behind Star Select.
+            const NebulaArena::CurrentScope scope(Arenas::scene());
+            sStarSelectScreen = new NebulaModPanelsScreen();
+            sStarSelectScreen->initWithoutIter();
+        }
+        stepOncePerFrame(sStarSelectScreen, sStarSelectSteppedFrame);
+    }
+
+    void starSelectDraw() {
+        if (sStarSelectScreen != nullptr) {
+            sStarSelectScreen->drawScreen();
+        }
+    }
+
+    // Never touched again: its memory goes with the scene's.
+    void starSelectEnd() {
+        if (sStarSelectScreen != nullptr) {
+            sharp(false);
+            sStarSelectScreen = nullptr;
         }
     }
 };  // namespace NebulaModPanels

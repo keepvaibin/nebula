@@ -53,6 +53,9 @@ public:
     bool isFirstUpdateSceneNerveNormal() const;
     // A scene runs (not being built, taken down or waited for): LumaCore's time state (services/time.md 5).
     bool isNerveNormal() const;
+    // Star Select is what the player sees (ScenarioSelectScene::isOnScreen), and the caller is not inside the load of
+    // the stage behind it (svc.ui opens its screens there then).
+    bool isStarSelectOnScreen() const;
     void startScene();
     void updateScene();
     void updateSceneDuringResetProcessing();
@@ -108,6 +111,7 @@ public:
     SceneInitializeState mSceneInitializeState;
     bool mSceneInitializeHeld = false;
     bool mSceneInitializeDone = false;
+    bool mInitializingStage = false;  // initializeScene or resumeSceneInitialize runs
     IntermissionScene* mIntermissionScene;
     ScenarioSelectScene* mScenarioSelectScene;
 };

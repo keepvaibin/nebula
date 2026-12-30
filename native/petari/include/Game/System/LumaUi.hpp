@@ -20,6 +20,11 @@ namespace luma {
         // GameSystem::update, before NebulaMenuFocus::update: a mod's shown screen with a menu is on top (as frame()
         // reads it), so it takes this frame's pad and the game's menus under it take none.
         bool takesControls();
+        // Star Select (ScenarioSelectScene), where no stage runs the screens opened over it: each step (`up`: its layout
+        // lives; false ends the screens' handles; `shown`: the player sees it), their animation, each layer's drawing.
+        void starSelectMovement(bool up, bool shown);
+        void starSelectCalcAnim();
+        void starSelectDraw(LumaUiLayer layer);
         // svc.state (LumaState.cpp): the newest handle so far; before a restore end what is newer; after it match the game to the table.
         u64 stateMark();
         void stateRewinding(u64 mark);
