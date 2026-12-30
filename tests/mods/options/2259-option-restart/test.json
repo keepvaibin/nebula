@@ -1,0 +1,79 @@
+{
+  "harness": 1,
+  "name": "2259-option-restart",
+  "about": "an option the mod's code read only at its start is saved from the Mods page: the game asks to restart",
+  "proves": [
+    "services.mods"
+  ],
+  "mods": [
+    "../mods/opt-once"
+  ],
+  "steps": [
+    {
+      "menu": "mods"
+    },
+    {
+      "select": {
+        "mod": "opt-once"
+      }
+    },
+    {
+      "press": "S.DETAILS"
+    },
+    {
+      "wait": {
+        "screen": "mod_page"
+      }
+    },
+    {
+      "choose": {
+        "row": "S.REDUCE_MOTION",
+        "value": "S.ON"
+      }
+    },
+    {
+      "at": 600,
+      "key": "esc"
+    },
+    {
+      "at": 660,
+      "key": "esc"
+    },
+    {
+      "wait": {
+        "screen": "leave"
+      }
+    },
+    {
+      "answer": "yes"
+    },
+    {
+      "wait": {
+        "screen": "restart"
+      }
+    },
+    {
+      "at": 900,
+      "picture": "restart"
+    },
+    {
+      "answer": "no"
+    },
+    {
+      "at": 1000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.opt-once.read",
+      "is": 1
+    },
+    {
+      "no_log": "host: restart"
+    },
+    {
+      "no_log": "crash: "
+    }
+  ]
+}

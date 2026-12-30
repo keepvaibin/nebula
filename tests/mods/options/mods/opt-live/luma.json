@@ -1,0 +1,21 @@
+{
+  "format": "1.0",
+  "id": "opt-live",
+  "name": "opt-live",
+  "summary": "opt-live (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  },
+  "options": [
+    {
+      "key": "calm",
+      "kind": "toggle",
+      "name": "Reduce motion",
+      "default": false
+    }
+  ]
+}

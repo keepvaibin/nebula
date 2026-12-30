@@ -1,0 +1,80 @@
+{
+  "harness": 1,
+  "name": "2258-option-live",
+  "about": "an option a running mod watches is saved from the Mods page: the mod is told, the menu closes and no restart is asked for",
+  "proves": [
+    "services.mods"
+  ],
+  "mods": [
+    "../mods/opt-live"
+  ],
+  "steps": [
+    {
+      "menu": "mods"
+    },
+    {
+      "select": {
+        "mod": "opt-live"
+      }
+    },
+    {
+      "press": "S.DETAILS"
+    },
+    {
+      "wait": {
+        "screen": "mod_page"
+      }
+    },
+    {
+      "choose": {
+        "row": "S.REDUCE_MOTION",
+        "value": "S.ON"
+      }
+    },
+    {
+      "at": 600,
+      "key": "esc"
+    },
+    {
+      "at": 660,
+      "key": "esc"
+    },
+    {
+      "wait": {
+        "screen": "leave"
+      }
+    },
+    {
+      "answer": "yes"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
+      "at": 900,
+      "picture": "no-restart"
+    },
+    {
+      "at": 960,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.opt-live.watch",
+      "is": 0
+    },
+    {
+      "fact": "mod.opt-live.told_on",
+      "is": 1
+    },
+    {
+      "no_log": "host: restart"
+    },
+    {
+      "no_log": "crash: "
+    }
+  ]
+}

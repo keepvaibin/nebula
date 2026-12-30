@@ -1,0 +1,21 @@
+{
+  "format": "1.0",
+  "id": "opt-once",
+  "name": "opt-once",
+  "summary": "opt-once (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  },
+  "options": [
+    {
+      "key": "calm",
+      "kind": "toggle",
+      "name": "Reduce motion",
+      "default": false
+    }
+  ]
+}
