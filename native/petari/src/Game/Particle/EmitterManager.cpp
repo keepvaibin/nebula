@@ -143,7 +143,7 @@ EmitterCore* EmitterManager::createSimpleEmitterID(Vec3f const& pos, u32 resID, 
         emtr->mGroupID = group_id;
         emtr->mResMgrID = res_mgr_id;
         emtr->mEffectName = MotionSignal::emitterName(emtr);
-        ParticleLighting::start(&emtr->mLight, pResMgrAry[res_mgr_id]->substanceOf(emtr->mEffectName));
+        ParticleLighting::start(&emtr->mLight, pResMgrAry[res_mgr_id]->substanceOf(emtr->mEffectName), emtr->mEffectName);
         emtr->mGlobalTrs.set(pos);
         return emtr;
     }

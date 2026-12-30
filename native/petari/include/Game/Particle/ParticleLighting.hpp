@@ -25,8 +25,8 @@ struct ParticleLight {
 };
 
 namespace ParticleLighting {
-    // A new emitter's: made of `pRow`, no light found yet.
-    void start(ParticleLight* pLight, const ParticleSubstanceData* pRow);
+    // A new emitter's: the effect of that name hash, made of `pRow`, no light found yet.
+    void start(ParticleLight* pLight, const ParticleSubstanceData* pRow, u32 effect);
     // Every emitter's of the scene, once a step.
     void update(const EffectSystem* pSystem);
     // particle.hlsl's rows substance, key_way, key_light and ambient: sixteen numbers. `soft`: ParticleSubstance::softBy.

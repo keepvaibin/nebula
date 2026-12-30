@@ -86,6 +86,38 @@ namespace ParticleSubstance {
         return nullptr;
     }
 
+    // MotionSignal::emitterName's hash of an effect: FNV-1a over "effect/" and its name in lower case.
+    constexpr u32 hashOf(const char* pName) {
+        u32 hash = 2166136261u;
+        for (const char* c = "effect/"; *c != '\0'; ++c) {
+            hash = (hash ^ static_cast< u8 >(*c)) * 16777619u;
+        }
+        for (const char* c = pName; *c != '\0'; ++c) {
+            hash = (hash ^ static_cast< u8 >(*c >= 'A' && *c <= 'Z' ? *c + ('a' - 'A') : *c)) * 16777619u;
+        }
+        return hash;
+    }
+
+    // The puffs of the galaxy choice in a dome: the launch star's as it forms round the player and shoots, and those of the
+    // small galaxies. They are signs on a map in open space. By the dome's dim room light the star's white puff was brown.
+    inline bool isGalaxyChoicePuff(u32 effect) {
+        constexpr u32 cPuffs[] = {hashOf("SuperSpinDriverAppear00"),   hashOf("SuperSpinDriverAppear01"),
+                                  hashOf("SuperSpinDriverShootSmoke00"), hashOf("SuperSpinDriverShootLightInd00"),
+                                  hashOf("MiniatureGalaxyNewOpen01"),  hashOf("MiniatureGalaxyUnKnown00")};
+        for (const u32 puff : cPuffs) {
+            if (puff == effect) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The substance with none of its light from the place it is in: as painted.
+    inline Optics asPainted(Optics optics) {
+        optics.mScatter = 0.0f;
+        return optics;
+    }
+
     // What the fade toward a surface takes (particle.hlsl ambient.w): bit 0 the alpha, bit 1 the colour, by which the
     // blend leaves the picture behind as it is when they are 0. None for a shape that blends by neither, writes the
     // depth, or is drawn over everything.

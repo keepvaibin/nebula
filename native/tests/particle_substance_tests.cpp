@@ -100,6 +100,18 @@ int main() {
         expect(place % 2 == 0 || all > last, "it is lighter in the key light than out of it");
         last = all;
     }
+    // The galaxy choice's puffs keep their paint: the launch star's white puff was brown by the dome's room light. Mario's
+    // own dust there takes the light of the place.
+    {
+        const ParticleSubstanceData dust = {0, ParticleSubstance::Kind_Dust};
+        const auto shared = [&](const char* pName) {
+            const ParticleSubstance::Optics optics = ParticleSubstance::opticsOf(&dust);
+            return ParticleSubstance::isGalaxyChoicePuff(ParticleSubstance::hashOf(pName)) ? ParticleSubstance::asPainted(optics).mScatter : optics.mScatter;
+        };
+        expect(shared("SuperSpinDriverAppear00") == 0.0f && shared("superspindriverappear01") == 0.0f && shared("MiniatureGalaxyUnKnown00") == 0.0f,
+               "the galaxy choice's puffs are as painted");
+        expect(shared("MarioRunSmoke00") == 1.0f && shared("AstroDomeEntranceAppear01") == 1.0f, "other dust is lit where it is");
+    }
     if (sFailures == 0) {
         printf("PASS\n");
     }

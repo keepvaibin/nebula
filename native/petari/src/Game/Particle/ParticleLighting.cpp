@@ -11,6 +11,7 @@
 #include "Game/System/NebulaHost.hpp"
 #include "Game/Util/MapUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
+#include "Game/Util/SceneUtil.hpp"
 
 namespace {
     // The key light is asked again whether the world hides it every this many steps, each emitter at its own step.
@@ -76,8 +77,11 @@ namespace {
     }
 }  // namespace
 
-void ParticleLighting::start(ParticleLight* pLight, const ParticleSubstanceData* pRow) {
+void ParticleLighting::start(ParticleLight* pLight, const ParticleSubstanceData* pRow, u32 effect) {
     pLight->mOptics = ParticleSubstance::opticsOf(pRow);
+    if (ParticleSubstance::isGalaxyChoicePuff(effect) && MR::isEqualStageName("AstroDome")) {
+        pLight->mOptics = ParticleSubstance::asPainted(pLight->mOptics);
+    }
     pLight->mKeyWay[0] = pLight->mKeyWay[2] = 0.0f;
     pLight->mKeyWay[1] = 1.0f;
     pLight->mKeySeen = pLight->mKeyGoal = 1.0f;
