@@ -53,6 +53,7 @@ enum class ControlsRow {
     PhoneInvertX,
     PhoneInvertY,
     PhoneRecentre,  // a button: the gyroscope's pointer back to the middle once the menu has closed
+    PhoneTilt,  // what steers the Star Ball and the ray: the device's tilt or the on-screen stick
     PhoneShake,
     PhoneShakeSensitivity,
     MouseShake,  // the keyboard and mouse's: a shake of the mouse or pen spins (input/impulses.h)
@@ -139,6 +140,7 @@ inline std::vector<ControlsRow> phone_motion_rows(const RuntimeSettings& setting
         }
     }
     if (accelerometer) {
+        rows.push_back(ControlsRow::PhoneTilt);
         rows.push_back(ControlsRow::PhoneShake);
         if (settings.phone_shake) rows.push_back(ControlsRow::PhoneShakeSensitivity);
     }
@@ -157,6 +159,7 @@ inline bool change_phone_motion(ControlsRow row, RuntimeSettings& settings, int 
     }
     case ControlsRow::PhoneInvertX: settings.phone_invert_pointer_x = !settings.phone_invert_pointer_x; return true;
     case ControlsRow::PhoneInvertY: settings.phone_invert_pointer_y = !settings.phone_invert_pointer_y; return true;
+    case ControlsRow::PhoneTilt: settings.phone_tilt = !settings.phone_tilt; return true;
     case ControlsRow::PhoneShake: settings.phone_shake = !settings.phone_shake; return true;
     case ControlsRow::PhoneShakeSensitivity:
         settings.phone_shake_sensitivity = static_cast<unsigned>(std::clamp(

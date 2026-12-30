@@ -730,7 +730,8 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
             controls_frame.extra.pressed |= in::game_input_bit(in::GameInput::PointerRecenter);
         }
 #endif
-        if (state.device_motion.gravity_valid) {
+        // Tilt steering on Stick: no up of the device's, so the on-screen stick steers (apply_tilt).
+        if (state.device_motion.gravity_valid && galaxy::get_runtime_settings().phone_tilt) {
             controls_frame.device_up = &state.device_motion.gravity;
         }
         controls_frame.device_shake =

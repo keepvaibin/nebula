@@ -74,6 +74,7 @@ RUNTIME = [
     ("GALAXY_PHONE_GYRO_POINTER", "phone_gyro_pointer"), ("GALAXY_PHONE_GYRO_SENSITIVITY", "phone_gyro_sensitivity"),
     ("GALAXY_PHONE_INVERT_POINTER_X", "phone_invert_pointer_x"),
     ("GALAXY_PHONE_INVERT_POINTER_Y", "phone_invert_pointer_y"), ("GALAXY_PHONE_SHAKE", "phone_shake"),
+    ("GALAXY_PHONE_TILT", "phone_tilt"),
     ("GALAXY_PHONE_SHAKE_SENSITIVITY", "phone_shake_sensitivity"),
     ("GALAXY_AUDIO_SPEAKERS", "audio_speakers"), ("GALAXY_BUTTON_ICONS", "button_icons"),
     ("GALAXY_MENU_TEXT_SIZE", "menu_text_size"), ("GALAXY_FOCUS_LOSS", "focus_loss"),

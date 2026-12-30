@@ -184,6 +184,21 @@ void host_controls_and_device_motion() {
     host.advance(); result = engine.sample(frame, host);
     check(result.input.shake && result.input.lean[1] > 0.25f, "device sensors shake and steer without a controller");
 
+    // Tilt steering on Stick (phone_tilt=0): the host gives no up of the device's, and the on-screen stick steers. With an
+    // up the tilt has the lean, whatever the stick says.
+    for (const auto section : {tilt::Section::StarBall, tilt::Section::Ray}) {
+        LiveControlsEngine by_stick; Host touch;
+        LiveControlsFrame held{config}; held.window_focused = true; held.tilt_section = section;
+        held.extra.stick_x = 1.0f;
+        for (int i = 0; i < 30; ++i) { touch.advance(); result = by_stick.sample(held, touch); }
+        const auto stick_lean = result.input.lean;
+        check(stick_lean[0] > 0.25f && !result.gestures_by_motion, "with no up of the device's the on-screen stick steers");
+        LiveControlsEngine by_tilt; Host device;
+        held.device_up = &up;
+        for (int i = 0; i < 30; ++i) { device.advance(); result = by_tilt.sample(held, device); }
+        check(result.input.lean[0] < 0.05f && result.gestures_by_motion, "with one the device's tilt has the lean, not the stick");
+    }
+
     // A mouse pointer and a stick's stay on in a tilt section.
     for (const auto section : {tilt::Section::StarBall, tilt::Section::Ray}) {
         LiveControlsEngine pointing; Host mouse;

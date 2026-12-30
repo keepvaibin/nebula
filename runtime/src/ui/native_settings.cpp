@@ -1607,6 +1607,7 @@ void adjust_native_setting_unlogged(int delta) {
         case ControlsRow::PhoneGyroSensitivity:
         case ControlsRow::PhoneInvertX:
         case ControlsRow::PhoneInvertY:
+        case ControlsRow::PhoneTilt:
         case ControlsRow::PhoneShake:
         case ControlsRow::PhoneShakeSensitivity: {
             (void)ui::change_phone_motion(info.kind, s_runtime_draft, delta);
@@ -8222,6 +8223,8 @@ std::string controls_row_text(const ControlsRowInfo& info, const std::vector<gal
         return "RECENTER";
     case ControlsRow::PhoneInvertY:
         return std::string("INVERT POINTER Y: ") + on_off(s_runtime_draft.phone_invert_pointer_y);
+    case ControlsRow::PhoneTilt:
+        return std::string("TILT STEERING: ") + (s_runtime_draft.phone_tilt ? "MOTION" : "STICK");
     case ControlsRow::PhoneShake:
         return std::string("MOTION SHAKE: ") + (s_runtime_draft.phone_shake ? "SHAKE TO SPIN" : "OFF");
     case ControlsRow::PhoneShakeSensitivity:
@@ -9828,6 +9831,9 @@ NativeSettingsView build_native_settings_view() {
                 case ControlsRow::CoStar: view.help = "A SECOND PLAYER HELPS WITH A CONTROLLER OR A MOUSE"; break;
                 case ControlsRow::PhonePointer:
                     view.help = "AIM THE STAR POINTER BY MOVING THE DEVICE, OR BY TOUCH";
+                    break;
+                case ControlsRow::PhoneTilt:
+                    view.help = "STEER STAR BALLS AND RAYS BY TILTING THE DEVICE, OR WITH THE ON-SCREEN STICK";
                     break;
                 case ControlsRow::PhoneShake: view.help = "SHAKE THE DEVICE TO SPIN"; break;
                 case ControlsRow::MouseShake: view.help = "SHAKE THE MOUSE OR PEN BACK AND FORTH TO SPIN"; break;

@@ -92,6 +92,7 @@ phone_gyro_pointer	runtime	phone_gyro_pointer	bool	0|1	0	Controls	PhonePointer	n
 phone_gyro_sensitivity	runtime	phone_gyro_sensitivity	float	0.200000003..5/0.100000001	1	Controls	PhoneGyroSensitivity	now	-	y	-	Android playing by touch; the gyro pointer on	Gyro sensitivity
 phone_invert_pointer_x	runtime	phone_invert_pointer_x	bool	0|1	0	Controls	PhoneInvertX	now	-	y	-	Android playing by touch; the gyro pointer on	Invert pointer left/right
 phone_invert_pointer_y	runtime	phone_invert_pointer_y	bool	0|1	0	Controls	PhoneInvertY	now	-	y	-	Android playing by touch; the gyro pointer on	Invert pointer up/down
+phone_tilt	runtime	phone_tilt	bool	0|1	1	Controls	PhoneTilt	now	-	y	-	Android playing by touch; an accelerometer	Tilt steering
 phone_shake	runtime	phone_shake	bool	0|1	1	Controls	PhoneShake	now	-	y	-	Android playing by touch; an accelerometer	Motion shake
 phone_shake_sensitivity	runtime	phone_shake_sensitivity	int	1..5	3	Controls	PhoneShakeSensitivity	now	-	y	-	Android playing by touch; an accelerometer	Shake sensitivity
 audio_master_gain	runtime	audio.master	float	0..2/0.0500000007	1	Audio	AudioMaster	now	-	y	y	the engine accepts up to 4 in a file	Master

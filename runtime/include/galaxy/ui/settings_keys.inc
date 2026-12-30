@@ -154,6 +154,7 @@ SETTING_RUNTIME(PhoneGyroPointer, phone_gyro_pointer, "phone_gyro_pointer", Bool
 SETTING_RUNTIME(PhoneGyroSensitivity, phone_gyro_sensitivity, "phone_gyro_sensitivity", Number(0.2f, 5.0f, 0.1f), Controls, PhoneGyroSensitivity, Now, "-y-", "Gyro sensitivity", "Android playing by touch; the gyro pointer on")
 SETTING_RUNTIME(PhoneInvertPointerX, phone_invert_pointer_x, "phone_invert_pointer_x", Bool(), Controls, PhoneInvertX, Now, "-y-", "Invert pointer left/right", "Android playing by touch; the gyro pointer on")
 SETTING_RUNTIME(PhoneInvertPointerY, phone_invert_pointer_y, "phone_invert_pointer_y", Bool(), Controls, PhoneInvertY, Now, "-y-", "Invert pointer up/down", "Android playing by touch; the gyro pointer on")
+SETTING_RUNTIME(PhoneTilt, phone_tilt, "phone_tilt", Bool(), Controls, PhoneTilt, Now, "-y-", "Tilt steering", "Android playing by touch; an accelerometer")
 SETTING_RUNTIME(PhoneShake, phone_shake, "phone_shake", Bool(), Controls, PhoneShake, Now, "-y-", "Motion shake", "Android playing by touch; an accelerometer")
 SETTING_RUNTIME(PhoneShakeSensitivity, phone_shake_sensitivity, "phone_shake_sensitivity", Whole(1u, 5u, 1u), Controls, PhoneShakeSensitivity, Now, "-y-", "Shake sensitivity", "Android playing by touch; an accelerometer")
 SETTING_RUNTIME(AudioMaster, audio.master, "audio_master_gain", Gain(), Audio, AudioMaster, Now, "-yy", "Master", "the engine accepts up to 4 in a file")

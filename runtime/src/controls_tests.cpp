@@ -2502,27 +2502,30 @@ void test_device_motion() {
     // The phone's motion rows, by what it has and what is on.
     {
         galaxy::RuntimeSettings phone;
-        expect(!phone.phone_gyro_pointer && phone.phone_shake && phone.phone_shake_sensitivity == 3u,
-               "by default the phone's pointer does not move by itself, and shaking spins as before");
+        expect(!phone.phone_gyro_pointer && phone.phone_tilt && phone.phone_shake && phone.phone_shake_sensitivity == 3u,
+               "by default the phone's pointer does not move by itself, and tilting steers and shaking spins as before");
         const auto rows_of = [&phone](bool gyroscope, bool accelerometer) {
             return galaxy::ui::phone_motion_rows(phone, gyroscope, accelerometer);
         };
-        expect(rows_of(true, true) == std::vector<ControlsRow>{ControlsRow::PhonePointer, ControlsRow::PhoneShake,
-                                                              ControlsRow::PhoneShakeSensitivity},
-               "pointer off: its switch and the shake's rows");
-        expect(rows_of(false, true).size() == 2u && rows_of(false, false).empty(), "rows only for sensors the device has");
+        expect(rows_of(true, true) == std::vector<ControlsRow>{ControlsRow::PhonePointer, ControlsRow::PhoneTilt,
+                                                              ControlsRow::PhoneShake, ControlsRow::PhoneShakeSensitivity},
+               "pointer off: its switch, the tilt's row and the shake's");
+        expect(rows_of(false, true).size() == 3u && rows_of(false, false).empty(), "rows only for sensors the device has");
         expect(galaxy::ui::change_phone_motion(ControlsRow::PhonePointer, phone, 1) && phone.phone_gyro_pointer &&
                    has(rows_of(true, true), ControlsRow::PhoneGyroSensitivity) && has(rows_of(true, true), ControlsRow::PhoneInvertY),
                "pointer on: its sensitivity and invert");
         expect(rows_of(true, true) == std::vector<ControlsRow>{ControlsRow::PhonePointer, ControlsRow::PhoneGyroSensitivity,
                                                               ControlsRow::PhoneInvertX, ControlsRow::PhoneInvertY,
-                                                              ControlsRow::PhoneRecentre, ControlsRow::PhoneShake,
-                                                              ControlsRow::PhoneShakeSensitivity},
+                                                              ControlsRow::PhoneRecentre, ControlsRow::PhoneTilt,
+                                                              ControlsRow::PhoneShake, ControlsRow::PhoneShakeSensitivity},
                "pointer on: left/right, up/down and Recenter (GitHub 149)");
         expect(!phone.phone_invert_pointer_x && galaxy::ui::change_phone_motion(ControlsRow::PhoneInvertX, phone, 1) &&
                    phone.phone_invert_pointer_x && !phone.phone_invert_pointer_y,
                "left/right is off at first and inverts by itself");
         expect(!galaxy::ui::change_phone_motion(ControlsRow::PhoneRecentre, phone, 1), "Recenter changes no setting");
+        expect(galaxy::ui::change_phone_motion(ControlsRow::PhoneTilt, phone, 1) && !phone.phone_tilt && phone.phone_shake,
+               "tilt steering goes to the stick and leaves the shake");
+        expect(galaxy::ui::change_phone_motion(ControlsRow::PhoneTilt, phone, -1) && phone.phone_tilt, "and back to motion");
         (void)galaxy::ui::change_phone_motion(ControlsRow::PhoneShake, phone, 1);
         expect(!phone.phone_shake && phone.phone_gyro_pointer && !has(rows_of(true, true), ControlsRow::PhoneShakeSensitivity),
                "shake off leaves the aim");
