@@ -2705,7 +2705,10 @@ std::uint64_t RendererVk::present_id_back(unsigned back) const noexcept {
 // sooner than this, after the last one's call. Judged against the present period or the one the pacer held the presents
 // to (`held`, clock ticks), where longer.
 void RendererVk::judge_presents_in_flight(std::int64_t wait_start, std::int64_t wait_end, std::int64_t held, unsigned back) {
-    if (last_present_call_qpc_ == 0) {
+    // Not in the start or a load: pipelines made then hold the presents as a slow display would, and a depth taken from
+    // them stayed for good, a refresh more on every picture in play.
+    if (last_present_call_qpc_ == 0 || !g_start_over.load(std::memory_order_relaxed) ||
+        g_step_clock_held.load(std::memory_order_relaxed)) {
         return;
     }
     const unsigned depth = presents_in_flight_.depth();

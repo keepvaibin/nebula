@@ -1458,7 +1458,8 @@ int64_t next_frame_start(int64_t start_ns, std::chrono::nanoseconds period) {
     previous_ns = start_ns;
     const int64_t next_ns = phase.next_start(start_ns, work_ns, period.count(), display_refresh(),
                                              galaxy::render::g_in_between_on.load(std::memory_order_relaxed),
-                                             galaxy::render::g_step_clock_held.load(std::memory_order_relaxed));
+                                             galaxy::render::g_step_clock_held.load(std::memory_order_relaxed) ||
+                                                 !galaxy::render::g_start_over.load(std::memory_order_relaxed));
     galaxy::render::g_step_slewing.store(phase.slewing(), std::memory_order_relaxed);
     galaxy::render::g_step_paced.store(phase.locked(), std::memory_order_relaxed);
     // Each change that lasted a second, the first 40 of a run: what a player's log says of an uneven game.
@@ -1472,7 +1473,7 @@ int64_t next_frame_start(int64_t start_ns, std::chrono::nanoseconds period) {
         said = phase.state();
         static constexpr const char* kWhy[] = {"follows the display", "keeps its own time: the display's refreshes are not known",
                                                "keeps its own time: the display's rate is no multiple of 60",
-                                               "keeps its own time for ten seconds: refreshes were missed again and again",
+                                               "keeps its own time for up to ten seconds: refreshes were missed again and again",
                                                "keeps its own time: a step takes most of a frame", "is starting"};
         char text[160];
         std::snprintf(text, sizeof(text), "the step clock %s (step %.1f ms, room %.1f ms)", kWhy[static_cast<std::size_t>(said)],
@@ -3926,6 +3927,7 @@ void svc_submit_frame(void*, NebulaFrameList* list) {
         // (a test's setup, which needs the scene and its sequences going) holds it until it is done.
         gSceneBegins.fetch_add(1, std::memory_order_relaxed);
         if (!galaxy::extensions::holds_menus()) galaxy::render::native_settings_reopen_held();
+        galaxy::render::g_start_over.store(true, std::memory_order_relaxed);
         end_boot_fast("first 3D scene");
         if (!gStartDone) note_start_done();
     }

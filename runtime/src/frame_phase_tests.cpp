@@ -137,13 +137,26 @@ void test_falls_back() {
     expect(phase.plain() && !phase.locked() && missed == start + kFrame && misses == FramePhase::kMissesKept + 1,
            "missed again and again: plain pacing at once");
     start = missed;
-    for (int i = 0; i < FramePhase::kPlainFrames - 2; ++i) {
+    for (int i = 0; i < FramePhase::kCalmFrames - 1; ++i) {
         const std::int64_t next = phase.next_start(start, 3'000'000, kFrame, display, false);
         expect(next == start + kFrame, "plain frames keep the plain period");
         start = next;
     }
-    for (int i = 0; i < 4; ++i) start = phase.next_start(start, 3'000'000, kFrame, display, false);
-    expect(!phase.plain(), "the phase comes back after its pause");
+    expect(phase.plain(), "plain until enough frames in a row stayed within the budget");
+    start = phase.next_start(start, 3'000'000, kFrame, display, false);
+    expect(!phase.plain() && phase.locked(), "the phase comes back once the work is calm again");
+    // Work whose length is not known says nothing: the whole pause.
+    FramePhase unknown;
+    std::int64_t at_unknown = 1'000'000;
+    for (int i = 0; i < 400 && !unknown.plain(); ++i) {
+        at_unknown = unknown.next_start(at_unknown, i < 200 ? 3'000'000 : 3'500'000 + (i - 200) * 1'600'000, kFrame, display, false);
+    }
+    expect(unknown.plain(), "missed again and again");
+    int pause = 0;
+    for (; pause < 2 * FramePhase::kPlainFrames && unknown.plain(); ++pause) {
+        at_unknown = unknown.next_start(at_unknown, 0, kFrame, display, false);
+    }
+    expect(pause == FramePhase::kPlainFrames, "with no work known the pause is the whole one");
 
     // R-008: with in-between pictures a step past its budget misses no refresh (its pictures start later, the display
     // lead takes it): the phase stays, the budget rises to it.

@@ -38,6 +38,11 @@ std::int64_t FramePhase::start_from(std::int64_t last_start_ns, std::int64_t wor
     // moment against its step's (R-008: a plain stretch let the step's place wander, then jump at its end).
     miss_frames_ = std::max(0, miss_frames_ - 1);
     if (plain_frames_ != 0) --plain_frames_;
+    if (work_ns > budget_ns_) {
+        calm_frames_ = 0;
+    } else if (work_ns > 0 && plain_frames_ != 0 && ++calm_frames_ >= kCalmFrames) {
+        plain_frames_ = 0;
+    }
     if (work_ns > budget_ns_ && !in_between && !loading) {
         miss_frames_ += kMissFrames;
         if (miss_frames_ > kMissesKept * kMissFrames) {

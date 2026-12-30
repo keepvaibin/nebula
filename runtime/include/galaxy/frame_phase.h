@@ -25,8 +25,10 @@ public:
     static constexpr std::int64_t kSlewNs = 500'000;
     // A frame past its budget has missed its refresh (in-between pictures off). One alone keeps the phase, its budget raised
     // at once: ten seconds of plain pacing after each let the steps drift across the refreshes, which missed more. More than
-    // kMissesKept with fewer than kMissFrames frames for each: plain pacing for kPlainFrames.
+    // kMissesKept with fewer than kMissFrames frames for each: plain pacing for kPlainFrames, or until kCalmFrames in a row
+    // stayed within the budget (another program's burst on the processor is over in a second).
     static constexpr int kPlainFrames = 600;
+    static constexpr int kCalmFrames = 120;
     static constexpr int kMissFrames = 60;
     static constexpr int kMissesKept = 4;
     // With in-between pictures the budget's rise a step at most: 0.24 ms a second.
@@ -68,6 +70,7 @@ private:
                                           const std::optional<DisplayRefresh>& refresh, bool in_between, bool loading) noexcept;
     std::int64_t budget_ns_ = 8'000'000;
     int plain_frames_ = 0;
+    int calm_frames_ = 0;  // plain: the frames in a row whose known work stayed within the budget
     int miss_frames_ = 0;  // kMissFrames up a missed frame, one down a frame
     State state_ = State::Starting;
     bool slewing_ = false;

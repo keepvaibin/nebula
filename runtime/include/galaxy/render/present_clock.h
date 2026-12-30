@@ -97,6 +97,9 @@ inline std::atomic<int> g_load_end_pending{0};
 // catch_up_limit): a closed wipe covers the screen, a scene loads, or a load's end is not yet shown. Set by the host's
 // frame wait each step, read by the display clocks (platform/sdl, platform/apple display_clock).
 inline std::atomic<bool> g_step_clock_held{false};
+// The game has shown its first 3-D scene (the host's svc_submit_frame). Until then the start prepares pipelines and reads
+// files: its late pictures say nothing of the display or of the work in play.
+inline std::atomic<bool> g_start_over{false};
 // The display lead's and the presentation times' depth's moment to move (brief AD: only where no motion is on screen to
 // follow): 1 while a closed wipe covers the screen or a scene loads, 0 in play, -1 neither told (a test, a game that never
 // tells). The `[display-lead]` line carries it (covered=0/1).
