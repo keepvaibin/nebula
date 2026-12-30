@@ -6,8 +6,11 @@
 #include "galaxy/crash_report.h"
 #include "galaxy/test_temp.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -202,6 +205,59 @@ std::vector<std::uint8_t> cooked_movie(std::uint32_t frames) {
         put(0x40u + f * 16u + 8u, static_cast<std::uint32_t>(jpeg.size()));
         std::memcpy(out.data() + at, jpeg.data(), jpeg.size());
     }
+    return out;
+}
+
+// Twelve 16x16 AV1 frames of one grey each, 40 + 16 * its number, a key frame every four (ffmpeg's geq through libaom).
+constexpr std::uint8_t kAv1Frames[] = {
+    0x12, 0x00, 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x01, 0x9F, 0xF9, 0xB5, 0xF2, 0x00, 0x80, 0x32, 0x0F, 0x10, 0x00, 0x87,
+    0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x3E, 0xF3, 0x07, 0x17, 0x80, 0x12, 0x00, 0x32, 0x13, 0x30, 0x03, 0x80,
+    0x80, 0x00, 0x00, 0x46, 0x93, 0x80, 0x00, 0x02, 0x00, 0x00, 0x20, 0x00, 0x19, 0x38, 0xC5, 0xEE, 0x12, 0x00, 0x32,
+    0x13, 0x30, 0x04, 0xC1, 0x00, 0x02, 0x00, 0x46, 0x93, 0x80, 0x00, 0x02, 0x00, 0x00, 0x20, 0x00, 0x1B, 0x66, 0xF5,
+    0x5E, 0x12, 0x00, 0x32, 0x13, 0x30, 0x06, 0xC2, 0x04, 0x04, 0x00, 0x46, 0x93, 0x80, 0x00, 0x02, 0x00, 0x00, 0x20,
+    0x00, 0x1E, 0x62, 0x86, 0x68, 0x12, 0x00, 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x01, 0x9F, 0xF9, 0xB5, 0xF2, 0x00, 0x80,
+    0x32, 0x0E, 0x10, 0x00, 0x88, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x3E, 0xF3, 0x11, 0xB8, 0x12, 0x00, 0x32,
+    0x13, 0x30, 0x03, 0x80, 0x80, 0x00, 0x00, 0x7A, 0x4E, 0x00, 0x00, 0x08, 0x00, 0x00, 0x80, 0x00, 0x00, 0x03, 0xC8,
+    0x7C, 0x12, 0x00, 0x32, 0x13, 0x30, 0x04, 0xC1, 0x00, 0x02, 0x00, 0x7A, 0x4E, 0x00, 0x00, 0x08, 0x00, 0x00, 0x80,
+    0x00, 0x00, 0x10, 0x78, 0x20, 0x12, 0x00, 0x32, 0x13, 0x30, 0x06, 0xC2, 0x04, 0x04, 0x00, 0x7A, 0x4E, 0x00, 0x00,
+    0x08, 0x00, 0x00, 0x80, 0x00, 0x00, 0x27, 0x37, 0x48, 0x12, 0x00, 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x01, 0x9F, 0xF9,
+    0xB5, 0xF2, 0x00, 0x80, 0x32, 0x0E, 0x10, 0x00, 0x88, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x3E, 0xE6, 0xB6,
+    0x18, 0x12, 0x00, 0x32, 0x13, 0x30, 0x03, 0x80, 0x80, 0x00, 0x00, 0x46, 0x93, 0x80, 0x00, 0x02, 0x00, 0x00, 0x20,
+    0x00, 0x19, 0x38, 0xC6, 0x12, 0x12, 0x00, 0x32, 0x13, 0x30, 0x04, 0xC1, 0x00, 0x02, 0x00, 0x46, 0x93, 0x80, 0x00,
+    0x02, 0x00, 0x00, 0x20, 0x00, 0x1B, 0x66, 0xF5, 0xC2, 0x12, 0x00, 0x32, 0x13, 0x30, 0x06, 0xC2, 0x04, 0x04, 0x00,
+    0x46, 0x93, 0x80, 0x00, 0x02, 0x00, 0x00, 0x20, 0x00, 0x1E, 0x62, 0x87, 0x68};
+constexpr std::array<std::uint32_t, 12> kAv1Sizes{31, 23, 23, 23, 30, 23, 23, 23, 30, 23, 23, 23};
+// They as a cooked movie of 30 frames a second, the units of the frames `broken` names ones no decoder takes.
+std::vector<std::uint8_t> av1_movie(const std::function<bool(std::uint32_t)>& broken) {
+    const auto frames = static_cast<std::uint32_t>(kAv1Sizes.size());
+    std::vector<std::uint8_t> out(0x40u + frames * 16u, 0);
+    const auto put = [&out](std::size_t at, std::uint32_t value) { std::memcpy(out.data() + at, &value, 4); };
+    std::memcpy(out.data(), "NMOV", 4);
+    put(4, frames);
+    const float rate = 30.0f;
+    std::memcpy(out.data() + 8, &rate, 4);
+    put(16, 0x40u);
+    put(20, 16);
+    put(24, 16);
+    put(0x24, 1);
+    const std::uint8_t* unit = kAv1Frames;
+    std::uint32_t largest = 0;
+    for (std::uint32_t f = 0; f < frames; ++f) {
+        const std::size_t at = out.size();
+        const std::uint32_t padded = (kAv1Sizes[f] + 31u) / 32u * 32u;
+        largest = std::max(largest, padded);
+        out.resize(at + padded, 0);
+        put(0x40u + f * 16u, static_cast<std::uint32_t>(at));
+        put(0x40u + f * 16u + 4u, padded);
+        put(0x40u + f * 16u + 8u, kAv1Sizes[f]);
+        if (broken(f)) {
+            std::memset(out.data() + at, 0xFF, kAv1Sizes[f]);  // an OBU whose size never ends: refused
+        } else {
+            std::memcpy(out.data() + at, unit, kAv1Sizes[f]);
+        }
+        unit += kAv1Sizes[f];
+    }
+    put(12, largest);
     return out;
 }
 
@@ -402,6 +458,102 @@ const MovieFrame* frame_shown(MoviePlayback& playback, const MovieFrameMark& mar
 }
 #endif
 
+// A .nmov read late has frames to catch up on, and one of a mod may not decode at all: the disc's own film shows until the
+// replacement has a picture, and an AV1 replacement starts at the last key frame before the place asked for.
+void test_replacement_catches_up() {
+    std::vector<bool> keys;
+    const std::uint8_t* unit = kAv1Frames;
+    for (const std::uint32_t size : kAv1Sizes) {
+        keys.push_back(movie_av1_starts_at(unit, size));
+        expect(!movie_av1_starts_at(unit, 3u), "a unit cut short starts nothing");
+        unit += size;
+    }
+    expect(keys == std::vector<bool>({true, false, false, false, true, false, false, false, true, false, false, false}),
+           "AV1's key frames are found");
+#if defined(_WIN32)
+    std::vector<std::unique_ptr<std::vector<std::uint8_t>>> buffers;
+    std::mutex buffers_mutex;
+    const auto stager = [&](std::uint64_t size) {
+        const std::lock_guard<std::mutex> lock(buffers_mutex);
+        buffers.push_back(std::make_unique<std::vector<std::uint8_t>>(size));
+        TextureBackend::UploadChunk chunk{};
+        chunk.cpu_base = buffers.back()->data();
+        chunk.size = size;
+        return chunk;
+    };
+    const std::vector<std::uint8_t> disc = cooked_movie(12);
+    MovieFrameMark mark{};
+    const char name[] = "/MovieData/Late.thp";
+    std::memcpy(mark.name.data(), name, sizeof(name));
+    mark.frame_rate = 30.0f;
+    mark.data = disc.data();
+    mark.size = disc.size();
+    mark.width = 16;
+    mark.height = 16;
+    const std::filesystem::path root = galaxy::test_temp_path("nebula-movie-late");
+    const auto play = [&](const std::vector<std::uint8_t>& replacement, std::int32_t frame, const auto& check) {
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root);
+        std::ofstream(root / "Late.nmov", std::ios::binary)
+            .write(reinterpret_cast<const char*>(replacement.data()), static_cast<std::streamsize>(replacement.size()));
+        MoviePlayback playback;
+        playback.configure({root}, stager);
+        mark.frame = frame;
+        check(playback);
+        playback.shutdown();
+        std::filesystem::remove_all(root);
+    };
+    const auto grey = [](const MovieFrame* shown) {
+        return shown != nullptr && shown->staging ? int{shown->staging->cpu_base[shown->offsets[0]]} : -1;
+    };
+    // No picture of the replacement decodes: the disc's film (grey 128) from its first picture to the last call.
+    std::vector<std::uint8_t> refused = cooked_movie(12);
+    const CookedMovieIndex index = index_cooked_movie(refused.data(), refused.size());
+    for (std::uint32_t f = 0; f < index.frames; ++f) std::memset(refused.data() + index.frame(f).at, 0, index.frame(f).video);
+    play(refused, 0, [&](MoviePlayback& playback) {
+        expect(frame_shown(playback, mark) != nullptr, "the disc's film plays while the replacement is read");
+        bool there = true;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        for (int after = 0; after < 40 && std::chrono::steady_clock::now() < deadline;) {
+            mark.frame = (mark.frame + 1) % 12;
+            there &= grey(playback.frame(mark)) == 128;
+            after += playback.stats().cooked_failed != 0u ? 1 : 0;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        expect(playback.stats().opened == 1u && playback.stats().cooked_failed != 0u, "the replacement was tried and refused");
+        expect(there, "a replacement with no picture leaves the disc's film on the screen");
+    });
+    // Asked for frame 9 first, with every frame before the key frame at 8 broken: only a start at 8 shows it.
+    if (movie_av1_supported()) {
+        play(av1_movie([](std::uint32_t f) { return f < 8u; }), 9, [&](MoviePlayback& playback) {
+            int seen = -1;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (seen != 184 && std::chrono::steady_clock::now() < deadline) {
+                seen = grey(playback.frame(mark));
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            expect(seen == 184, "a late start: frame 9 through the key frame at 8 alone");
+            expect(playback.stats().cooked_failed == 0u, "and no frame before it was tried");
+        });
+        // Every frame in turn, and back: each is its own grey.
+        play(av1_movie([](std::uint32_t) { return false; }), 0, [&](MoviePlayback& playback) {
+            bool right = true;
+            for (const std::int32_t wanted : {0, 1, 2, 3, 4, 5, 11, 6, 2, 9, 0}) {
+                mark.frame = wanted;
+                int seen = -1;
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                while (std::abs(seen - (40 + 16 * wanted)) > 1 && std::chrono::steady_clock::now() < deadline) {
+                    seen = grey(playback.frame(mark));
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                right &= std::abs(seen - (40 + 16 * wanted)) <= 1;
+            }
+            expect(right, "AV1 frames in turn, ahead and back show themselves");
+        });
+    }
+#endif
+}
+
 // The movie thread may be done with the job before the call that gave it comes back: even then the decoder ends there.
 void test_ended_in_the_job() {
     struct Decoder {
@@ -598,6 +750,7 @@ int main() {
     test_index();
     test_ended_in_the_job();
     test_movie_thread();
+    test_replacement_catches_up();
     test_overtaken();
     if (failures == 0) std::cout << "movie playback tests passed\n";
     return failures == 0 ? 0 : 1;

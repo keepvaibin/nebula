@@ -863,6 +863,34 @@ CookedMovieIndex index_cooked_movie(const std::uint8_t* data, std::uint64_t size
     return index;
 }
 
+bool movie_av1_starts_at(const std::uint8_t* unit, std::size_t size) noexcept {
+    // The unit's OBUs (AV1 5.3): a header byte (type in bits 3 to 6, an extension byte with bit 2, its size after it with
+    // bit 1), and the first frame header's first bits (5.9.2): show_existing_frame, frame_type (0: key), show_frame.
+    bool sequence = false;
+    for (std::size_t at = 0; at < size;) {
+        const std::uint8_t header = unit[at++];
+        const unsigned type = (header >> 3u) & 15u;
+        if ((header & 4u) != 0u) ++at;
+        std::uint64_t length = 0;
+        if ((header & 2u) != 0u) {
+            bool more = true;
+            for (unsigned shift = 0; more && shift < 56u; shift += 7u) {
+                if (at >= size) return false;
+                more = (unit[at] & 0x80u) != 0u;
+                length |= std::uint64_t{unit[at++] & 0x7Fu} << shift;
+            }
+            if (more) return false;
+        } else {
+            length = at < size ? size - at : 0u;
+        }
+        if (length > size - std::min(at, size)) return false;
+        if (type == 1u) sequence = true;
+        if (type == 3u || type == 6u) return sequence && length != 0u && (unit[at] & 0xF0u) == 0x10u;
+        at += static_cast<std::size_t>(length);
+    }
+    return false;
+}
+
 bool movie_av1_supported() noexcept {
 #if defined(NEBULA_AV1)
     return true;
@@ -906,9 +934,10 @@ public:
     [[nodiscard]] bool open() const noexcept { return context_ != nullptr; }
     // The frame the next unit is.
     [[nodiscard]] std::int32_t next() const noexcept { return next_; }
-    void restart() noexcept {
+    // From frame `at`, a key frame's (movie_av1_starts_at) or the first.
+    void restart(std::int32_t at = 0) noexcept {
         dav1d_flush(context_);
-        next_ = 0;
+        next_ = at;
     }
 
     // Frame next()'s unit in; its picture out into `picture` (the caller unrefs it) on 0. A negative dav1d error, or 1
@@ -968,7 +997,7 @@ private:
 
 // The game's cooked movie on its own thread, in order from where the render thread takes it, wrapping at the end (a
 // looping movie goes on; one that ends costs a frame or two). A JPEG frame stands alone, so a jump is only a new place
-// to start; an AV1 frame needs the ones before it from frame 0 (Av1Frames), so a jump back starts again there.
+// to start; an AV1 frame needs the ones before it from a key frame on (Av1Frames), so a jump starts at the last of those.
 class MoviePlayback::CookedDecoder {
 public:
     // `data`: the disc's movie (the game's store, kept by the game); `owned`: a replacement's bytes, kept by the decoder
@@ -981,8 +1010,6 @@ public:
           data_(owned_.empty() ? data : owned_.data()), replacement_(replacement), stager_(std::move(stager)) {
         thread_ = std::thread([this] { run(); });
     }
-    // The bytes it plays (the mark's data, or its own).
-    [[nodiscard]] const std::uint8_t* data() const noexcept { return data_; }
     ~CookedDecoder() {
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -1209,13 +1236,24 @@ private:
     static constexpr std::int32_t kPassed = -1001;   // decode_av1: a jump came while it caught up, and the frame is not needed
 
 #if defined(NEBULA_AV1)
-    // Frame `frame` of an AV1 movie into the planes: from frame 0 again when it is behind the decoder's place, the frames
-    // between decoded and dropped. 0, kStopped, kPassed, or the error (a frame of another size or form than the header's: -2).
+    // The last frame from `frame` back to `least` that a decoder can start at; `least` when there is none.
+    [[nodiscard]] std::int32_t av1_start(std::int32_t frame, std::int32_t least) const noexcept {
+        for (; frame > least; --frame) {
+            const NebulaMovieFrame entry = index_.frame(static_cast<std::uint32_t>(frame));
+            if (movie_av1_starts_at(data_ + entry.at, entry.video)) break;
+        }
+        return frame;
+    }
+
+    // Frame `frame` of an AV1 movie into the planes: from the last key frame before it when that is ahead of the decoder's
+    // place or the frame is behind it, the frames between decoded and dropped. 0, kStopped, kPassed, or the error (a frame of
+    // another size or form than the header's: -2).
     std::int32_t decode_av1(Av1Frames& av1, std::int32_t frame, std::uint64_t generation, std::uint8_t* base,
                             const std::array<std::uint64_t, 3>& offsets, const std::array<std::uint32_t, 3>& pitches,
                             std::uint8_t& chroma_siting) {
-        if (frame < av1.next()) {
-            av1.restart();
+        if (frame != av1.next()) {
+            const std::int32_t least = frame < av1.next() ? 0 : av1.next();
+            if (const std::int32_t start = av1_start(frame, least); start != av1.next()) av1.restart(start);
         }
         for (;;) {
             const std::int32_t at = av1.next();
@@ -1223,7 +1261,7 @@ private:
             const NebulaMovieFrame entry = index_.frame(static_cast<std::uint32_t>(at));
             const int result = av1.decode(data_ + entry.at, entry.video, picture);
             if (result < 0) {
-                av1.restart();  // the next frame asked for starts clean at 0
+                av1.restart();  // the next frame asked for starts clean
                 return result;
             }
             if (at == frame) {
@@ -1471,11 +1509,13 @@ void MoviePlayback::retire(std::unique_ptr<D> decoder) noexcept {
 void MoviePlayback::close() noexcept {
     if (decoder_) decoder_->add_stats(retired_);
     if (cooked_) cooked_->add_stats(retired_);
+    if (loose_) loose_->add_stats(retired_);
     retire(std::move(decoder_));
     retire(std::move(cooked_));
+    retire(std::move(loose_));
     cooked_data_ = nullptr;
     loose_rate_ = 0.0f;
-    loose_active_ = false;
+    loose_shown_ = false;
     loose_pending_ = false;
     resolving_ = false;
     ++opening_;
@@ -1553,22 +1593,15 @@ void MoviePlayback::take_loose(const std::string& name) {
         std::cerr << "[movie] " << name << " -> " << galaxy::path_text(file) << ": not a movie this build plays\n";
         return;
     }
-    if (cooked_) {
-        cooked_->add_stats(retired_);
-        retire(std::move(cooked_));
-    }
-    cooked_shown_ = {};
     loose_rate_ = index.frame_rate;
-    cooked_ = std::make_unique<CookedDecoder>(name, std::move(index), nullptr, std::move(bytes), true, stager_);
-    cooked_data_ = cooked_->data();
-    loose_active_ = true;
+    loose_ = std::make_unique<CookedDecoder>(name, std::move(index), nullptr, std::move(bytes), true, stager_);
     ++opened_;
     std::cerr << "[movie] " << name << " -> " << galaxy::path_text(file) << "\n";
 }
 
 const MovieFrame* MoviePlayback::frame(const MovieFrameMark& mark, double present_seconds, double refresh_hz) {
     if (mark.frame == MovieFrameMark::kNone) {
-        if (!current_name_.empty() || cooked_) close();
+        if (!current_name_.empty() || cooked_ || loose_) close();
         return nullptr;
     }
     const std::string name(mark.name.data(), strnlen(mark.name.data(), mark.name.size()));
@@ -1580,7 +1613,7 @@ const MovieFrame* MoviePlayback::frame(const MovieFrameMark& mark, double presen
     }
     if (resolving_) resolve(name, mark.frame_rate);
     if (loose_pending_) take_loose(name);
-    if (mark.data != nullptr && mark.data != cooked_data_ && stager_ && !loose_active_) {
+    if (mark.data != nullptr && mark.data != cooked_data_ && stager_ && !loose_shown_) {
         if (cooked_) cooked_->add_stats(retired_);
         retire(std::move(cooked_));
         cooked_shown_ = {};
@@ -1617,17 +1650,26 @@ const MovieFrame* MoviePlayback::frame(const MovieFrameMark& mark, double presen
             return &shown_;
         }
     }
-    if (cooked_ == nullptr) {
-        return nullptr;
-    }
-    // A replacement's frame at the game movie's time.
-    const std::int32_t at = loose_active_ && mark.frame_rate > 0.0f && loose_rate_ > 0.0f
-                                ? static_cast<std::int32_t>(std::floor(static_cast<double>(wanted) * loose_rate_ / mark.frame_rate + 1e-6))
-                                : wanted;
-    const std::int32_t frame = cooked_->wrap(at);
-    if (!cooked_shown_.staging || cooked_shown_.frame != frame) {
+    if (loose_ != nullptr) {
+        // The replacement's frame at the game movie's time. The disc's own plays until the first is there: a replacement read
+        // late has frames to catch up on, and one that never decodes leaves the disc's.
+        const std::int32_t frame = loose_->wrap(mark.frame_rate > 0.0f && loose_rate_ > 0.0f
+            ? static_cast<std::int32_t>(std::floor(static_cast<double>(wanted) * loose_rate_ / mark.frame_rate + 1e-6))
+            : wanted);
         MovieFrame next{};
-        if (cooked_->take(frame, next)) {
+        if ((!loose_shown_ || cooked_shown_.frame != frame) && loose_->take(frame, next)) {
+            cooked_shown_ = std::move(next);
+            if (!loose_shown_) {
+                loose_shown_ = true;
+                if (cooked_) cooked_->add_stats(retired_);
+                retire(std::move(cooked_));
+            }
+        }
+    }
+    if (cooked_ != nullptr) {
+        const std::int32_t frame = cooked_->wrap(wanted);
+        MovieFrame next{};
+        if ((!cooked_shown_.staging || cooked_shown_.frame != frame) && cooked_->take(frame, next)) {
             cooked_shown_ = std::move(next);
         }
     }
@@ -1642,6 +1684,7 @@ MoviePlayback::Stats MoviePlayback::stats() const {
     stats.cadence_resyncs += clock_.resyncs();
     if (decoder_) decoder_->add_stats(stats);
     if (cooked_) cooked_->add_stats(stats);
+    if (loose_) loose_->add_stats(stats);
     return stats;
 }
 
