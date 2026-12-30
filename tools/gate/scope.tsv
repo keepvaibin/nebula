@@ -73,6 +73,7 @@ tools/check_sdk_headers.py	build,unit
 tools/check_vertex_stages*.py	build,unit
 tools/check_win7_imports*.py	build,unit
 tools/dev/dev_tools_test.py	build,unit
+tools/retro_phone_test.py	build,unit
 tools/dev/fast_build*.py	build,unit
 tools/nebula_text*.py	build,unit
 tools/release_fps*.py	build,unit
