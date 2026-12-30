@@ -381,6 +381,7 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     sdl::set_menu_context(context == in::PlayContext::Menu && (captured || star_pointer_mode != kStarPointerModeTitle));
     sdl::set_title_screen(star_pointer_mode == kStarPointerModeTitle);
     sdl::set_direct_touch(captured);
+    const in::FingerUse finger_on = in::finger_use(captured, star_pointer_mode);
     const in::tilt::Section section = in::tilt::section_of(tilt_section);
     sdl::InputState state = sdl::take_input_state();
     {
@@ -465,7 +466,8 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     const std::uint64_t now = galaxy::steady_ms();
     const std::uint64_t now_us = galaxy::steady_us();
 
-    // The finger (or the mouse) on the picture: where it is, while it is down and kTouchPointerHoldMs after. The shared
+    // The finger (or the mouse) on the picture: where it is, while it is down and kTouchPointerHoldMs after, on the
+    // screens that give it the pointer (pointer_control.h finger_use). The shared
     // controls take it as the mouse, so it and a controller's gyro, stick and recenter share one pointer.
     static float s_finger_x = 0.0f;
     static float s_finger_y = 0.0f;
@@ -479,10 +481,12 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     };
     float x = 0.0f;
     float y = 0.0f;
-    if (context != in::PlayContext::Menu && state.finger_ms != 0 && now - state.finger_ms <= kTouchPointerHoldMs &&
+    if (state.finger_ms != 0 &&
+        in::finger_places_pointer(finger_on, state.finger_down, now - state.finger_ms, kTouchPointerHoldMs) &&
         project_window_point(state, state.finger_x, state.finger_y, x, y)) {
         if (state.finger_down || state.finger_ms > s_finger_ms) {
-            finger_to(x, y, state.finger_ms);
+            // A finger held still sends no events: its pointer is as fresh as this read.
+            finger_to(x, y, state.finger_down ? now : state.finger_ms);
         }
     }
     // On the target itself, however far off it the fingertip landed: the game's own test decides, with a smaller circle.
@@ -531,8 +535,8 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     static std::uint64_t s_pointer_shown_frame = 0;  // since when the game has had the pointer
     if (state.taps != s_taps) {
         s_taps = state.taps;
-        // In Nebula's menu a touch that held A has pressed already.
-        const bool pressed = captured && s_direct_held_land_ms == state.finger_land_ms;
+        // In Nebula's menu and on the dome's map a touch that held A has pressed already.
+        const bool pressed = s_direct_held_land_ms == state.finger_land_ms;
         if (!pressed && context == in::PlayContext::Menu && project_window_point(state, state.tap_x, state.tap_y, x, y)) {
             finger_to(x, y, now);
             if (!s_pointer_shown) {
@@ -547,16 +551,21 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
         s_tap_press_end_frame = frame + kTapPressFrames;
     }
     const bool tap_pressing = frame < s_tap_press_end_frame;
+    const bool drag_press = in::finger_holds_a(finger_on, state.finger_down, state.finger_moved);
+    if (drag_press) {
+        s_direct_held_land_ms = state.finger_land_ms;
+    }
     // The pointer stays until the press has landed and been let go (Nebula's menu clicks on the release), however
     // slowly the frames come.
     if (s_tap_waiting || frame <= s_tap_press_end_frame) {
         s_finger_ms = now;
     }
-    // A game menu's touch becomes a pointer only after it resolves to a tap: a swipe never hovers buttons along its path.
+    // On a Tap screen a touch becomes a pointer only after it resolves to a tap: a swipe never hovers buttons along its
+    // path. File Select, mission select and the dome's map have the finger's pointer as play has it.
     // Nebula's menu has the finger's pointer while it is down and for kTouchPointerHoldMs after, so it sees the release
     // where the finger left.
     bool finger_shown = s_finger_ms != 0 && now - s_finger_ms <= kTouchPointerHoldMs &&
-        (direct_finger || captured || context != in::PlayContext::Menu ||
+        (direct_finger || captured || context != in::PlayContext::Menu || finger_on != in::FingerUse::Tap ||
          (!state.finger_down && (s_tap_waiting || tap_pressing)));
     // A mouse points wherever it is over the picture, in a menu as in play, for as long as it is there: the pointer of
     // the Windows host, not a finger's.
@@ -757,7 +766,7 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     // Held only for a mouse that points here: a phone's finger is no mouse (Android's pointer capture is a mouse's).
     sdl::set_mouse_look(result.mouse_look && state.mouse_pointer && !given.given);
     in::PlayerInput snapshot = result.input;
-    if (direct_press || tap_pressing) {
+    if (direct_press || drag_press || tap_pressing) {
         snapshot.buttons.a = true;
     }
     if (snapshot.pointer_on && !s_pointer_shown) {

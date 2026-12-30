@@ -1363,6 +1363,54 @@ void test_tilt() {
     expect(!t.update(Section::None, &tilted, 0.0f, 0.0f, false).active && !t.neutral_valid, "leaving resets the neutral");
 }
 
+// What a phone's finger is on each of the game's screens (GitHub 141), every star pointer mode by number.
+void test_finger_on_each_screen() {
+    using Use = FingerUse;
+    constexpr Use kByMode[kStarPointerModeCount] = {
+        Use::Tap,    // 0 HOME menu
+        Use::Tap,    // 1 error window
+        Use::Tap,    // 2 pause menu
+        Use::Tap,    // 3 logo
+        Use::Tap,    // 4 title
+        Use::Hover,  // 5 file select
+        Use::Hover,  // 6 mission select
+        Use::Tap,    // 7 pause menu, galaxy map
+        Use::Tap,    // 8 yes/no
+        Use::Tap,    // 9 picture book
+        Use::Play, Use::Play, Use::Play, Use::Play, Use::Play,  // 10-14 demos
+        Use::Play,   // 15 ray surfing
+        Use::Drag,   // 16 the dome's map
+        Use::Drag,   // 17 the dome's map, finger
+        Use::Play,   // 18 launch star
+        Use::Play,   // 19 command stream
+        Use::Play, Use::Play,  // 20-21 pull star
+        Use::Play,   // 22 star bit target
+        Use::Play,   // 23 bubble
+        Use::Play,   // 24 base
+        Use::Play,   // 25 game, the Star Ball among it
+    };
+    bool table = true;
+    for (std::uint32_t mode = 0; mode < kStarPointerModeCount; ++mode) {
+        const auto signed_mode = static_cast<std::int32_t>(mode);
+        table = table && finger_use(false, signed_mode) == kByMode[mode] && finger_use(true, signed_mode) == Use::NebulaMenu;
+    }
+    expect(table, "a finger's use on every screen");
+    expect(finger_use(false, -1) == Use::Play && finger_use(false, 1000) == Use::Play, "no mode: the finger plays");
+    expect(finger_places_pointer(Use::Play, true, 0, 1500) && finger_places_pointer(Use::Hover, true, 0, 1500) &&
+               finger_places_pointer(Use::Drag, true, 0, 1500),
+           "the finger is the pointer in play, on File Select and on the dome's map");
+    expect(!finger_places_pointer(Use::Tap, true, 0, 1500) && !finger_places_pointer(Use::NebulaMenu, true, 0, 1500),
+           "a swipe hovers nothing on other menus");
+    expect(finger_places_pointer(Use::Play, true, 60000, 1500), "a finger held still keeps its pointer");
+    expect(finger_places_pointer(Use::Play, false, 1500, 1500) && !finger_places_pointer(Use::Play, false, 1501, 1500),
+           "a lifted finger's pointer stays for the hold");
+    expect(finger_holds_a(Use::Drag, true, true), "a finger dragged on the dome's map grabs it");
+    expect(!finger_holds_a(Use::Drag, true, false) && !finger_holds_a(Use::Drag, false, true),
+           "a finger that rests or has lifted grabs nothing");
+    expect(!finger_holds_a(Use::Play, true, true) && !finger_holds_a(Use::Hover, true, true),
+           "a drag elsewhere presses nothing");
+}
+
 void test_recenter_hold() {
     RecenterHold hold{};
     auto out = hold.update(true);
@@ -2530,6 +2578,7 @@ int main(int argc, char** argv) {
     test_rest_hide();
     test_mouse_rest_hide();
     test_rest_hide_gyro();
+    test_finger_on_each_screen();
     test_recenter_hold();
     test_rumble_encoding();
     test_rumble_gate();

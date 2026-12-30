@@ -124,6 +124,25 @@ struct RecenterHold {
 // bubble, 24 base, 25 game. Menus are the modes of screens with a Back action
 // (0-9, 16, 17); everything else, and an unreadable mode, is play.
 inline constexpr std::uint32_t kStarPointerModeCount = 26;
+// What a finger on a phone's picture is, by the screen the game is on (`mode` as above; `nebula_menu`: a Nebula menu
+// takes the screen):
+// - Play: the pointer is wherever the finger is (every mode that is no menu; a mode out of range too).
+// - Tap: the pointer goes where a tap was made and presses A there; a swipe hovers nothing.
+// - Hover: File Select and mission select. The pointer is wherever the finger is, and a tap still chooses.
+// - Drag: the dome's galaxy map. As Hover, and a finger that moves holds A, which grabs the map and turns it.
+// - NebulaMenu: the finger is Nebula's menu's mouse.
+enum class FingerUse : std::uint8_t { Play, Tap, Hover, Drag, NebulaMenu };
+[[nodiscard]] FingerUse finger_use(bool nebula_menu, std::int32_t mode) noexcept;
+// Whether the finger puts the pointer where it is this read: while it is down, however long it has held still, and
+// `hold_ms` after its last event (`age_ms` ago).
+[[nodiscard]] constexpr bool finger_places_pointer(FingerUse use, bool down, std::uint64_t age_ms,
+                                                   std::uint64_t hold_ms) noexcept {
+    return (use == FingerUse::Play || use == FingerUse::Hover || use == FingerUse::Drag) && (down || age_ms <= hold_ms);
+}
+// Whether the finger holds A: one that is down and has moved past the touch slop, on the dome's map.
+[[nodiscard]] constexpr bool finger_holds_a(FingerUse use, bool down, bool moved) noexcept {
+    return use == FingerUse::Drag && down && moved;
+}
 // A first-person look (LumaCore input 1.4 look_mode): each pointer source's motion as a view's turn, in radians, yaw
 // right and pitch up positive. A pointer unit is the pointer's (2: the picture's width).
 // - The stick and the pointer keys as fast as they move the pointer: at the default pointer speed (1.6 units a second)

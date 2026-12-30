@@ -179,6 +179,22 @@ PlayContext play_context_from_star_pointer_mode(std::uint32_t mode) noexcept {
     }
 }
 
+FingerUse finger_use(bool nebula_menu, std::int32_t mode) noexcept {
+    if (nebula_menu) return FingerUse::NebulaMenu;
+    if (mode < 0 || static_cast<std::uint32_t>(mode) >= kStarPointerModeCount) return FingerUse::Play;
+    switch (mode) {
+    case 5:   // file select
+    case 6:   // scenario (star) select
+        return FingerUse::Hover;
+    case 16:  // dome sphere selector (galaxy choice)
+    case 17:  // dome sphere selector, finger
+        return FingerUse::Drag;
+    default:
+        return play_context_from_star_pointer_mode(static_cast<std::uint32_t>(mode)) == PlayContext::Menu
+            ? FingerUse::Tap : FingerUse::Play;
+    }
+}
+
 std::int32_t CoveredModeHold::game(std::int32_t mode) noexcept {
     game_ = mode;
     return follow();
