@@ -38,18 +38,22 @@ TOGETHER_SECONDS = 100
 
 
 def read_tests(text, build):
-    """([(name, its program in BUILD or None)] of a CTestTestfile.cmake, in its order; [the names of those that read one of PROGRAMS])"""
-    found, reads = [], []
+    """([(name, its program in BUILD, or the test program its script is given, or None)] of a CTestTestfile.cmake, in its order; [the names of those that read one of PROGRAMS])"""
+    found, reads, given = [], [], {}
     for m in re.finditer(r'(?m)^add_test\((?:\[=*\[(.*?)\]=*\]|"([^"]*)"|(\S+))\s+(.*)\)$', text):
         name = next(g for g in m.groups()[:3] if g is not None)
         first = re.match(r'"((?:[^"\\]|\\.)*)"|(\S+)', m.group(4))
         program = (first.group(1) or first.group(2)).replace("\\", "/")
         top = build.as_posix().rstrip("/") + "/"
+        words = [(w or v).replace("\\", "/") for w, v in re.findall(r'"((?:[^"\\]|\\.)*)"|(\S+)', m.group(4))]
         if any(top.lower() + p in m.group(4).replace("\\", "/").lower() for p in PROGRAMS):
             reads.append(name)
         else:
             found.append((name, program[len(top):] if program.lower().startswith(top.lower()) else None))
-    return found, reads
+            given[name] = [w[len(top):] for w in words[1:] if w.lower().startswith(top.lower())]
+    # A script that is given another test's own program needs it built in its part: no other part's is there.
+    own = {program.lower() for _, program in found if program}
+    return [(name, program or next((g for g in given[name] if g.lower() in own), None)) for name, program in found], reads
 
 
 def read_all(said):

@@ -32,6 +32,8 @@ add_test([=[one]=] "C:/temp/host/one_tests.exe")
 set_tests_properties([=[one]=] PROPERTIES  _BACKTRACE_TRIPLES "x")
 add_test([=[two words]=] "C:/temp/host/two_tests.exe" "--quick" "C:/temp/host/helper.dll")
 add_test([=[script]=] "C:/Python/python.exe" "-I" "tools/a_test.py")
+add_test([=[given]=] "C:/Python/python.exe" "-I" "tools/b_test.py" "C:/temp/host/two_tests.exe")
+add_test([=[helped]=] "C:/Python/python.exe" "-I" "tools/c_test.py" "C:/temp/host/helper.dll")
 add_test(plain "C:/temp/host/one_tests.exe" "again")
 add_test([=[four]=] "C:/temp/host/sub/four_tests.exe")
 add_test([=[imports]=] "C:/Python/python.exe" "tools/check.py" "C:/temp/host/Nebula.exe" "C:/temp/host/NebulaVk.exe")
@@ -51,7 +53,7 @@ QUERY = """all:
 """
 (tests, reads), everything = parts.read_tests(CTEST, BUILD), parts.read_all(QUERY)
 check(reads == ["imports"], "the tests that read a renderer's own program: %s" % reads)
-check(tests == [("one", "one_tests.exe"), ("two words", "two_tests.exe"), ("script", None), ("plain", "one_tests.exe"), ("four", "sub/four_tests.exe")],
+check(tests == [("one", "one_tests.exe"), ("two words", "two_tests.exe"), ("script", None), ("given", "two_tests.exe"), ("helped", None), ("plain", "one_tests.exe"), ("four", "sub/four_tests.exe")],
       "the tests and their programs: %s" % tests)
 check(everything == ["lib.lib", "one_tests.exe", "two_tests.exe", "helper.dll", "sub/four_tests.exe", "Nebula.exe", "NebulaVk.exe"],
       "the default build: %s" % everything)
