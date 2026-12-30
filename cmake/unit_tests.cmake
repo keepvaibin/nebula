@@ -151,7 +151,7 @@ galaxy_test(galaxy_mod_fetch_tests SOURCES ${rt}/mod_fetch_tests.cpp ${rt}/mod_f
 galaxy_test(galaxy_session_saves_tests SOURCES ${rt}/session_saves_tests.cpp)
 target_include_directories(galaxy_session_saves_tests PRIVATE "${galaxy_root}/native/include")
 galaxy_test(galaxy_achievements_tests SOURCES ${rt}/achievements_tests.cpp LIBS galaxy_runtime_settings)
-galaxy_test(galaxy_retro_achievements_tests SOURCES ${rt}/retro_achievements_tests.cpp LIBS galaxy_retro)
+galaxy_test(galaxy_retro_achievements_tests SOURCES ${rt}/retro_achievements_tests.cpp LIBS galaxy_retro galaxy_atomic_file)
 galaxy_test(galaxy_achievement_hook_tests SOURCES ${rt}/achievement_hook_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_recomp_achievements_tests SOURCES ${rt}/recomp_achievements_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_live_pause_tests SOURCES ${rt}/live_pause_tests.cpp LIBS galaxy_runtime_settings)

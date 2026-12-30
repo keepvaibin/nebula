@@ -3,6 +3,7 @@
 // mod_fetch.h.
 #include "galaxy/mod_fetch.h"
 
+#include "galaxy/atomic_file.h"
 #include "galaxy/mod_import.h"
 #include "galaxy/mods.h"
 #include "galaxy/path_text.h"
@@ -73,7 +74,7 @@ Fetched fetch_mod(const galaxy::mod_link::Link& link, const fs::path& mods_folde
     if (status == 403 || status == 404 || status == 410) return give_up("THIS FILE IS NO LONGER AVAILABLE");
     if (status != 200 || name.empty()) return give_up("THE DOWNLOAD FAILED. CHECK YOUR INTERNET CONNECTION AND TRY AGAIN");
     const fs::path file = folder / galaxy::text_path(safe_path_part(name) ? name : "mod-" + name);
-    fs::rename(part, file, error);
+    galaxy::io::move_path(part, file, error);
     if (error) return give_up("CANNOT WRITE THE MOD TO THE DISK. IS THE DISK FULL?");
     out.file = file;
     return out;
