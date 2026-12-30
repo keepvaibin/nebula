@@ -710,7 +710,6 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
         controls_frame.wheel = wheel;
         controls_frame.pointer_moves = std::span<const in::PointerMove>(moves.data(), move_count);
     }
-    controls_frame.host_menu = host_menu;
     controls_frame.tilt_section = section;
     controls_frame.extra = touch_logic(state);
     // No controller in hand: the device's own sensors are the remote's.
