@@ -130,8 +130,8 @@ namespace {
                     for (f32 x = -w + 0.5f; x < w; x += 3.0f) {
                         const f32 d = std::hypot(x - cx, y - cy);
                         bool black = false;
-                        for (u32 i = 0; i < s.mBlackCount; i++) {
-                            black |= inside(s.mBlack[i], x, y);
+                        for (const WipeHole::Rect& rSide : s.mBlack) {
+                            black |= inside(rSide, x, y);
                         }
                         // The square's own pixels say what lies outside the circle.
                         const bool ring = s.mHole && inside(s.mSquare, x, y) && d > radius;
@@ -145,6 +145,45 @@ namespace {
         expect(clear, "nothing inside it is");
         expect(near(WipeHole::radius(30.625f, 128.0f), 14.625f * 0.5f * 127.0f) && WipeHole::radius(16.0f, 128.0f) == 0.0f && WipeHole::radius(10.0f, 1.0f) == 0.0f,
                "the hole's size as the layout's mask had it, closed at the border");
+    }
+
+    WipeHole::Rect halfWay(const WipeHole::Rect& a, const WipeHole::Rect& b) {
+        return {(a.mLeft + b.mLeft) * 0.5f, (a.mBottom + b.mBottom) * 0.5f, (a.mRight + b.mRight) * 0.5f, (a.mTop + b.mTop) * 0.5f};
+    }
+
+    // The picture between two steps of the wipe, each piece half way from its place in the one to its place in the other:
+    // the circle of the radius between them, black all about it, at every size and off the canvas's middle too.
+    void between() {
+        const f32 w = 405.0f, h = 228.0f;
+        bool covered = true;
+        bool clear = true;
+        bool drawn = true;
+        for (const f32 cx : {0.0f, -150.0f, 380.0f}) {
+            const f32 cy = cx * 0.4f;
+            for (f32 radius = 900.0f; radius > 12.0f; radius -= 12.0f) {
+                const WipeHole::Shape a = WipeHole::shape(cx, cy, radius, w, h);
+                const WipeHole::Shape b = WipeHole::shape(cx, cy, radius - 12.0f, w, h);
+                const f32 middle = radius - 6.0f;
+                const WipeHole::Rect square = halfWay(a.mSquare, b.mSquare);
+                for (u32 i = 0; i < 4; i++) {
+                    drawn &= a.mBlack[i].mRight > a.mBlack[i].mLeft && a.mBlack[i].mTop > a.mBlack[i].mBottom;
+                }
+                for (f32 y = -h + 0.5f; y < h; y += 9.0f) {
+                    for (f32 x = -w + 0.5f; x < w; x += 9.0f) {
+                        const f32 d = std::hypot(x - cx, y - cy);
+                        bool black = false;
+                        for (u32 i = 0; i < 4; i++) {
+                            black |= inside(halfWay(a.mBlack[i], b.mBlack[i]), x, y);
+                        }
+                        covered &= !(d > middle) || black || inside(square, x, y);
+                        clear &= !(d < middle) || !black;
+                    }
+                }
+            }
+        }
+        expect(drawn, "each side is a piece of every step, with a size");
+        expect(covered, "between two steps everything outside the circle is black");
+        expect(clear, "between two steps nothing inside it is");
     }
 
     void options() {
@@ -206,6 +245,7 @@ int main() {
     shifts();
     rules();
     hole();
+    between();
     options();
     battery();
     if (failures == 0) {

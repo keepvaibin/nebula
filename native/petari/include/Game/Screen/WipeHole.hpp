@@ -11,36 +11,37 @@ namespace WipeHole {
 
     struct Shape {
         Rect mSquare;    // `cReach` radii each way
-        bool mHole;      // false: the hole is closed and mBlack[0] is the whole canvas
+        bool mHole;      // false: the hole is closed and the first of mBlack is the whole canvas
         Rect mBlack[4];  // left, right, below and above of it, each a little under the square
-        u32 mBlackCount;
     };
 
     // The square's half side in radii, and where the black around it starts: between the two both are black.
     inline constexpr f32 cReach = 1.25f;
     inline constexpr f32 cUnder = 1.125f;
+    // A side with nothing to cover stands this wide just off the canvas. All four are drawn in every step, in this order:
+    // the renderer pairs a step's pieces with the last step's by their order, and a side left out made it draw the pictures
+    // between two steps from two different pieces (a black side on its way into the hole's square).
+    inline constexpr f32 cAside = 1.0f;
 
     inline Shape shape(f32 x, f32 y, f32 radius, f32 halfWidth, f32 halfHeight) {
         Shape out = {};
+        const f32 farLeft = -halfWidth - cAside, farRight = halfWidth + cAside;
+        const f32 farBottom = -halfHeight - cAside, farTop = halfHeight + cAside;
         if (!(radius > 0.0f)) {
-            out.mBlack[0] = Rect{-halfWidth, -halfHeight, halfWidth, halfHeight};
-            out.mBlackCount = 1;
+            out.mBlack[0] = Rect{farLeft, farBottom, farRight, farTop};
+            out.mBlack[1] = Rect{halfWidth, farBottom, farRight, farTop};
+            out.mBlack[2] = Rect{farLeft, farBottom, farRight, -halfHeight};
+            out.mBlack[3] = Rect{farLeft, halfHeight, farRight, farTop};
             return out;
         }
         out.mHole = true;
         out.mSquare = Rect{x - radius * cReach, y - radius * cReach, x + radius * cReach, y + radius * cReach};
         const f32 under = radius * cUnder;
-        const f32 left = x - under < halfWidth ? x - under : halfWidth;
-        const f32 right = x + under > -halfWidth ? x + under : -halfWidth;
-        const f32 bottom = y - under < halfHeight ? y - under : halfHeight;
-        const f32 top = y + under > -halfHeight ? y + under : -halfHeight;
-        const Rect around[4] = {Rect{-halfWidth, -halfHeight, left, halfHeight}, Rect{right, -halfHeight, halfWidth, halfHeight},
-                                Rect{-halfWidth, -halfHeight, halfWidth, bottom}, Rect{-halfWidth, top, halfWidth, halfHeight}};
-        for (const Rect& rRect : around) {
-            if (rRect.mLeft < rRect.mRight && rRect.mBottom < rRect.mTop) {
-                out.mBlack[out.mBlackCount++] = rRect;
-            }
-        }
+        const auto within = [](f32 value, f32 least, f32 most) { return value < least ? least : value > most ? most : value; };
+        out.mBlack[0] = Rect{farLeft, farBottom, within(x - under, -halfWidth, farRight), farTop};
+        out.mBlack[1] = Rect{within(x + under, farLeft, halfWidth), farBottom, farRight, farTop};
+        out.mBlack[2] = Rect{farLeft, farBottom, farRight, within(y - under, -halfHeight, farTop)};
+        out.mBlack[3] = Rect{farLeft, within(y + under, farBottom, halfHeight), farRight, farTop};
         return out;
     }
 

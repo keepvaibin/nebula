@@ -94,8 +94,8 @@ void WipeRing::draw() const {
     material.setColor(12, 255, 255, 255, 255);
     // Positive: the circle of radius 1 is clear in a square this many radii each way. Negative: the colour alone.
     material.constants[18] = -1.0f;
-    for (u32 i = 0; i < shape.mBlackCount; i++) {
-        drawRect(material, shape.mBlack[i]);
+    for (const WipeHole::Rect& rSide : shape.mBlack) {
+        drawRect(material, rSide);
     }
     if (shape.mHole) {
         material.constants[18] = WipeHole::cReach;
