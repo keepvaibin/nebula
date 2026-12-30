@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 
 namespace galaxy::input {
 
@@ -92,13 +93,16 @@ public:
         }
         const std::optional<InputSource> source = detect_pad_capture(before_, match->sample);
         before_ = match->sample;
+        gave_ = gave_ || source.has_value();
         return source;
     }
 
     // `waiting`: a row waits, or got its press in this sample. The controllers then move no menu, and what is held stays
     // away from it until it is let go: the X a row was bound to does not clear the row, and the stick a row was bound
-    // to does not move the selection.
+    // to does not move the selection. The step after a press was given counts as waiting whatever the host says: the menu's
+    // thread may have taken the press, and so ended the wait, between the two (#117).
     [[nodiscard]] MenuPadWord word(bool waiting, std::span<const MenuPad> pads) noexcept {
+        waiting = std::exchange(gave_, false) || waiting;
         MenuPadWord all{};
         for (const MenuPad& pad : pads) {
             if (!pad.sample.connected) {
@@ -142,6 +146,7 @@ private:
 
     PadSample before_{};
     std::uint64_t before_for_ = 0u;
+    bool gave_ = false;  // capture() gave a press that word() has not seen yet
     std::uint16_t withheld_ = 0u;
     std::uint8_t withheld_sticks_ = 0u;
 };

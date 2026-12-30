@@ -1769,10 +1769,16 @@ struct MenuPlay {
     std::uint64_t ms = 1000u;
     std::optional<InputSource> bound;
     std::vector<std::uint8_t> keys;
+    bool taken_at_once = false;  // the menu runs on a thread of its own and takes the press before the menu's step
 
     void sample(std::span<const MenuPad> now) {
         ms += 16u;
         (void)wait.sample(pads, now);
+        if (taken_at_once) {
+            if (const auto source = wait.take()) {
+                bound = source;
+            }
+        }
         const MenuPadWord word = pads.word(wait.waiting(), now);
         if (word.connected) {
             const NativeSettingsPadStep step =
@@ -1817,6 +1823,22 @@ void test_menu_pads() {
         expect(play.keys.empty(), "the press that was bound moves nothing in the menu, held or let go");
         play.sample(pressed);
         expect(!play.keys.empty(), "its next press is the menu's again");
+    }
+    // #117: the same where the menu took the press, and ended the wait, before the step that keeps it from the menu.
+    for (const unsigned button : {unsigned{pad::kWestBit}, unsigned{pad::kSouthBit}, unsigned{pad::kEastBit}, unsigned{pad::kDpadDownBit}}) {
+        MenuPlay play;
+        play.taken_at_once = true;
+        const std::array idle{pad_of(0)}, pressed{pad_of(0, button)};
+        play.sample(idle);
+        play.wait.arm({ControlScheme::Xbox, 0u});
+        play.sample(idle);
+        play.sample(pressed);
+        expect(play.bound == InputSource{SourceKind::Button, static_cast<std::uint8_t>(button)}, "the press taken at once is bound");
+        play.sample(pressed);
+        play.sample(idle);
+        expect(play.keys.empty(), "X taken at once is bound and does not clear the row");
+        play.sample(pressed);
+        expect(!play.keys.empty(), "and its next press is the menu's");
     }
     {
         // Two controllers: what one holds is no press of the other, and only the row's own controller is asked.
