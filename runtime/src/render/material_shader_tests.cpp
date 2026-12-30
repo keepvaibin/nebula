@@ -39,10 +39,10 @@ bool open(MaterialShader& shader, const char* name) {
 
 // ---- movie.hlsl
 
-// One code a plane, as a byte plane (the same in every channel) or an HDR10 one (red alone).
+// One code a plane, as a byte plane (the same in every channel) or an HDR10 one (red alone). Four texels a side: the software
+// device of Windows Server 2022 gathers zeros from a map of a single texel.
 Sheet plane_of(float code, bool hdr10) {
-    Sheet s{1, 1, {hdr10 ? Texel{code, 0.0f, 0.0f, 1.0f} : Texel{code, code, code, code}}};
-    return s;
+    return Sheet{4, 4, std::vector<Texel>(16, hdr10 ? Texel{code, 0.0f, 0.0f, 1.0f} : Texel{code, code, code, code})};
 }
 
 void test_movie() {
