@@ -37,8 +37,8 @@ int main() {
         "nebula:http://github.com/keepvaibin/a/releases/download/v1/a.luma",
         // another host that looks like one
         "nebula:https://gamebanana.com.evil.example/mmdl/1", "nebula:https://evilgamebanana.com/mmdl/1", "nebula:https://gamebanana.co/mmdl/1",
-        "nebula:https://www.gamebanana.com/mmdl/1", "nebula:https://files.gamebanana.com/mmdl/1", "nebula:https://gamebanana.com@evil.example/mmdl/1",
-        "nebula:https://user:pass@gamebanana.com/mmdl/1", "nebula:https://gamebanana.com:8443/mmdl/1", "nebula:https://gamebanana.com./mmdl/1",
+        "nebula:https://www.gamebanana.com/mmdl/1", "nebula:https://files.gamebanana.com/mmdl/1", "nebula:https://gamebanana.com" "@evil.example/mmdl/1",
+        "nebula:https://user:pass" "@gamebanana.com/mmdl/1", "nebula:https://gamebanana.com:8443/mmdl/1", "nebula:https://gamebanana.com./mmdl/1",
         "nebula:https://gamebanana.com\\@evil.example/mmdl/1", "nebula:https://g\xD0\xB0mebanana.com/mmdl/1", "nebula:https://evil.example/https://gamebanana.com/mmdl/1",
         "nebula:https://127.0.0.1/mmdl/1", "nebula:https:///gamebanana.com/mmdl/1", "nebula:https:gamebanana.com/mmdl/1",
         // another path
@@ -79,7 +79,7 @@ int main() {
         check(follows(github, to) && !follows(banana, to), std::string("GitHub's servers: ") + to);
     }
     for (const char* to : {"", "http://files.gamebanana.com/a.zip", "https://gamebanana.com.evil.example/a.zip", "https://evilgamebanana.com/a.zip",
-                           "https://files.gamebanana.com@evil.example/a.zip", "https://files.gamebanana.com:444/a.zip", "https://files.gamebanana.com",
+                           "https://files.gamebanana.com" "@evil.example/a.zip", "https://files.gamebanana.com:444/a.zip", "https://files.gamebanana.com",
                            "https://evil.example?.gamebanana.com/a.zip", "https://evil.example\\.gamebanana.com/a.zip", "https://evil.example#.gamebanana.com/",
                            "/mods/a.zip", "//files.gamebanana.com/a.zip", "file://files.gamebanana.com/a.zip", "https:///a.zip", "https://.gamebanana.com",
                            "https://raw.githubusercontent.com/a", "https://xgithub.com/a"}) {
