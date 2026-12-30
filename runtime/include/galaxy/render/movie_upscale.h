@@ -7,8 +7,9 @@
 // - MV2: each plane upscaled straight to the output by a separable Lanczos-3 (six taps each way, the chroma at its own
 //   siting), every result held inside the four nearest source texels' range (anti-ringing: an edge never overshoots), and
 //   the output quantised with a 64x64 blue-noise threshold map for 8- or 10-bit SDR and 10-bit HDR (PQ).
-//   This is the reference the written movie material (materials/movie.hlsl) is held to; its GPU pass was never drawn
-//   and is gone.
+//   The GPU pass this described was never drawn and is gone. The written movie material (materials/movie.hlsl) is held
+//   to this reference's colour and HDR10 mapping; it reads a larger picture in its own way (that file's head), and the
+//   presentation's last write does the dithering (post_process.hlsl FinalWrite).
 // - MV3-MV5: the frame each picture shows chosen at its present time from a phase locked to the movie's sound clock
 //   (the game's own frame numbers, which follow the sound): a 29.97, 30 or 60 fps movie on 60, 120, 144 or 240 Hz keeps
 //   the even cadence the rates allow (at 144 Hz a 30 fps movie shows 5, 5, 5, 5, 4 refreshes), never strays a frame from

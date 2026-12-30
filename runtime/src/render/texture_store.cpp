@@ -1824,6 +1824,7 @@ void TextureStore::set_movie_override(const MovieFrameMark& mark, const MovieFra
         }
         movie_staging_[frame_slot_].push_back(frame->staging);
         movie_frame_ = frame->frame;
+        movie_siting_ = frame->chroma_siting;
         movie_staging_seen_ = frame->staging.get();
     }
     movie_ids_ = ids;

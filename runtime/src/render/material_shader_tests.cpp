@@ -89,6 +89,174 @@ void test_movie() {
     expect(std::fabs(shown(codes(20, 20, 20), true)[1] - linear_to_srgb(20.0f / 203.0f)) < 0.004f, "HDR10's dark greys are not moved");
 }
 
+// A movie's three planes of byte codes (chroma half the luma's size, rounding up), drawn `ratio` luma texels a pixel over
+// the whole picture.
+struct Planes {
+    std::uint32_t width, height;
+    std::vector<int> y, u, v;
+    [[nodiscard]] std::uint32_t cw() const { return (width + 1u) / 2u; }
+    [[nodiscard]] std::uint32_t ch() const { return (height + 1u) / 2u; }
+};
+
+Planes flat_planes(std::uint32_t width, std::uint32_t height) {
+    Planes p{width, height, std::vector<int>(width * height, 128), {}, {}};
+    p.u.assign(p.cw() * p.ch(), 128);
+    p.v.assign(p.cw() * p.ch(), 128);
+    return p;
+}
+
+Sheet byte_sheet(std::uint32_t width, std::uint32_t height, const std::vector<int>& codes) {
+    Sheet s{width, height, {}};
+    for (const int c : codes) {
+        const float v = static_cast<float>(c) / 255.0f;
+        s.texels.push_back({v, v, v, v});
+    }
+    return s;
+}
+
+int texel_at(const std::vector<int>& plane, std::uint32_t width, std::uint32_t height, int x, int y) {
+    return plane[static_cast<std::size_t>(std::clamp(y, 0, static_cast<int>(height) - 1)) * width +
+                 static_cast<std::size_t>(std::clamp(x, 0, static_cast<int>(width) - 1))];
+}
+
+// What the sampler alone reads of a plane at (x, y) in its texel coordinates from texel centres.
+float blend_at(const std::vector<int>& plane, std::uint32_t width, std::uint32_t height, float x, float y) {
+    const int bx = static_cast<int>(std::floor(x)), by = static_cast<int>(std::floor(y));
+    const float fx = x - static_cast<float>(bx), fy = y - static_cast<float>(by);
+    const auto at = [&](int dx, int dy) { return static_cast<float>(texel_at(plane, width, height, bx + dx, by + dy)); };
+    const float top = at(0, 0) + (at(1, 0) - at(0, 0)) * fx, bottom = at(0, 1) + (at(1, 1) - at(0, 1)) * fx;
+    return top + (bottom - top) * fy;
+}
+
+std::vector<Texel> draw_movie(MaterialShader& shader, const Planes& p, float ratio, std::uint32_t& wide, std::uint32_t& high,
+                              std::uint32_t flags = 0u) {
+    shader.texture(0, byte_sheet(p.width, p.height, p.y));
+    shader.texture(1, byte_sheet(p.cw(), p.ch(), p.u));
+    shader.texture(2, byte_sheet(p.cw(), p.ch(), p.v));
+    View view;
+    view.flags = flags;
+    shader.view(view);
+    Pixels out;
+    out.width = wide = static_cast<std::uint32_t>(std::lround(static_cast<float>(p.width) / ratio));
+    out.height = high = static_cast<std::uint32_t>(std::lround(static_cast<float>(p.height) / ratio));
+    out.step_x[0] = {ratio / static_cast<float>(p.width), 0.0f};
+    out.step_y[0] = {0.0f, ratio / static_cast<float>(p.height)};
+    return shader.draw(out, {});
+}
+
+void test_movie_scaling() {
+    MaterialShader shader;
+    if (!open(shader, "movie.hlsl")) return;
+    std::uint32_t wide = 0, high = 0;
+    // A picture of every code, its chroma too.
+    Planes noise = flat_planes(24, 16);
+    std::uint32_t seed = 7u;
+    const auto next = [&seed] { return static_cast<int>((seed = seed * 1664525u + 1013904223u) >> 24u); };
+    for (int& c : noise.y) c = next();
+    for (int& c : noise.u) c = 64 + next() / 2;
+    for (int& c : noise.v) c = 64 + next() / 2;
+
+    // At its own size and smaller: each plane as the sampler filters it, to the last bit that shows.
+    for (const float ratio : {1.0f, 2.0f}) {
+        const std::vector<Texel> made = draw_movie(shader, noise, ratio, wide, high);
+        float worst = 0.0f;
+        for (std::uint32_t py = 0; py < high; ++py) {
+            for (std::uint32_t px = 0; px < wide; ++px) {
+                const float x = (static_cast<float>(px) + 0.5f) * ratio, y = (static_cast<float>(py) + 0.5f) * ratio;
+                const float luma = blend_at(noise.y, noise.width, noise.height, x - 0.5f, y - 0.5f);
+                const float cb = blend_at(noise.u, noise.cw(), noise.ch(), x * 0.5f - 0.5f, y * 0.5f - 0.5f);
+                const float cr = blend_at(noise.v, noise.cw(), noise.ch(), x * 0.5f - 0.5f, y * 0.5f - 0.5f);
+                const float want[3] = {luma + 2.0f * (cr * 180.0f / 256.0f - 90.0f), luma + 135.0f - (cb * 88.0f + cr * 183.0f) / 256.0f,
+                                       luma + 2.0f * (cb * 227.0f / 256.0f - 114.0f)};
+                for (std::size_t c = 0; c < 3u; ++c) {
+                    worst = std::max(worst, std::fabs(made[py * wide + px][c] * 255.0f - std::clamp(want[c], 0.0f, 255.0f)));
+                }
+            }
+        }
+        expect(worst < 0.02f, "a movie at " + std::to_string(ratio) + " texels a pixel is the sampler's own: " + std::to_string(worst) + " of a code off");
+    }
+
+    // Larger: red follows Y alone where Cr is 128, and stays inside the four texels around the place (no halo), at every
+    // size, on noise and on a slanted edge.
+    Planes grey = noise;
+    grey.u.assign(grey.u.size(), 128);
+    grey.v.assign(grey.v.size(), 128);
+    Planes slant = flat_planes(24, 16);
+    for (std::uint32_t y = 0; y < 16u; ++y) {
+        for (std::uint32_t x = 0; x < 24u; ++x) slant.y[y * 24u + x] = static_cast<int>(x) > 6 + static_cast<int>(y) / 2 ? 200 : 40;
+    }
+    for (const float ratio : {0.9f, 2.0f / 3.0f, 0.5f, 1.0f / 3.0f, 0.2f}) {
+        for (const Planes* p : {&grey, &slant}) {
+            const std::vector<Texel> made = draw_movie(shader, *p, ratio, wide, high);
+            float out = 0.0f;
+            for (std::uint32_t py = 0; py < high; ++py) {
+                for (std::uint32_t px = 0; px < wide; ++px) {
+                    const float x = (static_cast<float>(px) + 0.5f) * ratio - 0.5f, y = (static_cast<float>(py) + 0.5f) * ratio - 0.5f;
+                    const int bx = static_cast<int>(std::floor(x)), by = static_cast<int>(std::floor(y));
+                    int least = 255, most = 0;
+                    for (int dy = 0; dy < 2; ++dy) {
+                        for (int dx = 0; dx < 2; ++dx) {
+                            const int t = texel_at(p->y, p->width, p->height, bx + dx, by + dy);
+                            least = std::min(least, t);
+                            most = std::max(most, t);
+                        }
+                    }
+                    const float red = made[py * wide + px][0] * 255.0f;
+                    out = std::max({out, static_cast<float>(least) - red, red - static_cast<float>(most)});
+                }
+            }
+            expect(out < 0.02f, "Y at " + std::to_string(ratio) + " texels a pixel rings by " + std::to_string(out) + " codes");
+        }
+    }
+    // And sharper than the sampler: fewer pixels of the edge's rows lie between its two sides.
+    const std::vector<Texel> grown = draw_movie(shader, slant, 1.0f / 3.0f, wide, high);
+    unsigned between = 0, plain = 0;
+    for (std::uint32_t py = 0; py < high; ++py) {
+        for (std::uint32_t px = 0; px < wide; ++px) {
+            const float x = (static_cast<float>(px) + 0.5f) / 3.0f - 0.5f, y = (static_cast<float>(py) + 0.5f) / 3.0f - 0.5f;
+            const float red = grown[py * wide + px][0] * 255.0f, soft = blend_at(slant.y, 24, 16, x, y);
+            between += red > 56.0f && red < 184.0f ? 1u : 0u;
+            plain += soft > 56.0f && soft < 184.0f ? 1u : 0u;
+        }
+    }
+    std::cout << "movie edge at 3x: " << between << " pixels between its sides, " << plain << " with the plain blend\n";
+    expect(between * 10u < plain * 9u, "a slanted edge at 3x is narrower than the plain blend's: " + std::to_string(between) + " of " + std::to_string(plain));
+    // A flat picture stays flat: nothing is added from pixel to pixel.
+    const std::vector<Texel> flat = draw_movie(shader, flat_planes(24, 16), 1.0f / 3.0f, wide, high);
+    expect(std::all_of(flat.begin(), flat.end(), [&](const Texel& t) { return t == flat.front(); }), "a flat picture is one value");
+
+    // Chroma on a ramp, away from the picture's edges, with Y 128: red is 128 + 2 (Cr 180/256 - 90). Catmull-Rom keeps a
+    // ramp as it is, at the chroma's own place: in the middle of its two luma texels, or on the left (top) one.
+    for (const std::uint32_t flags : {0u, 32u, 64u}) {
+        const bool down = flags == 64u;
+        Planes ramp = flat_planes(24, 24);
+        for (std::uint32_t y = 0; y < 12u; ++y) {
+            for (std::uint32_t x = 0; x < 12u; ++x) ramp.v[y * 12u + x] = 80 + 8 * static_cast<int>(down ? y : x);
+        }
+        const float ratio = 0.25f;
+        const std::vector<Texel> made = draw_movie(shader, ramp, ratio, wide, high, flags);
+        float worst = 0.0f;
+        for (std::uint32_t py = 16; py < high - 16u; ++py) {
+            for (std::uint32_t px = 16; px < wide - 16u; ++px) {
+                const float luma = (static_cast<float>(down ? py : px) + 0.5f) * ratio;  // in luma texels from the edge
+                const float chroma = luma * 0.5f - 0.5f + (flags != 0u ? 0.25f : 0.0f);
+                const float want = 128.0f + 2.0f * ((80.0f + 8.0f * chroma) * 180.0f / 256.0f - 90.0f);
+                worst = std::max(worst, std::fabs(made[py * wide + px][0] * 255.0f - want));
+            }
+        }
+        expect(worst < 0.05f, "a chroma ramp with view flags " + std::to_string(flags) + " is " + std::to_string(worst) + " codes off its place");
+    }
+    // A chroma edge does not overshoot its sides (no colour fringe).
+    Planes border = flat_planes(24, 16);
+    for (std::uint32_t y = 0; y < 8u; ++y) {
+        for (std::uint32_t x = 6u; x < 12u; ++x) border.v[y * 12u + x] = 200;
+    }
+    const std::vector<Texel> fringe = draw_movie(shader, border, 1.0f / 3.0f, wide, high);
+    const float low = 128.0f + 2.0f * (128.0f * 180.0f / 256.0f - 90.0f), top = 128.0f + 2.0f * (200.0f * 180.0f / 256.0f - 90.0f);
+    expect(std::all_of(fringe.begin(), fringe.end(), [&](const Texel& t) { return t[0] * 255.0f > low - 0.02f && t[0] * 255.0f < std::min(top, 255.0f) + 0.02f; }),
+           "a chroma edge rings");
+}
+
 // ---- font_text.hlsl
 
 constexpr float kRange = 6.0f;
@@ -1467,6 +1635,7 @@ int main() {
     test_particle_pixel();
     test_particle_vertex();
     test_movie();
+    test_movie_scaling();
     test_text();
     test_picture();
     test_icon();

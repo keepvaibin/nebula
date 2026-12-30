@@ -943,7 +943,8 @@ const RenderCore::WalkView& RenderCore::walk_view(std::uint32_t index, const Neb
     rows.raster[0] = width;
     rows.raster[1] = height;
     std::memcpy(rows.sky_up, sky_up_, sizeof(rows.sky_up));
-    rows.view_flags = view_flags_;
+    // Bits 5 and 6: where the shown movie's chroma sits (movie.hlsl).
+    rows.view_flags = view_flags_ | (static_cast<std::uint32_t>(texture_store_.movie_chroma_siting()) << 5u);
     rows.scale[1] = walk_.time.t;
     rows.scale[2] = walk_.time.t_prev;
     // The frame's part of the maps' level bias (SamplerFrameBias): the views are written again where the scene begins

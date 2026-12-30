@@ -61,7 +61,14 @@ struct MovieFrame {
     std::array<std::uint64_t, 3> offsets{};
     std::array<std::uint32_t, 3> pitches{};
     bool hdr10 = false;  // two bytes a texel: ten-bit codes over 1023 in 16, BT.2020 studio range, PQ (else as JPEG's)
+    // Where the chroma samples sit against the 2x2 luma texels they colour (kMovieChromaLeft, kMovieChromaTop; 0: in
+    // their middle, as JPEG's and as a picture's blocks averaged here).
+    std::uint8_t chroma_siting = 0;
 };
+
+// A video's chroma sample on the left luma column of its two (MPEG-2, H.264, VP9, AV1), and on the top row as well.
+inline constexpr std::uint8_t kMovieChromaLeft = 1u;
+inline constexpr std::uint8_t kMovieChromaTop = 2u;
 
 // Full-range BT.601 planes of a BGRA picture (tightly packed rows of `stride` bytes), a byte per texel at
 // `offsets`/`pitches` (Y full size, U and V at half each way, rounding up).

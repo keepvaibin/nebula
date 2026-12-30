@@ -595,6 +595,7 @@ private:
         UINT32 top = 0;
         LONG stride = 0;
         MovieYuvTransform transform{};
+        std::uint8_t chroma_siting = 0;
         double file_rate = 0.0;
         const auto read_format = [&]() {
             ComPtr<IMFMediaType> current;
@@ -627,6 +628,16 @@ private:
             const bool bt709 = matrix == MFVideoTransferMatrix_BT709 ||
                                (matrix != MFVideoTransferMatrix_BT601 && coded_height >= 720u);
             transform = movie_yuv_transform(bt709, range == MFNominalRange_0_255);
+            // The planes keep a 4:2:0 source's chroma samples where they are: left of the pair of luma columns unless
+            // the source says otherwise. A picture decoded to RGB is averaged here, so its chroma sits in the middle.
+            UINT32 siting = 0;
+            current->GetUINT32(MF_MT_VIDEO_CHROMA_SITING, &siting);
+            chroma_siting = !nv12 ? std::uint8_t{0}
+                            : siting == 0u
+                                ? kMovieChromaLeft
+                                : static_cast<std::uint8_t>(
+                                      ((siting & MFVideoChromaSubsampling_Horizontally_Cosited) != 0u ? kMovieChromaLeft : 0u) |
+                                      ((siting & MFVideoChromaSubsampling_Vertically_Cosited) != 0u ? kMovieChromaTop : 0u));
             UINT32 numerator = 0;
             UINT32 denominator = 0;
             file_rate = SUCCEEDED(MFGetAttributeRatio(current.Get(), MF_MT_FRAME_RATE, &numerator, &denominator)) &&
@@ -763,6 +774,7 @@ private:
             decoded.staging = std::move(chunk);
             decoded.offsets = offsets;
             decoded.pitches = pitches;
+            decoded.chroma_siting = chroma_siting;
             std::lock_guard<std::mutex> lock(mutex_);
             if (seek_to_ >= 0) continue;  // a seek came in meanwhile: this frame is from before it
             if (decoded.frame < 0 && rate_ > 0.0) decoded.frame = frame_at(decoded.time);
@@ -1138,9 +1150,10 @@ private:
             const auto start = std::chrono::steady_clock::now();
             std::uint8_t* const base = chunk->cpu_base;
             std::int32_t result = 0;
+            std::uint8_t chroma_siting = 0;  // a THP frame's: in the middle
 #if defined(NEBULA_AV1)
             if (av1 != nullptr) {
-                result = decode_av1(*av1, frame, generation, base, offsets, pitches);
+                result = decode_av1(*av1, frame, generation, base, offsets, pitches, chroma_siting);
                 if (result == kStopped) return;
             } else
 #endif
@@ -1168,6 +1181,7 @@ private:
                 entry.picture.offsets = offsets;
                 entry.picture.pitches = pitches;
                 entry.picture.hdr10 = index_.hdr10;
+                entry.picture.chroma_siting = chroma_siting;
             }
             {
                 std::lock_guard<std::mutex> lock(mutex_);
@@ -1198,7 +1212,8 @@ private:
     // Frame `frame` of an AV1 movie into the planes: from frame 0 again when it is behind the decoder's place, the frames
     // between decoded and dropped. 0, kStopped, kPassed, or the error (a frame of another size or form than the header's: -2).
     std::int32_t decode_av1(Av1Frames& av1, std::int32_t frame, std::uint64_t generation, std::uint8_t* base,
-                            const std::array<std::uint64_t, 3>& offsets, const std::array<std::uint32_t, 3>& pitches) {
+                            const std::array<std::uint64_t, 3>& offsets, const std::array<std::uint32_t, 3>& pitches,
+                            std::uint8_t& chroma_siting) {
         if (frame < av1.next()) {
             av1.restart();
         }
@@ -1222,6 +1237,10 @@ private:
                     const auto* u = static_cast<const std::uint8_t*>(picture.data[1]);
                     const auto* v = static_cast<const std::uint8_t*>(picture.data[2]);
                     const MovieYuvTransform transform = movie_yuv_transform(index_.bt709_limited, !index_.bt709_limited);
+                    // Left of the pair of luma columns unless the stream says its samples sit on the corner texel.
+                    chroma_siting = picture.seq_hdr != nullptr && picture.seq_hdr->chr == DAV1D_CHR_COLOCATED
+                                        ? static_cast<std::uint8_t>(kMovieChromaLeft | kMovieChromaTop)
+                                        : kMovieChromaLeft;
                     if (index_.hdr10) {
                         copy_hdr10_to_movie_planes(y, picture.stride[0], u, v, picture.stride[1], index_.width, index_.height,
                                                    base, offsets, pitches);
