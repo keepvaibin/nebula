@@ -59,6 +59,8 @@ def needs_the_game(raw, importer):
     that is taken, which the importer's library decides (without `importer` every import is refused)."""
     if any("call" in s for s in raw["steps"]):
         return "its steps call the game"
+    if raw.get("link"):
+        return "its question comes from the link a start of the game is given"
     if any(s.get("wait", {}).get("row") == "S.CODE_TIME" for s in raw["steps"] if isinstance(s.get("wait"), dict)):
         return "the row it waits for is the time a running mod's code takes"
     if not importer and any(m.get("install") == "import" for m in raw.get("mods", []) if isinstance(m, dict)) and \
