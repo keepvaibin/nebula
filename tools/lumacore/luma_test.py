@@ -1112,7 +1112,7 @@ def read_steps(t, bare, classes, rate=None):
     out = []
     ends = 0
     pictures = set()
-    actions = {"hold", "stick", "shake", "pointer", "look", "key", "text", "settings", "row", "picture", "call", "read", "stage", "wait", "hash",
+    actions = {"hold", "stick", "shake", "pointer", "look", "key", "text", "settings", "row", "picture", "between", "call", "read", "stage", "wait", "hash",
                "end", "take_out", "reload", "forget", "copy_file", "load_file", "erase_file", "new_file", "window",
                "lose_device", "freeze", "camera", "controller", "mouse"}
     for i, s in enumerate(steps):
@@ -1131,7 +1131,7 @@ def read_steps(t, bare, classes, rate=None):
             if (not isinstance(step_systems, list) or not step_systems or not all(isinstance(x, str) for x in step_systems)
                     or not set(step_systems) <= SYSTEMS):
                 raise HarnessError("%s.systems is a list of %s" % (path, ", ".join(sorted(SYSTEMS))))
-            if "at" not in s or "end" in s or "picture" in s:
+            if "at" not in s or "end" in s or "picture" in s or "between" in s:
                 raise HarnessError("%s.systems: a step taken on some systems only is at a frame, and is no end or picture" % path)
             if HOST_SYSTEM not in step_systems:
                 continue
@@ -1183,8 +1183,8 @@ def read_steps(t, bare, classes, rate=None):
         for key in needs:
             if key not in s:
                 raise HarnessError("%s: %s needs %s" % (path, action, key))
-        if bare and action not in ("wait", "picture", "key", "text", "settings", "row", "window", "lose_device", "end"):
-            raise HarnessError("%s: a bare test has only wait, picture, key, text, settings, row, window, lose_device and end steps" % path)
+        if bare and action not in ("wait", "picture", "between", "key", "text", "settings", "row", "window", "lose_device", "end"):
+            raise HarnessError("%s: a bare test has only wait, picture, between, key, text, settings, row, window, lose_device and end steps" % path)
         v = s[action]
         if action == "hold":
             if not isinstance(v, list) or not v or not all(isinstance(b, str) and b in BUTTONS for b in v):
@@ -1225,14 +1225,15 @@ def read_steps(t, bare, classes, rate=None):
             if not isinstance(v, str) or not v or len(v) > 64 or any(ord(c) < 0x20 or 0x7f <= ord(c) < 0xa0 for c in v):
                 raise HarnessError("%s.row is a row's label, 1 to 64 characters, none a control character" % path)
             step["line"] = "settings_row %s" % v.encode("utf-8").hex()
-        elif action == "picture":
-            name = plain(text(s, "picture", path), path + ".picture")
+        elif action in ("picture", "between"):
+            # between: the next picture drawn between two of the game's (a frame rate over 60), not the game's own.
+            name = plain(text(s, action, path), path + "." + action)
             if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
-                raise HarnessError("%s.picture may hold only letters, digits, -, _ and ." % path)
+                raise HarnessError("%s.%s may hold only letters, digits, -, _ and ." % (path, action))
             if name in pictures:
                 raise HarnessError("%s: the picture %s is named twice" % (path, name))
             pictures.add(name)
-            step["line"] = "picture %s" % name
+            step["line"] = "%s %s" % (action, name)
             step["picture"] = name
         elif action == "window":
             # The window's inside resized as the player drags it, [width, height] in pixels.

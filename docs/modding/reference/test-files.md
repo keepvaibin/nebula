@@ -181,6 +181,7 @@ Fact conditions accept every operator in [Fact checks](#fact-checks) except `far
 | `settings` | `{"settings": "mods"}` | Opens Settings directly to `display`, `graphics`, `controls`, `audio`, `general`, `mods`, `system`, or `advanced`. |
 | `row` | `{"row": "RUN BENCHMARK"}` | Selects a Settings row by label (prefer this over counting `down` presses when rows vary by hardware). Fails if the row is absent. |
 | `picture` | `{"picture": "after-spin"}` | Captures the next presented frame to `pictures/NAME.png` (names must be unique per test). |
+| `between` | `{"between": "wipe-between"}` | Captures the next picture Nebula draws between two steps of the game, to `pictures/NAME.png`. Needs a frame rate over 60 (`"GALAXY_MAX_FPS=120"` in `settings`). |
 | `call` | `{"call": "MR::getPlayerPos", "signature": "Vec3f *()", "args": [], "fact": "pos"}` | Calls a game function and records the return value. See [Calling game functions](#calling-game-functions). |
 | `read` | `{"read": "Mario.mVelocity", "of": "player", "type": "TVec3f", "fact": "speed"}` | Reads a field from `"player"` or `"object:NAME#N"` and records it as `fact`. Supported types: `f32`, `s32`, `u32`, `u16`, `s16`, `u8`, `bool`, `TVec3f`, `Vec3f`, `const char *`. |
 | `stage` | `{"stage": {"name": "HeavensDoorGalaxy", "scenario": 1}}` | Transitions to another stage and writes `stage.ready` once loaded. |

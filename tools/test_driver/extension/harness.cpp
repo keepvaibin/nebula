@@ -393,7 +393,7 @@ std::string json_string(std::string_view text) {
 
 // --- The plan ------------------------------------------------------------------------------------------------------
 
-enum class Action { Controller, Mouse, Hold, Stick, Shake, Pointer, Look, Key, Text, Settings, SettingsRow, Picture, Wait, End, Game, TakeOut,
+enum class Action { Controller, Mouse, Hold, Stick, Shake, Pointer, Look, Key, Text, Settings, SettingsRow, Picture, Between, Wait, End, Game, TakeOut,
                     Reload, Forget, Window, LoseDevice, Menu, MenuFact };
 
 struct Cond {
@@ -453,6 +453,7 @@ struct Played {
 struct Picture {
     std::uint64_t game_frame;
     std::string name;
+    bool between = false;  // a picture drawn between two of the game's, not the game's own
 };
 
 struct State {
@@ -913,6 +914,8 @@ bool read_line(const std::string& line, std::string& why) {
             s.key = static_cast<std::uint32_t>(value);
         } else if (a == "picture" && args.size() == 1u) {
             s.action = Action::Picture;
+        } else if (a == "between" && args.size() == 1u) {
+            s.action = Action::Between;
         } else if (a == "wait" && args.empty()) {
             s.action = Action::Wait;
         } else if (a == "end" && args.empty()) {
@@ -1201,6 +1204,7 @@ void run_step(Step& s, std::int64_t now) {
         }
         break;
     case Action::Picture: g.pictures.push_back({g.game_frame, s.text}); break;
+    case Action::Between: g.pictures.push_back({g.game_frame, s.text, true}); break;
     case Action::Menu:
     case Action::MenuFact: return;  // run_menu_step's
     case Action::Wait: break;
@@ -1790,7 +1794,8 @@ const char* picture_path(std::uint64_t game_frame, std::uint32_t kind) {
         finish({}, {});
         return nullptr;
     }
-    if (!g.on || g.pictures.empty() || kind == NEBULA_EXT_PICTURE_GENERATED || game_frame < g.pictures.front().game_frame) {
+    if (!g.on || g.pictures.empty() || (kind == NEBULA_EXT_PICTURE_GENERATED) != g.pictures.front().between ||
+        game_frame < g.pictures.front().game_frame) {
         return nullptr;
     }
     const Picture p = g.pictures.front();
@@ -1905,7 +1910,7 @@ bool real_time() {
 }
 
 bool takes_pictures() {
-    return std::any_of(g.steps.begin(), g.steps.end(), [](const Step& s) { return s.action == Action::Picture; });
+    return std::any_of(g.steps.begin(), g.steps.end(), [](const Step& s) { return s.action == Action::Picture || s.action == Action::Between; });
 }
 
 void motor(std::uint8_t strength) {
