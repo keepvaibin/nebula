@@ -16,6 +16,9 @@
 #include "galaxy/input/input_sample_hook.h"
 #include "galaxy/input/live_controls_engine.h"
 #include "galaxy/input/raw_mouse_win32.h"
+#include "galaxy/input/impulses.h"
+#include "galaxy/input/pen.h"
+#include <bit>
 #include "galaxy/input/stick_shape.h"
 #include "galaxy/input/key_positions.h"
 #include "galaxy/input/key_positions_win32.h"
@@ -968,7 +971,9 @@ galaxy::input::NativeMousePointerProjection project_client_mouse_pointer(
     int client_x,
     int client_y,
     int client_width,
-    int client_height) {
+    int client_height,
+    float fraction_x = 0.0f,
+    float fraction_y = 0.0f) {
     const auto actual = galaxy::render::current_host_client_extent();
     if (actual.width > 1 && actual.height > 1 &&
         (actual.width != client_width ||
@@ -990,6 +995,8 @@ galaxy::input::NativeMousePointerProjection project_client_mouse_pointer(
         client_width,
         client_height,
         viewport,
+        fraction_x,
+        fraction_y,
     });
 }
 
@@ -1017,9 +1024,12 @@ public:
             position.client_y = buttons.transition_coordinates.client_y;
             position.client_width = buttons.transition_coordinates.client_width;
             position.client_height = buttons.transition_coordinates.client_height;
+            position.fraction_x = buttons.transition_coordinates.fraction_x;
+            position.fraction_y = buttons.transition_coordinates.fraction_y;
         }
         const auto projected = project_client_mouse_pointer(position.window_focused, position.absolute_valid,
-            position.inside_client, position.client_x, position.client_y, position.client_width, position.client_height);
+            position.inside_client, position.client_x, position.client_y, position.client_width, position.client_height,
+            position.fraction_x, position.fraction_y);
         bool deliver = false;
         if (check_hover && (position.left_button || position.right_button)) {
             POINT cursor{};
@@ -1250,6 +1260,15 @@ galaxy::input::PlayerInput build_live_input(
     frame.context = play_context;
     frame.host_menu = host_menu;
     frame.tilt_section = tilt_section;
+    // The wheel's turn and the pointer's moves since the last read (input/impulses.h); player 2's mouse keeps its own, and
+    // a test's devices are not the machine's.
+    static std::array<input::PointerMove, input::PointerTrail::kCapacity> moves;
+    const std::int32_t wheel = input::g_binding_wheel.exchange(0, std::memory_order_relaxed);
+    const std::size_t move_count = input::g_pointer_trail.take(moves);
+    if (!mouse_for_co_star && !given.given) {
+        frame.wheel = wheel;
+        frame.pointer_moves = std::span<const input::PointerMove>(moves.data(), move_count);
+    }
     static LiveControlsEngine engine;
     WindowLiveControlsHost host(focused_window, window_focused, given.given ? &given.pointer : nullptr);
     auto result = engine.sample(frame, host);
@@ -1380,6 +1399,7 @@ void publish_rumble_for_mode(std::uint8_t strength, std::optional<std::uint32_t>
 // The pointer drawn at the picture's moment (G2.6, host_input.h): the cursor read now, through the same projection the
 // controls' sample takes.
 bool present_cursor(float& x, float& y) noexcept {
+    const std::uint64_t pen = input::g_pen_place.load(std::memory_order_acquire);
     POINT position{};
     HWND window = nullptr;
     if (!current_process_runtime_window(window) || window == nullptr || !GetCursorPos(&position)) {
@@ -1390,11 +1410,19 @@ bool present_cursor(float& x, float& y) noexcept {
         return false;
     }
     const int width = client.right - client.left, height = client.bottom - client.top;
+    float fraction_x = 0.0f, fraction_y = 0.0f;
+    if (pen != input::kNoPen) {  // the pen's own place, with its fraction (input/pen.h)
+        const float pen_x = std::bit_cast<float>(static_cast<std::uint32_t>(pen >> 32u));
+        const float pen_y = std::bit_cast<float>(static_cast<std::uint32_t>(pen));
+        position = {static_cast<LONG>(std::floor(pen_x)), static_cast<LONG>(std::floor(pen_y))};
+        fraction_x = pen_x - std::floor(pen_x);
+        fraction_y = pen_y - std::floor(pen_y);
+    }
     if (width <= 1 || height <= 1 || position.x < 0 || position.y < 0 || position.x >= width || position.y >= height) {
         return false;
     }
     const galaxy::input::NativeMousePointerProjection projected = project_client_mouse_pointer(
-        true, true, true, static_cast<int>(position.x), static_cast<int>(position.y), width, height);
+        true, true, true, static_cast<int>(position.x), static_cast<int>(position.y), width, height, fraction_x, fraction_y);
     if (!projected.visible) {
         return false;
     }

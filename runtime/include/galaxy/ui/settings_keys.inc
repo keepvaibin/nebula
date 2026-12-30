@@ -209,6 +209,7 @@ SETTING_TUNE(StickCurve, stick_curve, "stick_curve", Number(1.0f, 3.0f, 0.1f), C
 SETTING_TUNE(TriggerThreshold, trigger_threshold, "trigger_threshold", Number(0.05f, 0.95f, 0.05f), Controls, TriggerThreshold, Now, "-yy", "Trigger threshold %", "a controller")
 SETTING_TUNE(PointerSpeed, pointer_speed, "pointer_speed", Number(0.2f, 6.0f, 0.2f, 0.1f, 10.0f), Controls, PointerSpeed, Now, "-yy", "Pointer speed", "")
 SETTING_TUNE(InvertPointerY, invert_pointer_y, "invert_pointer_y", Bool(), Controls, InvertPointerY, Now, "-yy", "Invert pointer Y", "")
+SETTING_TUNE(MouseShake, mouse_shake, "mouse_shake", Named(kMouseShakeNames), Controls, MouseShake, Now, "-yy", "Mouse shake", "keyboard and mouse; a pen too")
 SETTING_TUNE(GyroPointer, gyro_pointer, "gyro_pointer", Bool(), Controls, Pointer, Now, "-yy", "Gyro pointer (right stick: camera)", "the pad has a gyroscope; one choice with touch_pointer")
 SETTING_TUNE(GyroSensitivity, gyro_sensitivity, "gyro_sensitivity", Number(0.2f, 5.0f, 0.1f), Controls, GyroSensitivity, Now, "-yy", "Gyro sensitivity", "the pad has a gyroscope, or the device lends its own")
 SETTING_TUNE(StandInPointer, stand_in_pointer, "device_pointer", Bool(), Controls, Pointer, Now, "-y-", "Gyro pointer by the device", "Android; the device stands in for the pad's sensors")

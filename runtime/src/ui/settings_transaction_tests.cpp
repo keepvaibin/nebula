@@ -257,6 +257,7 @@ bool scheme_has(const Descriptor& setting, std::size_t of) {
     for (const ControlsRow row : controls_tail_rows(scheme, pointing, lent)) {
         const char* const name = row == ControlsRow::PointerSpeed       ? "PointerSpeed"
                                  : row == ControlsRow::InvertPointerY    ? "InvertPointerY"
+                                 : row == ControlsRow::MouseShake        ? "MouseShake"
                                  : row == ControlsRow::StickDeadzone     ? "StickDeadzone"
                                  : row == ControlsRow::StickOuter        ? "StickOuter"
                                  : row == ControlsRow::StickCurve        ? "StickCurve"

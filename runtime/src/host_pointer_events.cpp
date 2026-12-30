@@ -156,6 +156,8 @@ void publish_host_pointer_client_coordinate(
         std::clamp(input.raw_client_y, 0, input.client_height - 1),
         input.client_width,
         input.client_height,
+        inside ? input.fraction_x : 0.0f,
+        inside ? input.fraction_y : 0.0f,
     } : HostPointerCoordinates{};
     current.absolute_acquired_ms = input.acquired_ms;
     current.last_client_message_ms = input.acquired_ms;
@@ -187,6 +189,7 @@ apply_host_pointer_cursor_inside_publication(
     advance_snapshot_sequences_or_fail(current, true, true);
     current.coordinates.client_x = input.sample_x;
     current.coordinates.client_y = input.sample_y;
+    current.coordinates.fraction_x = current.coordinates.fraction_y = 0.0f;
     current.coordinates.inside_client = true;
     current.coordinates.absolute_valid = true;
     current.absolute_acquired_ms = input.sample_acquired_ms;

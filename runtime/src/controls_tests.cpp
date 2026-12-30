@@ -2125,9 +2125,11 @@ void test_keyboard_icons() {
     expect(key(VK_BROWSER_BACK) == kKeyIconOther && key(0xFF) == kKeyIconOther, "a key without its own: the unnamed key");
     expect(key_icon(InputSource{SourceKind::Mouse, 0u}) == kKeyIconMouseLeft &&
                key_icon(InputSource{SourceKind::Mouse, 4u}) == kKeyIconMouseLeft + 4u &&
-               !key_icon(InputSource{SourceKind::Mouse, 5u}).has_value() &&
+               key_icon(InputSource{SourceKind::Mouse, 5u}) == kKeyIconOther &&
+               key_icon(InputSource{SourceKind::Mouse, 6u}) == kKeyIconOther &&
+               !key_icon(InputSource{SourceKind::Mouse, 7u}).has_value() &&
                !key_icon(InputSource{SourceKind::Button, 0u}).has_value(),
-           "mouse buttons; nothing else");
+           "mouse buttons, the wheel as the unnamed key; nothing else");
 
     const BindingTable keyboard = default_binding_table(ControlScheme::Keyboard);
     using Glyph = std::pair<ButtonGlyph, unsigned>;
@@ -2189,6 +2191,38 @@ void test_keyboard_icons() {
     keys_only[GameInput::JumpBack][0] = InputSource{SourceKind::Key, VK_BACK};
     expect(icon(button_icon_spec(ButtonIconStyle::Keyboard, keys_only, true), ButtonIcon::B) == Glyph{ButtonGlyph::Key, 78u},
            "in menus B is the back key's first (JumpBack)");
+}
+
+// The wheel as a binding and MOUSE SHAKE in the settings file: written, read back, and a file without them as before.
+void test_wheel_and_mouse_shake() {
+    ControlsConfig config = default_controls_config();
+    const std::string before = format_controls_settings(config);
+    expect(before.find("mouse_shake") == std::string::npos && before.find("MouseWheel") == std::string::npos,
+           "the defaults write neither");
+    config.table(ControlScheme::Keyboard)[GameInput::A][0] = {SourceKind::Mouse, static_cast<std::uint8_t>(MouseButton::WheelUp)};
+    config.table(ControlScheme::Keyboard)[GameInput::B][0] = {SourceKind::Mouse, static_cast<std::uint8_t>(MouseButton::WheelDown)};
+    config.tune(ControlScheme::Keyboard).mouse_shake = 3u;
+    const std::string written = format_controls_settings(config);
+    expect(written.find("MouseWheelUp") != std::string::npos && written.find("MouseWheelDown") != std::string::npos &&
+               written.find("tune.keyboard.mouse_shake=high") != std::string::npos,
+           "both wheel directions and the shake are written by name");
+    ControlsConfig read = default_controls_config();
+    std::istringstream lines(written);
+    for (std::string line; std::getline(lines, line);) {
+        const std::size_t equals = line.find('=');
+        if (equals != std::string::npos) (void)apply_controls_setting(read, line.substr(0, equals), line.substr(equals + 1u));
+    }
+    expect(format_controls_settings(read) == written && read.tune(ControlScheme::Keyboard).mouse_shake == 3u, "and read back");
+    ControlsConfig pad = default_controls_config();
+    (void)apply_controls_setting(pad, "tune.xbox.mouse_shake", "high");
+    expect(format_controls_settings(pad) == before, "a controller has no mouse shake");
+    BindingTable table = read.table(ControlScheme::Keyboard);
+    table[GameInput::A] = {};
+    table[GameInput::A][0] = {SourceKind::Mouse, static_cast<std::uint8_t>(MouseButton::WheelUp)};
+    const ButtonIconSpec spec = button_icon_spec(ButtonIconStyle::Keyboard, table, false, ButtonIconModel::Standard);
+    const auto a = static_cast<std::size_t>(ButtonIcon::A);
+    expect(spec.places[a] == kKeyIconOther && std::string(spec.other[a].data()) == "WHL UP",
+           "a button on the wheel alone shows the wheel's name");
 }
 
 void test_shared_bindings() {
@@ -2597,6 +2631,7 @@ int main(int argc, char** argv) {
     test_menu_pads();
     test_button_icons();
     test_keyboard_icons();
+    test_wheel_and_mouse_shake();
     test_shared_bindings();
     test_touch_tuning();
     test_device_motion();

@@ -16,6 +16,8 @@
 #include "galaxy/input/event_slices.h"
 #include "galaxy/input/device_motion.h"
 #include "galaxy/input/host_input.h"
+#include "galaxy/input/impulses.h"
+#include "galaxy/input/pen.h"
 #include "galaxy/input/key_positions.h"
 #include "galaxy/input/window_keys.h"
 #include "galaxy/input/mouse_look_hold.h"
@@ -1936,6 +1938,11 @@ bool start() noexcept {
     SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+#if defined(NEBULA_SDL_DESKTOP)
+    // The pen's own events are read; SDL's mouse and touch copies of them would press twice.
+    SDL_SetHint(SDL_HINT_PEN_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_PEN_TOUCH_EVENTS, "0");
+#endif
 #if defined(__ANDROID__)
     // A Switch or PlayStation controller on a cable is read from its own reports by SDL's drivers (HIDAPI), motion
     // included, as on a PC; Android asks once whether Nebula may use the USB device. SDL leaves HIDAPI off on Android
@@ -2375,9 +2382,73 @@ void pump_events(int timeout_ms) noexcept {
             g_input.mouse_inside = true;
             if (event.motion.which != SDL_TOUCH_MOUSEID) {
                 galaxy::render::host_window::mod_mouse_at(g_input.finger_x, g_input.finger_y, true);
+                // By the event's own time: a pump reads many moves at once.
+                galaxy::input::add_pointer_move(g_input.finger_x, g_input.finger_y, g_input.window_height, event.motion.timestamp / 1000u);
             }
             break;
         }
+#if defined(NEBULA_SDL_DESKTOP)
+        // On Android and iOS a pen stays a finger on the on-screen controls, as SDL gives it.
+        case SDL_EVENT_PEN_PROXIMITY_OUT:
+        case SDL_EVENT_PEN_MOTION:
+        case SDL_EVENT_PEN_DOWN:
+        case SDL_EVENT_PEN_UP:
+        case SDL_EVENT_PEN_BUTTON_DOWN:
+        case SDL_EVENT_PEN_BUTTON_UP: {
+            // A tablet's pen is the pointer: tip the left button, barrel the right (input/pen.h). SDL makes no mouse or
+            // touch events of it (the hints at start).
+            static galaxy::input::PenTracker s_pen;
+            if (g_mouse_look_held) break;
+            galaxy::input::PenChanges changes;
+            if (event.type == SDL_EVENT_PEN_PROXIMITY_OUT) {
+                changes = s_pen.leave();
+            } else {
+                SDL_PenInputFlags flags = 0;
+                float x = 0.0f, y = 0.0f;
+                if (event.type == SDL_EVENT_PEN_MOTION) {
+                    flags = event.pmotion.pen_state;
+                    x = event.pmotion.x;
+                    y = event.pmotion.y;
+                } else if (event.type == SDL_EVENT_PEN_DOWN || event.type == SDL_EVENT_PEN_UP) {
+                    flags = event.ptouch.pen_state;
+                    x = event.ptouch.x;
+                    y = event.ptouch.y;
+                } else {
+                    flags = event.pbutton.pen_state;
+                    x = event.pbutton.x;
+                    y = event.pbutton.y;
+                }
+                const float density = g_window != nullptr ? SDL_GetWindowPixelDensity(g_window) : 1.0f;
+                g_input.finger_x = x * (density > 0.0f ? density : 1.0f);
+                g_input.finger_y = y * (density > 0.0f ? density : 1.0f);
+                g_input.finger_ms = galaxy::steady_ms();
+                g_input.mouse_pointer = true;
+                g_input.mouse_inside = true;
+                galaxy::render::host_window::mod_mouse_at(g_input.finger_x, g_input.finger_y, true);
+                galaxy::input::add_pointer_move(g_input.finger_x, g_input.finger_y, g_input.window_height,
+                                                event.common.timestamp / 1000u);
+                const bool tip = event.type == SDL_EVENT_PEN_DOWN ||
+                                 (event.type != SDL_EVENT_PEN_UP && (flags & SDL_PEN_INPUT_DOWN) != 0u);
+                changes = s_pen.report(tip, (flags & SDL_PEN_INPUT_BUTTON_1) != 0u);
+            }
+            for (const galaxy::input::PenButtonChange change : changes) {
+                const unsigned bit = static_cast<unsigned>(change.button);
+                if (bit == 0u && galaxy::render::screenshot_card_click(change.down, static_cast<int>(g_input.finger_x),
+                                                                       static_cast<int>(g_input.finger_y))) {
+                    continue;
+                }
+                g_input.keys.mouse = static_cast<std::uint8_t>(
+                    change.down ? (g_input.keys.mouse | (1u << bit)) : (g_input.keys.mouse & ~(1u << bit)));
+                galaxy::render::host_window::mod_mouse_button(bit, change.down);
+                if (change.down) {
+                    menu_mouse |= 1u << bit;
+                    g_keys_pressed.mouse = static_cast<std::uint8_t>(g_keys_pressed.mouse | (1u << bit));
+                    g_last_input.store(kLastKeyboard, std::memory_order_relaxed);
+                }
+            }
+            break;
+        }
+#endif
         case SDL_EVENT_MOUSE_WHEEL: {
             // In 120ths of a notch, positive scrolling back up the page (Windows' WHEEL_DELTA), as the game takes it. The
             // turn as the system gives it: with natural scrolling on (SDL_MOUSEWHEEL_FLIPPED) the list moves the way every
@@ -2599,6 +2670,8 @@ void pump_events(int timeout_ms) noexcept {
     take_bound_mouse(menu_mouse);
     if (menu_wheel != 0 && !galaxy::render::native_settings_wheel(menu_wheel)) {
         galaxy::render::host_window::pointer_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
+        // A notch the settings menu did not take is a binding's too (input/impulses.h).
+        galaxy::input::g_binding_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
         galaxy::render::host_window::mod_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
         galaxy::render::host_window::mod_mouse_seen.store(true, std::memory_order_relaxed);
     }

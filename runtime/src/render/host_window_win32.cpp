@@ -15,7 +15,9 @@
 #include "galaxy/windows_power.h"
 #include "galaxy/path_text.h"
 #include "galaxy/controller_hid.h"
+#include "galaxy/input/impulses.h"
 #include "galaxy/input/mouse_look_hold.h"
+#include "galaxy/input/pen.h"
 #include "galaxy/input/raw_mouse_win32.h"
 
 #include "galaxy/render/display_modes.h"
@@ -229,6 +231,10 @@ std::atomic<bool> s_pointer_right_button{false};
 std::atomic<bool> s_pointer_focus_valid{false};
 galaxy::host::HostPointerEventRing s_pointer_transitions;
 bool s_tracking_mouse_leave = false;
+// The pen's buttons and its last place in the window's pixels (the window's thread alone); near: it is in range, and the
+// pointer is its own, not the cursor poll's (input/pen.h).
+galaxy::input::PenTracker s_pen;
+POINT s_pen_pixel{};
 std::atomic<bool> s_system_menu_active{false};
 // The display driver's monitors and modes, read at start and on WM_DISPLAYCHANGE: enumerating them can take tens of
 // milliseconds, which opening the settings menu (under the lock the render thread takes) must not wait on.
@@ -401,9 +407,9 @@ bool seed_pointer_from_client(
     return true;
 }
 
-AcquiredHostPointerCoordinates update_pointer_absolute(
-    HWND hwnd,
-    LPARAM lp) {
+// The pointer at `x`, `y` in the window's pixels (a pen's with its fraction); `track_leave` asks for WM_MOUSELEAVE, which
+// is the mouse's alone.
+AcquiredHostPointerCoordinates publish_pointer_at(HWND hwnd, float x, float y, bool track_leave) {
     galaxy::host::HostPointerCoordinates coordinates{};
     RECT client{};
     if (!GetClientRect(hwnd, &client)) {
@@ -415,11 +421,14 @@ AcquiredHostPointerCoordinates update_pointer_absolute(
         return {};
     }
 
-    const int raw_x = signed_lparam_x(lp);
-    const int raw_y = signed_lparam_y(lp);
+    const int raw_x = static_cast<int>(std::floor(x));
+    const int raw_y = static_cast<int>(std::floor(y));
+    const float fraction_x = x - static_cast<float>(raw_x);
+    const float fraction_y = y - static_cast<float>(raw_y);
     const bool inside =
         raw_x >= 0 && raw_y >= 0 && raw_x < width && raw_y < height;
-    galaxy::render::host_window::mod_mouse_at(static_cast<float>(raw_x), static_cast<float>(raw_y), inside);
+    galaxy::render::host_window::mod_mouse_at(x, y, inside);
+    if (inside) galaxy::input::add_pointer_move(x, y, height);
     coordinates = {
         true,
         inside,
@@ -427,6 +436,8 @@ AcquiredHostPointerCoordinates update_pointer_absolute(
         raw_y,
         width,
         height,
+        fraction_x,
+        fraction_y,
     };
     const std::uint64_t now_ms = static_cast<std::uint64_t>(GetTickCount64());
     // The time the message was queued, not dispatched.
@@ -444,10 +455,12 @@ AcquiredHostPointerCoordinates update_pointer_absolute(
                     width,
                     height,
                     pointer_now_ms,
+                    fraction_x,
+                    fraction_y,
                 });
         });
 
-    if (inside && !s_tracking_mouse_leave) {
+    if (track_leave && inside && !s_tracking_mouse_leave) {
         TRACKMOUSEEVENT tme{};
         tme.cbSize = sizeof(tme);
         tme.dwFlags = TME_LEAVE;
@@ -457,9 +470,11 @@ AcquiredHostPointerCoordinates update_pointer_absolute(
     return {coordinates, pointer_now_ms};
 }
 
-void update_pointer_button(HWND hwnd, LPARAM lp, bool left, bool down) {
-    const AcquiredHostPointerCoordinates publication =
-        update_pointer_absolute(hwnd, lp);
+AcquiredHostPointerCoordinates update_pointer_absolute(HWND hwnd, LPARAM lp) {
+    return publish_pointer_at(hwnd, static_cast<float>(signed_lparam_x(lp)), static_cast<float>(signed_lparam_y(lp)), true);
+}
+
+void record_pointer_button(const AcquiredHostPointerCoordinates& publication, bool left, bool down) {
     galaxy::render::host_window::mod_mouse_button(left ? 0u : 1u, down);
     if (left) {
         s_pointer_left_button.store(down, std::memory_order_relaxed);
@@ -474,11 +489,66 @@ void update_pointer_button(HWND hwnd, LPARAM lp, bool left, bool down) {
         publication.absolute_acquired_ms);
 }
 
+void update_pointer_button(HWND hwnd, LPARAM lp, bool left, bool down) {
+    record_pointer_button(update_pointer_absolute(hwnd, lp), left, down);
+}
+
 // The input message being handled came from SendInput, not a device.
 bool input_message_injected() noexcept {
     INPUT_MESSAGE_SOURCE source{};
     return ::galaxy::win::current_input_message_source(&source) && source.originId == IMO_INJECTED;
 }
+
+// A button the pen pressed or let go, as the mouse's own messages take it: a screenshot's card, a binding row waiting,
+// then the pointer's A and B.
+void pen_button(const AcquiredHostPointerCoordinates& at, galaxy::input::PenButtonChange change) {
+    const bool left = change.button == galaxy::input::MouseButton::Left;
+    if (left && screenshot_card_click(change.down, at.coordinates.client_x, at.coordinates.client_y)) return;
+    if (change.down && native_settings_capture_mouse(change.button)) return;
+    if (change.down) galaxy::host::publish_native_pointer_input_origin(true, input_message_injected());
+    record_pointer_button(at, left, change.down);
+}
+
+// The pen is out of range, or the window lost it: both buttons up, and the cursor poll is the mouse's again.
+void release_pen() {
+    const AcquiredHostPointerCoordinates at{cached_pointer_coordinates(true), static_cast<std::uint64_t>(GetTickCount64())};
+    for (const galaxy::input::PenButtonChange change : s_pen.leave()) pen_button(at, change);
+    galaxy::input::g_pen_place.store(galaxy::input::kNoPen, std::memory_order_release);
+}
+
+// A WM_POINTER message of a pen: its place (with the fraction its tablet gives), tip and barrel button. True: taken, so
+// Windows makes no mouse message, press-and-hold ring or flick of it. False: not a pen (touch and the mouse stay as
+// Windows gives them).
+bool handle_pen(HWND hwnd, UINT msg, WPARAM wp) {
+    const UINT32 id = LOWORD(wp);
+    POINTER_INPUT_TYPE type = PT_POINTER;
+    if (!::galaxy::win::pointer_type(id, &type) || type != PT_PEN) return false;
+    if (msg == WM_POINTERLEAVE || msg == WM_POINTERCAPTURECHANGED) {
+        release_pen();
+        return true;
+    }
+    POINTER_PEN_INFO info{};
+    if (!::galaxy::win::pointer_pen_info(id, &info)) return false;
+    const POINTER_INFO& pointer = info.pointerInfo;
+    POINT origin{};
+    if (!ClientToScreen(hwnd, &origin)) return true;
+    RECT device{}, display{};
+    if (!::galaxy::win::pointer_device_rects(pointer.sourceDevice, &device, &display)) device = display = {};
+    const float x = galaxy::input::windows_pen_axis(pointer.ptHimetricLocation.x, device.left, device.right, display.left,
+                                                    display.right, pointer.ptPixelLocation.x) - static_cast<float>(origin.x);
+    const float y = galaxy::input::windows_pen_axis(pointer.ptHimetricLocation.y, device.top, device.bottom, display.top,
+                                                    display.bottom, pointer.ptPixelLocation.y) - static_cast<float>(origin.y);
+    s_pen_pixel = {pointer.ptPixelLocation.x - origin.x, pointer.ptPixelLocation.y - origin.y};
+    const AcquiredHostPointerCoordinates at = publish_pointer_at(hwnd, x, y, false);
+    galaxy::input::g_pen_place.store((static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(x)) << 32u) |
+                                         std::bit_cast<std::uint32_t>(y), std::memory_order_release);
+    const bool tip = (pointer.pointerFlags & galaxy::input::kWindowsPointerInContact) != 0u;
+    const bool barrel = (info.penFlags & galaxy::input::kWindowsPenBarrel) != 0u;
+    for (const galaxy::input::PenButtonChange change : s_pen.report(tip, barrel)) pen_button(at, change);
+    maybe_hide_os_cursor();
+    return true;
+}
+static_assert(galaxy::input::kWindowsPointerInContact == POINTER_FLAG_INCONTACT && galaxy::input::kWindowsPenBarrel == PEN_FLAG_BARREL);
 
 // restart_game's request (restart_wanted): 0 none, else a Restart's value.
 std::atomic<int> restart_request{0};
@@ -1162,6 +1232,24 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
     }
+    if ((msg == WM_POINTERUPDATE || msg == WM_POINTERDOWN || msg == WM_POINTERUP || msg == WM_POINTERENTER ||
+         msg == WM_POINTERLEAVE || msg == WM_POINTERCAPTURECHANGED) && handle_pen(hwnd, msg, wp)) {
+        return 0;
+    }
+    // Windows' own waits for a pen's press (the press-and-hold ring) and its flicks are off while the pen is near
+    // (tpcshrd.h TABLET_DISABLE_PRESSANDHOLD, PENTAPFEEDBACK, PENBARRELFEEDBACK, FLICKS).
+    if (msg == 0x02CCu /* WM_TABLET_QUERYSYSTEMGESTURESTATUS */ && s_pen.in_range()) {
+        return 0x1 | 0x8 | 0x10 | 0x10000;
+    }
+    // While the pen is near, the mouse message of the cursor it drags along is its echo, with the whole pixel only.
+    if (msg == WM_MOUSEMOVE && s_pen.in_range() && std::abs(signed_lparam_x(lp) - s_pen_pixel.x) <= 2 &&
+        std::abs(signed_lparam_y(lp) - s_pen_pixel.y) <= 2) {
+        return 0;
+    }
+    if (msg == WM_MOUSELEAVE && s_pen.in_range()) {
+        s_tracking_mouse_leave = false;
+        return 0;
+    }
     if (msg == WM_MOUSEMOVE) {
         galaxy::host::publish_native_pointer_input_origin(false, input_message_injected());
         update_pointer_absolute(hwnd, lp);
@@ -1201,6 +1289,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_MOUSEWHEEL) {
         // The game's own screens scroll by it (the achievement board).
         host_window::pointer_wheel.fetch_add(GET_WHEEL_DELTA_WPARAM(wp), std::memory_order_relaxed);
+        // A notch the settings menu did not take is a binding's too (input/impulses.h).
+        if (s_pointer_focused.load(std::memory_order_relaxed)) {
+            galaxy::input::g_binding_wheel.fetch_add(GET_WHEEL_DELTA_WPARAM(wp), std::memory_order_relaxed);
+        }
         host_window::mod_wheel.fetch_add(GET_WHEEL_DELTA_WPARAM(wp), std::memory_order_relaxed);
         host_window::mod_mouse_seen.store(true, std::memory_order_relaxed);
         return 0;
@@ -1324,6 +1416,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         native_settings_focus_lost();
         galaxy::host::clear_native_window_key_presses();
         s_pointer_focused.store(false, std::memory_order_relaxed);
+        release_pen();
         invalidate_pointer_focus_once();
         clear_pointer_window_state(hwnd);
         SetCursor(LoadCursorA(nullptr, IDC_ARROW));
@@ -1455,11 +1548,15 @@ HostPointerState poll_host_pointer_state() noexcept {
             kPointerMessageRecentMs, kStaleCenterRejectMs);
     const bool recent_client_move = client_message_timing.recent;
     const bool remote_session = GetSystemMetrics(SM_REMOTESESSION) != 0;
-    const galaxy::host::HostPointerCursorPollAuthorityDecision
+    galaxy::host::HostPointerCursorPollAuthorityDecision
         cursor_poll_authority =
             galaxy::host::select_host_pointer_cursor_poll_authority(
                 kCursorPollMode, remote_session,
                 recent_client_move);
+    // The pen's place is the pointer's while it is near; the system's cursor has whole pixels only.
+    if (galaxy::input::g_pen_place.load(std::memory_order_acquire) != galaxy::input::kNoPen) {
+        cursor_poll_authority.poll_enabled = false;
+    }
     if (remote_session) {
         state.debug_flags |= kPointerDebugRemoteSession;
     }
@@ -1615,6 +1712,8 @@ HostPointerState poll_host_pointer_state() noexcept {
             state.client_height = final_snapshot.coordinates.client_height;
             state.client_x = final_snapshot.coordinates.client_x;
             state.client_y = final_snapshot.coordinates.client_y;
+            state.fraction_x = final_snapshot.coordinates.fraction_x;
+            state.fraction_y = final_snapshot.coordinates.fraction_y;
             state.inside_client =
                 galaxy::host::select_host_pointer_ir_availability(
                     state.window_focused,
@@ -1676,6 +1775,8 @@ HostPointerState poll_host_pointer_state() noexcept {
                     state.client_height = publication.coordinates.client_height;
                     state.client_x = publication.coordinates.client_x;
                     state.client_y = publication.coordinates.client_y;
+                    state.fraction_x = publication.coordinates.fraction_x;
+                    state.fraction_y = publication.coordinates.fraction_y;
                     state.inside_client = true;
                     state.absolute_valid = true;
                     state.absolute_sequence = publication.absolute_sequence;
@@ -1700,6 +1801,8 @@ HostPointerState poll_host_pointer_state() noexcept {
             .acquired_inside_available;
     state.client_x = final_snapshot.coordinates.client_x;
     state.client_y = final_snapshot.coordinates.client_y;
+    state.fraction_x = final_snapshot.coordinates.fraction_x;
+    state.fraction_y = final_snapshot.coordinates.fraction_y;
     state.client_width = final_snapshot.coordinates.client_width;
     state.client_height = final_snapshot.coordinates.client_height;
     state.absolute_valid = final_snapshot.coordinates.absolute_valid;

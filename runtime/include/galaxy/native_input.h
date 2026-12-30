@@ -142,6 +142,8 @@ struct NativeMousePointerSample {
     int client_width = 0;
     int client_height = 0;
     NativePointerViewport viewport{};
+    float fraction_x = 0.0f;  // the place past the whole pixel, 0 to 1 (a pen, a high-density screen)
+    float fraction_y = 0.0f;
 };
 
 struct NativeMousePointerProjection {

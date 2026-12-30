@@ -35,6 +35,9 @@ struct HostPointerCoordinates {
     std::int32_t client_y = 0;
     std::int32_t client_width = 0;
     std::int32_t client_height = 0;
+    // A pen's place past the whole pixel, 0 to 1 (input/pen.h); 0 for a mouse.
+    float fraction_x = 0.0f;
+    float fraction_y = 0.0f;
 };
 
 // The absolute pointer state the pointer's samples are built from. Coordinates, visibility, sequence
@@ -192,6 +195,8 @@ struct HostPointerClientCoordinatePublicationInput {
     std::int32_t client_width = 0;
     std::int32_t client_height = 0;
     std::uint64_t acquired_ms = 0;
+    float fraction_x = 0.0f;
+    float fraction_y = 0.0f;
 };
 
 // Publishes a coordinate-bearing Win32 client message. Event and absolute

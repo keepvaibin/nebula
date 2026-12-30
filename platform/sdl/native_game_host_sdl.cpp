@@ -17,6 +17,7 @@
 #include "galaxy/input/haptics_bus.h"
 #include "galaxy/input/host_input.h"
 #include "galaxy/input/live_controls_engine.h"
+#include "galaxy/input/impulses.h"
 #include "galaxy/input/stick_shape.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/luma_input_service.h"
@@ -177,7 +178,7 @@ bool project_window_point(const sdl::InputState& state, float x, float y, float&
     }
     const in::NativeMousePointerProjection projection = in::project_native_mouse_pointer({
         state.window_focused, true, true, static_cast<int>(x), static_cast<int>(y), state.window_width,
-        state.window_height, content->viewport});
+        state.window_height, content->viewport, x - std::trunc(x), y - std::trunc(y)});
     if (!projection.visible) {
         return false;
     }
@@ -283,7 +284,8 @@ bool present_cursor(float& x, float& y) noexcept {
     }
     const galaxy::input::NativeMousePointerProjection projected = galaxy::input::project_native_mouse_pointer({
         true, true, true, static_cast<int>(state.finger_x), static_cast<int>(state.finger_y), state.window_width,
-        state.window_height, content->viewport});
+        state.window_height, content->viewport, state.finger_x - std::trunc(state.finger_x),
+        state.finger_y - std::trunc(state.finger_y)});
     if (!projected.visible) {
         return false;
     }
@@ -698,6 +700,16 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     controls_frame.allow_background_device_input = true;
     controls_frame.allow_absolute_pointer = co_star_mouse.player_one_pointer;
     controls_frame.context = context;
+    controls_frame.host_menu = host_menu;
+    // The wheel's turn and the pointer's moves since the last read (input/impulses.h); player 2's mouse keeps its own, and
+    // a test's devices are not the machine's.
+    static std::array<in::PointerMove, in::PointerTrail::kCapacity> moves;
+    const std::int32_t wheel = in::g_binding_wheel.exchange(0, std::memory_order_relaxed);
+    const std::size_t move_count = in::g_pointer_trail.take(moves);
+    if (co_star_route.by != PlayerTwo::Mouse && !given.given) {
+        controls_frame.wheel = wheel;
+        controls_frame.pointer_moves = std::span<const in::PointerMove>(moves.data(), move_count);
+    }
     controls_frame.host_menu = host_menu;
     controls_frame.tilt_section = section;
     controls_frame.extra = touch_logic(state);

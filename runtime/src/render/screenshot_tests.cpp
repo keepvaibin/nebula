@@ -417,6 +417,20 @@ void the_key() {
     expect(!pressed(), "no picture while a key is chosen");
     expect(view().rows[row].value != "PRESS AN INPUT", "and F2 was chosen");
 
+    // The wheel: outside a wait it is the menu's scroll; while a row waits, a notch is the input chosen, its parts added up.
+    const std::string before = view().rows[row].value;
+    (void)galaxy::render::native_settings_wheel(120);
+    expect(view().rows[row].value == before, "a notch outside a wait binds nothing: " + view().rows[row].value);
+    for (const bool up : {true, false}) {
+        (void)galaxy::render::native_settings_handle_window_key(0x20u, false);
+        expect(view().rows[row].value == "PRESS AN INPUT", "the row waits for the wheel: " + view().rows[row].value);
+        expect(galaxy::render::native_settings_wheel(up ? 60 : -60) && view().rows[row].value == "PRESS AN INPUT",
+               "half a notch waits on: " + view().rows[row].value);
+        expect(galaxy::render::native_settings_wheel(up ? 60 : -60), "the second half is taken");
+        const std::string shown = view().rows[row].value;
+        expect(shown.find(up ? "MouseWheelUp" : "MouseWheelDown") != std::string::npos, "the wheel is bound: " + shown);
+    }
+
     // General's own row for the key: chosen as a binding is, one key in place of the one before, or none.
     galaxy::render::native_settings_input(NativeSettingsInput::Revert, 0);
     const std::vector<std::string> pages = view().pages;

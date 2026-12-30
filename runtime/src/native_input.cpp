@@ -39,9 +39,9 @@ NativeMousePointerProjection project_native_mouse_pointer(
         return projection;
     }
 
-    const auto project_axis = [](int coordinate, int origin, int extent) noexcept {
+    const auto project_axis = [](int coordinate, float fraction, int origin, int extent) noexcept {
         const float normalized =
-            (static_cast<float>(coordinate - origin) /
+            ((static_cast<float>(coordinate - origin) + fraction) /
              static_cast<float>(extent - 1)) *
                 2.0f -
             1.0f;
@@ -49,9 +49,9 @@ NativeMousePointerProjection project_native_mouse_pointer(
     };
 
     projection.x = project_axis(
-        sample.client_x, sample.viewport.left, sample.viewport.width);
+        sample.client_x, sample.fraction_x, sample.viewport.left, sample.viewport.width);
     projection.y = project_axis(
-        sample.client_y, sample.viewport.top, sample.viewport.height);
+        sample.client_y, sample.fraction_y, sample.viewport.top, sample.viewport.height);
     projection.visible = true;
     return projection;
 }

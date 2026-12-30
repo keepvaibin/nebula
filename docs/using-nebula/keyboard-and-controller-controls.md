@@ -108,6 +108,10 @@ A real Wii Remote takes priority on its first button press and yields control wh
 
 Moving the mouse moves the pointer whenever the cursor is inside the game viewport, even if another window has focus. Keyboard keys and mouse buttons still require window focus. The mouse pointer never auto-hides.
 
+### Pen and tablet
+
+A tablet's pen moves the pointer as the mouse does, on Windows, Linux and macOS, with no tablet settings in Nebula. Touching the tablet with the tip is the left mouse button (<kbd>A</kbd>), and the barrel button is the right mouse button (<kbd>B</kbd>). Hovering moves the pointer without pressing anything, and lifting the pen out of range lets both buttons go. The pen also works in the Settings menu. On Linux the pen needs a window system that reports tablet tools (Wayland, or X11 with XInput 2).
+
 ### Right stick
 
 Tilting the right stick moves the pointer slowly near the center and up to `pointer_speed` at full deflection. The pointer stops at the edges of the viewport.
@@ -156,6 +160,8 @@ Like the Nintendo Switch release, a controller pointer that stays within `pointe
 ### Shake
 
 On Switch, PlayStation, and Steam controllers, a sharp jolt or quick wrist flick registers as a Wii Remote shake. Each shake lasts 60 milliseconds with a 280-millisecond cooldown.
+
+With a mouse or pen, set **CONTROLS** > **Mouse shake** to **Low**, **Medium** or **High** (off by default), then move the pointer quickly to one side and straight back to spin. One shake gives one spin, however long you keep shaking; pause briefly before the next. Sweeping in one direction, circling and slow aiming do not spin. Mouse shake does nothing in menus or while a mod's first-person look holds the controls.
 
 ### Tilt
 
@@ -295,6 +301,7 @@ The **EDIT** row lists **Keyboard and mouse** alongside every currently connecte
 
 * Each Wii input accepts up to four bindings. Adding a fifth replaces the fourth.
 * Stick and pointer direction rows accept stick axes and buttons. Mouse buttons can only be bound to button rows.
+* To bind the mouse wheel, start adding an input on a row and turn the wheel up or down. A notch holds the binding for 50 milliseconds, and further notches lengthen the hold. While a mod's first-person look (such as a free camera) holds the controls, the wheel belongs to that mod and presses no binding.
 * A stick direction bound to a button triggers at 50% tilt and releases below 35%.
 * A right-stick direction bound to both a pointer row and another row acts as the pointer while gyro is off and as the other row while gyro is active.
 * Controller-only inputs can only be bound while a controller is connected.
@@ -329,7 +336,7 @@ When Nebula loads an older `controls_version`, it migrates entries that still ma
 | Device | Valid names |
 |---|---|
 | Keyboard | Key names such as `Space`, `LShift`, `W`, `Num1`, `F5`, `Equals`, or `VK2E` for a raw virtual-key code |
-| Mouse | `MouseLeft`, `MouseRight`, `MouseMiddle`, `Mouse4`, `Mouse5` |
+| Mouse | `MouseLeft`, `MouseRight`, `MouseMiddle`, `Mouse4`, `Mouse5`, `MouseWheelUp`, `MouseWheelDown` |
 | Xbox | `A`, `B`, `X`, `Y`, `LB`, `RB`, `LT`, `RT`, `LS`, `RS`, `Menu`, `View`, `DpadUp`, `DpadDown`, `DpadLeft`, `DpadRight` |
 | Switch | `A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `LS`, `RS`, `Plus`, `Minus`, `Home`, `Capture`, `GL`, `GR`, `C`, `DpadUp`, `DpadDown`, `DpadLeft`, `DpadRight` |
 | PlayStation | `Cross`, `Circle`, `Square`, `Triangle`, `L1`, `R1`, `L2`, `R2`, `L3`, `R3`, `Options`, `Share`, `Create`, `PS`, `Touchpad`, `LeftPaddle`, `RightPaddle`, `Mute`, `LeftFn`, `RightFn`, `DpadUp`, `DpadDown`, `DpadLeft`, `DpadRight` |
@@ -344,6 +351,7 @@ When Nebula loads an older `controls_version`, it migrates entries that still ma
 | `gyro_pointer` | Gyro controllers | `0` or `1` | `1` |
 | `gyro_sensitivity` | Gyro controllers | `0.2` to `5.0` (at `1`, 40 degrees spans one screen width) | `1` |
 | `invert_pointer_y` | All schemes | `0` or `1` | `0` |
+| `mouse_shake` | Keyboard and mouse | `off`, `low` (a wide, fast shake), `medium`, or `high` (a small, gentle shake) | `off` |
 | `motion` | Gyro controllers | `off`, `remote`, or `nunchuk` (target Wii controller for motion) | `remote` |
 | `pointer_deadzone` | Controllers | `0` to `0.9` of full tilt from center | Xbox: `0.27`; generic controllers: `0.15`; others: `0.12` |
 | `pointer_hide_radius` | Controllers | `0` to `0.5` pointer units (`2` equals one screen width) | `0.12` |
@@ -395,7 +403,7 @@ You can also navigate Settings with a mouse or Wii Remote; hovering selects the 
 * Click a setting's arrows (or anywhere on the row) to step values; holding repeats.
 * Drag slider handles or click along the track to adjust volume, sharpening, and numeric control sliders.
 * Hold **A** or the left mouse button and drag to scroll long lists.
-* Scroll the mouse wheel to move the selection.
+* Scroll the mouse wheel to scroll the page. While a keyboard row waits for an input, the wheel is the input chosen.
 
 ### Applying changes
 

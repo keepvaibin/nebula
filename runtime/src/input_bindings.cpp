@@ -3,6 +3,7 @@
 #include "galaxy/rumble.h"
 #include "galaxy/c_locale_number.h"
 
+#include "galaxy/input/impulses.h"
 #include "galaxy/input/key_codes.h"
 #include "galaxy/input/stick_shape.h"
 
@@ -76,7 +77,7 @@ constexpr NamedKey kNamedKeys[] = {
 };
 
 constexpr std::array<const char*, kMouseButtonCount> kMouseNames{
-    "MouseLeft", "MouseRight", "MouseMiddle", "Mouse4", "Mouse5"};
+    "MouseLeft", "MouseRight", "MouseMiddle", "Mouse4", "Mouse5", "MouseWheelUp", "MouseWheelDown"};
 
 constexpr std::array<const char*, pad::kButtonBitCount> kXboxButtonNames{
     "DpadUp", "DpadDown", "DpadLeft", "DpadRight", "Menu", "View", "LS", "RS",
@@ -250,6 +251,8 @@ std::string format_float_c(float value) {
 }
 
 constexpr const char* kMotionNames[] = {"off", "remote", "nunchuk"};
+constexpr const char* kMouseShakeNames[] = {"off", "low", "medium", "high"};
+static_assert(std::size(kMouseShakeNames) == kMouseShakeSteps);
 static_assert(SchemeTuning{}.rumble == rumble::kDefaultStrength);
 
 bool is_gyro_pad_scheme(ControlScheme scheme) noexcept {
@@ -790,6 +793,11 @@ bool apply_controls_setting(ControlsConfig& config, std::string_view key_text, s
     } else if (name == "shake_sensitivity" && parse_float_c(value, number)) {
         tuning.shake_sensitivity = static_cast<std::uint8_t>(
             std::clamp(static_cast<int>(std::lround(number)), 1, int{kShakeSensitivitySteps}));
+    } else if (name == "mouse_shake") {
+        const std::string_view text = trim(value);
+        for (std::size_t i = 0; i < std::size(kMouseShakeNames); ++i) {
+            if (iequals(text, kMouseShakeNames[i])) tuning.mouse_shake = static_cast<std::uint8_t>(i);
+        }
     } else if (name == "device_pointer" && parse_bool(value, flag)) {
         tuning.stand_in_pointer = flag;
     } else if (name == "device_motion") {
@@ -839,6 +847,7 @@ ControlsConfig sanitize_controls_config(ControlsConfig config) noexcept {
         tuning.shake_sensitivity = static_cast<std::uint8_t>(
             std::clamp<int>(tuning.shake_sensitivity, 1, kShakeSensitivitySteps));
         tuning.rumble = rumble::snap_strength(static_cast<float>(tuning.rumble));
+        if (scheme_is_gamepad(static_cast<ControlScheme>(s)) || tuning.mouse_shake >= kMouseShakeSteps) tuning.mouse_shake = 0;
         if (static_cast<unsigned>(tuning.motion_shake) > 2u) tuning.motion_shake = MotionShake::Off;
         if (!scheme_has_motion(static_cast<ControlScheme>(s))) {
             tuning.motion_shake = MotionShake::Off;
@@ -880,6 +889,10 @@ std::string format_controls_settings(const ControlsConfig& config) {
         }
         text += "tune." + prefix + "pointer_speed=" + format_float_c(tuning.pointer_speed) + "\n";
         text += "tune." + prefix + "invert_pointer_y=" + (tuning.invert_pointer_y ? "1" : "0") + "\n";
+        // Written once chosen: a file without it reads as before.
+        if (!scheme_is_gamepad(scheme) && tuning.mouse_shake != 0u) {
+            text += "tune." + prefix + "mouse_shake=" + kMouseShakeNames[tuning.mouse_shake % kMouseShakeSteps] + "\n";
+        }
         // A family with no sensors of its own: these tune the device's while they stand in (input/device_motion.h), and
         // are written once changed.
         if (scheme_is_gamepad(scheme) && !scheme_has_motion(scheme)) {
@@ -1249,6 +1262,8 @@ std::optional<std::uint8_t> key_icon(InputSource source) noexcept {
     using Icon = std::uint8_t;
     if (source.kind == SourceKind::Mouse) {
         if (source.code >= kMouseButtonCount) return std::nullopt;
+        // The wheel has no picture of its own among the game's key icons (NEBULA_KEY_*): the unnamed key, with its name.
+        if (source.code > static_cast<std::uint8_t>(MouseButton::X2)) return kKeyIconOther;
         return static_cast<Icon>(kKeyIconMouseLeft + source.code);
     }
     if (source.kind != SourceKind::Key && source.kind != SourceKind::KeyPosition) return std::nullopt;
@@ -1309,6 +1324,13 @@ std::uint8_t key_icon_layout_key(std::size_t index) noexcept {
 
 namespace {
 
+// The wheel's name on the unnamed key (at most 6 letters, as key_icon_name's).
+std::array<char, 8> wheel_icon_name(std::uint8_t button) noexcept {
+    std::array<char, 8> out{};
+    std::snprintf(out.data(), out.size(), "%s", button == static_cast<std::uint8_t>(MouseButton::WheelUp) ? "WHL UP" : "WHL DN");
+    return out;
+}
+
 // The keyboard's icons: each game button's input as the player reaches for it there (B's in menus JumpBack's first),
 // HOME's, and the Control Pad's four keys. A in menus and B everywhere show their first mouse button where they have one
 // (the pointer chooses in menus; B shoots Star Bits where the pointer aims: Space and the left click are both A, Shift
@@ -1337,7 +1359,8 @@ ButtonIconSpec keyboard_icon_spec(const BindingTable& table, bool menu) noexcept
         const std::optional<std::uint8_t> icon = input ? key_icon(*input) : std::nullopt;
         spec.glyphs[i] = icon ? ButtonGlyph::Key : ButtonGlyph::Keep;
         spec.places[i] = icon.value_or(0u);
-        if (icon == kKeyIconOther) spec.other[i] = key_icon_name(input->code);
+        if (icon == kKeyIconOther) spec.other[i] = input->kind == SourceKind::Mouse ? wheel_icon_name(input->code)
+                                                                                    : key_icon_name(input->code);
     }
     static constexpr GameInput kPad[4] = {GameInput::DpadUp, GameInput::DpadDown, GameInput::DpadLeft,
                                           GameInput::DpadRight};

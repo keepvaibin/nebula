@@ -9500,6 +9500,8 @@ int main(int argc, char** argv) {
         state.client_height = pointer.client_height;
         state.absolute_sequence = pointer.absolute_sequence;
         state.debug_window = pointer.debug_window;
+        state.fraction_x = pointer.fraction_x;
+        state.fraction_y = pointer.fraction_y;
         return state;
     });
     galaxy::host::install_host_pointer_transition_provider(

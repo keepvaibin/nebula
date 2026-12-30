@@ -22,6 +22,7 @@
 #include "galaxy/controller_hid.h"
 #include "galaxy/game_paths.h"
 #include "galaxy/input/host_input.h"
+#include "galaxy/input/impulses.h"
 #include "galaxy/input/key_positions.h"
 #include "galaxy/input/window_keys.h"
 #include "galaxy/input_bindings.h"
@@ -348,6 +349,11 @@ void mouse_at(NSEvent* event) {
     g_input.mouse_pointer = true;
     g_input.mouse_inside = inside;
     galaxy::render::host_window::mod_mouse_at(g_input.finger_x, g_input.finger_y, inside);
+    // A tablet's pen moves the mouse here (macOS), so this is its path too.
+    if (inside) {
+        galaxy::input::add_pointer_move(g_input.finger_x, g_input.finger_y, static_cast<int>(view.bounds.size.height * scale),
+                                        static_cast<std::uint64_t>(event.timestamp * 1e6));
+    }
 }
 
 // The system's pointer is hidden while it is over the game's picture and the game has the keyboard: the game draws
@@ -1959,6 +1965,8 @@ void pump_events(int timeout_ms) noexcept {
     take_bound_mouse(menu_mouse);
     if (menu_wheel != 0 && !galaxy::render::native_settings_wheel(menu_wheel)) {
         galaxy::render::host_window::pointer_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
+        // A notch the settings menu did not take is a binding's too (input/impulses.h).
+        galaxy::input::g_binding_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
         galaxy::render::host_window::mod_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
         galaxy::render::host_window::mod_mouse_seen.store(true, std::memory_order_relaxed);
     }

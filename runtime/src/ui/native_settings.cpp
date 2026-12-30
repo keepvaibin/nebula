@@ -84,6 +84,7 @@
 #include "galaxy/ui/settings_lock.h"
 #include "galaxy/ui/sentences.h"
 #include "galaxy/ui/controls_rows.h"
+#include "galaxy/input/impulses.h"
 #include "galaxy/ui/graphics_rules.h"
 #include "galaxy/ui/settings_model.h"
 #include "galaxy/ui/settings_transaction.h"
@@ -547,6 +548,7 @@ std::uint64_t s_capture_seen_ms = 0u;
 std::atomic<bool> s_capture_focus_lost{false};  // the window lost the keyboard since the wait began
 constexpr std::uint64_t kCaptureTimeoutMs = 6000u;
 constexpr std::uint64_t kCaptureStepMs = 100u;
+galaxy::input::WheelNotches s_capture_wheel;  // the wheel's turn while a row waits (s_native_settings_mutex)
 std::string s_controls_message;
 std::uint64_t s_controls_message_until_ms = 0u;
 // The window thread's left/right-resolved code for the key being handled.
@@ -972,6 +974,7 @@ void start_controls_capture_at(std::size_t target) {
     s_capture_left_ms = kCaptureTimeoutMs;
     s_capture_seen_ms = galaxy::steady_ms();
     s_capture_focus_lost.store(false, std::memory_order_relaxed);
+    s_capture_wheel.reset();
     if (!capturing_a_key()) {
         galaxy::host::arm_controller_binding_capture(s_controls_scheme, s_controls_device.slot);
     }
@@ -7894,6 +7897,10 @@ std::string controls_row_text(const ControlsRowInfo& info, const std::vector<gal
         return text;
     case ControlsRow::InvertPointerY:
         return std::string("INVERT POINTER Y: ") + on_off(tuning.invert_pointer_y);
+    case ControlsRow::MouseShake: {
+        static constexpr const char* kShake[] = {"OFF", "LOW", "MEDIUM", "HIGH"};
+        return std::string("MOUSE SHAKE: ") + kShake[tuning.mouse_shake % 4u];
+    }
     case ControlsRow::StickDeadzone:
         std::snprintf(text, sizeof(text), "STICK DEADZONE: %u%%",
                       static_cast<unsigned>(std::lround(tuning.stick_deadzone * 100.0f)));
@@ -9561,6 +9568,7 @@ NativeSettingsView build_native_settings_view() {
                     view.help = "AIM THE STAR POINTER BY MOVING THE DEVICE, OR BY TOUCH";
                     break;
                 case ControlsRow::PhoneShake: view.help = "SHAKE THE DEVICE TO SPIN"; break;
+                case ControlsRow::MouseShake: view.help = "SHAKE THE MOUSE OR PEN BACK AND FORTH TO SPIN"; break;
                 case ControlsRow::PhoneRecentre:
                     view.help = "THE POINTER GOES BACK TO THE MIDDLE WHEN THIS MENU CLOSES";
                     break;
@@ -9859,14 +9867,22 @@ bool native_settings_capture_mouse(galaxy::input::MouseButton button) {
 }
 
 // The wheel scrolls what the menu shows, as a page scrolls: the game takes it (pointer_wheel) and moves its list, never
-// the selection, and stops at the list's ends. Taken here, and dropped, while a binding waits for its input (the
-// wheel is no binding). False otherwise: the window gives it to the game.
-bool native_settings_wheel(int) {
+// the selection, and stops at the list's ends. While a keyboard row waits for its input, a notch is that input (parts of a
+// notch add up); any other wait drops the turn. False otherwise: the window gives it to the game.
+bool native_settings_wheel(int delta) {
     if (!s_native_settings_visible.load(std::memory_order_relaxed)) {
         return false;
     }
     const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
-    return controls_capturing();
+    if (!controls_capturing()) return false;
+    if (capturing_a_key() && s_capture_target != kScreenshotKeyCapture) {
+        const int notch = s_capture_wheel.add(delta, galaxy::steady_ms() * 1000u);
+        if (notch != 0) {
+            (void)native_settings_capture_mouse_button(notch > 0 ? galaxy::input::MouseButton::WheelUp
+                                                                 : galaxy::input::MouseButton::WheelDown);
+        }
+    }
+    return true;
 }
 
 namespace {

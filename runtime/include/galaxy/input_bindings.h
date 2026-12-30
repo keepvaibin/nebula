@@ -80,8 +80,9 @@ enum class SourceKind : std::uint8_t {
     KeyPosition = 6,   // code: letter at this physical position on a US keyboard (A..Z)
 };
 
-enum class MouseButton : std::uint8_t { Left, Right, Middle, X1, X2 };
-inline constexpr std::size_t kMouseButtonCount = 5;
+// The wheel's two directions are buttons a notch holds for a moment (input/impulses.h).
+enum class MouseButton : std::uint8_t { Left, Right, Middle, X1, X2, WheelUp, WheelDown };
+inline constexpr std::size_t kMouseButtonCount = 7;
 
 struct InputSource {
     SourceKind kind = SourceKind::None;
@@ -207,6 +208,9 @@ struct SchemeTuning {
     bool invert_pointer_y = false;
     MotionShake motion_shake = MotionShake::Off;
     std::uint8_t shake_sensitivity = 3;  // 1 (strong shake) .. 5 (light)
+    // MOUSE SHAKE, the keyboard and mouse's own: shaking the mouse or pen spins. 0 off, 1 low .. 3 high
+    // (input/impulses.h ShakeDetector).
+    std::uint8_t mouse_shake = 0;
     bool gyro_pointer = false;
     float gyro_sensitivity = 1.0f;  // 1: a picture width per 40 degrees of turn
     // A family with no motion of its own, while the device's sensors stand in for them (input/device_motion.h): its
@@ -339,7 +343,8 @@ unsigned migrate_legacy_controls(ControlsConfig& config, unsigned version) noexc
 
 // Textual source names are per scheme: "A" on a Switch scheme is the east
 // face button, on Xbox the south one. Keyboard names are key names
-// ("Space", "LShift", "W", "Num1") and "MouseLeft".."Mouse5".
+// ("Space", "LShift", "W", "Num1") and "MouseLeft".."Mouse5",
+// "MouseWheelUp", "MouseWheelDown".
 [[nodiscard]] std::string format_input_source(ControlScheme scheme, InputSource source);
 [[nodiscard]] std::optional<InputSource> parse_input_source(
     ControlScheme scheme, std::string_view text);

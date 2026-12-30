@@ -44,6 +44,8 @@ struct HostPointerState {
     std::uint32_t debug_flags = 0;
     std::uint32_t debug_error = 0;
     std::uintptr_t debug_window = 0;
+    float fraction_x = 0.0f;  // a pen's place past the whole pixel (host_pointer_events.h)
+    float fraction_y = 0.0f;
 };
 
 struct HostClientExtent {

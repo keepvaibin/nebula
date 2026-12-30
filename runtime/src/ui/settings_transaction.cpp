@@ -13,6 +13,7 @@ namespace {
 using namespace galaxy::settings;
 
 constexpr const char* kMotionShakeNames[] = {"off", "remote", "nunchuk"};
+constexpr const char* kMouseShakeNames[] = {"off", "low", "medium", "high"};
 
 #define SETTING_OF(Owner, store_, id_, member_, key_, codec_, page_, row_, scope_, seen_, label_, offered_)                   \
     Descriptor{#id_, Store::store_, #member_, key_, Page::page_, #row_, Scope::scope_, seen_, label_, offered_,               \

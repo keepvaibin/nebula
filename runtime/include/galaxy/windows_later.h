@@ -215,6 +215,25 @@ inline BOOL current_input_message_source(INPUT_MESSAGE_SOURCE* source) noexcept 
     return call != nullptr ? call(source) : FALSE;
 }
 
+// Pen input's readers (Windows 8): FALSE before it, where no pointer message is sent either.
+inline BOOL pointer_type(UINT32 id, POINTER_INPUT_TYPE* type) noexcept {
+    using Fn = BOOL(WINAPI*)(UINT32, POINTER_INPUT_TYPE*);
+    static const Fn call = system_function<Fn>(L"user32.dll", "GetPointerType");
+    return call != nullptr ? call(id, type) : FALSE;
+}
+
+inline BOOL pointer_pen_info(UINT32 id, POINTER_PEN_INFO* info) noexcept {
+    using Fn = BOOL(WINAPI*)(UINT32, POINTER_PEN_INFO*);
+    static const Fn call = system_function<Fn>(L"user32.dll", "GetPointerPenInfo");
+    return call != nullptr ? call(id, info) : FALSE;
+}
+
+inline BOOL pointer_device_rects(HANDLE device, RECT* device_rect, RECT* display_rect) noexcept {
+    using Fn = BOOL(WINAPI*)(HANDLE, RECT*, RECT*);
+    static const Fn call = system_function<Fn>(L"user32.dll", "GetPointerDeviceRects");
+    return call != nullptr ? call(device, device_rect, display_rect) : FALSE;
+}
+
 // CM_Register_Notification (Windows 8): CR_CALL_NOT_IMPLEMENTED before it (no device-change notification).
 inline CONFIGRET cm_register_notification(PCM_NOTIFY_FILTER filter, PVOID context, PCM_NOTIFY_CALLBACK callback,
                                           PHCMNOTIFICATION notification) noexcept {

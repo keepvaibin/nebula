@@ -42,6 +42,12 @@ int main() {
         sample.absolute_valid = false; check(!project_native_mouse_pointer(sample).visible);
         sample.absolute_valid = true; sample.inside_client = false; check(!project_native_mouse_pointer(sample).visible);
     }
+    // A place between two pixels (a pen, a high-density screen) lands between their places.
+    NativeMousePointerSample fine{true,true,true,640,360,1280,720,{0,0,1280,720}};
+    const auto whole = project_native_mouse_pointer(fine);
+    fine.fraction_x = fine.fraction_y = 0.5f;
+    const auto half = project_native_mouse_pointer(fine);
+    check(std::fabs(half.x - whole.x - 1.0 / 1279) < 0.000001 && std::fabs(half.y - whole.y - 1.0 / 719) < 0.000001);
     NativeMousePointerSample invalid{true,true,true,0,0,1280,720,{0,0,1280,720}};
     for (const auto value : {std::numeric_limits<int>::min(),-1,1,std::numeric_limits<int>::max()}) {
         invalid.viewport = {value,0,std::numeric_limits<int>::max(),720};
