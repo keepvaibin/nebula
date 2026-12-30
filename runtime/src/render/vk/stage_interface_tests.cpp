@@ -7,7 +7,7 @@
 // SampleId would turn on sample shading); a vertex stage still loses an input it does not read (the vertex layout
 // fetches all it declares). Every module passes the SPIR-V validator for Vulkan 1.0.
 #include "galaxy/render/vk/shader_compile_vk.h"
-#include "render/core/spirv_outputs.h"
+#include "../core/spirv_outputs.h"
 
 #include <spirv-tools/libspirv.h>
 
