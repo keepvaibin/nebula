@@ -361,6 +361,25 @@ def dry_run(repo, tag, files, assets, body, work):
           "To be signed: the Android app, and %s" % ", ".join(n[:-4] for n in signatures_wanted(files)))
 
 
+def whole(repo, tag, files, assets):
+    """The draft after the signing: `files` still there, every signature, and SHA256SUMS of the packages a player downloads."""
+    bad, _ = compare(files, assets, signed=True)
+    bad += ["%s is still on the release" % n for n in assets if n.endswith(".signature")]
+    bad += ["%s is not on the release" % n for n in signatures_wanted(files) + ["SHA256SUMS"] if n not in assets]
+    bad += ["%s is still on the release" % n for n in files if n.endswith("-unsigned.apk") and n in assets]
+    with tempfile.TemporaryDirectory(prefix="release-sums-") as folder:
+        gh("release", "download", tag, "--repo", repo, "--pattern", "SHA256SUMS", "--dir", folder)
+        sums = dict(reversed(line.split(" *")) for line in pathlib.Path(folder, "SHA256SUMS").read_text(encoding="utf-8").splitlines())
+    bad += ["SHA256SUMS says %s of %s, GitHub has %s" % (digest, name, assets.get(name)) for name, digest in sums.items() if assets.get(name) != digest]
+    # recomplauncher.json tells RecompLauncher about the packages; it is none itself, and compare() holds it against the run's.
+    packages = {n.replace("-unsigned", "") for n in files if not n.endswith(".manifest") and n != "recomplauncher.json"}
+    bad += ["SHA256SUMS names %s, not %s" % (sorted(sums), sorted(packages))] if set(sums) != packages else []
+    if bad:
+        raise Wrong("the draft is not what was signed:\n  " + "\n  ".join(bad))
+    print("%s is signed and whole: %d packages, %d signatures. It is a draft until a person publishes it:\n"
+          "  gh release edit %s --repo %s --draft=false" % (tag, len(packages), len(signatures_wanted(files)), tag, repo))
+
+
 def sign(repo, tag, files, more, work, reuse=None, thumbprint="", of_run=None):
     """`files`: what installer/sign-release.ps1 holds the draft against; `of_run`: what the run checked, when those differ."""
     checked = work / "checked.txt"
@@ -377,20 +396,7 @@ def sign(repo, tag, files, more, work, reuse=None, thumbprint="", of_run=None):
     assets, _ = the_draft(repo, tag)
     if thumbprint:
         files = with_authenticode(repo, tag, of_run or files, assets, thumbprint, work / "signed", after=True)
-    bad, _ = compare(files, assets, signed=True)
-    bad += ["%s is still on the release" % n for n in assets if n.endswith(".signature")]
-    bad += ["%s is not on the release" % n for n in signatures_wanted(files) + ["SHA256SUMS"] if n not in assets]
-    bad += ["%s is still on the release" % n for n in files if n.endswith("-unsigned.apk") and n in assets]
-    with tempfile.TemporaryDirectory(prefix="release-sums-") as folder:
-        gh("release", "download", tag, "--repo", repo, "--pattern", "SHA256SUMS", "--dir", folder)
-        sums = dict(reversed(line.split(" *")) for line in pathlib.Path(folder, "SHA256SUMS").read_text(encoding="utf-8").splitlines())
-    bad += ["SHA256SUMS says %s of %s, GitHub has %s" % (digest, name, assets.get(name)) for name, digest in sums.items() if assets.get(name) != digest]
-    packages = {n.replace("-unsigned", "") for n in files if not n.endswith(".manifest")}
-    bad += ["SHA256SUMS names %s, not %s" % (sorted(sums), sorted(packages))] if set(sums) != packages else []
-    if bad:
-        raise Wrong("the draft is not what was signed:\n  " + "\n  ".join(bad))
-    print("%s is signed and whole: %d packages, %d signatures. It is a draft until a person publishes it:\n"
-          "  gh release edit %s --repo %s --draft=false" % (tag, len(packages), len(signatures_wanted(files)), tag, repo))
+    whole(repo, tag, files, assets)
 
 
 def main():

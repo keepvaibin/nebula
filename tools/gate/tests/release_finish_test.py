@@ -73,8 +73,9 @@ class GitHub:
                       "Nebula-macOS.zip": b"mac", "Nebula-Android-unsigned.apk": UNSIGNED}
         for name in ("Nebula-Setup.exe", "Nebula-Linux-x64.tar.gz", "Nebula-Linux-x86_64.AppImage", "Nebula-macOS.zip"):
             self.files[name + ".manifest"] = b"manifest of " + name.encode()
+        self.files["recomplauncher.json"] = b"{}"
         self.checked = {"windows-setup": ["Nebula-Setup.exe", "Nebula-Setup.exe.manifest"],
-                        "linux-x64": [n for n in self.files if "Linux" in n], "macos-universal": ["Nebula-macOS.zip", "Nebula-macOS.zip.manifest"],
+                        "linux-x64": [n for n in self.files if "Linux" in n or n == "recomplauncher.json"], "macos-universal": ["Nebula-macOS.zip", "Nebula-macOS.zip.manifest"],
                         "android": ["Nebula-Android-unsigned.apk"]}
         self.checked = {k: "".join("%s *%s\n" % (sha(self.files[n]), n) for n in v) for k, v in self.checked.items()}
         self.files["Nebula-2.1.0-ModSDK.zip"] = b"sdk"
@@ -226,6 +227,9 @@ def after(change):
 for what, sign in (("the signing script stops", lambda github: 1), ("a signature is missing", after(lambda g: g.files.pop("Nebula-Setup.exe.sig"))),
                    ("a package changed since the check", after(lambda g: g.files.update({"Nebula-Setup.exe": b"other"}))),
                    ("the sums name other content", after(lambda g: g.files.update({"Nebula-Android.apk": b"other"}))),
+                   ("the launcher's file changed since the check", after(lambda g: g.files.update({"recomplauncher.json": b"other"}))),
+                   ("the launcher's file is gone", after(lambda g: g.files.pop("recomplauncher.json"))),
+                   ("the sums leave a package out", after(lambda g: g.files.update({"SHA256SUMS": g.files["SHA256SUMS"].split(b"\n", 1)[1]}))),
                    ("the unsigned app stays", after(lambda g: g.files.update({"Nebula-Android-unsigned.apk": UNSIGNED})))):
     said, _ = finish(GitHub(), *SIGN, sign=sign)
     check(said, "planted: %s, and it says so" % what)
