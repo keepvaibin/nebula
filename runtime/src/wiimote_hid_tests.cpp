@@ -313,6 +313,42 @@ void test_speaker_stream() {
     }
 }
 
+// GitHub 148: the remote's decoder starts over only when the speaker is set up, so after a run dry or a pause the encoder
+// goes on from where it was: everything the remote is sent, decoded in one pass as the remote does, stays the tone.
+void test_speaker_decoder_stays_in_step() {
+    namespace wm = galaxy::input::wiimote;
+    wm::SpeakerGate open;
+    open.active = true;
+    wm::SpeakerStream stream;
+    wm::YamahaAdpcm remote;  // the remote's side: never told of a mute
+    std::vector<std::int16_t> heard;
+    const auto send = [&](std::span<const std::uint8_t> report) {
+        if (report[0] != 0x18u) return true;
+        for (std::size_t i = 2; i < 22; ++i) {
+            heard.push_back(remote.decode(static_cast<std::uint8_t>(report[i] >> 4u)));
+            heard.push_back(remote.decode(static_cast<std::uint8_t>(report[i] & 15u)));
+        }
+        return true;
+    };
+    // Two sounds with a silence between; the first stops at a peak of a loud tone.
+    const std::vector<std::int16_t> first = tone(1520, 100.0, 20000.0), second = tone(2400, 300.0, 6000.0);
+    std::uint64_t now = 0;
+    stream.push(first);
+    for (; now < 500'000; now += 1000) (void)stream.tick(now, open, false, send);
+    const std::size_t at = heard.size();
+    stream.push(second);
+    for (; now < 1'200'000; now += 1000) (void)stream.tick(now, open, false, send);
+    expect(at == first.size() && heard.size() == first.size() + second.size(), "148: both sounds go out whole");
+    double signal = 0.0, noise = 0.0;
+    for (std::size_t i = 120; i < second.size() && at + i < heard.size(); ++i) {
+        signal += static_cast<double>(second[i]) * second[i];
+        noise += (static_cast<double>(second[i]) - heard[at + i]) * (static_cast<double>(second[i]) - heard[at + i]);
+    }
+    const double snr = 10.0 * std::log10(signal / std::max(noise, 1.0));
+    std::cout << "148 the second sound at the remote: " << snr << " dB\n";
+    expect(snr > 18.0, "148: the sound after a silence decodes at the remote within 18 dB SNR");
+}
+
 }  // namespace
 
 int main() {
@@ -320,6 +356,7 @@ int main() {
     test_speaker_adpcm();
     test_speaker_reports();
     test_speaker_stream();
+    test_speaker_decoder_stays_in_step();
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";
         return 1;

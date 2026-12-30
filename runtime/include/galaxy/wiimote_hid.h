@@ -349,7 +349,8 @@ public:
             playing_ = true;
             started_us_ = now_us;
             sent_ = 0;
-            adpcm_.reset();
+            // The encoder goes on from where it was: the remote's decoder starts over only at the speaker's setup (reset),
+            // not at a mute, and an encoder that started over alone would be heard as noise (GitHub 148).
         }
         // Too far behind (the worker was held up): the oldest sound goes, the clock moves with it.
         const std::uint64_t due_now = due_reports(now_us);
