@@ -2169,8 +2169,16 @@ SaveHalf g_save;
 LumaSaveKept g_chunk_kept = nullptr;
 LumaSaveForget g_chunk_forget = nullptr;
 
+// Whether the running mod of this id watches its options (mods.h set_options_watched).
+bool options_watched(std::string_view id) {
+    const std::lock_guard<std::mutex> lock(g_options_lock);
+    const auto found = g_options.find(id);
+    return found != g_options.end() && found->second.watcher != nullptr;
+}
+
 void registered(void*, const LumaServiceKernel* kernel) {
     g_kernel.store(kernel, std::memory_order_release);
+    galaxy::mods::set_options_watched(options_watched);
 }
 
 // The mod a caller() number names, by its id in the session's list. mod_id compares the number with the kernel's

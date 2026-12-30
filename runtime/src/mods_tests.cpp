@@ -2355,6 +2355,82 @@ bool live_mods_need_no_restart() {
     return ok;
 }
 
+std::set<std::string, std::less<>> s_watchers;  // the mods live_options_need_no_restart says watch their options
+
+// An option a running mod watches applies at once, so it asks for no restart, unless a layer is chosen by it. One the
+// mod's code may have read only at its start does, and so does the choice of a mod's saves.
+bool live_options_need_no_restart() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_live_options");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const auto option = [](const char* key) {
+        return std::string(R"({"key":")") + key + R"(","name":"n","kind":"toggle","default":"off"})";
+    };
+    const std::string platform(galaxy::luma::plugin_target());
+    write(root / "mods" / "cam" / "luma.json",
+          R"({"format":"1.0","id":"cam","name":"Cam","version":"1.0.0","game":{"id":"RMG"},)"
+          R"("pre_standard":{"save":{"mode":"own","player_can_change":true}},"options":[)" + option("blur") + "," + option("layered") + "," + option("nested") + "," + option("without") +
+              R"(,{"key":"speed","name":"n","kind":"number","min":1,"max":9,"default":1},{"key":"say","name":"n","kind":"text"}],)"
+              R"("layers":[{"name":"layer","when":{"options":{"layered":["on"]}}}],"code":{"platforms":[")" + platform + R"("]}})");
+    write(root / "mods" / "cam" / fs::path(galaxy::luma::code_entry(platform)), "code");
+    write(root / "mods" / "cam" / "layer" / "files" / "a.txt", "a");
+    write(root / "mods.ini", "[cam]\nenabled=1\norder=1\n");
+    galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
+    std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+    if (!expect(mods.size() == 1u && mods[0].luma && mods[0].luma->layers.size() == 1u && mods[0].options.size() == 7u, "the mod, its layer, its six options and its saves")) return false;
+    mods[0].code_allowed = true;
+    // The parts of a `when` only older mods have, as the manifest's reader leaves them.
+    auto manifest = std::make_shared<galaxy::luma::Manifest>(*mods[0].luma);
+    galaxy::luma::When any;
+    galaxy::luma::When deep;
+    deep.options["nested"] = {"on"};
+    any.any_of.push_back(deep);
+    galaxy::luma::When none_of;
+    none_of.options["without"] = {"on"};
+    manifest->layers[0].when.any_of.push_back(any);
+    manifest->layers[0].when.not_any.push_back(none_of);
+    mods[0].luma = manifest;
+    const galaxy::assets::AssetStore none;
+    (void)galaxy::mods::plan_mod_changes(none, "RMGE01", "UsEnglish", mods);
+
+    const auto asks = [&mods](const char* key, bool typed = false) {
+        std::vector<galaxy::mods::ModInfo> now = mods;
+        for (galaxy::mods::ModOption& one : now[0].options) {
+            if (one.key != key) continue;
+            if (typed) one.text = "7";
+            else one.selected = one.selected == 1u ? 2u : 1u;
+            return galaxy::mods::mods_differ_from_session(now);
+        }
+        return expect(false, key);
+    };
+    galaxy::mods::set_options_watched([](std::string_view id) { return s_watchers.contains(id); });
+    s_watchers = {"cam"};
+    ok &= expect(!galaxy::mods::mods_differ_from_session(mods), "nothing changed: no restart");
+    ok &= expect(!asks("blur") && !asks("speed", true) && !asks("say", true), "a watched option no layer names needs no restart");
+    ok &= expect(asks("layered"), "an option a layer's `when` names needs one");
+    ok &= expect(asks("nested"), "and one named inside any_of");
+    ok &= expect(asks("without"), "and one named inside not");
+    ok &= expect(asks("nebula-saves"), "the choice of the mod's saves needs one, watched or not");
+    const std::shared_ptr<const galaxy::luma::Manifest> as_it_was = mods[0].luma;
+    auto choosing = std::make_shared<galaxy::luma::Manifest>(*mods[0].luma);
+    choosing->layers[0].when.code = true;
+    mods[0].luma = choosing;
+    ok &= expect(asks("blur"), "a mod whose code chooses its layers at the start needs one for every option");
+    mods[0].luma = as_it_was;
+    s_watchers.clear();
+    ok &= expect(asks("blur") && asks("speed", true) && asks("say", true), "without watch_options an option needs one");
+    galaxy::mods::set_options_watched(nullptr);
+    ok &= expect(asks("blur"), "and so it does when nothing says who watches");
+    mods[0].code_allowed = false;
+    ok &= expect(galaxy::mods::mods_differ_from_session({}), "the mod turned off needs one");
+    (void)galaxy::mods::plan_mod_changes(none, "RMGE01", "UsEnglish", mods);
+    ok &= expect(!asks("blur"), "an option of a mod whose code may not run, and no layer names, changes nothing");
+    (void)galaxy::mods::plan_mod_changes(none, "RMGE01", "UsEnglish", {});
+    fs::remove_all(root, ec);
+    return ok;
+}
+
 // M-105: the mods only a conversion makes playable where unconverted mods do not play: Riivolution, files, loose files
 // without a .luma; a .luma, textures and movies are not.
 bool unconverted_mods_known() {
@@ -3440,7 +3516,7 @@ int main(int argc, char** argv) {
     // Every test runs, whichever fail.
     const bool results[] = {pack_file_names(), pack_layouts(), texture_names(), xml(), importing(), archive_shapes(), no_program_is_started(argv[0]), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(""), libraries_act_with_their_users_permissions("some-pack+"), a_mod_in_a_pack_is_the_mod(), files_of_one_name_are_apart(), galaxy_saves(),
                             luma_rules(), luma_import(), folders_moved_by_hand(), import_is_what_was_checked(), text_options(), crash_record_text(),
-                            crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
+                            crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), live_options_need_no_restart(), load_sentences(),
                             stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test(),
                             profile_with_a_shipped_library(), held_files_keep_the_choices(),
                             given_choices_stand_in(), proposed_stack()};

@@ -133,7 +133,7 @@ Events: `OPTION(value)`. `value` is the option's place in `luma.json`'s `options
 
 Game thread. Returns `LUMA_OK`. One event arrives for each option changed, in `luma.json` order, at the start of a frame after the **Mods** page applied the change. `option` called in the event gives the new value. A later call replaces `fn`. A null `fn`, or `none`, stops the events.
 
-Layers chosen by options still change at the next start: the event says the value changed, not that content moved.
+Layers chosen by options still change at the next start: the event says the value changed, not that content moved. The **Mods** page asks the player to restart for an option that a layer's `when` names, and for every option of a mod whose code chooses layers itself (`"when": {"code": true}`) or runs without watching its options. A watched option that no layer names applies at once, so the page doesn't ask.
 
 In LumaScript, `on option KEY { }` runs when one option changes.
 

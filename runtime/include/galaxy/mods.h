@@ -516,7 +516,11 @@ void set_placement_facts(const std::filesystem::path& file);
 // plan_signature adds the files' sizes and times, so a changed mod (or other facts) is cooked again.
 [[nodiscard]] std::string plan_text(const ModPlan& plan, const std::string& game_id);
 [[nodiscard]] std::string plan_signature(const ModPlan& plan, const std::string& game_id);
-// True when `mods` (the current choices) differ from what this run started with; a restart applies them.
+// Says whether a mod's running code watches its options (watch_options), so a changed option reaches it while the game
+// runs. Called with no lock of this file held. Null: no mod's code watches.
+void set_options_watched(bool (*watched)(std::string_view mod_id));
+// True when `mods` (the current choices) differ from what this run started with; a restart applies them. An option of a
+// .luma counts when a layer is chosen by it, or when the mod's code runs and does not watch its options.
 [[nodiscard]] bool mods_differ_from_session(std::span<const ModInfo> mods);
 
 // The layers with `"code": true` the mods' content is cooked with, by mod id, as their code chose them
