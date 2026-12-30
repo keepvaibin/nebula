@@ -48,6 +48,12 @@
       "answer": "yes"
     },
     {
+      "expect": {
+        "fact": "mod.opt-live.told_on",
+        "is": 1
+      }
+    },
+    {
       "wait": {
         "closed": true
       }
