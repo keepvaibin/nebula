@@ -513,7 +513,7 @@ gpu::Pipeline* Pipelines::missing(std::uint64_t id, const PipelineEntry& entry, 
     }
     {
         std::unique_lock guard(lock_);
-        const galaxy::NamedWait waiting("a pipeline being made");
+        const galaxy::NamedWait named("a pipeline being made");
         made_.wait(guard, [&] { return quit_ || at->load(std::memory_order_acquire) != nullptr || urgent_.count(form) == 0u; });
     }
     if (first && cached && scene_shown_.load(std::memory_order_relaxed)) {
