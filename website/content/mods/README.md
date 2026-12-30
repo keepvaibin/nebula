@@ -41,6 +41,8 @@
   - `nebula:https://github.com/keepvaibin/<repo>/releases/download/<tag>/<name>.luma`
   - `nebula:https://gamebanana.com/mmdl/<file>` or `nebula:https://gamebanana.com/mmdl/<file>,Mod,<mod>`
 
+The button isn't shown on phones and tablets, because Nebula takes these links only on Windows, macOS and Linux. Always give the mod a `download` as well.
+
 When you release a new version of a mod, change both `download` and `install`.
 
 ## Adding a trailer later

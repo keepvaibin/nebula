@@ -31,10 +31,9 @@ test('the catalog the site ships is right and holds Nebula Free Cam', () => {
   const cam = mods.find((mod) => mod.id === 'nebula-free-cam');
   assert.equal(cam.links.github, 'https://github.com/keepvaibin/NebulaFreeCam');
   assert.ok(mods.some((mod) => mod.id === 'lumacore-devkit'));
-  // The 1-Click link and the download are the same file.
+  // The 1-Click link and the download are the same file: phones and tablets are shown only the download.
   for (const { id, links } of mods)
-    if (links.install && links.download)
-      assert.equal(links.install, `nebula:${links.download}`, id);
+    if (links.install) assert.equal(links.install, `nebula:${links.download}`, id);
   assert.deepEqual(catalogProblems([good()], dir), []);
 });
 
@@ -109,7 +108,7 @@ test('text from the catalog is escaped, and only the links a mod has are written
     [...buttons.matchAll(/class="button (\w+)" data-link="(\w+)"/g)].map((m) => `${m[2]} ${m[1]}`),
     ['install primary', 'download secondary', 'github secondary', 'gamebanana secondary'],
   );
-  assert.match(buttons, />1-Click Install<\/a>/);
+  assert.match(buttons, />1-Click Install \(Desktop\)<\/a>/);
   assert.match(buttons, /class="mod-install-note">[^<]*Nebula 2\.1/);
 });
 

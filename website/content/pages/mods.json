@@ -35,7 +35,7 @@
       "label_github": "GitHub",
       "label_gamebanana": "GameBanana",
       "label_download": "Direct download",
-      "label_install": "1-Click Install",
+      "label_install": "1-Click Install (Desktop)",
       "note_install": "1-Click Install needs Nebula 2.1 or newer on Windows, macOS or Linux. Nebula asks before it downloads anything.",
       "label_play": "Play trailer",
       "label_video": "trailer",

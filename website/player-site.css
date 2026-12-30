@@ -1261,6 +1261,13 @@ kbd {
     sans-serif;
   color: #3f5f80;
 }
+/* Nebula takes 1-Click links on Windows, macOS and Linux only: phones and tablets get the download first. */
+@media (hover: none) and (pointer: coarse) {
+  .mod-detail .actions .button[data-link='install'],
+  .mod-detail .mod-install-note {
+    display: none;
+  }
+}
 html:has(.mod-dialog[open]) {
   overflow: hidden;
 }
