@@ -1316,6 +1316,14 @@ if(NEBULA_D3D11)
         LIBS galaxy_render_d3d11 d3dcompiler)
 endif()
 
+# RetroAchievements' sign-in on a phone: its page in node, its QR codes read back, and the HTTPS client of Linux and Android against
+# servers with wrong certificates, all on this computer.
+if(WIN32 AND Python3_EXECUTABLE AND TARGET galaxy_retro_achievements_tests)
+    add_test(NAME galaxy_retro_phone_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/retro_phone_test.py"
+                "$<TARGET_FILE:galaxy_retro_achievements_tests>")
+endif()
+
 # Windows 7 SP1 x64: the import checker's own checks (planted Windows 8/10 imports are refused), and every host program
 # of this tree checked by it (tools/check_win7_imports.py).
 if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)

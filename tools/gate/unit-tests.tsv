@@ -166,6 +166,7 @@ unit/windows	galaxy_renderer_choice_tests
 unit/windows	galaxy_resolution_fit_tests
 unit/windows	galaxy_retire_ring_tests
 unit/windows	galaxy_retro_achievements_tests
+unit/windows	galaxy_retro_phone_tests
 unit/windows	galaxy_rich_text_tests
 unit/windows	galaxy_rt_aaa_gate
 unit/windows	galaxy_rt_aaa_invariants_tests

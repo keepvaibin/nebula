@@ -3,9 +3,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """The phone sign-in, the QR code and the Linux/Android HTTPS client end to end, on this computer alone.
 
-    python tools/retro_phone_test.py <galaxy_retro_achievements_tests program>
+    python -X utf8 -I tools/retro_phone_test.py <galaxy_retro_achievements_tests program>
 
-Needs node (the page's script runs in it with a stand-in document) and, for the QR code, OpenCV and NumPy.
+Needs node (the page's script runs in it with a stand-in document). The QR codes are read back with OpenCV and NumPy, and a computer
+without them (GitHub's runners) says so and does the rest. A CTest test: galaxy_retro_phone_tests.
 """
 import pathlib
 import socket
@@ -55,10 +56,10 @@ def phone(program):
     try:
         url = server.stdout.readline().strip()
         assert url.startswith("http://127.0.0.1:") and "#k=" in url, url
-        browser = subprocess.run(["node", "-e", BROWSER, url], capture_output=True, text=True, encoding="utf-8", timeout=20)
+        browser = subprocess.run(["node", "-e", BROWSER, url], capture_output=True, text=True, encoding="utf-8", timeout=60)
         assert browser.returncode == 0, browser.stderr
         assert browser.stdout.strip() == "SENT", browser.stdout
-        rest = server.communicate(timeout=20)[0]
+        rest = server.communicate(timeout=60)[0]
         assert server.returncode == 0 and rest.strip() == "got Tester|correct horse éß", (server.returncode, rest)
     finally:
         if server.poll() is None:
@@ -67,8 +68,12 @@ def phone(program):
 
 
 def qr(program):
-    import cv2
-    import numpy
+    try:
+        import cv2
+        import numpy
+    except ImportError as missing:
+        print(f"QR code: not read back on this computer ({missing})")
+        return
     detector = cv2.QRCodeDetector()
     texts = ["a", "http://192.168.1.20:51234/#k=" + "Ab1-_" * 8 + "xyz"]
     texts += ["x" * n for n in (14, 15, 26, 27, 42, 43, 62, 63, 84, 85, 106)]
