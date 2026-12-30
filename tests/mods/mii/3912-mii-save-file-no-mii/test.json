@@ -1,0 +1,211 @@
+{
+  "harness": 1,
+  "name": "3912-mii-save-file-no-mii",
+  "about": "svc.mii 1.3: a new save file whose icon is Yoshi, with Miis in the library: active_save_mii gives nothing in play either, a null buffer with a size is still refused, and Peach's letter keeps the game's name",
+  "proves": [
+    "mii.save"
+  ],
+  "mods": [
+    "../mods/mii-save"
+  ],
+  "saves": "saves",
+  "stage": {
+    "name": "FileSelect",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "limit_seconds": 400,
+  "steps": [
+    {
+      "at": 500,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 850,
+      "pointer": [
+        0.62,
+        0.52
+      ],
+      "frames": 200
+    },
+    {
+      "at": 950,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1060,
+      "pointer": [
+        0.64,
+        0.8
+      ],
+      "frames": 300
+    },
+    {
+      "at": 1120,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1360,
+      "pointer": [
+        0.406,
+        0.3
+      ],
+      "frames": 140
+    },
+    {
+      "at": 1420,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1500,
+      "pointer": [
+        0.64,
+        0.8
+      ],
+      "frames": 300
+    },
+    {
+      "at": 1560,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2200,
+      "pointer": [
+        0.755,
+        0.885
+      ],
+      "frames": 200
+    },
+    {
+      "at": 2300,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 2900,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3100,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3300,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3500,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3700,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 3900,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 4100,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 4300,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 4500,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 4950,
+      "picture": "letter"
+    },
+    {
+      "at": 4960,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.mii-save.on_frame",
+      "is": 0
+    },
+    {
+      "fact": "mod.mii-save.select",
+      "is": -7
+    },
+    {
+      "fact": "mod.mii-save.picked",
+      "is": -7
+    },
+    {
+      "fact": "mod.mii-save.init",
+      "is": -7
+    },
+    {
+      "fact": "mod.mii-save.id",
+      "is": 0
+    },
+    {
+      "fact": "mod.mii-save.asked",
+      "is": -7
+    },
+    {
+      "fact": "mod.mii-save.null_buf",
+      "is": 1
+    },
+    {
+      "fact": "mod.mii-save.changes",
+      "is": 0
+    },
+    {
+      "fact": "mod.mii-save.last",
+      "is": -7
+    }
+  ]
+}
