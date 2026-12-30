@@ -795,7 +795,7 @@ bool convert_switch(const SwitchConverter& converter, const fs::path& source, Wr
     if (!made) {
         const std::string_view said = why;
         result.message = said == "CANCELLED" ? "CANCELLED"
-                         : said == "NO ROOM" ? "THERE IS NOT ENOUGH FREE SPACE FOR THIS MOD"
+                         : std::strcmp(why, "NO ROOM") == 0 ? "THERE IS NOT ENOUGH FREE SPACE FOR THIS MOD"
                                              : "CANNOT READ THE FOLDER: " + std::string(said);
         return false;
     }
