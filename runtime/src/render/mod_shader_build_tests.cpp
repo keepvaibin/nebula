@@ -150,7 +150,10 @@ std::set<std::string> held(const fs::path& file) {
 
 ModShaderBuild build(const fs::path& sources, const fs::path& output, const ModShaderOptions& options,
                      const std::vector<fs::path>& brought = {}) {
-    s_asked.clear();
+    {
+        const std::lock_guard<std::mutex> lock(s_lock);
+        s_asked.clear();
+    }
     return build_missing_mod_shaders(sources, brought, output, {}, options);
 }
 
@@ -241,7 +244,10 @@ void failures() {
     unsigned tried = 0u;
     for (unsigned start = 0u; start < kModShaderTries + 2u; ++start) {
         result = build(slow, slow_output, options_of(false, true, false));
-        tried += std::count(s_asked.begin(), s_asked.end(), "p") != 0 ? 1u : 0u;
+        {
+            const std::lock_guard<std::mutex> lock(s_lock);  // a compile past the limit still runs
+            tried += std::count(s_asked.begin(), s_asked.end(), "p") != 0 ? 1u : 0u;
+        }
         expect(result.failed == 1u && result.problem.find("took more than") != std::string::npos, "a slow program is said");
     }
     expect(tried == kModShaderTries && result.again == 0u, "a program past the limit is tried at three calls");

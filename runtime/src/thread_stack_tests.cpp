@@ -19,6 +19,19 @@ int main() {
 #include <condition_variable>
 #include <mutex>
 
+// The thread sanitizer runs a signal's handler from its own code, after the interrupted place, so a place found is the
+// sanitizer's and never the loop's.
+#if defined(__SANITIZE_THREAD__)
+#define NEBULA_THREAD_SANITIZER 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define NEBULA_THREAD_SANITIZER 1
+#endif
+#endif
+#ifndef NEBULA_THREAD_SANITIZER
+#define NEBULA_THREAD_SANITIZER 0
+#endif
+
 namespace {
 
 std::atomic<bool> g_stop{false};
@@ -59,7 +72,7 @@ int main() {
     while (g_turns.load() == 0) std::this_thread::yield();
     for (int n = 0; n < 50; ++n) {
         const std::vector<std::uintptr_t> places = galaxy::thread_places(game.native_handle(), 5s);
-        require(in_loop(places), "a thread in a loop is found in the loop");
+        require(NEBULA_THREAD_SANITIZER != 0 || in_loop(places), "a thread in a loop is found in the loop");
         if (n == 0) {
             const std::string text = galaxy::places_text(places);
             std::printf("in the loop: %s\n", text.c_str());

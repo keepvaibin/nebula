@@ -37,7 +37,7 @@ void SiteMaterial::setTexture(u32, const GameTexture*) {
 
 int main() {
     int failures = 0;
-    BigBubbleDrawer drawer;
+    static BigBubbleDrawer drawer;  // what it makes is the scene's, never freed: still held at the end
     for (int step = 0; step < 8; step++) {
         const f32 angle = static_cast< f32 >(step) * 0.78539816f;
         sView.identity();

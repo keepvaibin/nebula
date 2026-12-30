@@ -177,18 +177,30 @@ Session::Session(Env& env, std::filesystem::path folder, std::string disc_hash, 
     });
 }
 
+// What a request gets once the session ends: a refusal rcheevos does not try again, so it frees what it holds.
+void Session::refuse(void (*callback)(const rc_api_server_response_t*, void*), void* data) {
+    static const std::string kClosed = "{\"Success\":false,\"Error\":\"closed\"}";
+    rc_api_server_response_t response{};
+    response.http_status_code = 400;
+    response.body = kClosed.c_str();
+    response.body_length = kClosed.size();
+    callback(&response, data);
+}
+
 Session::~Session() {
-    // Every request still out is answered with nothing, so rcheevos frees what it holds; what it asks for then is dropped.
+    // Every request still out is refused, then every one that waits for its next try: a day passes for them at once. The
+    // unlocks among them stay in the file for the next start.
     *alive_ = false;
+    rc_client_set_event_handler(client_, [](const rc_client_event_t*, rc_client_t*) {});
     std::map<std::uint64_t, Pending> left;
     left.swap(pending_);
     for (const auto& [id, pending] : left) {
-        if (pending.callback == nullptr) continue;
-        rc_api_server_response_t response{};
-        response.http_status_code = RC_API_SERVER_RESPONSE_CLIENT_ERROR;
-        response.body = "";
-        pending.callback(&response, pending.data);
+        if (pending.callback != nullptr) refuse(pending.callback, pending.data);
     }
+    rc_client_set_get_time_millisecs_function(client_, [](const rc_client_t* client) -> rc_clock_t {
+        return static_cast<Session*>(rc_client_get_userdata(client))->env_.milliseconds() + 24ull * 3600ull * 1000ull;
+    });
+    rc_client_idle(client_);
     rc_client_destroy(client_);
 }
 
@@ -382,7 +394,10 @@ std::uint32_t Session::read_memory(std::uint32_t address, std::uint8_t* out, std
 void Session::server_call(const rc_api_request_t* request, void (*callback)(const rc_api_server_response_t*, void*),
                           void* data, rc_client_t* client) {
     Session& self = *static_cast<Session*>(rc_client_get_userdata(client));
-    if (!*self.alive_) return;
+    if (!*self.alive_) {
+        refuse(callback, data);
+        return;
+    }
     HttpRequest out;
     out.id = self.next_id_++;
     out.url = request->url != nullptr ? request->url : "";

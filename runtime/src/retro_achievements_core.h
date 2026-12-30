@@ -124,6 +124,7 @@ private:
     };
 
     static std::uint32_t read_memory(std::uint32_t address, std::uint8_t* out, std::uint32_t bytes, rc_client_t* client);
+    static void refuse(void (*callback)(const rc_api_server_response_t*, void*), void* data);
     static void server_call(const rc_api_request_t* request, void (*callback)(const rc_api_server_response_t*, void*),
                             void* data, rc_client_t* client);
     void on_logged_in(int result, const char* message);
