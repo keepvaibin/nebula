@@ -130,6 +130,9 @@ inline constexpr std::array<unsigned, 6> kRenderScaleSteps{33u, 50u, 58u, 67u, 7
 struct GraphicsChoices {
     Look look = Look::Original;
     unsigned render_scale = 100u;
+    // With DLSS a render scale of 100 is DLAA: every pixel drawn, DLSS for the edges only. Its own choice, because a 100 left
+    // over from no upscaler has always run DLSS at its nearest mode and still does.
+    bool dlaa = false;
     UpscalerChoice upscaler = UpscalerChoice::Off;
     RtPreset rt_preset = RtPreset::High;
     // The six parts' levels Custom runs (kRtParts' order, kRtLevelNames' values): the last custom profile. Kept while a
@@ -372,12 +375,13 @@ struct RenderConfig {
 // quality, and nothing else): 33 is 1/3, 50 1/2, 58 1/1.7, 67 1/1.5, 77 1/1.3.
 inline constexpr std::array<unsigned, 5> kDlssModeScales{33u, 50u, 58u, 67u, 77u};
 // The scale an upscaler runs at for one asked for: at most the output's size with an upscaler. DLSS runs only at its five
-// modes: any other scale (a config.ini's 100 or 85, a 40) runs at the nearest of them, the larger on a tie.
-[[nodiscard]] constexpr unsigned render_scale_run(unsigned percent, unsigned engine) noexcept {
+// modes, and at 100 with `dlaa` (GraphicsChoices::dlaa): any other scale (a config.ini's 100 or 85, a 40) runs at the
+// nearest of the five, the larger on a tie.
+[[nodiscard]] constexpr unsigned render_scale_run(unsigned percent, unsigned engine, bool dlaa) noexcept {
     percent = std::clamp(percent, kRenderScaleMin, kRenderScaleMax);
     if (engine == 0u) return percent;
     if (percent > 100u) percent = 100u;
-    if (engine != 3u) return percent;
+    if (engine != 3u || (dlaa && percent == 100u)) return percent;
     unsigned best = kDlssModeScales[0];
     for (const unsigned mode : kDlssModeScales) {
         const unsigned distance = percent > mode ? percent - mode : mode - percent;
@@ -937,7 +941,7 @@ inline void derive_engine_fields(RenderConfig& cfg, unsigned auto_upscaler) noex
     cfg.upscaler = detail::runnable_upscaler(engine_upscaler(chosen.upscaler, auto_upscaler));
     cfg.temporal_quality = RenderConfig{}.temporal_quality;
     cfg.spatial_quality = RenderConfig{}.spatial_quality;
-    const unsigned scale = render_scale_run(chosen.render_scale, engine_upscaler(chosen.upscaler, auto_upscaler));
+    const unsigned scale = render_scale_run(chosen.render_scale, engine_upscaler(chosen.upscaler, auto_upscaler), chosen.dlaa);
     if (chosen.upscaler == UpscalerChoice::Fsr1) {
         cfg.spatial_quality = detail::nearest_mode(scale, false);
     } else if (chosen.upscaler != UpscalerChoice::Off) {

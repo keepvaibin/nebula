@@ -73,7 +73,7 @@ public:
     GraphicsPageState query(const RenderConfig& render) const override {
         GraphicsPageState state{.can = can, .upscalers = upscalers, .output_size = output, .sizes = {}};
         state.sizes.target = internal_extent(output.first, output.second, render.internal_height, largest);
-        state.sizes.scene = scaled_extent(state.sizes.target, render_scale_fraction(render_scale_run(render.chosen.render_scale, render.upscaler)), largest);
+        state.sizes.scene = scaled_extent(state.sizes.target, render_scale_fraction(render_scale_run(render.chosen.render_scale, render.upscaler, render.chosen.dlaa)), largest);
         state.dlss_supported = can.upscalers[kEngineDlss].runs;
         state.xess_supported = can.upscalers[kEngineXess].runs;
         state.msaa_max_samples = msaa_max;
@@ -406,22 +406,31 @@ void dlss_mode_workflow() {
     step(host, config, "  DENOISER", 1);
     check(config.chosen.rt_denoiser == RtDenoiser::BuiltIn && config.chosen.upscaler == UpscalerChoice::Dlss, "BUILT-IN keeps DLSS");
 
-    // DLSS MODE's steps: the five modes and no other (gold6 playtest, 2026-12-21), with their ends.
+    // DLSS MODE's steps: DLAA (#147), the five modes and no other (gold6 playtest, 2026-12-21), with their ends.
     config.chosen.render_scale = 77u;
-    step(host, config, "  DLSS MODE", -1);
-    check(config.chosen.render_scale == 77u && value_of(host, config, "  DLSS MODE") == "ULTRA QUALITY (77%)",
-          "ULTRA QUALITY is the end");
-    for (const unsigned expected : {67u, 58u, 50u, 33u, 33u}) {
+    for (int again = 0; again < 2; ++again) {
+        step(host, config, "  DLSS MODE", -1);
+        check(config.chosen.render_scale == 100u && config.chosen.dlaa && value_of(host, config, "  DLSS MODE") == "DLAA (100%)",
+              "DLAA is the end");
+    }
+    check(config.temporal_quality == 0u, "DLSS runs its DLAA mode");
+    check(help_of(host, config, "  DLSS MODE").rfind("DLAA DRAWS EVERY PIXEL", 0) == 0 &&
+              help_of(host, config, "  DLSS MODE").find("DRAWS 3840X2160, DLSS MAKES 3840X2160") != std::string::npos &&
+              help_of(host, config, "  DLSS MODE").find("DLSS RUNS AT") == std::string::npos,
+          "and it draws the whole size");
+    for (const unsigned expected : {77u, 67u, 58u, 50u, 33u, 33u}) {
         step(host, config, "  DLSS MODE", 1);
-        check(config.chosen.render_scale == expected, "QUALITY, BALANCED, PERFORMANCE, ULTRA PERFORMANCE, the end");
+        check(config.chosen.render_scale == expected && !config.chosen.dlaa,
+              "ULTRA QUALITY, QUALITY, BALANCED, PERFORMANCE, ULTRA PERFORMANCE, the end");
     }
     check(value_of(host, config, "  DLSS MODE") == "ULTRA PERFORMANCE (33%)", "the last mode");
-    for (const unsigned expected : {50u, 58u, 67u, 77u, 77u}) {
+    for (const unsigned expected : {50u, 58u, 67u, 77u}) {
         step(host, config, "  DLSS MODE", -1);
         check(config.chosen.render_scale == expected, "and back up to ULTRA QUALITY");
     }
-    // A scale that is no mode (a config.ini's) runs at the nearest mode, and the row names that mode: never CUSTOM, never
-    // DLAA, never a size DLSS does not run.
+    // A scale that is no mode (a config.ini's) runs at the nearest mode, and the row names that mode: never CUSTOM,
+    // never a size DLSS does not run, and never DLAA, which only the player's own choice of it is: a 100 left over from no
+    // upscaler runs as it always has.
     struct Nearest {
         unsigned asked;
         const char* named;
@@ -444,14 +453,27 @@ void dlss_mode_workflow() {
         for (const DlssModeName& mode : kDlssModes) {
             listed = listed || value == std::string(mode.name) + " (" + std::to_string(mode.scale) + "%)";
         }
-        check(listed, "every scale shows one of the five modes");
+        check(listed, "every scale shows one of the row's modes");
     }
-    // RENDER SCALE under DLSS steps through the same five and ends at ULTRA QUALITY.
+    // From such a 100, a step up is DLAA and a step down QUALITY.
+    config.chosen.render_scale = 100u;
+    step(host, config, "  DLSS MODE", -1);
+    check(config.chosen.dlaa && value_of(host, config, "  DLSS MODE") == "DLAA (100%)", "a step up from it is DLAA");
+    // DLAA is DLSS's alone: another upscaler at 100 draws the whole size as before, and DLSS chosen again is DLAA again.
+    step(host, config, "UPSCALING", 1);
+    check(config.chosen.upscaler == UpscalerChoice::Xess && config.chosen.render_scale == 100u, "XeSS at 100");
+    step(host, config, "UPSCALING", -1);
+    check(value_of(host, config, "  DLSS MODE") == "DLAA (100%)", "and back to DLAA");
+    // RENDER SCALE under DLSS steps through the same modes and ends at DLAA.
     config.chosen.render_scale = 67u;
     step(host, config, "RENDER SCALE", 1);
-    check(config.chosen.render_scale == 77u, "RENDER SCALE up to 77");
-    step(host, config, "RENDER SCALE", 1);
-    check(config.chosen.render_scale == 77u, "and no further with DLSS");
+    check(config.chosen.render_scale == 77u && !config.chosen.dlaa, "RENDER SCALE up to 77");
+    for (int again = 0; again < 2; ++again) {
+        step(host, config, "RENDER SCALE", 1);
+        check(config.chosen.render_scale == 100u && config.chosen.dlaa, "to DLAA, and no further with DLSS");
+    }
+    step(host, config, "RENDER SCALE", -1);
+    check(config.chosen.render_scale == 77u && !config.chosen.dlaa, "and down from it");
 
     // AUTO that runs DLSS shows its mode; choosing one makes the upscaler DLSS, said.
     config = config_of(UpscalerChoice::Auto, Look::RayTraced);

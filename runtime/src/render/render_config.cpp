@@ -846,6 +846,7 @@ void apply_performance_preset(RenderConfig& cfg) noexcept {
     cfg.chosen.look = Look::Original;
     cfg.chosen.upscaler = UpscalerChoice::Off;
     cfg.chosen.render_scale = 100u;
+    cfg.chosen.dlaa = false;
     cfg.chosen.frame_generation = FrameGeneration::Off;
     cfg.internal_height = 480u;
     // The game's own 60 a second: a display of 90 Hz or more asks a weak device for pictures between the steps, at half the
@@ -870,6 +871,7 @@ void apply_normal_preset(RenderConfig& cfg, const DeviceDefaults& device) noexce
     cfg.chosen.look = usual.chosen.look;
     cfg.chosen.upscaler = usual.chosen.upscaler;
     cfg.chosen.render_scale = usual.chosen.render_scale;
+    cfg.chosen.dlaa = usual.chosen.dlaa;
     cfg.chosen.frame_generation = usual.chosen.frame_generation;
     cfg.internal_height = first_start_internal_height(device.shared_memory, device.output_lines);
     cfg.dynamic_resolution = usual.dynamic_resolution;

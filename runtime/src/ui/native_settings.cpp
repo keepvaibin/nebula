@@ -311,7 +311,7 @@ std::vector<unsigned> available_upscalers() {
 float upscaler_render_fraction(const RenderConfig& render, Extent target) {
     const unsigned temporal = temporal_upscaler(render);
     const unsigned engine = ui::render_scale_engine(render.upscaler, temporal);
-    float fraction = render_scale_fraction(render_scale_run(render.chosen.render_scale, engine));
+    float fraction = render_scale_fraction(render_scale_run(render.chosen.render_scale, engine, render.chosen.dlaa));
     if (temporal == 3u && target.first != 0u) {
         const unsigned narrowest = host_window::dlss_min_width(render.temporal_quality, target.first, target.second);
         fraction = std::min(std::max(fraction, static_cast<float>(narrowest) / static_cast<float>(target.first)), 1.0f);

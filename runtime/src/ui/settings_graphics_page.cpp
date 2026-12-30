@@ -19,9 +19,13 @@ constexpr const char* kUpscalers[] = {"OFF", "FSR 1", "FSR 3", "DLSS", "XESS", "
 // A row's change to the choices: the rules settled, and the fields the renderers read with them.
 void settle(RenderConfig& draft, const GraphicsPageState& state) { (void)normalize(draft, state.can); }
 
-// RENDER SCALE's steps. Above the internal resolution only without an upscaler; with DLSS only its five modes.
+// RENDER SCALE's steps. Above the internal resolution only without an upscaler; with DLSS only its five modes and DLAA.
 std::vector<unsigned> scale_steps(const RenderConfig& render) {
-    if (render.upscaler == kEngineDlss) return {render::kDlssModeScales.begin(), render::kDlssModeScales.end()};
+    if (render.upscaler == kEngineDlss) {
+        std::vector<unsigned> modes(render::kDlssModeScales.begin(), render::kDlssModeScales.end());
+        modes.push_back(100u);  // DLAA
+        return modes;
+    }
     std::vector<unsigned> steps(kRenderScaleSteps.begin(), kRenderScaleSteps.end());
     if (render.chosen.upscaler == UpscalerChoice::Off) steps.insert(steps.end(), {125u, 150u, 200u});
     return steps;
@@ -247,20 +251,21 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
     }
     if (dlss_mode_shown(render, state.can)) {
         // DLSS's mode, right under UPSCALING while DLSS is chosen or AUTO runs it: the same value as RENDER SCALE (one
-        // setting, two rows), named. Always one of DLSS's five modes: a scale that is none (a config.ini's 100) runs at
+        // setting, two rows), named. Always DLAA or one of DLSS's five modes: a scale that is none (a config.ini's 100) runs at
         // the nearest mode, and the row names that mode and its scale, never the one asked for.
         const unsigned scale = render.chosen.render_scale;
-        const unsigned mode = dlss_mode_of(scale);
+        const unsigned mode = dlss_mode_of(scale, render.chosen.dlaa);
         std::string value = kDlssModes[mode].name;
         std::snprintf(text, sizeof(text), " (%u%%)", kDlssModes[mode].scale);
         value += text;
-        std::string help = "HOW MANY PIXELS DLSS DRAWS BEFORE IT REBUILDS THE PICTURE. FEWER RUN FASTER";
+        std::string help = kDlssModes[mode].scale == 100u ? "DLAA DRAWS EVERY PIXEL AND USES DLSS ONLY TO SMOOTH THE EDGES"
+                                                         : "HOW MANY PIXELS DLSS DRAWS BEFORE IT REBUILDS THE PICTURE. FEWER RUN FASTER";
         if (host.link.kind == GraphicsLinkKind::DlssPinned && host.link.holds(render.chosen)) {
             help = "UPSCALING IS NOW DLSS INSTEAD OF AUTO. " + help;
         } else if (render.chosen.upscaler == UpscalerChoice::Auto) {
             help += ". AUTO RUNS DLSS ON THIS DEVICE. CHOOSING A MODE SETS UPSCALING TO DLSS";
         }
-        const unsigned runs_at = render_scale_run(scale, kEngineDlss);
+        const unsigned runs_at = render_scale_run(scale, kEngineDlss, render.chosen.dlaa);
         if (runs_at != scale) {
             std::snprintf(text, sizeof(text), ". DLSS RUNS AT %u%%", runs_at);
             help += text;
@@ -288,8 +293,8 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
         }
         rows.push_back({"  DLSS MODE", std::move(value),
                         [&host](RenderConfig& draft, int delta) {
-                            const unsigned next = dlss_mode_step(draft.chosen.render_scale, delta);
-                            if (next == draft.chosen.render_scale) return;
+                            const unsigned next = dlss_mode_step(draft.chosen.render_scale, draft.chosen.dlaa, delta);
+                            if (next == draft.chosen.render_scale && draft.chosen.dlaa == (next == 100u)) return;
                             const GraphicsPageState now = host.query(draft);
                             host.link = choose_dlss_mode(draft, now.can, next, host.link);
                             normalize_interpolation(draft, host.query(draft).frame_rates);
@@ -329,6 +334,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
         rows.push_back({"RENDER SCALE", text,
                         [&host](RenderConfig& draft, int delta) {
                             draft.chosen.render_scale = next_step(scale_steps(draft), draft.chosen.render_scale, delta);
+                            draft.chosen.dlaa = draft.upscaler == kEngineDlss && draft.chosen.render_scale == 100u;
                             settle(draft, host.query(draft));
                         },
                         "THE PART OF THE INTERNAL RESOLUTION THE 3D SCENE IS DRAWN AT. HIGHER LOOKS SHARPER, LOWER RUNS FASTER"});

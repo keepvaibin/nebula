@@ -44,7 +44,7 @@ RENDER = [
     ("GALAXY_RAY_TRACING_VOLUME", "ray_tracing_volume"), ("GALAXY_RAY_TRACING_DENOISER", "ray_tracing_denoiser"),
     ("GALAXY_RAY_TRACING_LANDING_SHADOW", "ray_tracing_landing_shadow"),
     ("GALAXY_RAY_TRACING_RECONSTRUCTION", "ray_tracing_reconstruction"),
-    ("GALAXY_LOOK", "look"), ("GALAXY_RENDER_SCALE", "render_scale"), ("GALAXY_INTERNAL_HEIGHT", "internal_height"),
+    ("GALAXY_LOOK", "look"), ("GALAXY_RENDER_SCALE", "render_scale"), ("GALAXY_DLAA", "dlaa"), ("GALAXY_INTERNAL_HEIGHT", "internal_height"),
     ("GALAXY_INTERNAL_RESOLUTION", "internal_resolution"),
     ("GALAXY_PRESENT_MODE", "present_mode"), ("GALAXY_REFLEX", "reflex"), ("GALAXY_RT_PRESET", "rt_preset"),
     ("GALAXY_RT_SUN", "rt_sun"), ("GALAXY_RT_LIGHTS", "rt_lights"), ("GALAXY_RT_SKY", "rt_sky"),

@@ -155,34 +155,36 @@ inline Normalized normalize(render::RenderConfig& render, const Capabilities& ca
 // ---- DLSS's mode and the choices that bring one another (gold6 playtest, 2026-12-20). One rule for every way a row is
 // changed (keys, a controller, the mouse, touch): the rows call these, and so do the tests.
 
-// DLSS's five modes in the order the DLSS MODE row lists them, each by its render scale (render::kDlssModeScales), and no
-// other: no CUSTOM, no DLAA (gold6 playtest, 2026-12-21). ULTRA QUALITY draws 77 percent with DLSS's quality model
+// What the DLSS MODE row lists, each by its render scale: DLAA (every pixel, #147), then DLSS's five modes
+// (render::kDlssModeScales), and no CUSTOM (gold6 playtest, 2026-12-21). ULTRA QUALITY draws 77 percent with DLSS's quality model
 // (streamline_common.h dlss_mode). A scale of no mode runs at the nearest mode (render::render_scale_run), which the row names.
 struct DlssModeName {
     const char* name;
     unsigned scale;
 };
-inline constexpr std::array<DlssModeName, 5> kDlssModes{
-    {{"ULTRA QUALITY", 77u}, {"QUALITY", 67u}, {"BALANCED", 58u}, {"PERFORMANCE", 50u}, {"ULTRA PERFORMANCE", 33u}}};
+inline constexpr std::array<DlssModeName, 6> kDlssModes{
+    {{"DLAA", 100u}, {"ULTRA QUALITY", 77u}, {"QUALITY", 67u}, {"BALANCED", 58u}, {"PERFORMANCE", 50u}, {"ULTRA PERFORMANCE", 33u}}};
 inline constexpr unsigned kDlssQualityScale = 67u;
 static_assert([] {
+    if (kDlssModes.size() != render::kDlssModeScales.size() + 1u) return false;
     for (unsigned i = 0; i < kDlssModes.size(); ++i) {
-        if (kDlssModes[i].scale != render::kDlssModeScales[kDlssModes.size() - 1u - i]) return false;
+        const unsigned scale = i == 0u ? 100u : render::kDlssModeScales[kDlssModes.size() - 1u - i];
+        if (kDlssModes[i].scale != scale) return false;
     }
     return true;
 }(), "the DLSS MODE row lists exactly the scales DLSS runs at");
 
-// The mode DLSS runs for a render scale: the one it is, or the nearest (render::render_scale_run). Always one of the five.
-[[nodiscard]] constexpr unsigned dlss_mode_of(unsigned scale) noexcept {
-    const unsigned runs = render::render_scale_run(scale, 3u);
+// The mode DLSS runs for a render scale: the one it is, or the nearest (render::render_scale_run). Always one of the row's.
+[[nodiscard]] constexpr unsigned dlss_mode_of(unsigned scale, bool dlaa) noexcept {
+    const unsigned runs = render::render_scale_run(scale, 3u, dlaa);
     for (unsigned i = 0; i < kDlssModes.size(); ++i) {
         if (kDlssModes[i].scale == runs) return i;
     }
     return 0u;
 }
 // The mode one step from the one `scale` runs (the list's order, larger scales first), held at the ends.
-[[nodiscard]] constexpr unsigned dlss_mode_step(unsigned scale, int delta) noexcept {
-    const int next = static_cast<int>(dlss_mode_of(scale)) + (delta < 0 ? -1 : delta > 0 ? 1 : 0);
+[[nodiscard]] constexpr unsigned dlss_mode_step(unsigned scale, bool dlaa, int delta) noexcept {
+    const int next = static_cast<int>(dlss_mode_of(scale, dlaa)) + (delta < 0 ? -1 : delta > 0 ? 1 : 0);
     return kDlssModes[static_cast<unsigned>(std::clamp(next, 0, static_cast<int>(kDlssModes.size()) - 1))].scale;
 }
 // Whether the draft shows DLSS's mode: DLSS chosen (by the player, or with Ray Reconstruction), or AUTO running it.
@@ -266,12 +268,13 @@ inline GraphicsLink choose_upscaler(render::RenderConfig& draft, const Capabilit
     return {};
 }
 
-// The DLSS MODE row chose a render scale. Under AUTO it makes the upscaler DLSS, so the mode chosen is the one that runs;
+// The DLSS MODE row chose a render scale, 100 as DLAA. Under AUTO it makes the upscaler DLSS, so the mode chosen is the one that runs;
 // RENDER SCALE is the same value, so the two rows always agree.
 inline GraphicsLink choose_dlss_mode(render::RenderConfig& draft, const Capabilities& can, unsigned scale,
                                      const GraphicsLink& last) noexcept {
     const render::GraphicsChoices before = draft.chosen;
     draft.chosen.render_scale = scale;
+    draft.chosen.dlaa = scale == 100u;
     if (draft.chosen.upscaler == render::UpscalerChoice::Auto) {
         draft.chosen.upscaler = render::UpscalerChoice::Dlss;
         (void)normalize(draft, can);
@@ -282,6 +285,7 @@ inline GraphicsLink choose_dlss_mode(render::RenderConfig& draft, const Capabili
     if (last.kind == GraphicsLinkKind::DlssPinned) {
         render::GraphicsChoices was = last.after;
         was.render_scale = draft.chosen.render_scale;
+        was.dlaa = draft.chosen.dlaa;
         if (was == draft.chosen) {
             GraphicsLink kept = last;
             kept.after = draft.chosen;
