@@ -184,9 +184,9 @@ bool switch_folder(const fs::path& root) {
                      first.switch_matched == 1u && first.switch_movies == 1u && first.switch_movies_in == kMovies &&
                      first.dolphin_textures == 1u,
                  "the Switch version's folder becomes one mod");
-    ok &= expect(!fs::exists(placed / "data") && fs::exists(placed / "movies" / "PrologueA.webm") == (kMovies == 1u) &&
-                     fs::exists(placed / "textures" / ".dolphin" / "tex1_8x8_0123456789abcdef_1.png"),
-                 "of what the converter wrote, its pictures under the game's names");
+    ok &= expect(!fs::exists(placed / "data"), "only what the converter wrote");
+    ok &= expect(fs::exists(placed / "movies" / "PrologueA.webm") == (kMovies == 1u), "its cutscenes where they play");
+    ok &= expect(fs::exists(placed / ".dolphin" / "textures" / "tex1_8x8_0123456789abcdef_1.png"), "its pictures under the game's names");
     const galaxy::mods::ImportResult again = import_mod(romfs, mods);
     ok &= expect(again.ok && again.already, "the same folder again: nothing added");
     g_switch_picture = "new";
