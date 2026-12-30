@@ -101,6 +101,7 @@ enum {
     NEBULA_EXT_PICTURE_GAME = 0,      /* a picture the game made, shown for the first time */
     NEBULA_EXT_PICTURE_REPEAT = 1,    /* a picture shown again */
     NEBULA_EXT_PICTURE_GENERATED = 2, /* a frame interpolated between two of the game's */
+    NEBULA_EXT_PICTURE_DISPLAY = 16,  /* and the two after it: a picture of svc.display's output 0, 1, 2 */
 };
 
 /* NebulaHostExtension.render_paths' answer: which path the groups of a switched step draw by (FRAME-MODEL 2.7.3). */
@@ -152,6 +153,8 @@ enum {
     NEBULA_EXT_IN_BETWEEN = 1u << 5,
 };
 
+struct NebulaOutputEvent; /* nebula_game_api.h */
+
 /* What the host offers. Any thread unless said. */
 typedef struct NebulaHostForExtension {
     uint32_t version; /* NEBULA_HOST_EXTENSION_VERSION */
@@ -193,6 +196,10 @@ typedef struct NebulaHostForExtension {
        2: no such step. What the menu shows (or why, for 2) is written to `shown`, NUL-terminated and cut to `size`. Null
        in a host without Nebula Settings. */
     uint32_t (*menu_step)(void* host, const char* step, char* shown, uint32_t size);
+    /* One pointer event of svc.display's output `event->output` (0 to 2), taken as the system's own pointer on that
+       window or screen: a kind, place, finger, button and pressure as the game takes them (NebulaOutputEvent). Nothing
+       while no such output shows. Null in a host without displays. */
+    void (*display_event)(void* host, const struct NebulaOutputEvent* event);
 } NebulaHostForExtension;
 
 /* What the extension offers. Each function may be null. */

@@ -39,6 +39,9 @@ public:
     void movement();
     void calcAnim();
     void draw() const;
+    // svc.display: the anchors, the matrices and the pane effects' places again for the shape MR::getDisplay() gives now,
+    // with no step of the animations.
+    void recalcForShape() const;
     // The life the layout's panes draw under (LayoutActor::draw passes its own).
     void setDrawGeneration(u32 generation) const;
     void addPaneCtrl(LayoutPaneCtrl*);

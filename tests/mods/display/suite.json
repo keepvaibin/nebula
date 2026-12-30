@@ -1,0 +1,10 @@
+{
+ "harness": 1,
+ "tests": [
+  "7200-display-window",
+  "7201-display-effects",
+  "7202-display-beach",
+  "7203-display-crash",
+  "7204-display-xr"
+ ]
+}

@@ -527,6 +527,8 @@ void RendererD3D11::shutdown() {
     memory_.release();
     set_mod_post_compiler(nullptr, false);
     d3d11::Context& context = d3d11::Context::get();
+    displays_.reset();  // svc.display's chains and targets: made again at their next picture
+    display_in_ = false;
     if (context.ready()) {
         pass_ops_.clear();
         scene_pass_open_ = false;
@@ -963,7 +965,7 @@ void RendererD3D11::report_present_stats(double pace_wait_ms, double present_ms)
 // render passes to keep timestamps out of; the draws recorded before the change run first (flush_draws), so they are
 // billed to the pass they were recorded in. Only while timing (the pictures do not change: the same draws, same order).
 void RendererD3D11::gpu_pass(GpuPass pass) {
-    if (pass == current_pass_) {
+    if (pass == current_pass_ || display_in_) {  // a display's passes are not the main frame's
         return;
     }
     current_pass_ = pass;

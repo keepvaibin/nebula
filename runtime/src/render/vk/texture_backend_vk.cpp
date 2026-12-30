@@ -485,7 +485,8 @@ bool TextureBackend::enable_async_uploads(unsigned frames_in_flight, unsigned fr
             return false;
         }
         allocate.commandPool = slot.pool;
-        if (vkAllocateCommandBuffers(device, &allocate, &slot.commands) != VK_SUCCESS) {
+        slot.lists.resize(1u, VK_NULL_HANDLE);
+        if (vkAllocateCommandBuffers(device, &allocate, slot.lists.data()) != VK_SUCCESS) {
             destroy_async();
             return false;
         }
@@ -534,6 +535,7 @@ void TextureBackend::begin_frame(unsigned frame_slot) {
         throw std::runtime_error("[TextureStore] the transfer queue never finished an upload: the device was lost or it timed out");
     }
     vk::check(vkResetCommandPool(context.device(), slot.pool, 0), "vkResetCommandPool (transfer)");
+    slot.next = 0u;
     transfer_open_ = false;
 }
 
@@ -559,7 +561,18 @@ void TextureBackend::record_async(vk::Texture* texture, Async& state, const Uplo
                                   std::uint32_t width, std::uint32_t height, unsigned levels, const std::uint64_t* offsets,
                                   const std::uint32_t* pitches) {
     vk::Context& context = vk::Context::get();
-    const VkCommandBuffer commands = async_slots_[async_slot_].commands;
+    AsyncSlot& slot = async_slots_[async_slot_];
+    if (slot.next == slot.lists.size()) {
+        // The slot's earlier lists are pending: another for this submission (an output's).
+        VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        allocate.commandPool = slot.pool;
+        allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocate.commandBufferCount = 1u;
+        VkCommandBuffer list = VK_NULL_HANDLE;
+        vk::check(vkAllocateCommandBuffers(context.device(), &allocate, &list), "vkAllocateCommandBuffers (transfer)");
+        slot.lists.push_back(list);
+    }
+    const VkCommandBuffer commands = slot.lists[slot.next];
     if (!transfer_open_) {
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -610,8 +623,9 @@ std::uint64_t TextureBackend::submit_uploads() {
     vk::Context& context = vk::Context::get();
     AsyncSlot& slot = async_slots_[async_slot_];
     if (transfer_open_) {
-        vk::check(vkEndCommandBuffer(slot.commands), "vkEndCommandBuffer (transfer)");
-        slot.value = context.submit_transfer(slot.commands);
+        const VkCommandBuffer commands = slot.lists[slot.next++];
+        vk::check(vkEndCommandBuffer(commands), "vkEndCommandBuffer (transfer)");
+        slot.value = context.submit_transfer(commands);
         transfer_open_ = false;
     } else {
         slot.value = std::max(slot.value, context.transfer_submitted());

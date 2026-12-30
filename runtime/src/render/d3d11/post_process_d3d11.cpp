@@ -278,6 +278,17 @@ void PostProcessor::shutdown() noexcept {
     device_ = nullptr;
 }
 
+void PostProcessor::swap_targets(Targets& other) noexcept {
+    std::swap(edges_, other.edges);
+    std::swap(weights_, other.weights);
+    std::swap(stencil_, other.stencil);
+    std::swap(antialiased_, other.antialiased);
+    std::swap(internal_, other.internal);
+    std::swap(scaled_, other.scaled);
+    std::swap(traded_, other.traded);
+    std::swap(traded_step_, other.traded_step);
+}
+
 bool PostProcessor::ensure_target(Target& target, unsigned width, unsigned height, DXGI_FORMAT format) {
     if (target.texture && target.texture->width == width && target.texture->height == height &&
         target.texture->format == format) {

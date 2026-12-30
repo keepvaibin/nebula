@@ -62,6 +62,9 @@ public:
     // Once a frame: frees what record() released, and hands back the targets no record() has asked for in kIdleSteps game steps (idle_clock.h)
     // (the occlusion switched off), at the frame's fence; the next record() makes them again.
     void trim_idle(std::uint64_t frame_index, unsigned frames_in_flight);
+    // svc.display: the pass's targets traded for a display's own (renderer_d3d12_display.cpp).
+    struct Targets;
+    void swap_targets(Targets& other) noexcept;
 
 private:
     struct Target {
@@ -98,6 +101,11 @@ private:
     Target raw_;       // occlusion, eye distance (R16G16F)
     Target denoised_;
     std::vector<Retired> retired_;
+
+public:
+    struct Targets {
+        Target distance, raw, denoised;
+    };
 };
 
 }  // namespace galaxy::render

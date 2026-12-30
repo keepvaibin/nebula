@@ -19,6 +19,7 @@
 #endif
 #include "galaxy/frame_phase.h"
 #include "galaxy/math/slot_phase.h"
+#include "galaxy/render/display_outputs.h"
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/screenshot.h"
 #include "galaxy/render/renderer_common.h"
@@ -3979,6 +3980,39 @@ int32_t svc_xr_sample(void*, NebulaXrSample* sample) {
 void svc_xr_haptic(void*, uint32_t hand, float amplitude, float seconds) {
     galaxy::xr::haptic(hand, amplitude, seconds);
 }
+// svc.display (galaxy/render/display_outputs.h). The system's side of it is made at the first call: a game whose mods ask
+// for no display has none of it.
+galaxy::display::Manager& display_outputs() {
+    static const bool made = [] {
+        galaxy::display::outputs().set_wake(&galaxy::render::wake_displays);
+        galaxy::display::outputs().set_backend(galaxy::display::system_backend(), true);
+        return true;
+    }();
+    (void)made;
+    return galaxy::display::outputs();
+}
+uint32_t svc_output_screens(void*, NebulaOutputScreen* out, uint32_t capacity) {
+    return display_outputs().screens(out, capacity);
+}
+int32_t svc_output_open(void*, const NebulaOutputDesc* desc) {
+    return display_outputs().open(*desc);
+}
+void svc_output_close(void*, uint32_t output) {
+    display_outputs().close(output);
+}
+int32_t svc_output_state(void*, uint32_t output, NebulaOutputState* out) {
+    return display_outputs().state(output, *out) ? 1 : 0;
+}
+int32_t svc_output_change(void*, uint32_t output, const NebulaOutputDesc* desc) {
+    return display_outputs().change(output, *desc) ? 1 : 0;
+}
+int32_t svc_output_event(void*, NebulaOutputEvent* out) {
+    return display_outputs().take_event(*out) ? 1 : 0;
+}
+void svc_output_submit(void*, uint32_t output, const NebulaOutputPicture* picture, NebulaFrameList* list) {
+    list->game_frame = gGameFrames.load(std::memory_order_relaxed);
+    galaxy::render::submit_display(output, *picture, list);
+}
 #else
 // With no renderer nothing is drawn: every id is 0 and a list is read by nobody.
 uint32_t svc_model_register(void*, const void*, uint32_t* first_mesh) {
@@ -4042,6 +4076,14 @@ int32_t svc_xr_sample(void*, NebulaXrSample* sample) {
     return 0;
 }
 void svc_xr_haptic(void*, uint32_t, float, float) {}
+// svc.display: with no renderer no window has a picture.
+uint32_t svc_output_screens(void*, NebulaOutputScreen*, uint32_t) { return 0u; }
+int32_t svc_output_open(void*, const NebulaOutputDesc*) { return NEBULA_OUTPUT_NO_WINDOWS; }
+void svc_output_close(void*, uint32_t) {}
+int32_t svc_output_state(void*, uint32_t, NebulaOutputState*) { return 0; }
+int32_t svc_output_change(void*, uint32_t, const NebulaOutputDesc*) { return 0; }
+int32_t svc_output_event(void*, NebulaOutputEvent*) { return 0; }
+void svc_output_submit(void*, uint32_t, const NebulaOutputPicture*, NebulaFrameList* list) { nebula_frame_list_release(list); }
 #endif
 
 // The Mii library's file (mii_import.h) in the data folder; a Wii save folder's Mii database (or an earlier Nebula's)
@@ -6430,6 +6472,13 @@ uint32_t extension_menu_step(void*, const char* step, char* shown, uint32_t size
     }
     return static_cast<uint32_t>(answer.result);
 }
+// A test's pointer on a mod's window or second screen. A game that opened none has no such output.
+void extension_display_event(void*, const NebulaOutputEvent* event) {
+    if (event != nullptr && galaxy::display::outputs().any()) {
+        galaxy::display::outputs().inject(*event);
+    }
+}
+
 void extension_resize_window(void*, uint32_t width, uint32_t height) {
     galaxy::render::host_window::resize_window_client(width, height);
     if (!deterministic_mode()) {
@@ -6511,6 +6560,7 @@ void attach_extensions() {
     host.choose_settings_row = extension_choose_settings_row;
     host.menu_step = extension_menu_step;
     host.resize_window = extension_resize_window;
+    host.display_event = extension_display_event;
     host.lose_gpu_device = extension_lose_gpu_device;
     host.type_text = extension_type_text;
 #endif
@@ -6943,6 +6993,9 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
     game_profile::finish();
 #endif
 #if defined(NEBULA_HOST_RENDERER)
+    if (galaxy::display::outputs().any()) {
+        galaxy::display::outputs().close_all(500u);  // the mods' windows go before the game's
+    }
     galaxy::bench::at_exit();  // a benchmark that did not finish writes its result as aborted
     // The process ends without the renderer's shutdown: the pictures handed to an extension (a test's) are taken from
     // the GPU and written first, as that shutdown would.
@@ -9455,6 +9508,13 @@ int main(int argc, char** argv) {
     services.xr_stop = svc_xr_stop;
     services.xr_sample = svc_xr_sample;
     services.xr_haptic = svc_xr_haptic;
+    services.output_screens = svc_output_screens;
+    services.output_open = svc_output_open;
+    services.output_close = svc_output_close;
+    services.output_state = svc_output_state;
+    services.output_change = svc_output_change;
+    services.output_event = svc_output_event;
+    services.output_submit = svc_output_submit;
     // A mod's request screen pauses the game as Start does (services/mods.md 9, services/save.md 8).
     galaxy::mods::set_screen_pause([] { gPauseRequest.store(true, std::memory_order_release); });
     services.test_frame_step = deterministic_mode() ? svc_test_frame_step : nullptr;

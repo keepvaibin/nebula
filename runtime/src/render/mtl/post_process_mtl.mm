@@ -299,6 +299,27 @@ bool PostProcessor::finish_build() {
     return true;
 }
 
+PostProcessor::Targets::Targets() noexcept = default;
+PostProcessor::Targets::~Targets() = default;
+
+void PostProcessor::swap_targets(Targets& other) noexcept {
+    std::swap(edges_, other.edges);
+    std::swap(weights_, other.weights);
+    std::swap(stencil_, other.stencil);
+    std::swap(antialiased_, other.antialiased);
+    std::swap(scaled_, other.scaled);
+    std::swap(internal_, other.internal);
+    std::swap(spatial_output_, other.spatial_output);
+    std::swap(traded_, other.traded);
+    std::swap(spatial_, other.spatial);
+    std::swap(traded_used_, other.traded_used);
+    std::swap(smaa_used_, other.smaa_used);
+    std::swap(spatial_refused_, other.spatial_refused);
+    std::swap(part_width_, other.part_width);
+    std::swap(part_height_, other.part_height);
+    std::swap(scene_traded_, other.scene_traded);
+}
+
 void PostProcessor::apply_settings(const PostProcessSettings& settings) {
     PostProcessSettings next = settings;
     next.smaa_quality = std::min<std::uint8_t>(next.smaa_quality, 3u);

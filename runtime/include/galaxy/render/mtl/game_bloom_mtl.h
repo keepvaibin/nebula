@@ -140,6 +140,44 @@ private:
     std::uint64_t glow_used_ = 0;
     std::uint64_t work_used_ = 0;
     std::uint64_t normal_used_ = 0;
+
+public:
+    // svc.display: the pictures one output's frames keep, and what waits between its passes (renderer_mtl_display.mm).
+    struct Targets {
+        std::shared_ptr<Texture> keep, glow, lit, work, box_tmp, mask, level1, level2_in, level2;
+        std::array<std::shared_ptr<Texture>, 3> blur_h, blur2_h;
+        std::uint64_t keep_used = 0, lit_used = 0, glow_used = 0, work_used = 0, normal_used = 0;
+        Constants composite_constants{};
+        const Texture* composite_inputs[3]{};
+        unsigned composite_width = 0, composite_height = 0;
+        bool kept = false, glow_given = false, pending = false, pending_additive = false;
+    };
+    void swap_targets(Targets& other) noexcept {
+        std::swap(keep_, other.keep);
+        std::swap(glow_, other.glow);
+        std::swap(lit_, other.lit);
+        std::swap(work_, other.work);
+        std::swap(box_tmp_, other.box_tmp);
+        std::swap(mask_, other.mask);
+        std::swap(level1_, other.level1);
+        std::swap(level2_in_, other.level2_in);
+        std::swap(level2_, other.level2);
+        std::swap(blur_h_, other.blur_h);
+        std::swap(blur2_h_, other.blur2_h);
+        std::swap(keep_used_, other.keep_used);
+        std::swap(lit_used_, other.lit_used);
+        std::swap(glow_used_, other.glow_used);
+        std::swap(work_used_, other.work_used);
+        std::swap(normal_used_, other.normal_used);
+        std::swap(composite_constants_, other.composite_constants);
+        std::swap(composite_inputs_, other.composite_inputs);
+        std::swap(composite_width_, other.composite_width);
+        std::swap(composite_height_, other.composite_height);
+        std::swap(kept_, other.kept);
+        std::swap(glow_given_, other.glow_given);
+        std::swap(pending_, other.pending);
+        std::swap(pending_additive_, other.pending_additive);
+    }
 };
 
 }  // namespace galaxy::render::mtl

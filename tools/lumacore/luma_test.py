@@ -1114,7 +1114,7 @@ def read_steps(t, bare, classes, rate=None):
     pictures = set()
     actions = {"hold", "stick", "shake", "pointer", "look", "key", "text", "settings", "row", "picture", "between", "call", "read", "stage", "wait", "hash",
                "end", "take_out", "reload", "forget", "copy_file", "load_file", "erase_file", "new_file", "window",
-               "lose_device", "freeze", "camera", "controller", "mouse"}
+               "lose_device", "freeze", "camera", "controller", "mouse", "display_event"}
     for i, s in enumerate(steps):
         path = "steps[%d]" % i
         if not isinstance(s, dict):
@@ -1123,7 +1123,7 @@ def read_steps(t, bare, classes, rate=None):
             out.append(read_menu_step(s, path))
             continue
         keys_known(s, path, actions | {"at", "after", "timeout", "frames", "signature", "args", "fact", "of", "type", "systems"}
-                   | ({"wait"} if "take_out" in s or "reload" in s else set()))
+                   | ({"wait"} if "take_out" in s or "reload" in s else set()) | ({"display"} if "picture" in s else set()))
         if "systems" in s:
             # A step taken on some systems only, as a check's "systems" (read_expect): a menu whose buttons differ by
             # system (the MODS page's row is shorter on Android) is walked by the keys of the one it runs on.
@@ -1234,6 +1234,11 @@ def read_steps(t, bare, classes, rate=None):
                 raise HarnessError("%s: the picture %s is named twice" % (path, name))
             pictures.add(name)
             step["line"] = "%s %s" % (action, name)
+            if "display" in s:
+                # Of the second screen or window a mod opened (svc.display), 0 the first.
+                if type(s["display"]) is not int or not 0 <= s["display"] <= 2:
+                    raise HarnessError("%s.display is 0 to 2" % path)
+                step["line"] = "display_picture %s %d" % (name, s["display"])
             step["picture"] = name
         elif action == "window":
             # The window's inside resized as the player drags it, [width, height] in pixels.
@@ -1253,6 +1258,8 @@ def read_steps(t, bare, classes, rate=None):
             step["line"] = device_line(action, v, first, rate, path + "." + action)
         elif action == "camera":
             step["line"] = camera_line(v, path + ".camera")
+        elif action == "display_event":
+            step["line"] = display_event_line(v, path + ".display_event")
         elif action == "lose_device":
             # The graphics device lost at the renderer's next frame, as a driver reset loses it.
             if v is not True:
@@ -1350,6 +1357,50 @@ def read_steps(t, bare, classes, rate=None):
         # The first step of the run (frame 0) sets the world's rate; it takes effect from the next frame.
         out.insert(0, {"action": "rate", "at": 0, "after": None, "timeout": 600, "line": "game rate %d" % rate})
     return out
+
+
+# A display_event step's "event": NebulaOutputEvent's kind (nebula_game_api.h, luma_display.h).
+DISPLAY_EVENTS = {"touch_down": 16, "touch_move": 17, "touch_up": 18, "mouse_down": 32, "mouse_up": 33, "mouse_wheel": 34,
+                  "pen_down": 48, "pen_move": 49, "pen_up": 50, "mouse_move": 256, "pen_hover": 257}
+DISPLAY_BUTTONS = {"primary": 1, "secondary": 2, "middle": 4, "back": 8, "forward": 16}
+
+
+def display_event_line(v, path):
+    """The plan line of a "display_event" step: one pointer event of a mod's second screen or window, as the system's own
+    pointer there: {"display": 0, "event": "mouse_down", "at": [x, y], "button": "primary"}; "finger", "pressure",
+    "wheel": [x, y], "buttons": [...] held after it, "eraser" and "cancelled" as the event has them."""
+    if not isinstance(v, dict):
+        raise HarnessError("%s is not an object" % path)
+    keys_known(v, path, {"display", "event", "at", "button", "buttons", "finger", "pressure", "wheel", "eraser", "cancelled"})
+    display = v.get("display", 0)
+    if type(display) is not int or not 0 <= display <= 2:
+        raise HarnessError("%s.display is 0 to 2" % path)
+    name = v.get("event")
+    if name not in DISPLAY_EVENTS:
+        raise HarnessError("%s.event is one of %s" % (path, " ".join(sorted(DISPLAY_EVENTS))))
+    def pair(key, low, high):
+        got = v.get(key, [0.0, 0.0])
+        if not (isinstance(got, list) and len(got) == 2 and all(isinstance(n, (int, float)) and not isinstance(n, bool) and low <= n <= high for n in got)):
+            raise HarnessError("%s.%s is two numbers from %g to %g" % (path, key, low, high))
+        return got
+    at = pair("at", 0, 1)
+    wheel = pair("wheel", -100, 100)
+    button = v.get("button", "primary" if name in ("mouse_down", "mouse_up") else None)
+    held = v.get("buttons", [button] if name == "mouse_down" else [])
+    if button is not None and button not in DISPLAY_BUTTONS or not isinstance(held, list) or not all(b in DISPLAY_BUTTONS for b in held):
+        raise HarnessError("%s: a button is one of %s" % (path, " ".join(sorted(DISPLAY_BUTTONS))))
+    finger = v.get("finger", 1)
+    pressure = v.get("pressure", 1.0)
+    if type(finger) is not int or not 0 <= finger <= 100000 or not isinstance(pressure, (int, float)) or not 0 <= pressure <= 1:
+        raise HarnessError("%s: finger is a whole number, pressure 0 to 1" % path)
+    down = name in ("touch_down", "touch_move", "mouse_down", "pen_down", "pen_move")
+    flags = 1 | (2 if down else 0) | (4 if v.get("eraser") is True else 0) | (8 if v.get("cancelled") is True else 0)
+    value = DISPLAY_BUTTONS[button] if name in ("mouse_down", "mouse_up") else 0
+    buttons = 0
+    for b in held:
+        buttons |= DISPLAY_BUTTONS[b]
+    return "display_event %d %d %r %r %d %d %r %d %r %r %d" % (display, DISPLAY_EVENTS[name], float(at[0]), float(at[1]), value,
+                                                               finger, float(pressure), flags, float(wheel[0]), float(wheel[1]), buttons)
 
 
 def device_line(action, v, first, rate, path):
@@ -3438,7 +3489,8 @@ def screen_size():
 
 def windows_asked(test, screen):
     """{picture: [w, h]}: the window each picture step is taken in (the test's, or the last window step's before it); the whole display where
-    the test's settings ask for a full-screen mode, and None where the run is a visible one (it takes the display) or opens the mode's row."""
+    the test's settings ask for a full-screen mode, and None where the run is a visible one (it takes the display) or opens the mode's row,
+    and for a picture of a mod's window or second screen (its size is the display's own)."""
     now, out = list(test["window"]), {}
     mode = next((a.partition("=")[2] for a in test.get("settings", []) if a.startswith("GALAXY_DISPLAY_MODE=")), "windowed")
     if mode not in ("windowed", "0"):
@@ -3450,7 +3502,8 @@ def windows_asked(test, screen):
         if s["action"] == "window" and now is not None:
             now = [int(n) for n in s["line"].split()[1:3]]
         elif "picture" in s:
-            out[s["picture"]] = now
+            # A picture of a mod's second screen or window has that display's size, not the game window's.
+            out[s["picture"]] = None if s["line"].startswith("display_picture ") else now
     return out
 
 

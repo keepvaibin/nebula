@@ -95,6 +95,25 @@ private:
     std::uint64_t objects_offset_ = 0;
     Object tiles_buffer_ = nullptr;
     std::uint64_t tiles_offset_ = 0;
+
+public:
+    // svc.display: the pictures one output's frames keep (renderer_mtl_display.mm).
+    struct Targets {
+        std::shared_ptr<Texture> distance, raw, denoised, scale;
+        std::uint64_t used = 0;
+        unsigned width = 0, height = 0;
+        bool fused = false;
+    };
+    void swap_targets(Targets& other) noexcept {
+        std::swap(distance_, other.distance);
+        std::swap(raw_, other.raw);
+        std::swap(denoised_, other.denoised);
+        std::swap(scale_, other.scale);
+        std::swap(used_, other.used);
+        std::swap(target_width_, other.width);
+        std::swap(target_height_, other.height);
+        std::swap(fused_, other.fused);
+    }
 };
 
 }  // namespace galaxy::render::mtl

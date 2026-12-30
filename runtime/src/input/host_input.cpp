@@ -36,6 +36,7 @@
 
 #include "galaxy/windows_api.h"
 #include "galaxy/windows_power.h"
+#include "galaxy/render/display_windows_win32.h"
 #include <Xinput.h>
 #include <mmdeviceapi.h>
 #include <wrl/client.h>
@@ -858,6 +859,8 @@ bool service_binding_capture(std::span<const LivePad> pads) {
     return true;
 }
 
+bool current_process_runtime_window(HWND& window);
+
 bool foreground_process_window(HWND& window) {
     window = GetForegroundWindow();
     if (window == nullptr || !IsWindow(window) || !IsWindowVisible(window)) {
@@ -865,7 +868,11 @@ bool foreground_process_window(HWND& window) {
     }
     DWORD pid = 0;
     GetWindowThreadProcessId(window, &pid);
-    return pid == GetCurrentProcessId();
+    if (pid != GetCurrentProcessId()) {
+        return false;
+    }
+    // A mod's display in front: keys and controllers are the game's, and its window is the one the mouse is read on.
+    return !galaxy::display::is_display_window(window) || current_process_runtime_window(window);
 }
 
 bool current_process_window_under_cursor(POINT& cursor, HWND& window) {
@@ -881,7 +888,7 @@ bool current_process_window_under_cursor(POINT& cursor, HWND& window) {
     if (HWND root = GetAncestor(hovered, GA_ROOT); root != nullptr) {
         hovered = root;
     }
-    if (!IsWindow(hovered) || !IsWindowVisible(hovered)) {
+    if (!IsWindow(hovered) || !IsWindowVisible(hovered) || galaxy::display::is_display_window(hovered)) {
         window = nullptr;
         return false;
     }
@@ -1060,6 +1067,7 @@ public:
     }
     galaxy::input::NativeMousePointerProjection cursor() override {
         if (given_ != nullptr) return given_->projected;
+        if (galaxy::display::cursor_on_display()) return {};
         POINT position{};
         HWND window = window_;
         bool active = focused_ && window != nullptr;
@@ -1402,7 +1410,8 @@ bool present_cursor(float& x, float& y) noexcept {
     const std::uint64_t pen = input::g_pen_place.load(std::memory_order_acquire);
     POINT position{};
     HWND window = nullptr;
-    if (!current_process_runtime_window(window) || window == nullptr || !GetCursorPos(&position)) {
+    if (!current_process_runtime_window(window) || window == nullptr || galaxy::display::cursor_on_display() ||
+        !GetCursorPos(&position)) {
         return false;
     }
     RECT client{};

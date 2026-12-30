@@ -34,6 +34,9 @@
 #include "galaxy/ui/launcher.h"
 #include <deque>
 #include "pad_hardware_sdl.h"
+#if defined(NEBULA_DISPLAY_SDL)
+#include "display_backend_sdl.h"
+#endif
 #include "sdl_host.h"
 
 #include "galaxy/render/desktop_display.h"
@@ -121,6 +124,7 @@ void ios_touch_arranging_done() noexcept;
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace galaxy::sdl {
@@ -2259,6 +2263,12 @@ void pump_events(int timeout_ms) noexcept {
     std::unique_lock<std::mutex> lock(g_input_mutex);
     for (const SDL_Event& event : events) {
         luma_display = luma_display || galaxy::luma_system::sdl_display_event(event.type);
+#if defined(NEBULA_DISPLAY_SDL)
+        // svc.display's windows: what is theirs goes to them alone, never into the game window's input.
+        if (galaxy::sdl::display_event(event, g_window)) {
+            continue;
+        }
+#endif
         switch (event.type) {
         case SDL_EVENT_QUIT:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -2321,10 +2331,12 @@ void pump_events(int timeout_ms) noexcept {
         case SDL_EVENT_KEYMAP_CHANGED:
             read_key_characters();
             break;
-        // Focus gained or lost (point 5 (b)).
+        // Focus gained or lost (point 5 (b)). Between the game's window and a mod's display (svc.display) the game keeps it:
+        // nothing is asked again, for the question holds the presents at its own rate while it runs.
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
-            g_input.window_focused = true;
-            galaxy::render::g_display_recheck.store(true, std::memory_order_release);
+            if (!std::exchange(g_input.window_focused, true)) {
+                galaxy::render::g_display_recheck.store(true, std::memory_order_release);
+            }
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             galaxy::render::g_display_recheck.store(true, std::memory_order_release);

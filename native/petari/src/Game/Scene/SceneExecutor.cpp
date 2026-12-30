@@ -1,3 +1,5 @@
+#include "Game/System/LumaDisplay.hpp"
+#include "Game/System/LumaUi.hpp"
 #include "Game/System/LumaViewport.hpp"
 #include "Game/System/LumaMii.hpp"
 #include "Game/Map/Air.hpp"
@@ -330,9 +332,27 @@ void SceneFunction::executeDrawImageEffect() {
 
 void SceneFunction::executeDrawList2DNormal() {
     MR::drawInitFor2DModel();
+    // svc.display: the HUD drawn on a display has the game's layouts alone (its scene has its own lens flare and comet
+    // filter); with the HUD on a display alone, the main screen keeps those two and the mods' screens.
+    const bool display = luma::display::current() >= 0;
+    if (!display && luma::display::hudElsewhere()) {
+        const bool flare = !luma::viewport::on() && MR::beginLensFlareDraw();
+        if (!luma::viewport::on()) {
+            CategoryList::drawOpa(MR::DrawBufferType_Model3DFor2D);
+            CategoryList::drawXlu(MR::DrawBufferType_Model3DFor2D);
+        }
+        if (flare) {
+            MR::endLensFlareDraw();
+        }
+        CategoryList::execute(MR::DrawType_CometScreenFilter);
+        luma::ui::onlyScreens(true);
+        CategoryList::execute(MR::DrawType_Layout);
+        luma::ui::onlyScreens(false);
+        return;
+    }
     // The lens flare's models, the list's only ones, as much as the sight of their bright object lets them show.
     // svc.viewport and svc.xr: each view draws its own over its picture (LensFlareDirector::drawViewFlare).
-    if (!luma::viewport::on()) {
+    if (!display && !luma::viewport::on()) {
         const bool flare = MR::beginLensFlareDraw();
         CategoryList::drawOpa(MR::DrawBufferType_Model3DFor2D);
         CategoryList::drawXlu(MR::DrawBufferType_Model3DFor2D);
@@ -340,7 +360,9 @@ void SceneFunction::executeDrawList2DNormal() {
             MR::endLensFlareDraw();
         }
     }
-    CategoryList::execute(MR::DrawType_CometScreenFilter);
+    if (!display) {
+        CategoryList::execute(MR::DrawType_CometScreenFilter);
+    }
     CategoryList::execute(MR::DrawType_GalaxyNamePlate);
     CategoryList::execute(MR::DrawType_Layout);
     CategoryList::execute(MR::DrawType_LayoutDecoration);
@@ -350,6 +372,14 @@ void SceneFunction::executeDrawList2DNormal() {
     MR::drawInitFor2DModel();
     CategoryList::execute(MR::DrawType_EffectDraw2D);
     CategoryList::execute(MR::DrawType_EffectDrawFor2DModel);
+}
+
+void SceneFunction::executeDrawList2DSceneFilters(bool gameCamera) {
+    MR::drawInitFor2DModel();
+    CategoryList::execute(MR::DrawType_CometScreenFilter);
+    if (gameCamera) {
+        CategoryList::execute(MR::DrawType_CameraCover);  // over the game camera's cuts
+    }
 }
 
 void SceneFunction::executeDrawList2DMovie() {

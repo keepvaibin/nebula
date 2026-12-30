@@ -15,6 +15,7 @@ namespace {
     // The design's picture until the host reports a shape: 16:9 at NebulaFrameClock::cWideScreenWidth screen units.
     NebulaDisplay sDisplay = DisplayShape::design();
     u32 sDisplayExtent;
+    const NebulaDisplay* sShape = nullptr;  // shapeFor's
 
     // The client's shape (DisplayShape::forClient, one rule for the 3D view, the screen units and the layouts' canvas),
     // latched when the host's extent changes.
@@ -68,7 +69,11 @@ namespace NebulaFrameClock {
     }
 
     const NebulaDisplay& display() {
-        return sDisplay;
+        return sShape != nullptr ? *sShape : sDisplay;
+    }
+
+    void shapeFor(const NebulaDisplay* pShape) {
+        sShape = pShape;
     }
 
 }  // namespace NebulaFrameClock

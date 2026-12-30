@@ -69,12 +69,13 @@ pub fn lumacore_api(services: &Services, api: u32) -> String {
 /// `luma/target.json`: keys in the contract's order, LF, a final newline.
 pub fn target_json(input: &TargetInput) -> String {
     let v = input.nebula;
-    let line = format!("{}.{}", v.major, v.minor);
+    // The id is the line's (every release a mod of it runs on), so LumaLink keeps the game files imported for it when a
+    // later release of the line comes; the name is the release's.
     let mut out = String::new();
     out.push_str("{\n");
     let _ = writeln!(out, "  \"schema\": {TARGET_SCHEMA},");
-    let _ = writeln!(out, "  \"id\": {},", quoted(&format!("nebula-{line}")));
-    let _ = writeln!(out, "  \"display_name\": {},", quoted(&format!("Nebula {line}")));
+    let _ = writeln!(out, "  \"id\": {},", quoted(&format!("nebula-{}.0", v.major)));
+    let _ = writeln!(out, "  \"display_name\": {},", quoted(&format!("Nebula {}.{}", v.major, v.minor)));
     let _ = writeln!(out, "  \"nebula_range\": {},", quoted(&format!(">={}.0.0 <{}.0.0", v.major, v.major + 1)));
     let _ = writeln!(out, "  \"min_nebula\": {},", quoted(&format!("{}.0.0", v.major)));
     let _ = writeln!(out, "  \"bundled_nebula\": {},", quoted(&v.to_string()));
@@ -206,6 +207,7 @@ mod tests {
         let input = TargetInput { nebula: &nebula, store: (1, 0), lumakit: None, services: &s, renderer_features: None, api: 1, dev_mode: false };
         let t = crate::json::parse(target_json(&input).as_bytes()).unwrap();
         assert_eq!(t.get("nebula_range").and_then(|v| v.as_str()), Some(">=3.0.0 <4.0.0"));
+        assert_eq!((t.get("id").and_then(|v| v.as_str()), t.get("display_name").and_then(|v| v.as_str())), (Some("nebula-3.0"), Some("Nebula 3.1")));
         assert_eq!(t.get("lumacore_api").and_then(|v| v.as_str()), Some("1.0"));
         let c = crate::json::parse(capabilities_json(&input).as_bytes()).unwrap();
         assert!(c.get("renderer_features").is_some_and(|v| !v.is_array()));

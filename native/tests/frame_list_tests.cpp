@@ -126,6 +126,19 @@ namespace {
         sSubmitCount++;
     }
 
+    // svc.display: the display lists handed over, by output, and the pictures asked for them.
+    NebulaFrameList* sDisplayLists[16];
+    NebulaOutputPicture sDisplayPicture;
+    u32 sDisplayOutput;
+    u32 sDisplayCount;
+
+    void outputSubmit(void*, uint32_t output, const NebulaOutputPicture* pPicture, NebulaFrameList* pList) {
+        sDisplayOutput = output;
+        sDisplayPicture = *pPicture;
+        sDisplayLists[sDisplayCount % 16] = pList;
+        sDisplayCount++;
+    }
+
     NebulaHostServices sHost;
 
     const f32 cView[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
@@ -232,6 +245,7 @@ int main() {
     sHost.game_stage = gameStage;
     sHost.pipeline_register = pipelineRegister;
     sHost.submit_frame = submitFrame;
+    sHost.output_submit = outputSubmit;
 
     Frame::initDefaults();
 
@@ -566,6 +580,66 @@ int main() {
         Frame::end();
         expect(lastList()->zone_count == NEBULA_ZONES_MOST, "at most NEBULA_ZONES_MOST zones");
         Frame::setZones(nullptr, 0, 0);
+    }
+
+    // svc.display: a display's picture is a list of its own after the step's. The step's list and the next one are
+    // what they are without it, number() does not move, and four of an output's lists may be out at once.
+    {
+        sReleaseAtOnce = false;
+        const auto step = [] {
+            Frame::begin();
+            Frame::clear(0x204060FF, NEBULA_CLEAR_COLOR | NEBULA_CLEAR_DEPTH);
+            Frame::category(2);
+            Frame::addItem().mesh = 61;
+            (void)Frame::camera(cView, 1);
+            Frame::addItem().mesh = 62;
+            Frame::show();
+            Frame::end();
+            return lastList();
+        };
+        NebulaFrameList* const pAlone = step();
+        const u32 before = Frame::number();
+        NebulaOutputPicture picture = {};
+        picture.width = 640;
+        picture.height = 480;
+        picture.clear = 0x010203FF;
+        expect(Frame::displayBegin(1), "a display's list begins after the step's");
+        Frame::category(2);
+        Frame::addItem().mesh = 99;
+        (void)Frame::camera(cOtherView, 1);
+        Frame::show();
+        Frame::displayEnd(picture);
+        expect(sDisplayCount == 1 && sDisplayOutput == 1 && sDisplayPicture.width == 640 && sDisplayPicture.clear == 0x010203FF,
+               "the list goes to its output with its picture");
+        const NebulaFrameList* const pDisplay = sDisplayLists[0];
+        expect(pDisplay->item_count == 1 && pDisplay->items[0].mesh == 99 && pDisplay->camera_count == 1, "it holds its own draws");
+        expect(Frame::number() == before, "a display's list is no step of its own");
+        NebulaFrameList* const pAfter = step();
+        expect(pAfter->item_count == pAlone->item_count && pAfter->pass_count == pAlone->pass_count &&
+                   pAfter->camera_count == pAlone->camera_count,
+               "the step's list after a display's: as many passes, items and cameras");
+        expect(memcmp(pAfter->items, pAlone->items, pAlone->item_count * sizeof(pAlone->items[0])) == 0, "the same items");
+        expect(memcmp(pAfter->passes, pAlone->passes, pAlone->pass_count * sizeof(pAlone->passes[0])) == 0, "the same passes");
+        expect(memcmp(pAfter->cameras, pAlone->cameras, pAlone->camera_count * sizeof(pAlone->cameras[0])) == 0, "the same cameras");
+
+        for (u32 i = 1; i < 4; i++) {
+            expect(Frame::displayBegin(1), "four of an output's lists out at once");
+            Frame::show();
+            Frame::displayEnd(picture);
+        }
+        expect(!Frame::displayBegin(1), "no fifth while four are held");
+        expect(Frame::displayBegin(2), "another output's are counted apart");
+        Frame::show();
+        Frame::displayEnd(picture);
+        sDisplayLists[1]->released = 1;
+        expect(Frame::displayBegin(1), "one let go, the next is written");
+        Frame::show();
+        Frame::displayEnd(picture);
+        for (u32 i = 0; i < sDisplayCount; i++) {
+            sDisplayLists[i]->released = 1;
+        }
+        pAlone->released = 1;
+        pAfter->released = 1;
     }
 
     // Pipelines.bin: whole; then claiming more records than it holds, cut inside a record and inside an input, and

@@ -159,6 +159,9 @@ namespace luma {
     namespace viewport {
         void released(const void*, const void*) {}
     }  // namespace viewport
+    namespace display {
+        void released(const void*, const void*) {}
+    }  // namespace display
     namespace mii {
         void released(const void*, const void*) {}
     }  // namespace mii

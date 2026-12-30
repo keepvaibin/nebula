@@ -21,6 +21,12 @@ void released(const void*, const void*) {
 }  // namespace viewport
 }  // namespace luma
 namespace luma {
+namespace display {
+void released(const void*, const void*) {
+}
+}  // namespace display
+}  // namespace luma
+namespace luma {
 namespace mii {
 void released(const void*, const void*) {
 }

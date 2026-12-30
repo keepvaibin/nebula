@@ -498,6 +498,7 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/ui/settings_transaction.cpp
     runtime/src/render/vblank_clock_win32.cpp
     runtime/src/render/renderer_d3d12.cpp
+    runtime/src/render/renderer_d3d12_display.cpp
     runtime/src/render/renderer_common.cpp
     runtime/src/render/screenshot.cpp
     runtime/src/render/gpu_upload_ring.cpp
@@ -522,6 +523,8 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/render/mod_shader_build.cpp
     runtime/src/render/mod_shader_compile_d3d12.cpp
     runtime/src/render/mod_post.cpp
+    runtime/src/render/display_outputs.cpp
+    runtime/src/render/display_backend_win32.cpp
     runtime/src/render/xr/xr_bridge.cpp
     runtime/src/render/mod_post_d3d12.cpp
     runtime/src/render/post_process.cpp
@@ -553,6 +556,7 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/render/affine.cpp
     runtime/src/render/core/compose_plan.cpp
     runtime/src/render/core/draw_walker.cpp
+    runtime/src/render/core/display_walk.cpp
     runtime/src/render/core/pairing.cpp
     runtime/src/render/core/pipelines.cpp
     runtime/src/render/core/program_table.cpp
@@ -563,6 +567,7 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/pacing.cpp
     runtime/src/pacing_recorder.cpp
 )
+target_compile_definitions(galaxy_render PRIVATE NEBULA_DISPLAY_BACKEND=1)
 target_include_directories(galaxy_render PUBLIC runtime/src)
 target_include_directories(galaxy_render PRIVATE "${galaxy_utility_shader_dir}" runtime/src/render)
 # AMD FSR 3 (cmake/fidelityfx.cmake).
@@ -1070,6 +1075,7 @@ runtime/src/render/host_window_win32.cpp
         runtime/src/render/affine.cpp
         runtime/src/render/core/compose_plan.cpp
         runtime/src/render/core/draw_walker.cpp
+        runtime/src/render/core/display_walk.cpp
         runtime/src/render/core/pairing.cpp
         runtime/src/render/core/pipelines.cpp
         runtime/src/render/core/program_table.cpp
@@ -1100,11 +1106,13 @@ runtime/src/render/host_window_win32.cpp
         runtime/src/render/mod_shader_build.cpp
         runtime/src/render/vk/mod_shader_compile_vk.cpp
         runtime/src/render/mod_post.cpp
+        runtime/src/render/display_outputs.cpp
         runtime/src/render/xr/xr_bridge.cpp
         runtime/src/render/vk/mod_post_vk.cpp
         runtime/src/render/vk/mod_shader_present_vk.cpp
         runtime/src/render/vk/shader_compile_vk.cpp
         runtime/src/render/vk/compile_journal.cpp
+        runtime/src/render/vk/display_vk.cpp
         runtime/src/render/vk/renderer_vk.cpp
         runtime/src/render/present_slots.cpp
         runtime/src/render/vk/renderer_vk_frame.cpp
@@ -1150,6 +1158,10 @@ runtime/src/render/host_window_win32.cpp
     endif()
     if(WIN32)
         target_link_libraries(galaxy_render_vk PRIVATE mfplat mfreadwrite mfuuid d3d11 dwmapi)
+        # svc.display's windows (display_outputs.cpp has the empty backend where there are none).
+        target_sources(galaxy_render_vk PRIVATE runtime/src/render/display_backend_win32.cpp
+            runtime/src/render/vk/display_window_win32.cpp)
+        target_compile_definitions(galaxy_render_vk PRIVATE NEBULA_DISPLAY_BACKEND=1)
     endif()
 
     add_executable(NebulaVk native/host/host_main.cpp runtime/src/frame_phase.cpp)
@@ -1237,6 +1249,7 @@ if(NEBULA_D3D11)
         runtime/src/render/affine.cpp
         runtime/src/render/core/compose_plan.cpp
         runtime/src/render/core/draw_walker.cpp
+        runtime/src/render/core/display_walk.cpp
         runtime/src/render/core/pairing.cpp
         runtime/src/render/core/pipelines.cpp
         runtime/src/render/core/program_table.cpp
@@ -1259,6 +1272,8 @@ if(NEBULA_D3D11)
         runtime/src/render/mod_shaders.cpp
         runtime/src/render/mod_shader_build.cpp
         runtime/src/render/mod_post.cpp
+        runtime/src/render/display_outputs.cpp
+        runtime/src/render/display_backend_win32.cpp
         runtime/src/render/xr/xr_bridge.cpp
         ${galaxy_render_d3d11_backend}
         "${galaxy_utility_sm50_dir}/utility_shaders_dxbc.h"
@@ -1273,6 +1288,7 @@ if(NEBULA_D3D11)
     target_include_directories(galaxy_render_d3d11 SYSTEM PRIVATE third_party/xess/include "${GALAXY_STREAMLINE_SDK}/include")
     target_compile_features(galaxy_render_d3d11 PUBLIC cxx_std_20)
     target_compile_definitions(galaxy_render_d3d11 PUBLIC NEBULA_GPU_D3D11=1)
+    target_compile_definitions(galaxy_render_d3d11 PRIVATE NEBULA_DISPLAY_BACKEND=1)
     target_link_libraries(galaxy_render_d3d11 PRIVATE nebula_vulkan_headers)
     target_include_directories(galaxy_render_d3d11 SYSTEM PRIVATE third_party/openxr/include)
     target_link_libraries(galaxy_render_d3d11 PRIVATE galaxy_picture_codecs)

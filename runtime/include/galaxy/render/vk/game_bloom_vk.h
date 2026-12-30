@@ -103,6 +103,22 @@ private:
     };
     enum Program : unsigned { kDown, kBox, kBlur, kCompositeVs, kCompositePs, kCompositeAddPs, kProgramCount };
 
+
+public:
+    // The images and what is pending of one picture: an output of svc.display keeps its own (swap_targets puts `other`'s
+    // in place and hands back these).
+    struct Targets {
+        bool kept = false, glow_given = false, pending = false, pending_additive = false;
+        Constants composite_constants{};
+        std::array<const Texture*, 3> composite_inputs{};
+        unsigned composite_width = 0, composite_height = 0;
+        std::shared_ptr<Texture> keep, glow, lit, work, box_tmp, mask, level1, level2_in, level2;
+        std::array<std::shared_ptr<Texture>, 3> blur_h, blur2_h;
+        std::uint64_t keep_used = 0, lit_used = 0, glow_used = 0, work_used = 0, normal_used = 0;
+    };
+    void swap_targets(Targets& other) noexcept;
+
+private:
     bool build();
     void destroy() noexcept;
     [[nodiscard]] VkShaderModule module(Program program) const;

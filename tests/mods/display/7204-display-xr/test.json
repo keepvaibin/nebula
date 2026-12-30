@@ -1,0 +1,72 @@
+{
+ "harness": 1,
+ "name": "7204-display-xr",
+ "about": "svc.display 1.0: while a headset's session runs no window opens, and the mod is told so.",
+ "proves": [
+  "display.window"
+ ],
+ "mods": [
+  "../mods/dp-window",
+  "../../xr/mods/w7-refuse"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 900,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0",
+  "GALAXY_TEST_XR_RUNTIME=harness"
+ ],
+ "steps": [
+  {
+   "at": 30,
+   "hold": [
+    "A"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w7-refuse.shot",
+    "is": "after"
+   },
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3001
+   ],
+   "fact": "asked",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "asked",
+    "exists": true
+   },
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.w7-refuse.running",
+   "is": true
+  },
+  {
+   "fact": "mod.dp-window.open",
+   "is": false
+  },
+  {
+   "no_log": "DEVICE REMOVED"
+  }
+ ]
+}

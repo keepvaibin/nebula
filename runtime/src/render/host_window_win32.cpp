@@ -9,6 +9,7 @@
 #include "galaxy/stats.h"
 #include "galaxy/vendor_download.h"
 #include "galaxy/render/host_window_win32.h"
+#include "galaxy/render/display_windows_win32.h"
 #include "galaxy/render/window_fullscreen.h"
 #include "galaxy/render/xess_library.h"
 #include "galaxy/windows_paths.h"
@@ -371,7 +372,7 @@ bool seed_pointer_from_client(
         galaxy::host::select_host_pointer_cursor_poll_authority(
             kCursorPollMode, remote_session, false);
     POINT cursor{};
-    if (poll_authority.poll_enabled &&
+    if (poll_authority.poll_enabled && !galaxy::display::cursor_on_display() &&
         poll_authority.authoritative && GetCursorPos(&cursor) &&
         ScreenToClient(hwnd, &cursor) && cursor.x >= 0 && cursor.y >= 0 &&
         cursor.x < width && cursor.y < height) {
@@ -913,16 +914,33 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_NCDESTROY) {
         (void)RemovePropW(hwnd, kInstanceProperty);
     }
+    if (msg == galaxy::display::kDisplayMessage) {
+        galaxy::display::run_window_commands(hwnd);  // svc.display's windows live on this thread
+        return 0;
+    }
+    // The focus going to a mod's display leaves the game in front.
+    const bool to_display =
+        (msg == WM_KILLFOCUS && galaxy::display::is_display_window(reinterpret_cast<HWND>(wp))) ||
+        (msg == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE && galaxy::display::is_display_window(reinterpret_cast<HWND>(lp)));
     if (msg == WM_SIZE || msg == WM_MOVE || msg == WM_WINDOWPOSCHANGED || msg == WM_DPICHANGED || msg == WM_DISPLAYCHANGE ||
         msg == WM_ACTIVATE || msg == WM_SETFOCUS || msg == WM_KILLFOCUS) {
         // LumaCore's display snapshot (services-system 4), where the window's changes arrive.
-        galaxy::luma_system::win32_window_changed(hwnd, msg == WM_ACTIVATE ? (LOWORD(wp) != WA_INACTIVE ? 1 : 0) : -1,
+        galaxy::luma_system::win32_window_changed(hwnd,
+                                                  msg == WM_ACTIVATE ? (LOWORD(wp) != WA_INACTIVE || to_display ? 1 : 0) : -1,
                                                   msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED);
         // The look's mouse hold follows the window: given back when it is minimised or loses the front, its box moved
         // with it. Nothing to do with no look.
         if (s_mouse_look.held() || galaxy::host::native_mouse_look_wanted()) {
             apply_mouse_look(hwnd, msg == WM_KILLFOCUS || (msg == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE));
         }
+    }
+    if (msg == WM_KILLFOCUS && to_display) {
+        // The mouse went with the focus: its buttons and the pen are let go. Keys, text entry and the menus stay.
+        release_pen();
+        invalidate_pointer_focus_once();
+        clear_pointer_window_state(hwnd);
+        s_pointer_focus_valid.store(true, std::memory_order_release);
+        return 0;
     }
     if (msg == galaxy::host::kNativeMouseLookMessage) {
         // The game's controller read changed what the look wants.
@@ -1000,6 +1018,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         display_changed.store(true, std::memory_order_release);
         display_mode_changed();
         monitor_changed.store(true, std::memory_order_release);
+        galaxy::display::main_screens_changed(hwnd);
     }
     if (msg == WM_WINDOWPOSCHANGED || msg == WM_DPICHANGED) {
         // The message goes on to the default handling below. A new monitor, or a new density on the same one (the user's scale
@@ -1009,6 +1028,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (now != s_window_monitor || msg == WM_DPICHANGED) {
             s_window_monitor = now;
             monitor_changed.store(true, std::memory_order_release);
+            galaxy::display::main_screens_changed(hwnd);  // which screen is the game's own
         }
     }
     if (msg == kResizeClientMessage) {
@@ -1554,7 +1574,8 @@ HostPointerState poll_host_pointer_state() noexcept {
                 kCursorPollMode, remote_session,
                 recent_client_move);
     // The pen's place is the pointer's while it is near; the system's cursor has whole pixels only.
-    if (galaxy::input::g_pen_place.load(std::memory_order_acquire) != galaxy::input::kNoPen) {
+    if (galaxy::input::g_pen_place.load(std::memory_order_acquire) != galaxy::input::kNoPen ||
+        galaxy::display::cursor_on_display()) {  // a display's window over the game's: the mouse is the display's
         cursor_poll_authority.poll_enabled = false;
     }
     if (remote_session) {

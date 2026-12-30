@@ -1,0 +1,194 @@
+// svc.display 1.0: a window with the game's camera, then a camera of its own with a texture, 2-D under and over and a
+// screen of the mod's; sizes, the HUD, the update modes and the pointer. The harness calls MR::getRandom(0, 3000 + k)
+// for each part k.
+use svc.display
+use svc.draw
+use svc.draw.view
+use svc.ui
+
+var win: display.Display? = none
+var feed: view.Region? = none
+var counter: ui.Screen? = none
+var opened = 0
+var closed = 0
+var downs = 0
+var touch_downs = 0
+var over_calls = 0
+var under_calls = 0
+var wide = 0.0
+var mark: u64 = 0
+var watch_counter = false
+
+fn open_window() {
+    win = display.open(display.Desc {
+        kind: display.Kind.Window,
+        screen: 0,
+        w: 1280, h: 720,
+        flags: display.RESIZABLE,
+        update: display.Update.EveryFrame,
+        resolution_scale: 1.0,
+        clear: #203040,
+        title: "display test",
+    }, fn(e: display.Event) {
+        match e {
+            display.Event.Closed(d) => {
+                closed += 1
+                log fact "closed" closed
+            }
+            display.Event.TouchDown(d, t) => {
+                touch_downs += 1
+                log fact "touch_down" touch_downs
+                log fact "touch_px" t.px
+            }
+            display.Event.MouseDown(d, button, m) => {
+                downs += 1
+                log fact "mouse_down" downs
+                log fact "mouse_px" m.px
+                log fact "mouse_inside" m.inside
+            }
+            else => return
+        }
+    })
+    opened += 1
+    log fact "opened" opened
+    log fact "open" win != none
+}
+
+fn under(s: display.State) {
+    under_calls += 1
+    wide = s.units_w
+    draw.rect(draw.Rect { x: 0.0, y: 0.0, w: 96.0, h: 96.0 }, #FF00FF)
+}
+
+fn over(s: display.State) {
+    over_calls += 1
+    draw.rect(draw.Rect { x: s.units_w - 96.0, y: 96.0, w: 96.0, h: 96.0 }, #00FF00)
+    if let v = feed {
+        draw.image(view.texture(v), draw.Rect { x: 0.0, y: s.units_h - 96.0, w: 171.0, h: 96.0 }, none, #FFFFFF)
+    }
+    if let font = draw.font("MessageFont26") {
+        draw.text(font, "svc.display", s.units_w / 2.0, s.units_h - 40.0, 30.0, #FFFFFF, draw.Align.Centre, 0.0)
+    }
+}
+
+fn dress() {
+    guard let d = win else { return }
+    guard let player = MarioAccess::getPlayerActor() else { return }
+    let zero = vec3(0.0, 0.0, 0.0)
+    display.set_rig(d, view.Camera { rig: view.Rig.Follow, eye: zero, at: zero, up: zero, fov_y: 45.0, actor: player,
+                                     offset: vec3(0.0, 900.0, -1400.0), joint: "", near_z: 0.0 })
+    feed = view.create(512, 128, #000000)
+    if let v = feed {
+        view.follow(v, player, draw.Vec3 { x: 900.0, y: 300.0, z: 0.0 }, 40.0)
+        display.set_texture(d, view.texture(v), display.Fit.Whole)
+    }
+    display.draw_at(d, display.Layer.Under, under)
+    display.draw_at(d, display.Layer.Over, over)
+    counter = ui.open("CoinCounter", ui.Layer.Hud)
+    if let screen = counter {
+        if let number = ui.pane(screen, "Counter") {
+            ui.set_text(number, "12")
+            ui.menu_rows(screen, [ui.MenuRow { pane: number, enabled: true }])
+        }
+        display.attach_ui(d, screen)
+        watch_counter = true
+    }
+    log fact "dressed" true
+}
+
+fn report(part: text) {
+    guard let d = win else { return }
+    let s = display.state(d)
+    log fact "{part}_w" s.w
+    log fact "{part}_h" s.h
+    log fact "{part}_units" s.units_w
+    log fact "{part}_showing" s.showing
+}
+
+fn part(k: i32) {
+    if k == 1 {
+        log fact "count" display.count() >= 1
+        open_window()
+        if let d = win {
+            display.game_camera(d)
+        }
+    }
+    if k == 2 {
+        report("first")
+        dress()
+    }
+    guard let d = win else { return }
+    if k == 3 {
+        display.set_size(d, 720, 1280)
+        display.set_game_hud(d, display.Hud.Both)
+    }
+    if k == 4 {
+        report("tall")
+        display.set_size(d, 1000, 1000)
+    }
+    if k == 5 {
+        report("square")
+        display.set_size(d, 3840, 2160)
+    }
+    if k == 6 {
+        report("uhd")
+        display.set_size(d, 1280, 720)
+        display.set_game_hud(d, display.Hud.Here)
+    }
+    if k == 7 { display.set_game_hud(d, display.Hud.Both) }
+    if k == 8 {
+        display.set_game_hud(d, display.Hud.Main)
+        log fact "over_calls" over_calls > 0
+        log fact "under_calls" under_calls > 0
+        log fact "under_wide" wide
+        display.set_update(d, display.Update.OnDemand)
+    }
+    if k == 9 { mark = display.state(d).pictures }
+    if k == 10 {
+        log fact "idle_pictures" display.state(d).pictures - mark
+        display.invalidate(d)
+    }
+    if k == 11 {
+        log fact "asked_pictures" display.state(d).pictures - mark
+        display.set_update(d, display.Update.HalfRate)
+    }
+    if k == 12 { mark = display.state(d).pictures }
+    if k == 13 {
+        log fact "half_pictures" display.state(d).pictures - mark
+        display.set_update(d, display.Update.EveryFrame)
+    }
+    if k == 14 {
+        log fact "touches" display.touches(d).len()
+        log fact "mouse_x" display.mouse(d).x
+        log fact "pen_down" display.pen(d).down
+    }
+    if k == 15 {
+        // Three are open at most, for all mods: two more, then the fourth is refused.
+        let plain = display.Desc { kind: display.Kind.Window, screen: 0, w: 320, h: 240, flags: 0,
+                                   update: display.Update.EveryFrame, resolution_scale: 1.0, clear: #000000 }
+        let second = display.open(plain, none)
+        let third = display.open(plain, none)
+        log fact "second" second != none
+        log fact "third" third != none
+        log fact "fourth" display.open(plain, none) == none
+        if let e = second { display.close(e) }
+        if let e = third { display.close(e) }
+    }
+}
+
+hook after `MR::getRandom(s32, s32)`(low, high) {
+    if low == 0 and high > 3000 and high < 3100 {
+        part(high - 3000)
+    }
+}
+
+on frame {
+    if watch_counter {
+        if let screen = counter {
+            let row = ui.menu_chosen(screen)
+            if row >= 0 {
+                log fact "chosen" row
+            }
+        }
+    }
+}

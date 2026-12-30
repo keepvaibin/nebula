@@ -49,6 +49,13 @@ public:
     // Once a frame: the targets no record() asked for in kIdleSteps game steps are handed back.
     void trim_idle();
 
+    // svc.display: the pass's targets traded for a display's own.
+    struct Targets {
+        std::shared_ptr<Texture> distance, raw, denoised;
+        std::uint64_t used = 0;
+    };
+    void swap_targets(Targets& other) noexcept;
+
 private:
     struct Rows {  // a structured buffer copied into each frame (UpdateSubresource), grown to the largest asked for
         ComPtr<ID3D11Buffer> buffer;

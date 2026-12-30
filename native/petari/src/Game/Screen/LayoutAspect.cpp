@@ -1,3 +1,4 @@
+#include "Game/System/LumaDisplay.hpp"
 #include "Game/Screen/LayoutAspect.hpp"
 #include "Game/Screen/LayoutFitRules.hpp"
 #include "Game/Screen/LayoutManager.hpp"
@@ -93,6 +94,8 @@ namespace {
         wish.mSafeTop = rOptions.mSafeTop;
         wish.mSafeRight = rOptions.mSafeRight;
         wish.mSafeBottom = rOptions.mSafeBottom;
+        // svc.display: a display's cutouts are its own screen's.
+        luma::display::safeShares(&wish.mSafeLeft, &wish.mSafeTop, &wish.mSafeRight, &wish.mSafeBottom);
         return wish;
     }
 

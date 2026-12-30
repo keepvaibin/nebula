@@ -1,3 +1,4 @@
+#include "Game/System/LumaDisplay.hpp"
 #include "Game/Screen/FullScreenBlur.hpp"
 #include "Game/Util/GameLightSignal.hpp"
 #include "Game/Render/TypedDraw.hpp"
@@ -16,6 +17,7 @@
 namespace {
     // The frame whose blur the blur texture holds.
     u32 sBlurFrame;
+    u32 sDisplayBlurFrame[3];  // svc.display: the same for each display's own
 
     // A layer over the picture (runtime/src/render/materials/tex_const_alpha.hlsl): a texture at a constant alpha, blended by
     // it over the 2D view (TDDraw's draw mode 1, blend 1). `viewMode` 2 sets that view, 0 none.
@@ -72,8 +74,12 @@ namespace MR {
         // screen alike (fullScreenBlurLayer). A blur's first frame has none before it: the texture still holds the end of
         // an earlier blur, another place's picture, or nothing, and the screen stands for it.
         const u32 frame = Frame::number();
-        const GameTexture* const pBefore = frame - sBlurFrame <= 1u ? pBlur : &texture;
-        sBlurFrame = frame;
+        // svc.display: each display's blur texture is its own (the renderer keeps a picture of its own for it), and so
+        // is the frame its blur last had.
+        const s32 display = luma::display::current();
+        u32& rBlurFrame = display < 0 ? sBlurFrame : sDisplayBlurFrame[display];
+        const GameTexture* const pBefore = frame - rBlurFrame <= (display < 0 ? 1u : 2u) ? pBlur : &texture;
+        rBlurFrame = frame;
         SiteMaterial layer;
         layerMaterial(&layer, 2);
         TypedDraw site = TDDraw::site(layer, 2);

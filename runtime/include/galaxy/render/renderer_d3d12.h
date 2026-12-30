@@ -15,6 +15,7 @@
 // PipelineCache completion queue before any command-list recording starts.
 
 #include "galaxy/platform_time.h"
+#include "galaxy/render/display_outputs.h"
 #include "galaxy/windows_api.h"
 #include <d3d12.h>
 #include <dxgi1_4.h>
@@ -375,6 +376,13 @@ public:
         bool generated = false);
     [[nodiscard]] std::uint64_t completed_fence_value() const;
     [[nodiscard]] std::uint64_t submitted_fence_value() const noexcept { return next_fence_value_; }
+
+    // svc.display (render_core.h says what each does; renderer_d3d12_display.cpp).
+    [[nodiscard]] bool begin_display(const display::Target& target, const NebulaOutputPicture& picture);
+    void show_display();
+    [[nodiscard]] bool end_display();
+    [[nodiscard]] bool drop_display(std::uint32_t output);
+    [[nodiscard]] double display_gpu_ms(std::uint32_t output) const noexcept;
     // GPU time by pass (render_api.h GpuPassTime): any thread. Off: no query is recorded or read.
     void set_gpu_timing(bool on) noexcept { gpu_timing_wanted_.store(on, std::memory_order_relaxed); }
     [[nodiscard]] bool gpu_timing_on() const noexcept { return gpu_timing_wanted_.load(std::memory_order_relaxed); }
@@ -1403,6 +1411,15 @@ private:
     };
     using Captures = PictureCaptures<CaptureReadback>;
     Captures captures_;
+    // svc.display: each output's swap chain and targets, made at its first picture; the output being drawn into.
+    struct DisplayOutput;
+    struct DisplayOutputs;
+    std::shared_ptr<DisplayOutputs> displays_;
+    bool display_in_ = false;  // between begin_display and end_display: the targets in place are a display's
+    [[nodiscard]] bool display_swap_chain(DisplayOutput& display, const display::Target& target);
+    void display_swap_targets(DisplayOutput& display) noexcept;  // the display's targets in, or out again
+    void release_display(DisplayOutput& display);                  // the card is done with its last picture
+    void record_plain_blit(ID3D12Resource* source, D3D12_CPU_DESCRIPTOR_HANDLE target, const D3D12_VIEWPORT& viewport);
     // A readback buffer for a capture of `bytes`: a spare one, or a new one.
     [[nodiscard]] CaptureReadback capture_readback(UINT64 bytes, const wchar_t* name);
 

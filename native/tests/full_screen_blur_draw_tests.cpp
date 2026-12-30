@@ -297,6 +297,15 @@ namespace {
     }
 }  // namespace
 
+// The list written is the step's own: no mod has a display (Game/System/LumaDisplay.hpp).
+namespace luma {
+    namespace display {
+        s32 current() {
+            return -1;
+        }
+    }  // namespace display
+}  // namespace luma
+
 int main() {
     sHost.size = sizeof(sHost);
     sHost.version = NEBULA_GAME_API_VERSION;

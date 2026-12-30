@@ -518,7 +518,9 @@ bool ensure_game_data(int argc, char** argv) {
         // SDL calls the game's main once the scene is connected (SDLUIKitSceneDelegate): it is there, or comes soon.
         for (int tries = 0; scene == nil && tries < 200; ++tries) {
             for (UIScene* candidate in UIApplication.sharedApplication.connectedScenes) {
-                if ([candidate isKindOfClass:UIWindowScene.class]) {
+                // The device's own screen: an external display's scene is a mod's picture alone (svc.display).
+                if ([candidate isKindOfClass:UIWindowScene.class] &&
+                    [candidate.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) {
                     scene = (UIWindowScene*)candidate;
                 }
             }

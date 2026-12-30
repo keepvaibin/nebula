@@ -44,7 +44,17 @@ public:
     void draw(VkCommandBuffer commands, VkRenderPass pass, unsigned samples_log2, const Texture& wide, unsigned width,
               unsigned height, bool per_sample, const SetAllocator& allocate, bool resolve = false);
 
+public:
+    // The exposure and what it has adapted to: an output of svc.display meters its own picture (swap_targets puts
+    // `other`'s in place and hands back these; a first swap makes the exposure image).
+    struct Targets {
+        std::shared_ptr<Texture> exposure;
+        bool exposure_ready = false;
+    };
+    void swap_targets(Targets& other);
+
 private:
+    [[nodiscard]] static std::shared_ptr<Texture> create_exposure();
     enum Kind : unsigned { kWiden, kCamera, kCameraSamples, kCameraResolve, kKinds };
     [[nodiscard]] VkPipeline pipeline(Kind kind, VkRenderPass pass, unsigned samples_log2);
     [[nodiscard]] VkDescriptorSet set_of(const SetAllocator& allocate, const Texture& sampled, const Texture* depth = nullptr,

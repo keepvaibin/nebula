@@ -69,6 +69,9 @@ public:
     [[nodiscard]] const PostProcessSettings& settings() const noexcept { return settings_; }
     // New settings between frames on the render thread.
     void apply_settings(const PostProcessSettings& settings);
+    // svc.display (renderer_d3d11_display.cpp): the work pictures traded for a display's own.
+    struct Targets;
+    void swap_targets(Targets& other) noexcept;
 
 private:
     // A work picture and idle_clock() when it was last drawn (idle ones go after kIdleSteps game steps).
@@ -144,6 +147,13 @@ private:
     // The scene's image traded out (record_scene_aa with a trade): the passes' source, the next trade's spare.
     std::shared_ptr<Texture> traded_;
     std::uint64_t traded_step_ = 0;  // idle_clock() at the last trade
+
+public:
+    struct Targets {
+        Target edges, weights, stencil, antialiased, internal, scaled;
+        std::shared_ptr<Texture> traded;
+        std::uint64_t traded_step = 0;
+    };
 };
 
 }  // namespace galaxy::render::d3d11

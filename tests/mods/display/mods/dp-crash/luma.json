@@ -1,0 +1,14 @@
+{
+  "format": "1.0",
+  "id": "dp-crash",
+  "name": "dp-crash",
+  "summary": "Its code fails while its window is open.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  },
+  "nebula": ">=2.1.0"
+}

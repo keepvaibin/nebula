@@ -187,6 +187,8 @@ public:
         u32 mSentStamp;
         u32 mFrame;  // the list that last named it
         bool mFresh;
+        bool mStale;       // svc.display said its values since the step's lists last did
+        u32 mDisplayList;  // the display's list that last named it
         u32 mSourceCount;
         InstanceSource* mSources;  // every source the material's forms name that a write can change
     };

@@ -26,6 +26,9 @@ namespace luma {
         // hud.after), GameSystem::draw (loading, present). Calls the mods' functions set for it, bottom of the Mods
         // list first. One load while no mod draws at it.
         void point(u32 point);
+        // svc.display: pFn(pUser, pArgument), a function of pMod's, with the 2-D calls open to it as at a 2-D point over
+        // the picture being drawn; draw.screen is that picture's. `kind` names a fault in it.
+        void callOnDisplay(const LumaMod* pMod, u32 kind, const void* pFn, void* pUser, const void* pArgument);
         // GameSystem::draw: true while the game loads a scene (the `loading` point's moment).
         bool isLoading();
         // GameSystem::update, after the services' frame start: textures freed last frame leave the renderer. One load

@@ -748,6 +748,11 @@ private:
     u32 mSentVertexBytes, mSentVertexRoom;
     u32* mSentIndices;
     u32 mSentIndexCount, mSentIndexRoom;
+    // svc.display: the shape a display's picture sent where it differs from the step's (a shape made for the camera), so
+    // the step's own mesh and its motion stay as they are. Made at the first such send.
+    struct OtherShape;
+    OtherShape* mDisplay = nullptr;
+    void sendForDisplay();
 };
 
 template < class T >

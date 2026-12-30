@@ -32,6 +32,7 @@ Each guide walks you through a single task. If you want to build complete mods f
 | [Adding particle effects](adding-particle-effects.md) | |
 | [Adding sounds and music](adding-sounds-and-music.md) | |
 | [Adding screens and fonts](adding-screens-and-fonts.md) | |
+| [Adding a second screen or window](adding-a-second-screen.md) | |
 | [Changing Nebula's text and graphics](changing-nebulas-text.md) | |
 
 ## Changing game data

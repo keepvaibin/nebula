@@ -420,6 +420,20 @@ void PostProcessor::release_retired(std::uint64_t frame_index) noexcept {
         retired_.end());
 }
 
+void PostProcessor::swap_targets(Targets& other) noexcept {
+    std::swap(rtv_heap_, other.rtv_heap);
+    std::swap(dsv_heap_, other.dsv_heap);
+    std::swap(edges_, other.edges);
+    std::swap(weights_, other.weights);
+    std::swap(antialiased_, other.antialiased);
+    std::swap(scaled_, other.scaled);
+    std::swap(internal_, other.internal);
+    std::swap(stencil_, other.stencil);
+    std::swap(traded_, other.traded);
+    std::swap(traded_step_, other.traded_step);
+    std::swap(status_, other.status);
+}
+
 bool PostProcessor::ensure_target(Target& target, unsigned width, unsigned height,
                                   DXGI_FORMAT format, unsigned rtv_slot,
                                   std::uint64_t frame_index, unsigned frames_in_flight) {
@@ -450,6 +464,15 @@ bool PostProcessor::ensure_target(Target& target, unsigned width, unsigned heigh
     clear.DepthStencil.Depth = 1.0f;
     clear.DepthStencil.Stencil = 0;
     const gpu::Use initial = depth ? gpu::Use::DepthWrite : gpu::Use::PixelRead;
+    // A set of targets made after the start (swap_targets) has its view heaps made here.
+    if (ComPtr<ID3D12DescriptorHeap>& views = depth ? dsv_heap_ : rtv_heap_; !views) {
+        D3D12_DESCRIPTOR_HEAP_DESC made{};
+        made.Type = depth ? D3D12_DESCRIPTOR_HEAP_TYPE_DSV : D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        made.NumDescriptors = depth ? 1u : kRtvSlots;
+        if (FAILED(device_->CreateDescriptorHeap(&made, IID_PPV_ARGS(&views)))) {
+            return false;
+        }
+    }
     if (FAILED(create_texture(device_, &heap, D3D12_HEAP_FLAG_NONE, &rd, initial, &clear,
             IID_PPV_ARGS(&target.resource)))) {
         return false;

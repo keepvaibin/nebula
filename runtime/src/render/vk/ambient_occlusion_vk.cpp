@@ -322,6 +322,17 @@ bool AmbientOcclusionVk::ensure_scale(unsigned width, unsigned height) {
     return true;
 }
 
+void AmbientOcclusionVk::swap_targets(Targets& other) noexcept {
+    std::swap(distance_, other.distance);
+    std::swap(raw_, other.raw);
+    std::swap(denoised_, other.denoised);
+    std::swap(scale_, other.scale);
+    std::swap(used_, other.used);
+    std::swap(target_width_, other.target_width);
+    std::swap(target_height_, other.target_height);
+    std::swap(fused_, other.fused);
+}
+
 void AmbientOcclusionVk::trim_idle() {
     if (idle_since(used_) && (distance_ || raw_ || denoised_ || scale_)) {
         distance_.reset();

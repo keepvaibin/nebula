@@ -42,6 +42,9 @@ public:
     // frame records with the pass.
     void prepare_pipelines(unsigned max_samples);
     [[nodiscard]] bool ready() const noexcept { return ready_; }
+    // svc.display: the pass's targets and what they hold, traded for a display's own (renderer_d3d12_display.cpp).
+    struct Targets;
+    void swap_targets(Targets& other) noexcept;
 
     // game_bloom.hlsl's BloomConstants.
     struct Constants {
@@ -163,6 +166,13 @@ private:
     std::array<Target, 3> blur2_h_;
     Target level2_;
     std::vector<Retired> retired_;
+
+public:
+    struct Targets {
+        Target keep, glow, lit, work, box_tmp, mask, level1, level2_in, level2;
+        std::array<Target, 3> blur_h, blur2_h;
+        bool kept = false, glow_given = false;
+    };
 };
 
 }  // namespace galaxy::render

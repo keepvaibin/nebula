@@ -81,6 +81,12 @@ namespace Frame {
     void setPaths(RenderPath::Groups newGroups);
     void begin();
     void end();
+    // svc.display, after end(): one display's picture as a frame list of its own, which the draws from displayBegin to
+    // displayEnd fill and the host gets as output `output`'s (output_submit). Its writer starts from the main writer's
+    // values and the main writer's stay as they were; number() does not move. displayBegin false, and nothing begun:
+    // the renderer still holds that output's earlier lists.
+    bool displayBegin(u32 output);
+    void displayEnd(const NebulaOutputPicture& rPicture);
 
     // A drawer's own state while it writes lists (G3.6, FRAME-MODEL 2.17): each writer of lists (Recorder) has its own,
     // made at its first use there (T's default construction) and kept with that writer from one list to the next, as a

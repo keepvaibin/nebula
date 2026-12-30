@@ -102,7 +102,8 @@ public:
     s32 areaBits();
     void drawSightInto(GameTexture* const* pTargets, u32 slot) const;
 
-    static const u32 cViews = 4;
+    // svc.viewport's views (0 to 3), then svc.display's displays (4 to 6).
+    static const u32 cViews = 7;
 
     LensFlareRing* mRing;
     LensFlareGlow* mGlow;

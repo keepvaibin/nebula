@@ -233,6 +233,8 @@ public:
     static void executeDrawImageEffect();
     static void executeDrawList2DNormal();
     static void executeDrawList2DMovie();
+    // svc.display: what lies over a display's scene: the comet's screen filter, and over the game camera its cover.
+    static void executeDrawList2DSceneFilters(bool gameCamera);
     static void createStageDataHolder();
     static void startActorPlacement();
     static bool startActorPlacementStep(LoadSlice& rSlice);

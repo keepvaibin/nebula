@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2472-view-args",
-  "about": "fv-args: draw.view's refusals, each reported: sizes 0 and past 2048, a null out, a fifth view (E_LIMIT; four since 1.4), a camera at its eye, up along the look, fov 1 and 179, a NaN eye, follow a null actor or a zero offset, texture with a null out, texture_free of a view's texture, rig null, rig 7, a joint the player lacks, a JOINT rig with near 0, eye_of with a null out, main_eye with a NaN, set_on and camera on handle 999 (E_HANDLE)",
+  "about": "fv-args: draw.view's refusals, each reported: sizes 0 and past 4096, a null out, a fifth view (E_LIMIT; four since 1.4), a camera at its eye, up along the look, fov 1 and 179, a NaN eye, follow a null actor or a zero offset, texture with a null out, texture_free of a view's texture, rig null, rig 7, a joint the player lacks, a JOINT rig with near 0, eye_of with a null out, main_eye with a NaN, set_on and camera on handle 999 (E_HANDLE)",
   "proves": [
     "draw.view"
   ],

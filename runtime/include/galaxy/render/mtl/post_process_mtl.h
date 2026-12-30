@@ -190,6 +190,24 @@ private:
     bool record_spatial(Object commands, const Texture& source, unsigned source_width, unsigned source_height,
                         unsigned target_width, unsigned target_height);
     std::uint64_t smaa_used_ = 0;  // idle_clock() when SMAA's three targets were last asked for
+
+public:
+    // svc.display: the pictures one output's frames keep, traded with these for the length of its picture
+    // (renderer_mtl_display.mm), so that neither output makes the other's again.
+    struct Targets {
+        Targets() noexcept;
+        ~Targets();
+        Targets(const Targets&) = delete;
+        Targets& operator=(const Targets&) = delete;
+        Target edges, weights, stencil, antialiased, scaled, internal, spatial_output;
+        std::shared_ptr<Texture> traded;
+        std::unique_ptr<SpatialScaler> spatial;
+        std::uint64_t traded_used = 0, smaa_used = 0;
+        unsigned spatial_refused[4]{};
+        unsigned part_width = 0, part_height = 0;
+        bool scene_traded = false;
+    };
+    void swap_targets(Targets& other) noexcept;
 };
 
 }  // namespace galaxy::render::mtl

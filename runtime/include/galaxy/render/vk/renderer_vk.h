@@ -16,6 +16,7 @@
 
 #include "galaxy/content_viewport.h"
 #include "galaxy/platform_time.h"
+#include "galaxy/render/display_outputs.h"
 #include "galaxy/render/temporal_hold.h"
 #include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/scene_camera_shape.h"
@@ -339,6 +340,13 @@ public:
                             void* submission_context = nullptr, bool generated = false);
     [[nodiscard]] std::uint64_t completed_fence_value() const;
     [[nodiscard]] std::uint64_t submitted_fence_value() const noexcept { return last_submitted_; }
+
+    // svc.display (render_core.h says what each does; display_vk.cpp).
+    [[nodiscard]] bool begin_display(const display::Target& target, const NebulaOutputPicture& picture);
+    void show_display();
+    [[nodiscard]] bool end_display();
+    [[nodiscard]] bool drop_display(std::uint32_t output);
+    [[nodiscard]] double display_gpu_ms(std::uint32_t output) const noexcept;
     // What the render core holds that the breakdown line (log_video_memory) adds to the renderer's own figures; bytes unless noted.
     struct VideoMemoryOutside {
         std::uint64_t staging_bytes = 0u;                       // TextureStore's staging chunks
@@ -465,7 +473,7 @@ public:
     // multisampled colour unstored: its resolve is what the frame reads from there on (P-006).
     void set_scene_color_fresh(bool fresh) noexcept { scene_color_fresh_ = fresh; }
     // Test builds: the motion vectors as colour over the 8-bit scene target (RendererD3D12's); nothing otherwise.
-    void reset_temporal_history() noexcept { temporal_history_valid_ = false; }
+    void reset_temporal_history() noexcept { temporal_history_valid_ = temporal_history_valid_ && display_ != nullptr; }
     void set_present_game_frame(bool) noexcept {}
     // A present rate above 60.
     [[nodiscard]] bool interpolation_mode() const;
@@ -984,6 +992,23 @@ private:
     std::uint32_t swap_image_ = UINT32_MAX;  // acquired for this frame's present
     // host_window::surface_use, from acquiring this frame's image until it is presented.
     std::unique_lock<std::timed_mutex> surface_lock_;
+
+    // svc.display (display_vk.cpp). Nothing until the first begin_display.
+    struct DisplayOutput;
+    struct DisplayState;
+    std::shared_ptr<DisplayState> displays_;
+    DisplayOutput* display_ = nullptr;  // the output whose picture is being drawn (begin_display to end_display)
+    [[nodiscard]] bool make_display_chain(DisplayOutput& out, const display::Target& target);
+    [[nodiscard]] bool take_display_chain(DisplayOutput& out);
+    void retire_display_chain(DisplayOutput& out, bool surface);
+    void collect_retired_displays(bool all) noexcept;
+    void swap_display_scene(DisplayOutput& out);
+    [[nodiscard]] bool make_display_scene(DisplayOutput& out, const NebulaOutputPicture& picture);
+    void submit_display();
+    void display_capture(std::string path);  // set_debug_capture_paths while an output is drawn
+    void record_display_capture(DisplayOutput& out, const VkRect2D& area);
+    // Every output's surface, swap chain and targets, with the device idle (shutdown).
+    void release_displays() noexcept;
 
     std::array<Frame, kFramesInFlight> frames_{};
     unsigned frame_slot_ = 0;

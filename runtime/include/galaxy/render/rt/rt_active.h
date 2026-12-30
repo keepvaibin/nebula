@@ -33,6 +33,7 @@ inline void set_rt_ahead(bool) noexcept {}
 [[nodiscard]] constexpr bool rt_start_allowed(const char*) noexcept { return false; }
 [[nodiscard]] constexpr bool rt_will_trace() noexcept { return false; }
 inline void set_rt_warming(bool) noexcept {}
+inline void set_rt_left_out(bool) noexcept {}
 [[nodiscard]] constexpr bool rt_warming() noexcept { return false; }
 inline void note_backend_started() noexcept {}
 inline void note_backend_stopped() noexcept {}
@@ -51,6 +52,10 @@ void set_rt_ahead(bool ahead) noexcept;
 // before the back end starts until that is done, so no renderer takes a frame for a traced one before. Off when it stops.
 void set_rt_warming(bool warming) noexcept;
 [[nodiscard]] bool rt_warming() noexcept;
+
+// The calling thread's walk draws a picture ray tracing has no part in (svc.display's, core/display_walk.cpp): rt_active() is
+// false on that thread until it is said again.
+void set_rt_left_out(bool out) noexcept;
 
 // True while a back end is started and no longer warming, the device's record (set_rt_caps) says it can trace, and the setting
 // is on.

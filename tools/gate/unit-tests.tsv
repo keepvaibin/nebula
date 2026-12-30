@@ -334,6 +334,7 @@ unit/game	native_binder_plain_tests
 unit/game	native_binder_tests
 unit/game	native_blue_noise_tests
 unit/game	native_camera_frame_tests
+unit/game	native_card_grid_tests
 unit/game	native_category_list_tests
 unit/game	native_coconut_comeback_tests
 unit/game	native_collision_index_tests

@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 192u
+#define NEBULA_GAME_API_VERSION 193u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -1167,6 +1167,86 @@ typedef struct NebulaRetroState {
     NebulaRetroGalaxy galaxies[NEBULA_RETRO_GALAXIES];
 } NebulaRetroState;
 
+/* ---- svc.display's outputs (NebulaHostServices.output_*) ---- */
+#define NEBULA_OUTPUTS_MOST 3u
+#define NEBULA_OUTPUT_NAME_MOST 128u
+
+typedef struct NebulaOutputScreen {
+    uint64_t id;             /* the same while it stays connected; never 0 */
+    uint32_t width, height;  /* pixels, as it is turned now */
+    float hz;                /* 0: not known */
+    float dpi_scale;
+    uint32_t orientation;    /* LUMA_DISPLAY_LANDSCAPE to PORTRAIT_FLIPPED */
+    float safe[4];           /* pixels: left, top, right, bottom */
+    uint32_t primary;        /* the one the game's own window is on */
+    uint32_t touch;
+    char name[NEBULA_OUTPUT_NAME_MOST];  /* UTF-8 */
+} NebulaOutputScreen;
+
+enum {
+    NEBULA_OUTPUT_SECONDARY = 0,  /* fills a second screen */
+    NEBULA_OUTPUT_WINDOW = 1,
+    /* NebulaOutputDesc.flags */
+    NEBULA_OUTPUT_RESIZABLE = 1,
+    NEBULA_OUTPUT_BORDERLESS = 2,
+    NEBULA_OUTPUT_ON_TOP = 4,
+    /* output_open's errors */
+    NEBULA_OUTPUT_NO_SCREEN = -1,  /* no second screen, or no screen of that id */
+    NEBULA_OUTPUT_BUSY = -2,       /* another output fills that screen */
+    NEBULA_OUTPUT_NO_WINDOWS = -3, /* the system has none, or there is no renderer */
+    NEBULA_OUTPUT_MOST_OPEN = -4,
+};
+
+typedef struct NebulaOutputDesc {
+    uint32_t kind;
+    uint32_t flags;
+    uint64_t screen;         /* 0: as LumaDisplayDesc.screen */
+    uint32_t width, height;  /* a window's picture, pixels; 0: half the screen's */
+    char title[NEBULA_OUTPUT_NAME_MOST];
+} NebulaOutputDesc;
+
+typedef struct NebulaOutputState {
+    uint32_t kind;
+    uint32_t width, height;  /* pixels; 0 before it first shows */
+    float hz;
+    float dpi_scale;
+    uint32_t orientation;
+    float safe[4];
+    uint32_t showing;        /* it has a surface and is not minimized */
+    uint32_t focused;
+    uint64_t screen;
+    uint64_t pictures;       /* pictures presented on it */
+} NebulaOutputState;
+
+/* NebulaOutputEvent.kind has LUMA_DISPLAY_EVENT_*'s values (luma_display.h). */
+typedef struct NebulaOutputEvent {
+    uint32_t kind;
+    uint32_t output;         /* NEBULA_OUTPUTS_MOST for a screen's */
+    uint64_t value;          /* as LumaEvent.value there */
+    float x, y;              /* a pointer's place, 0 to 1 */
+    float pressure;
+    uint32_t finger;
+    uint32_t buttons;        /* down after it */
+    uint32_t flags;          /* NEBULA_OUTPUT_POINTER_* */
+    float wheel_x, wheel_y;  /* notches */
+} NebulaOutputEvent;
+
+enum {
+    NEBULA_OUTPUT_POINTER_INSIDE = 1,
+    NEBULA_OUTPUT_POINTER_DOWN = 2,
+    NEBULA_OUTPUT_POINTER_ERASER = 4,
+    NEBULA_OUTPUT_POINTER_CANCELLED = 8,
+    /* Moves the game folds into its own state and no mod's function is called for (kind values past the interface's). */
+    NEBULA_OUTPUT_EVENT_MOUSE_MOVE = 256,  /* flags INSIDE: over it now */
+    NEBULA_OUTPUT_EVENT_PEN_HOVER = 257,   /* flags INSIDE: in reach now */
+};
+
+typedef struct NebulaOutputPicture {
+    float resolution_scale;  /* the scene's, 0.25 to 2 */
+    uint32_t clear;          /* 0xRRGGBBAA */
+    uint32_t width, height;  /* the output's size the list was built for (NebulaOutputState): shown whole, centred, in any other */
+} NebulaOutputPicture;
+
 typedef struct NebulaHostServices {
     uint32_t version;
     uint32_t size;
@@ -1491,6 +1571,24 @@ typedef struct NebulaHostServices {
     uint32_t (*retro_wanted)(void* user);
     void (*retro_frame)(void* user, const NebulaRetroState* state);
     int32_t (*retro_unlocked)(void* user, char* title, uint32_t capacity);
+
+    /* svc.display (luma_display.h): second screens and windows, "outputs". Game thread; none of these waits for the
+       render thread, a window or the graphics card. Before the first call nothing of it runs.
+       output_screens: the system's screens, the game's own first, up to `capacity` of them written; returns how many there are.
+       output_open: an output 0 to NEBULA_OUTPUTS_MOST - 1 from now to its NEBULA_OUTPUT_EVENT_CLOSED or output_close, or a
+       NEBULA_OUTPUT_* error below 0; its window comes later (NebulaOutputState.showing).
+       output_state: 0 and nothing written for one that is not open.
+       output_change: a window's title, size and flags as `desc` has them (its kind and screen are not read); 0 for a second screen.
+       output_event: the oldest event not yet taken; 0: none.
+       output_submit: the picture of `output` as a frame list of its own, after the step's own list (submit_frame); the
+       host releases it (nebula_frame_list_release), shown or not. */
+    uint32_t (*output_screens)(void* user, NebulaOutputScreen* out, uint32_t capacity);
+    int32_t (*output_open)(void* user, const NebulaOutputDesc* desc);
+    void (*output_close)(void* user, uint32_t output);
+    int32_t (*output_state)(void* user, uint32_t output, NebulaOutputState* out);
+    int32_t (*output_change)(void* user, uint32_t output, const NebulaOutputDesc* desc);
+    int32_t (*output_event)(void* user, NebulaOutputEvent* out);
+    void (*output_submit)(void* user, uint32_t output, const NebulaOutputPicture* picture, struct NebulaFrameList* list);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

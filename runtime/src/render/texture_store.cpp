@@ -355,6 +355,10 @@ bool TextureStore::updates_images(const Ops* ops) noexcept {
     });
 }
 
+bool TextureStore::frees_images(const Ops* ops) noexcept {
+    return ops != nullptr && std::any_of(ops->list.begin(), ops->list.end(), [](const Op& op) { return op.kind == Op::Kind::Free; });
+}
+
 bool TextureStore::initialize(gpu::Device* device, DeviceGate& gate) {
     gate_ = &gate;
     next_srv_index_ = 0u;

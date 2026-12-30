@@ -37,6 +37,8 @@ enum SceneInitializeState {
     SceneInitializeState_End,
 };
 
+class GameScene;
+
 class GameSystemSceneController {
 public:
     void holdSceneInitialize();
@@ -61,6 +63,8 @@ public:
     void updateSceneDuringResetProcessing();
     void calcAnimScene();
     void drawScene();
+    // The game scene while it runs and is what drawScene draws (svc.display draws it again for its cameras); else null.
+    GameScene* drawnGameScene() const;
     // The game scene's overlay (GameScene::drawOverlay), after the system's wipes.
     void drawSceneOverlay();
     NameObjListExecutor* getNameObjListExecutor() const;

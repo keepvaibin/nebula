@@ -1,0 +1,105 @@
+{
+ "harness": 1,
+ "name": "7203-display-crash",
+ "about": "svc.display 1.0: a mod fails in the function that draws on its window. The mod is taken out, its window closes, the game goes on, and another mod's window opens after it.",
+ "proves": [
+  "display.window"
+ ],
+ "mods": [
+  "../mods/dp-crash",
+  "../mods/dp-window"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 900,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 60,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3101
+   ]
+  },
+  {
+   "at": 300,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3001
+   ]
+  },
+  {
+   "at": 500,
+   "picture": "main"
+  },
+  {
+   "at": 504,
+   "picture": "win",
+   "display": 0
+  },
+  {
+   "at": 520,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.dp-crash.open",
+   "is": 0
+  },
+  {
+   "fact": "mod.dp-crash.over",
+   "is": 0
+  },
+  {
+   "fact": "mod.dp-crash.fails",
+   "count": 1
+  },
+  {
+   "fact": "mod.dp-crash.survived",
+   "absent": true
+  },
+  {
+   "fact": "modlog",
+   "has": {
+    "mod": "dp-crash",
+    "source": "guard",
+    "level": "error",
+    "code": 1
+   },
+   "when": "any"
+  },
+  {
+   "log": "\\[display\\] output 0 closes"
+  },
+  {
+   "fact": "takeout.dp-crash",
+   "exists": true
+  },
+  {
+   "fact": "mod.dp-window.open",
+   "is": true
+  }
+ ],
+ "faults": [
+  {
+   "mod": "dp-crash"
+  }
+ ]
+}

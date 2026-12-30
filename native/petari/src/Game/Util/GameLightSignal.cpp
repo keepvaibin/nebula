@@ -1,3 +1,4 @@
+#include "Game/System/LumaDisplay.hpp"
 #include "Game/Util/GameLightSignal.hpp"
 #include "Game/Util/RtRecord.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
@@ -113,6 +114,10 @@ extern "C" NEBULA_GAME_API void nebula_picture_takes(uint32_t bits) {
 
 namespace GameLightSignal {
     u32 pictureTakes() {
+        // svc.display: a display's picture takes nothing from the list, so the game draws it all.
+        if (luma::display::current() >= 0) {
+            return 0u;
+        }
 #if defined(__clang__) || defined(__GNUC__)
         return __atomic_load_n(&sPictureTakes, __ATOMIC_RELAXED);
 #else

@@ -92,6 +92,14 @@ void attach_frame_list(NebulaFrameList* list) noexcept {
     backend().attach_frame_list(list);
 }
 
+void submit_display(std::uint32_t output, const NebulaOutputPicture& picture, NebulaFrameList* list) {
+    backend().submit_display(output, picture, list);
+}
+
+void wake_displays() noexcept {
+    backend().wake_displays();
+}
+
 unsigned bloom_route() noexcept {
     return backend().bloom_route();
 }

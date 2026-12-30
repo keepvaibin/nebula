@@ -291,8 +291,7 @@ static int32_t trigger(LumaCall* call, void* user) {
         /* each from another side of the player, so the four pictures differ */
         static const float side[][2] = {{0.0f, 450.0f}, {450.0f, 0.0f}, {0.0f, -450.0f}, {-450.0f, 0.0f}};
         for (unsigned i = 0; i < LUMA_DRAW_VIEWS_MOST; i++) {
-            const int32_t made = view->create(lt_mod, LUMA_DRAW_VIEW_SIDE_MOST, LUMA_DRAW_VIEW_SIDE_MOST,
-                                              RGBA(0, 0, 0, 255), &big[i]);
+            const int32_t made = view->create(lt_mod, 2048, 2048, RGBA(0, 0, 0, 255), &big[i]);
             lt_fact(name[i], made);
             if (made != 0) continue;
             (void)view->texture(lt_mod, big[i], &big_texture[i]);
@@ -302,6 +301,24 @@ static int32_t trigger(LumaCall* call, void* user) {
             (void)view->camera(lt_mod, big[i], &eye, &at, &up, 50.0f);
         }
         lt_fact("at", draw->at(lt_mod, LUMA_DRAW_HUD_AFTER, paint, 0));
+    }
+    if (k == 3) {
+        /* 1.5: one view of the largest size, which fills the mod's texture room by itself */
+        const int32_t made = view->create(lt_mod, LUMA_DRAW_VIEW_SIDE_MOST, LUMA_DRAW_VIEW_SIDE_MOST,
+                                          RGBA(0, 0, 0, 255), &big[0]);
+        lt_fact("most", made);
+        lt_fact("most_side", LUMA_DRAW_VIEW_SIDE_MOST);
+        if (made == 0) {
+            (void)view->texture(lt_mod, big[0], &big_texture[0]);
+            const LumaDrawVec3 eye = {p.x, p.y + 150.0f, p.z + 450.0f};
+            const LumaDrawVec3 at = {p.x, p.y + 80.0f, p.z};
+            const LumaDrawVec3 up = {0.0f, 1.0f, 0.0f};
+            (void)view->camera(lt_mod, big[0], &eye, &at, &up, 50.0f);
+        }
+    }
+    if (k == 4) {
+        big_texture[0] = 0;
+        lt_fact("most_release", view->release(lt_mod, big[0]));
     }
     if (k == 2) {
         for (unsigned i = 0; i < LUMA_DRAW_VIEWS_MOST; i++) {
@@ -317,7 +334,7 @@ static int32_t trigger(LumaCall* call, void* user) {
 static const LumaImport imports[] = {
     LUMA_SERVICE(draw, LUMA_DRAW_NAME, "1.0"),
 #if CASE == 4
-    LUMA_SERVICE(view, LUMA_DRAW_VIEW_NAME, "1.4"),
+    LUMA_SERVICE(view, LUMA_DRAW_VIEW_NAME, "1.5"),
 #elif CASE == 3
     LUMA_SERVICE(view, LUMA_DRAW_VIEW_NAME, "1.3"),
 #else

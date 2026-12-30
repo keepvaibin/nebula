@@ -349,6 +349,10 @@ fn library(ctx: &mut Ctx, plat: &str, file: &str, is_entry: bool, format: Format
                     let required = format!("{plat}{SEP}{}{SEP}{major}.{minor}", row.name);
                     if !ctx.facts.touches.services.contains(&required) {
                         ctx.facts.touches.services.push(required);
+                        // A release without it would not run the mod (L514): the range starts at the one that has it.
+                        if let Some(from) = first_release(&row.name, major, minor).filter(|v| lets_in_older(ctx.facts.nebula.as_ref(), v)) {
+                            ctx.add(514, &name, None, None, vec![("service", t(row.name.clone())), ("version", t(sig.clone())), ("expected", t(from))]);
+                        }
                     }
                 }
                 match names.and_then(|n| n.services.as_ref()) {
@@ -547,6 +551,23 @@ fn library(ctx: &mut Ctx, plat: &str, file: &str, is_entry: bool, format: Format
         ctx.not_checked(505, "Missing.Services");
         ctx.not_checked(506, "Missing.Services");
     }
+}
+
+/// The services and versions that came after Nebula 2.0, each with the release that has it first. One whose new version
+/// only adds something is not here before a function or a struct's field needs it.
+const NEW_SERVICES: &[(&str, u16, u16, &str)] = &[("display", 1, 0, "2.1.0"), ("mii", 1, 3, "2.1.0")];
+/// Every release of 2.x before the newest of NEW_SERVICES.
+const RELEASES: &[&str] = &["2.0.0", "2.0.1", "2.0.2"];
+
+/// The first release with `name` at `major`.`minor`; None: every one the mods of version 2 run on.
+fn first_release(name: &str, major: u16, minor: u16) -> Option<&'static str> {
+    NEW_SERVICES.iter().filter(|(n, a, b, _)| *n == name && *a == major && *b <= minor).map(|(.., v)| *v).last()
+}
+
+/// Whether the mod's `nebula` range (None: any) takes a release older than `first`.
+fn lets_in_older(range: Option<&crate::semver::Range>, first: &str) -> bool {
+    let version = |v: &str| crate::semver::Version::parse(v);
+    RELEASES.iter().filter_map(|v| version(v)).any(|v| version(first).is_some_and(|f| v < f) && range.is_none_or(|r| r.holds(&v)))
 }
 
 /// A mod's LumaScript runtime layout on `plat` (`Touches::runtime_layouts`), 0 when it gives none.

@@ -341,6 +341,9 @@ bool RenderCore::keep_compose_inputs(ListData& now) {
         return true;
     }
     now.compose_kept = false;
+    if (walk_.display) {
+        return false;  // drawn once: the kept region is the lists' that are drawn again
+    }
     const std::size_t bytes = now.compose_inputs.size() * sizeof(float);
     const UploadRing::Kept kept = ring.keep(bytes, 16u);
     if (kept.at.cpu == nullptr) {
@@ -377,7 +380,8 @@ bool RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
     walk_.now = &now;
     walk_.before = before;
     walk_.time = time;
-    walk_.serial = ++walk_serial_;
+    walk_.display = display_walk_;
+    walk_.serial = walk_.display ? ++display_walk_serial_ : ++walk_serial_;
     // The lines the scene is drawn at (dynamic resolution's last rectangle; the render size without it) over the authored
     // lines: levels drawn by hand are chosen as the game chose them, finer or coarser (make_sampler_key).
     walk_.mip_lines = static_cast<float>(
@@ -391,6 +395,7 @@ bool RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
         }
     }
     walk_.between = between;
+    walk_.apart = walk_.display ? kDisplayPicture << display_output_ : between ? kGeneratedPicture : 0u;
 
     // G2.6 (P-078, P-163): a view whose draws follow the pointer or the finger (NebulaFrameMove) is moved by the newest
     // one's distance from where the step saw it, read once for the picture. Its blocks and ring vertices are drawn as the
@@ -1273,7 +1278,7 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
         }
         [[nodiscard]] std::uint32_t target_slot(std::uint32_t target) const {
             const std::uint64_t key =
-                core.walk_.between && core.generated_written(target) ? (kGeneratedPicture | target) : target;
+                core.walk_.apart != 0u && core.generated_written(target) ? (core.walk_.apart | target) : target;
             TextureHandle picture;
             (void)core.renderer_.target_picture(key, picture);
             return core.renderer_.texture_slot(picture);
@@ -1367,7 +1372,7 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
             }
             if (TextureStore::is_target(texture)) {
                 has_target = true;
-                const std::uint64_t key = walk_.between && generated_written(texture) ? (kGeneratedPicture | texture) : texture;
+                const std::uint64_t key = walk_.apart != 0u && generated_written(texture) ? (walk_.apart | texture) : texture;
                 (void)renderer_.target_picture(key, handles[i]);
             } else {
                 handles[i] = texture_store_.handle(drawn_picture(texture));
@@ -2819,7 +2824,9 @@ float program_mip_bias(R& renderer) {
 }  // namespace
 
 void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
-    pipelines_settle_list_ = walk_.now->serial;
+    if (!walk_.display) {
+        pipelines_settle_list_ = walk_.now->serial;
+    }
     const NebulaFrameList& list = *walk_.now->list;
     const bool wide = wide_scene_;
     // The scene is drawn in dynamic resolution's rectangle from here (its clear may have opened it already).
@@ -2859,9 +2866,11 @@ void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
     traced_picture_ = motion_scene_ && renderer_.vis_scene();
     // F5: the temporal histories start over on a shot's first picture alone (core/temporal_continuity.h), not on each
     // picture of its list (four at 240 Hz).
-    walk_resets_ = continuity_.picture(walk_.now->list->game_frame, walk_.time.t, walk_.now->cut || walk_.time.reset,
-                                       walk_.now->cut ? CutReason::GameCut : CutReason::Resume);
-    if (split) {
+    // A display's picture (svc.display) has no history and leaves the main screen's as it is.
+    walk_resets_ = walk_.display ? decltype(walk_resets_){}
+                                 : continuity_.picture(walk_.now->list->game_frame, walk_.time.t, walk_.now->cut || walk_.time.reset,
+                                                       walk_.now->cut ? CutReason::GameCut : CutReason::Resume);
+    if (split && !walk_.display) {
         walk_resets_.upscaler = true;
         walk_resets_.rt = true;
     }
@@ -2988,7 +2997,7 @@ void RenderCore::walk_scene_end() {
     // HDR output: the HUD and menus from here in the scene's 10-bit format, ending at the paper white.
     renderer_.begin_layer_2d();
     // The game lays out by the screen's lines, not by a screenshot's frame.
-    if (!renderer_.screenshot_frame()) {
+    if (!renderer_.screenshot_frame() && !walk_.display) {
         note_layer_2d_lines(renderer_.frame_map().height);
     }
     ++walk_view_stamp_;
@@ -2996,20 +3005,20 @@ void RenderCore::walk_scene_end() {
 
 void RenderCore::walk_target_begin(const NebulaFramePass& pass) {
     std::uint64_t key = pass.target;
-    if (walk_.between) {
-        key |= kGeneratedPicture;
+    if (walk_.apart != 0u) {
+        key |= walk_.apart;
         note_generated_written(pass.target);
     }
     const bool over_frame = pass.over_frame_texture != 0u || pass.over_frame_depth != 0u;
     if (over_frame) {
         std::uint64_t color = pass.over_frame_texture, depth = pass.over_frame_depth;
-        if (walk_.between) {
+        if (walk_.apart != 0u) {
             if (color != 0u) {
-                color |= kGeneratedPicture;
+                color |= walk_.apart;
                 note_generated_written(pass.over_frame_texture);
             }
             if (depth != 0u) {
-                depth |= kGeneratedPicture;
+                depth |= walk_.apart;
                 note_generated_written(pass.over_frame_depth);
             }
         }
@@ -3233,7 +3242,8 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
     }
     rt_mark_first_draw();
     const NebulaFrameList& list = *now.list;
-    count_draws_ = ::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses) || count_every_draw_.load(std::memory_order_relaxed);
+    count_draws_ = !walk_.display &&
+                   (::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses) || count_every_draw_.load(std::memory_order_relaxed));
     if (count_draws_) [[unlikely]] {
         if (!walk_.between) {
             count_fade_pops();  // the walk before against the one before it
@@ -3351,7 +3361,7 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
     }
     // The list-only copies this list left unmade: the next list makes each where it reads it before its own copy.
     draw_counts_.copies_unmade += now.copies_unmade.size();
-    auto& unmade = unmade_copies_[walk_.between ? 1u : 0u];
+    auto& unmade = walk_unmade_copies();
     for (const std::uint32_t p : now.copies_unmade) {
         const NebulaFramePass& pass = list.passes[p];
         if (std::none_of(unmade.begin(), unmade.end(), [&](const auto& u) { return u.first == pass.target; })) {
@@ -3497,8 +3507,8 @@ void RenderCore::walk_copy_frame(std::uint32_t target, std::uint32_t channels, b
     FramePassRequest request{};
     request.key = target;
     request.wide = wide;
-    if (walk_.between) {
-        request.key |= kGeneratedPicture;
+    if (walk_.apart != 0u) {
+        request.key |= walk_.apart;
         note_generated_written(target);
     }
     request.channels = channels < kCopyLayoutDisplay ? static_cast<std::uint8_t>(channels) : 0u;
@@ -3512,7 +3522,7 @@ void RenderCore::walk_copy_frame(std::uint32_t target, std::uint32_t channels, b
 // The first frame a screen blur reads the distortion capture after frames that left it unmade takes the frame as it stands
 // at the blur, the capture's place one draw type later: one frame newer than the console's picture there, never an old one.
 void RenderCore::fill_unmade_copies(const NebulaFrameList& list, const NebulaFramePass& pass) {
-    auto& unmade = unmade_copies_[walk_.between ? 1u : 0u];
+    auto& unmade = walk_unmade_copies();
     if (unmade.empty()) {
         return;
     }
@@ -3540,7 +3550,7 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
         if (!target_open_) {
             fill_unmade_copies(list, pass);
         }
-        core::owed_written(list, pass, unmade_copies_[walk_.between ? 1u : 0u]);
+        core::owed_written(list, pass, walk_unmade_copies());
         switch (pass.kind) {
         case NEBULA_PASS_DRAW:
             if (pass.layer == NEBULA_LAYER_TARGET && pass.load != 0u) {
@@ -3596,15 +3606,15 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
                 before_frame = list.passes[q].kind == NEBULA_PASS_COPY_FRAME;
             }
             walk_copy_frame(pass.target, pass.channels, before_frame, (pass.arg0 & NEBULA_COPY_WIDE) != 0u);
-            if ((pass.arg0 & NEBULA_COPY_XR_EYE) != 0u && !walk_.between) {
+            if ((pass.arg0 & NEBULA_COPY_XR_EYE) != 0u && walk_.apart == 0u) {
                 renderer_.xr_eye(pass.target, (pass.arg0 >> NEBULA_COPY_XR_EYE_SHIFT) & 1u, pass.arg1);
             }
             break;
         }
         case NEBULA_PASS_COPY_DEPTH: {
             std::uint64_t key = pass.target;
-            if (walk_.between) {
-                key |= kGeneratedPicture;
+            if (walk_.apart != 0u) {
+                key |= walk_.apart;
                 note_generated_written(pass.target);
             }
             if (renderer_.draw_depth_pass(key, texture_store_)) {
@@ -3618,8 +3628,8 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
                 break;
             }
             std::uint64_t key = pass.target;
-            if (walk_.between) {
-                key |= kGeneratedPicture;
+            if (walk_.apart != 0u) {
+                key |= walk_.apart;
                 note_generated_written(pass.target);
             }
             if (take == core::FrameTake::Trade && renderer_.can_take_scene()) {
@@ -3823,6 +3833,12 @@ void RenderCore::walk_native(const NebulaFrameList& list, const NebulaFramePass&
 }
 
 void RenderCore::walk_show() {
+    if (walk_.display) {
+        display_shown_ = true;
+        renderer_.show_display();
+        ++walk_view_stamp_;
+        return;
+    }
     FramePassRequest request{};
     request.display = true;
     const bool real = !walk_.between;

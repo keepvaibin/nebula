@@ -16,6 +16,7 @@
 #pragma once
 
 #include "galaxy/platform_time.h"
+#include "galaxy/render/display_outputs.h"
 #include "galaxy/content_viewport.h"
 #include "galaxy/render/temporal_hold.h"
 #include "galaxy/render/game_bloom_shape.h"
@@ -256,6 +257,13 @@ public:
                             void* submission_context = nullptr, bool generated = false);
     [[nodiscard]] std::uint64_t completed_fence_value() const;
     [[nodiscard]] std::uint64_t submitted_fence_value() const noexcept { return last_submitted_; }
+
+    // svc.display (render_core.h says what each does).
+    [[nodiscard]] bool begin_display(const display::Target& target, const NebulaOutputPicture& picture);
+    void show_display();
+    [[nodiscard]] bool end_display();
+    [[nodiscard]] bool drop_display(std::uint32_t output);
+    [[nodiscard]] double display_gpu_ms(std::uint32_t output);
     // What the render core holds that the breakdown line (log_video_memory) adds to the renderer's own figures.
     struct VideoMemoryOutside {
         std::uint64_t staging_bytes = 0u;
@@ -565,6 +573,16 @@ private:
     // StencilZero: the stencil written 0 wherever drawn, the depth left.
     enum class DepthUse : std::uint8_t { None, Write, TestNearer, StencilZero, Count };
 
+    // svc.display (renderer_mtl_display.mm). An output's layer, targets and own copy of what a picture keeps; while its
+    // picture is drawn, display_ names it and its copy stands in the members of the main screen's, which it holds.
+    struct DisplayState;
+    std::array<std::shared_ptr<DisplayState>, NEBULA_OUTPUTS_MOST> displays_{};  // shared_ptr: the type ends in one file
+    DisplayState* display_ = nullptr;
+    void trade_display(DisplayState& state) noexcept;
+    void leave_display() noexcept;
+    void display_scene_rectangle();
+    void release_display(std::shared_ptr<DisplayState>& state) noexcept;
+    void free_display_copies(DisplayState& state, std::uint32_t id);
     bool create_device();
     bool create_layouts();
     void report_adapter();

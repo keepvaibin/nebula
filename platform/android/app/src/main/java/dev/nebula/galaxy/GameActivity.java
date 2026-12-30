@@ -143,6 +143,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private File saveCopyFile;
 
     private TouchControlsView controls;
+    private Displays displays;  // svc.display's second screens
     private boolean menuOpen;
     private boolean realWiimote;  // a real Wii Remote (WiimoteUsb) is in the player's hand
     private boolean controlsWanted = true;   // the player's choice in the HOME Menu
@@ -381,6 +382,19 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         }
     };
 
+    // Called by libmain.so (display_backend_android.cpp, on SDL's thread): svc.display opens and closes a second screen.
+    public void displayOpen(int output, long serial, long screen) {
+        if (displays != null) {
+            displays.open(output, serial, screen);
+        }
+    }
+
+    public void displayClose(int output, long serial) {
+        if (displays != null) {
+            displays.close(output, serial);
+        }
+    }
+
     // Called by libmain.so when the frame-rate setting changes (on SDL's thread).
     public void displayRateChanged() {
         final float maxFps = nativeWantedFrameRate();
@@ -431,6 +445,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         nativeTouchSlop(ViewConfiguration.get(this).getScaledTouchSlop());
         getSystemService(DisplayManager.class).registerDisplayListener(displayListener, null);
         applyDisplayRate(savedFrameRate());
+        displays = new Displays(this);
+        displays.start();
 
         final SharedPreferences prefs = GameFiles.controls(this);
         controls = new TouchControlsView(this, new TouchControlsView.Listener() {
@@ -561,6 +577,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         super.onStart();
         if (!mBrokenLibraries) {
             nativeSetVisible(true);
+            if (displays != null) {
+                displays.started(true);
+            }
             soundFocus.start();
             started = true;
             reportDeviceSensors();
@@ -684,6 +703,10 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             syncPhoneMotion();
             padSensors.stop();
             nativeSetVisible(false);
+            // The second screens' pictures go with the game's; they come back in onStart.
+            if (displays != null) {
+                displays.started(false);
+            }
             soundFocus.stop();
             reportGameState(false);
         }
@@ -703,6 +726,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     protected void onDestroy() {
         if (!mBrokenLibraries) {
             getSystemService(DisplayManager.class).unregisterDisplayListener(displayListener);
+            if (displays != null) {
+                displays.release();
+            }
             getSystemService(InputManager.class).unregisterInputDeviceListener(inputDeviceListener);
         }
         super.onDestroy();

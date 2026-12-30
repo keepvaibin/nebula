@@ -89,6 +89,18 @@ add_library(galaxy_render_mtl STATIC ${nebula_apple_mtl_sources} ${nebula_apple_
     "${nebula_root}/runtime/src/render/vk/shader_compile_vk.cpp"
     "${nebula_apple_utility_msl_dir}/utility_msl_data.h")
 target_link_libraries(galaxy_render_mtl PRIVATE nebula_shader_compiler)
+# svc.display's windows and second screens (galaxy/render/display_outputs.h system_backend): AppKit's on a Mac, UIKit's
+# external display scene on an iPhone or iPad.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(nebula_display_backend "${CMAKE_CURRENT_SOURCE_DIR}/display_backend_mac.mm")
+    target_link_libraries(galaxy_render_mtl PUBLIC "-framework AppKit")
+else()
+    set(nebula_display_backend "${nebula_root}/platform/ios/display_backend_ios.mm")
+    target_link_libraries(galaxy_render_mtl PUBLIC "-framework UIKit")
+endif()
+target_sources(galaxy_render_mtl PRIVATE "${nebula_display_backend}")
+set_source_files_properties("${nebula_display_backend}" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+target_compile_definitions(galaxy_render_mtl PRIVATE NEBULA_DISPLAY_BACKEND=1)
 target_compile_features(galaxy_render_mtl PUBLIC cxx_std_20)
 # The ray tracer's Metal back end (mtl/rt_mtl_backend.mm, in the glob above) and the code every API's tracer shares: the
 # capability record, the gate rt_active() and its start rule, the denoiser choice, the scene and its geometry

@@ -469,6 +469,7 @@ RendererMtl::Kept RendererMtl::take_apart_lost_device() {
 
 void RendererMtl::shutdown() {
     set_mod_post_compiler(nullptr, true);
+    leave_display();  // a walk that threw inside a display's picture
     mtl::Context& context = mtl::Context::get();
     if (context.ready()) {
         if (scene_pass_open_) {
@@ -502,6 +503,9 @@ void RendererMtl::shutdown() {
         temporal_pending_ = {};  // waits for a scaler being made: its device goes next
         temporal_dropped_.clear();
         temporal_.reset();
+        for (std::shared_ptr<DisplayState>& state : displays_) {
+            release_display(state);
+        }
         post_.shutdown();
         bloom_.shutdown();
         ao_.shutdown();
@@ -758,6 +762,7 @@ void RendererMtl::begin_frame() {
 }
 
 void RendererMtl::begin_frame_in_pool() {
+    leave_display();  // only after a walk that threw inside a display's picture
     host_window::watch_render_config_file();
     follow_window_and_resize();
     apply_window_size();

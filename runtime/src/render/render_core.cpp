@@ -165,7 +165,7 @@ std::uint32_t g_drawn_game_frame = 0u;
 // The file an extension keeps this present of the game's picture in (host_extension.h), or none. `kind` is a
 // NEBULA_EXT_PICTURE_*: the picture the game made shown for the first time, shown again, or a frame generated between
 // two of the game's, so a capture with interpolation on compares with one with it off by its game frames alone.
-std::string present_snapshot_path_of(std::uint32_t kind) {
+std::string picture_path_of(std::uint32_t kind) {
     if (!galaxy::extensions::keeps_pictures()) {
         return {};
     }
@@ -174,8 +174,8 @@ std::string present_snapshot_path_of(std::uint32_t kind) {
         return {};
     }
     // Its time, for latency measurements against the input's.
-    static constexpr const char* kKinds[] = {"game", "repeat", "generated"};
-    std::cerr << "[snapshot] " << path << " qpc=" << galaxy::qpc_now() << " kind=" << kKinds[kind % 3u] << '\n';
+    static constexpr const char* kKinds[] = {"game", "repeat", "generated", "display"};
+    std::cerr << "[snapshot] " << path << " qpc=" << galaxy::qpc_now() << " kind=" << kKinds[std::min(kind, 3u)] << '\n';
     return path;
 }
 
@@ -195,8 +195,12 @@ struct GameWaitTimer {
 
 }  // anonymous namespace
 
+std::string RenderCore::display_snapshot_path(std::uint32_t output) {
+    return picture_path_of(NEBULA_EXT_PICTURE_DISPLAY + output);
+}
+
 std::string RenderCore::picture_snapshot_path(std::uint32_t kind) const {
-    std::string path = present_snapshot_path_of(kind);
+    std::string path = picture_path_of(kind);
     if (!path.empty() && picture_eye_known_) {
         const std::string line = core::picture_eye_line(picture_eye_view_, picture_eye_fov_y_);
         if (!line.empty()) {
@@ -302,6 +306,7 @@ bool RenderCore::initialize(int w, int h) {
     registries_.initialize(renderer_.device(), device_gate_);
     registries_.set_textures(texture_store_);
     instance_blocks_.initialize(renderer_.device());
+    display_blocks_.initialize(renderer_.device());
     pipelines_.initialize(renderer_.device(), renderer_.pipeline_root(), renderer_.pipeline_backend());
     boot_step("pipelines");
     cap_texture_packs();
@@ -730,6 +735,7 @@ void RenderCore::render_frame(bool present_swap_chain, bool black, bool list_sho
         if (stop_render_thread_) {
             return;
         }
+        chunk.order = ++submit_order_;
         frame_queue_.push_back(std::move(chunk));
     }
     queue_cv_.notify_one();
@@ -1595,7 +1601,7 @@ void RenderCore::defer_list_ops(ListEntry& entry) {
     }
     entry.ops_waiting = false;
     deferred_ops_.push_back({std::move(entry.registry_ops), std::move(entry.texture_ops), entry.data.serial,
-                             entry.data.list->game_frame});
+                             entry.data.list->game_frame, false});
     entry.registry_ops = {};
 }
 
@@ -1653,6 +1659,7 @@ void RenderCore::present_cached_display(
         chunk.black = black;
         chunk.present_asked_qpc = asked;
         chunk.step_moment_qpc = step_moment_for(asked);
+        chunk.order = ++submit_order_;
         frame_queue_.push_back(std::move(chunk));
     }
     queue_cv_.notify_one();
@@ -1735,6 +1742,10 @@ void RenderCore::drop_device_state() {
             }
         }
         frame_queue_.clear();
+        for (const DisplayChunk& queued : display_queue_) {
+            nebula_frame_list_release(queued.list);
+        }
+        display_queue_.clear();
         render_work_started_ns_.store(0u, std::memory_order_release);
         queue_space_cv_.notify_all();
     }
@@ -1748,6 +1759,7 @@ void RenderCore::drop_device_state() {
     }
     lists_.clear();
     free_lists_.clear();
+    drop_displays();
     deferred_ops_.clear();
     freed_textures_.clear();
     retired_tables_.clear();
@@ -1843,6 +1855,7 @@ bool RenderCore::restart_device() {
         lap(steps.textures);
         registries_.lose_device();
         instance_blocks_.lose_device();
+        display_blocks_.lose_device();
         texture_lists_.clear();
         target_slots_.clear_places();
         display_pictures_.shutdown();
@@ -1871,6 +1884,7 @@ bool RenderCore::restart_device() {
         texture_store_.restart(renderer_.device());
         registries_.restart(renderer_.device());
         instance_blocks_.initialize(renderer_.device());
+        display_blocks_.initialize(renderer_.device());
         pipelines_.initialize(renderer_.device(), renderer_.pipeline_root(), renderer_.pipeline_backend());
         // The raster's visibility forms went with the device: off until the next scene queues them again, and a tracer's
         // start waits for them (rt_ready_told). Left on, the tracer started on its own passes while they were still
@@ -1993,6 +2007,57 @@ void RenderCore::render_loop() {
                 steady_hold_.leave();
                 held_pictures_ = 0u;
             }
+            if ((displays_wait() || displays_releasing_ || display::outputs().any()) && !stop_render_thread_) {
+                // svc.display: a picture in the time until the main screen's next one (display_budget.h).
+                const std::int64_t now = galaxy::qpc_now();
+                static const double ticks_ms = static_cast<double>(galaxy::qpc_frequency()) / 1000.0;
+                double left_ms = -1.0;
+                double slot_ms = 1000.0 / kGameStepRate;
+                if (interp_on_ && schedule_.unbounded() && frame_queue_.empty()) {
+                    slot_ms = DisplayBudget::kUnlimited;
+                } else if (const std::int64_t slot = interp_on_ ? schedule_.slot_period() : 0; slot > 0) {
+                    slot_ms = static_cast<double>(slot) / ticks_ms;
+                }
+                const auto until = [&](std::int64_t qpc) {
+                    const double ms = std::max(0.0, static_cast<double>(qpc - now) / ticks_ms);
+                    left_ms = left_ms < 0.0 ? ms : std::min(left_ms, ms);
+                };
+                if (!frame_queue_.empty()) {
+                    left_ms = 0.0;
+                } else {
+                    if (schedule_.busy()) {
+                        left_ms = std::max(0.0, static_cast<double>(schedule_.remaining_us(now)) / 1000.0);
+                    }
+                    if (overlay_idle) {
+                        until(overlay_slots_.due());
+                    }
+                    if (hold_at != 0) {
+                        until(hold_at);
+                    }
+                    // The game's next list, a step after its last.
+                    if (const std::int64_t next = main_list_qpc_ + game_step_ticks(); next > now) {
+                        until(next);
+                    }
+                }
+                const std::uint64_t before = frame_queue_.empty() ? ~std::uint64_t{0} : frame_queue_.front().order;
+                while (!display_queue_.empty() && display_queue_.front().order < before) {
+                    display_arriving_.push_back(std::move(display_queue_.front()));
+                    display_queue_.pop_front();
+                }
+                lock.unlock();
+                bool drew = false;
+                try {
+                    drew = displays_turn(left_ms, slot_ms);
+                } catch (...) {
+                    std::lock_guard<std::mutex> relock(queue_mutex_);
+                    fail_queued_utilities(std::current_exception());
+                    break;
+                }
+                if (drew) {
+                    continue;
+                }
+                lock.lock();
+            }
             if (schedule_.busy() && frame_queue_.empty() && !stop_render_thread_) {
                 // Coarse and interruptible to about 1.5 ms before the slot
                 // (the condition variable wakes on the 1 ms scheduler tick),
@@ -2001,7 +2066,7 @@ void RenderCore::render_loop() {
                 const std::int64_t remaining_us = schedule_.remaining_us(galaxy::qpc_now());
                 if (remaining_us > 2000) {
                     queue_cv_.wait_for(lock, std::chrono::microseconds(remaining_us - 1500), [this] {
-                        return stop_render_thread_ || !frame_queue_.empty() || pictures_finish_asked_.load(std::memory_order_relaxed);
+                        return stop_render_thread_ || !frame_queue_.empty() || displays_wait() || pictures_finish_asked_.load(std::memory_order_relaxed);
                     });
                 } else if (remaining_us > 0) {
                     const std::int64_t due = schedule_.slot_due();
@@ -2015,7 +2080,7 @@ void RenderCore::render_loop() {
                 const std::int64_t remaining_us = (overlay_slots_.due() - galaxy::qpc_now()) * 1'000'000 / frequency;
                 if (remaining_us > 2000) {
                     queue_cv_.wait_for(lock, std::chrono::microseconds(remaining_us - 1500), [this] {
-                        return stop_render_thread_ || !frame_queue_.empty() || pictures_finish_asked_.load(std::memory_order_relaxed);
+                        return stop_render_thread_ || !frame_queue_.empty() || displays_wait() || pictures_finish_asked_.load(std::memory_order_relaxed);
                     });
                 } else if (remaining_us > 0) {
                     const std::int64_t due = overlay_slots_.due();
@@ -2031,7 +2096,7 @@ void RenderCore::render_loop() {
                 const std::int64_t remaining_us = (hold_at - from) * 1'000'000 / frequency;
                 if (remaining_us > 2000) {
                     queue_cv_.wait_for(lock, std::chrono::microseconds(remaining_us - 1500), [this] {
-                        return stop_render_thread_ || !frame_queue_.empty() || pictures_finish_asked_.load(std::memory_order_relaxed);
+                        return stop_render_thread_ || !frame_queue_.empty() || displays_wait() || pictures_finish_asked_.load(std::memory_order_relaxed);
                     });
                 } else if (remaining_us > 0) {
                     lock.unlock();
@@ -2045,8 +2110,8 @@ void RenderCore::render_loop() {
                 const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::GameWait);
                 const std::int64_t from = galaxy::qpc_now();
                 // A service waiting for a new card can't reach this thread any other way (DeviceGate).
-                queue_cv_.wait_for(lock, std::chrono::milliseconds(hidden ? 100 : 250), [this] {
-                    return stop_render_thread_ || !frame_queue_.empty() || pictures_finish_asked_.load(std::memory_order_relaxed);
+                queue_cv_.wait_for(lock, std::chrono::milliseconds(displays_releasing_ ? 4 : hidden ? 100 : 250), [this] {
+                    return stop_render_thread_ || !frame_queue_.empty() || displays_wait() || pictures_finish_asked_.load(std::memory_order_relaxed);
                 });
                 game_waited_ticks_ += static_cast<std::uint64_t>(std::max<std::int64_t>(0, galaxy::qpc_now() - from));
             }
@@ -2304,6 +2369,39 @@ void RenderCore::present_cached_display_on_thread(
     renderer_.debug_log_backbuffer_readback();
 }
 
+core::ListData RenderCore::emptied_list_data(core::ListData&& given) {
+    core::ListData kept = std::move(given);
+    core::ListData data{};
+    // The tables keep their memory from list to list.
+    data.block_before = std::move(kept.block_before);
+    data.block_rows = std::move(kept.block_rows);
+    data.item_before = std::move(kept.item_before);
+    data.joint_motion = std::move(kept.joint_motion);
+    data.motions = std::move(kept.motions);
+    // The rest keep their memory too, emptied: each is what a new list's empty table is but for its capacity.
+    const auto emptied = [](auto& to, auto& from) {
+        to = std::move(from);
+        to.clear();
+    };
+    emptied(data.camera_before, kept.camera_before);
+    emptied(data.camera_motion, kept.camera_motion);
+    emptied(data.motion_first, kept.motion_first);
+    emptied(data.constants_before, kept.constants_before);
+    emptied(data.view_before, kept.view_before);
+    emptied(data.light_set_before, kept.light_set_before);
+    emptied(data.eye_motions, kept.eye_motions);
+    emptied(data.plan_runs, kept.plan_runs);
+    data.plan_dropped = 0u;
+    emptied(data.scene_depth, kept.scene_depth);
+    emptied(data.block_camera, kept.block_camera);
+    emptied(data.light_camera, kept.light_camera);
+    emptied(data.block_world_wanted, kept.block_world_wanted);
+    emptied(data.view_projections, kept.view_projections);
+    emptied(data.gpu_block, kept.gpu_block);
+    emptied(data.compose_inputs, kept.compose_inputs);
+    return data;
+}
+
 RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
     in_hand_list_ = nullptr;
     set_frame_generation_allowed(chunk.generates);
@@ -2311,38 +2409,14 @@ RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
     if (!free_lists_.empty()) {
         entry = std::move(free_lists_.back());
         free_lists_.pop_back();
-        core::ListData kept = std::move(entry->data);
-        entry->data = core::ListData{};
-        // The tables keep their memory from list to list.
-        entry->data.block_before = std::move(kept.block_before);
-        entry->data.block_rows = std::move(kept.block_rows);
-        entry->data.item_before = std::move(kept.item_before);
-        entry->data.joint_motion = std::move(kept.joint_motion);
-        entry->data.motions = std::move(kept.motions);
-        // The rest keep their memory too, emptied: each is what a new list's empty table is but for its capacity.
-        const auto emptied = [](auto& to, auto& from) {
-            to = std::move(from);
-            to.clear();
-        };
-        emptied(entry->data.camera_before, kept.camera_before);
-        emptied(entry->data.camera_motion, kept.camera_motion);
-        emptied(entry->data.motion_first, kept.motion_first);
-        emptied(entry->data.constants_before, kept.constants_before);
-        emptied(entry->data.view_before, kept.view_before);
-        emptied(entry->data.light_set_before, kept.light_set_before);
-        emptied(entry->data.eye_motions, kept.eye_motions);
-        emptied(entry->data.plan_runs, kept.plan_runs);
-        entry->data.plan_dropped = 0u;
-        emptied(entry->data.scene_depth, kept.scene_depth);
-        emptied(entry->data.block_camera, kept.block_camera);
-        emptied(entry->data.light_camera, kept.light_camera);
-        emptied(entry->data.block_world_wanted, kept.block_world_wanted);
-        emptied(entry->data.view_projections, kept.view_projections);
-        emptied(entry->data.gpu_block, kept.gpu_block);
-        emptied(entry->data.compose_inputs, kept.compose_inputs);
+        entry->data = emptied_list_data(std::move(entry->data));
     } else {
         entry = std::make_unique<ListEntry>();
     }
+    display_budget_.main_step(1000.0 / kGameStepRate,
+                              interp_on_ && !schedule_.unbounded() ? renderer_.generated_gpu_ema_ms() * (schedule_.configured() + 1u)
+                                                                   : renderer_.interpolation_gpu_cost_ms());
+    main_list_qpc_ = galaxy::qpc_now();
     entry->data.list = chunk.list;
     entry->data.serial = ++list_serial_;
     entry->undrawn = false;
@@ -2391,8 +2465,13 @@ RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
     }
     for (const std::uint32_t instance : forgotten_instances_) {
         instance_blocks_.forget(instance);
+        display_blocks_.forget(instance);
     }
-    material_instances_.keep_from(lists_.front()->data.serial);
+    std::uint32_t oldest = lists_.front()->data.serial;
+    for (const DisplayState& state : displays_) {
+        oldest = state.lists.empty() ? oldest : std::min(oldest, state.lists.front()->data.serial);
+    }
+    material_instances_.keep_from(oldest);
     return *lists_.back();
 }
 
@@ -2509,6 +2588,8 @@ void RenderCore::apply_list_ops(core::RegistryOps& registry, std::shared_ptr<Tex
     galaxy::timeline::record(galaxy::timeline::Event::ListOpsBegin, serial, 0u);
     g_drawn_game_frame = list_game_frame;
     advance_idle_clock(serial);
+    displays_before_ops(serial, !registry.freed_models.empty() || !registry.freed_meshes.empty() ||
+                                    TextureStore::frees_images(textures.get()));
     rt_meshes(registry);  // the tracer's structures for the meshes this list brings or frees
     registries_.apply(registry, renderer_.submitted_fence_value());
     if (const std::string bad = walked != nullptr ? registries_.bad_id(*walked->data.list) : std::string{}; !bad.empty()) [[unlikely]] {
@@ -2614,6 +2695,52 @@ void RenderCore::apply_list_ops(core::RegistryOps& registry, std::shared_ptr<Tex
     galaxy::timeline::record(galaxy::timeline::Event::ListOpsEnd, serial, 0u);
 }
 
+void RenderCore::block_models_of(const NebulaFrameList& list, const core::RegistryOps& own, std::uint32_t serial) {
+    frame_deferred_registries_.clear();
+    for (const DeferredOps& d : deferred_ops_) {
+        if (d.serial < serial) {
+            frame_deferred_registries_.push_back(&d.registry);
+        }
+    }
+    core::IncomingModels& incoming = frame_incoming_models_;
+    incoming.gather(own, frame_deferred_registries_.data(), frame_deferred_registries_.size());
+    std::vector<const core::GpuModel*>& models = frame_block_models_;
+    models.assign(list.block_count, nullptr);
+    for (std::uint32_t b = 0; b < list.block_count; ++b) {
+        if (const std::uint32_t id = list.blocks[b].model; id != 0u) {
+            const core::GpuModel* const model = incoming.incoming(id);
+            models[b] = model != nullptr ? model : registries_.model_if_held(id);
+        }
+    }
+}
+
+RenderCore::RingBytes RenderCore::ring_bytes_of(const NebulaFrameList& list, const std::vector<const core::GpuModel*>& models) {
+    RingBytes bytes;
+    bytes.matrix = std::size_t{list.item_count} * 16u + 32u;
+    for (std::uint32_t b = 0; b < list.block_count; ++b) {
+        const std::size_t matrices = models[b] != nullptr ? models[b]->draw_matrices.size() : list.blocks[b].joint_count;
+        bytes.matrix += matrices * core::kRowsPerMatrix * 16u * 2u;
+    }
+    bytes.matrix += std::size_t{core::light_set_rows(0u)} * 16u;
+    for (std::uint32_t s = 0; s < list.light_set_count; ++s) {
+        bytes.matrix += std::size_t{core::light_set_rows(list.light_sets[s].count)} * 16u;
+    }
+    bytes.matrix += std::size_t{list.instance_row_count} * 16u;
+    // Past its rows and instance table a walk puts in the ring: the instance table's alignment, the compose pass's cameras and
+    // their inverses, the page its next write starts on, and the pass's inputs where the ring's kept region has no room for
+    // them (the walk copies them into its frame, keep_compose_inputs; the caller's to add). The ring has no chunks (the pass
+    // writes into it): a frame these do not fit makes it again before the frame, not on a worker (UploadRing::must_grow_now).
+    bytes.matrix += 256u + std::size_t{list.camera_count} * 6u * 16u + compose::kPageBytes + 16u;
+    bytes.vertex = list.ring_vertex_bytes;
+    bytes.index = std::size_t{list.ring_index_count} * sizeof(std::uint32_t);
+    bytes.constant = std::size_t{list.view_count} * (sizeof(core::ViewRows) + 255u);
+    for (std::uint32_t c = 0; c < list.constants_count; ++c) {
+        const auto& constants = list.constants[c];
+        bytes.constant += (std::size_t{constants.vertex_rows} + constants.pixel_rows) * 16u + 512u;
+    }
+    return bytes;
+}
+
 void RenderCore::begin_walk_frame(ListEntry& entry) {
     const RenderConfig render = get_render_config();
     enhanced_lighting_ = render.enhanced_lighting;
@@ -2635,57 +2762,30 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     // The complete native list is available before begin_frame can resize a
     // ring. Include all eye/world rows, even rows a particular program omits.
     const NebulaFrameList& list = *entry.data.list;
-    std::size_t matrix_bytes = std::size_t{list.item_count} * 16u + 32u;
     // The models as they will be when this list walks: its own registrations and those of the lists left undrawn before it,
     // whose operations the walk applies first (core::IncomingModels), over the registry's.
-    frame_deferred_registries_.clear();
-    for (const DeferredOps& d : deferred_ops_) {
-        frame_deferred_registries_.push_back(&d.registry);
-    }
-    core::IncomingModels& incoming = frame_incoming_models_;
-    incoming.gather(entry.registry_ops, frame_deferred_registries_.data(), frame_deferred_registries_.size());
-    std::vector<const core::GpuModel*>& block_models = frame_block_models_;
-    block_models.assign(list.block_count, nullptr);
-    for (std::uint32_t b = 0; b < list.block_count; ++b) {
-        const auto& block = list.blocks[b];
-        std::size_t matrices = block.joint_count;
-        if (block.model != 0u) {
-            const core::GpuModel* model = incoming.incoming(block.model);
-            block_models[b] = model != nullptr ? model : registries_.model_if_held(block.model);
-            if (block_models[b] != nullptr) {
-                matrices = block_models[b]->draw_matrices.size();
-            }
-        }
-        matrix_bytes += matrices * core::kRowsPerMatrix * 16u * 2u;
-    }
-    matrix_bytes += std::size_t{core::light_set_rows(0u)} * 16u;
-    for (std::uint32_t s = 0; s < list.light_set_count; ++s) {
-        matrix_bytes += std::size_t{core::light_set_rows(list.light_sets[s].count)} * 16u;
-    }
-    matrix_bytes += std::size_t{list.instance_row_count} * 16u;
-    // Past its rows and instance table a walk puts in the ring: the instance table's alignment, the compose pass's cameras and
-    // their inverses, the page its next write starts on, and the pass's inputs where the ring's kept region has no room for
-    // them (the walk copies them into its frame, keep_compose_inputs). The ring has no chunks (the pass writes into it): a
-    // frame these do not fit makes it again before the frame, not on a worker (UploadRing::must_grow_now).
-    matrix_bytes += 256u + std::size_t{list.camera_count} * 6u * 16u + compose::kPageBytes + 16u;
+    block_models_of(list, entry.registry_ops, entry.data.serial);
+    RingBytes bytes = ring_bytes_of(list, frame_block_models_);
     // Inputs kept already count too: the walk packs them again when their motions are first ready or the placed views change
     // (plan_compose), and keeps that packing anew.
     {
         const UploadRing& rows_ring = renderer_.matrix_ring();
-        const std::size_t inputs = core::compose_inputs_bound(list, block_models);
+        const std::size_t inputs = core::compose_inputs_bound(list, frame_block_models_);
         if (inputs != 0u && !rows_ring.kept_fits(inputs, 16u)) {
-            matrix_bytes += inputs;
+            bytes.matrix += inputs;
         }
     }
-    std::size_t constant_bytes = std::size_t{list.view_count} * (sizeof(core::ViewRows) + 255u);
-    for (std::uint32_t c = 0; c < list.constants_count; ++c) {
-        const auto& constants = list.constants[c];
-        constant_bytes += (std::size_t{constants.vertex_rows} + constants.pixel_rows) * 16u + 512u;
+    // The displays' pictures are drawn in this frame's slot, after it (core/display_walk.cpp).
+    for (const DisplayState& state : displays_) {
+        bytes.matrix += state.ring.matrix;
+        bytes.vertex += state.ring.vertex;
+        bytes.index += state.ring.index;
+        bytes.constant += state.ring.constant;
     }
-    renderer_.matrix_ring().require_frame_bytes(matrix_bytes);
-    renderer_.vertex_ring().require_frame_bytes(list.ring_vertex_bytes);
-    renderer_.index_ring().require_frame_bytes(std::size_t{list.ring_index_count} * sizeof(std::uint32_t));
-    renderer_.constant_ring().require_frame_bytes(constant_bytes);
+    renderer_.matrix_ring().require_frame_bytes(bytes.matrix);
+    renderer_.vertex_ring().require_frame_bytes(bytes.vertex);
+    renderer_.index_ring().require_frame_bytes(bytes.index);
+    renderer_.constant_ring().require_frame_bytes(bytes.constant);
     // A ring gives memory back only on a frame without the 3D scene (a load's, a fade's): making it again there shows nothing.
     const bool shrink_moment = (list.flags & NEBULA_FRAME_HAS_SCENE) == 0u;
     for (UploadRing* ring : {&renderer_.matrix_ring(), &renderer_.vertex_ring(), &renderer_.index_ring(), &renderer_.constant_ring()}) {
@@ -2774,11 +2874,9 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     }
     // What the services queued before this list: its ids exist when it walks, and the lists before it have walked. The
     // lists left undrawn behind a newer one gave theirs to deferred_ops_ (defer_list_ops): first, in their order.
-    for (DeferredOps& d : deferred_ops_) {
-        apply_list_ops(d.registry, d.textures, d.serial, d.game_frame, nullptr);
-    }
-    deferred_ops_.clear();
+    // A display's wait there too, for the next list: they may free what this one still names.
     if (entry.ops_waiting) {
+        apply_deferred_ops(entry.data.serial);
         entry.ops_waiting = false;
         apply_list_ops(entry.registry_ops, entry.texture_ops, entry.data.serial, entry.data.list->game_frame, &entry);
     }
@@ -2818,7 +2916,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         const bool layer = motion && renderer_.has_layer_targets();
         const unsigned samples = renderer_.scene_samples_log2();
         if (pipelines_settle_list_ != 0u) {
-            pipelines_settle_.drew(std::exchange(pipelines_settle_list_, 0u), pipelines_.misses());
+            pipelines_settle_.drew(std::exchange(pipelines_settle_list_, 0u), pipelines_.misses() - display_misses_);
         }
         follow_vis_forms();
         const std::uint32_t settings =

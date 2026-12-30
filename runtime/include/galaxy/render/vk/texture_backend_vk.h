@@ -155,7 +155,10 @@ private:
     };
     struct AsyncSlot {
         VkCommandPool pool = VK_NULL_HANDLE;
-        VkCommandBuffer commands = VK_NULL_HANDLE;
+        // One list a submission of the slot: the frame's, and one for each output drawn after it (svc.display), made at
+        // the first such one. `next` counts those submitted since begin_frame.
+        std::vector<VkCommandBuffer> lists;
+        std::size_t next = 0u;
         std::uint64_t value = 0u;  // the transfer value after this slot's last frame
     };
     void note_named_slow(vk::Texture* texture);

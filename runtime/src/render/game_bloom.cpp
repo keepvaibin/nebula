@@ -183,6 +183,22 @@ void GameBloom::prepare_pipelines(unsigned max_samples) {
     }
 }
 
+void GameBloom::swap_targets(Targets& other) noexcept {
+    std::swap(keep_, other.keep);
+    std::swap(glow_, other.glow);
+    std::swap(lit_, other.lit);
+    std::swap(work_, other.work);
+    std::swap(box_tmp_, other.box_tmp);
+    std::swap(mask_, other.mask);
+    std::swap(blur_h_, other.blur_h);
+    std::swap(level1_, other.level1);
+    std::swap(level2_in_, other.level2_in);
+    std::swap(blur2_h_, other.blur2_h);
+    std::swap(level2_, other.level2);
+    std::swap(kept_, other.kept);
+    std::swap(glow_given_, other.glow_given);
+}
+
 bool GameBloom::ensure_target(Target& target, DXGI_FORMAT format, unsigned width, unsigned height, bool unordered,
                               std::uint64_t frame_index, unsigned frames_in_flight, const wchar_t* name) {
     if (target.resource && target.width == width && target.height == height && target.format == format) {

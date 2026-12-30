@@ -43,7 +43,16 @@ public:
     // The scene so far into the wide target.
     bool widen(ID3D11DeviceContext* context, const WidenInputs& in);
 
+    // svc.display: the eye (the exposure it has settled at) traded for a display's own, made here when it has none. False:
+    // it cannot be made, and nothing was traded.
+    struct Targets {
+        std::shared_ptr<Texture> exposure;
+        bool exposure_ready = false;
+    };
+    [[nodiscard]] bool swap_targets(Targets& other);
+
 private:
+    [[nodiscard]] static bool make_exposure(std::shared_ptr<Texture>& out);
     // `constants` at b0 (none: the widen pass, whose shaders read none).
     void draw(ID3D11DeviceContext* context, ID3D11PixelShader* shader, const Context::ConstantPlace& constants,
               ID3D11RenderTargetView* rtv, ID3D11ShaderResourceView* picture, unsigned width, unsigned height);

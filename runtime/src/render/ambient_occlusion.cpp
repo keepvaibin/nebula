@@ -167,6 +167,12 @@ void AmbientOcclusion::prepare_pipelines(unsigned max_samples) {
     }
 }
 
+void AmbientOcclusion::swap_targets(Targets& other) noexcept {
+    std::swap(distance_, other.distance);
+    std::swap(raw_, other.raw);
+    std::swap(denoised_, other.denoised);
+}
+
 bool AmbientOcclusion::ensure_target(Target& target, DXGI_FORMAT format, unsigned width, unsigned height,
                                      std::uint64_t frame_index, unsigned frames_in_flight) {
     retired_.erase(std::remove_if(retired_.begin(), retired_.end(),

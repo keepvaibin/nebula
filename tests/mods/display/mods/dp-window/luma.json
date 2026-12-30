@@ -1,0 +1,14 @@
+{
+  "format": "1.0",
+  "id": "dp-window",
+  "name": "dp-window",
+  "version": "1.0.0",
+  "summary": "Test mod of svc.display 1.0.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "nebula": ">=2.1.0"
+}

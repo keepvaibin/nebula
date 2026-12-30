@@ -389,6 +389,8 @@ pub(crate) struct Facts {
     /// `Touches::export_permissions`); and how many entry libraries' imports were read (L218, said by the code block).
     pub services_imported: BTreeSet<String>,
     pub entries_read: usize,
+    /// `nebula`: the releases the mod is for; None: any (or a range that does not read, which is said there).
+    pub nebula: Option<Range>,
     pub needs: Vec<(String, Option<Range>)>,
     pub code_platforms: Vec<String>,
     pub has_code_key: bool,
@@ -548,7 +550,7 @@ pub(crate) fn check(ctx: &mut Ctx) {
     }
     game(&mut m, &root, &mut facts);
     if let Some(v) = root.get("nebula") {
-        m.range(v, "/nebula", "nebula");
+        facts.nebula = m.range(v, "/nebula", "nebula");
     }
     references(&mut m, &root, &mut facts);
     options(&mut m, &root, &mut facts);

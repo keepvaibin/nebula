@@ -102,6 +102,14 @@ void SceneCamera::shutdown() noexcept {
     }
 }
 
+bool SceneCamera::make_targets(Targets& targets) {
+    if (!targets.exposure) {
+        targets.exposure = Context::get().create_texture(2u, 1u, 1u, Format::R32f, kUseWrite | kUseSample, Storage::Private,
+                                                         "display camera exposure");
+    }
+    return targets.exposure != nullptr;
+}
+
 void SceneCamera::prepare_pipelines(std::span<const ScenePassFormat> scene_passes, std::span<const ScenePassFormat> wide_passes) {
     if (!ready_) {
         return;

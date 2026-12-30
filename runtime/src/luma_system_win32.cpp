@@ -6,6 +6,7 @@
 
 #include "galaxy/luma_system_platform.h"
 #include "galaxy/windows_later.h"
+#include "galaxy/render/display_windows_win32.h"
 
 #include "galaxy/windows_api.h"
 
@@ -673,7 +674,8 @@ void win32_window_changed(void* window, int active, bool settings_changed) noexc
     }
     const UINT dpi = ::galaxy::win::dpi_for_window(hwnd);
     display.scale = dpi != 0u ? dpi * 1000u / 96u : 1000u;
-    const bool in_front = active >= 0 ? active != 0 : GetForegroundWindow() == hwnd;
+    const HWND front = active >= 0 ? nullptr : GetForegroundWindow();
+    const bool in_front = active >= 0 ? active != 0 : front == hwnd || galaxy::display::is_display_window(front);
     display.focused = in_front && !IsIconic(hwnd) ? 1u : 0u;
     display_changed(display);
 }

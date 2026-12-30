@@ -23,7 +23,9 @@
    A staged view (stage, 1.3): one model alone, not the scene (a model preview: LumaKit's ModelView). The model is
    drawn at the middle of the picture, turned about its middle, in white light (as draw.mesh draws), the camera fitted
    to the model's size and nothing of the scene in it; what the game's clipping does never reaches it. The view's
-   texture shows it on the HUD (draw.image) or anywhere a draw texture goes. Import 1.3 for stage. */
+   texture shows it on the HUD (draw.image) or anywhere a draw texture goes. Import 1.3 for stage.
+
+   1.5. A view may be up to 4096 wide and high (2048 before), so a 4K picture is one view. Import 1.5 to rely on it. */
 #ifndef LUMA_DRAW_VIEW_H
 #define LUMA_DRAW_VIEW_H
 
@@ -39,13 +41,14 @@ extern "C" {
 
 #define LUMA_DRAW_VIEW_NAME "draw.view"
 #define LUMA_DRAW_VIEW_MAJOR 1u
-#define LUMA_DRAW_VIEW_MINOR 4u
+#define LUMA_DRAW_VIEW_MINOR 5u
 
 /* Views one mod has at once, and all mods together. */
 #define LUMA_DRAW_VIEWS_MOST 4u /* 2 before 1.4 */
 #define LUMA_DRAW_VIEWS_ALL_MOST 8u
 /* A view's texture: at most this wide and high (pixels). */
-#define LUMA_DRAW_VIEW_SIDE_MOST 2048u /* 1024 before 1.4 */
+/* Every renderer of the game's makes a picture this large. */
+#define LUMA_DRAW_VIEW_SIDE_MOST 4096u /* 1024 before 1.4, 2048 before 1.5 */
 /* The farthest main_rig moves the eye along its look (LumaDrawViewLook.ahead), game units. */
 #define LUMA_DRAW_VIEW_AHEAD_MOST 1000.0f
 /* A camera's vertical field of view: above 1 degree, under 179. */

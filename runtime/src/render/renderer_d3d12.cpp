@@ -3084,6 +3084,8 @@ void RendererD3D12::shutdown() {
     if (queue_ && fence_) {
         retain_shutdown_failure("GPU drain", [&] { wait_for_gpu(); });
     }
+    displays_.reset();  // svc.display's chains and targets: made again at their next picture
+    display_in_ = false;
     // A diagnostic copy can be the last submitted list: its data goes to the
     // background PPM writers before any D3D resource is released.
     retain_shutdown_failure("diagnostic captures", [&] {
@@ -4833,6 +4835,9 @@ unsigned temporal_upscaler_here(unsigned upscaler) {
 }  // namespace
 
 bool RendererD3D12::temporal_mode() const {
+    if (display_in_) {
+        return false;  // a display's picture has no upscaler and no motion (render_core.h)
+    }
     return temporal_upscaler_here(get_render_config().upscaler) != 0u;
 }
 
@@ -5038,6 +5043,9 @@ bool RendererD3D12::begin_motion_scene() {
     layer_window_ = false;
     vis_scene_ = false;
     water_vis_drawn_ = false;
+    if (display_in_) {
+        return false;
+    }
     // The tracer reads the raster's visibility buffer, drawn in the motion pass: while it runs the scene has one, with a
     // temporal upscaler or without (the motion target then drawn for the tracer alone).
     const bool vis = rt::rt_active() && rt_capable(rt_caps()) && live_->msaa.samples <= 1u;
@@ -5573,6 +5581,9 @@ bool RendererD3D12::record_temporal_upscale(ID3D12Resource* picture, const Frame
 }
 
 FrameMap RendererD3D12::output_frame_for_window() const {
+    if (display_in_) {
+        return content_output_;  // the display's picture, fitted into its window
+    }
     const auto aspect = galaxy::drawn_display_aspect();
     const double content_aspect =
         aspect ? aspect->content_aspect : galaxy::kDesignContentAspect;
@@ -6215,9 +6226,12 @@ void RendererD3D12::record_scene_aa() {
     resolve_scene(false, true);
     // The picture the display copy takes decides AUTO.
     const auto aspect = galaxy::drawn_display_aspect();
-    const galaxy::ContentViewport content = galaxy::fit_content_viewport(
+    galaxy::ContentViewport content = galaxy::fit_content_viewport(
         static_cast<int>(host_window::backbuffer_width), static_cast<int>(host_window::backbuffer_height),
         aspect ? aspect->content_aspect : galaxy::kDesignContentAspect);
+    if (display_in_) {
+        content = {0, 0, static_cast<int>(content_output_.width), static_cast<int>(content_output_.height)};
+    }
     const D3D12_RESOURCE_DESC desc = live_->color->GetDesc();
     // A scene target whose image may change hands (take_scene's) trades it to the passes instead of copying it.
     PostProcessor::SceneTrade trade;
@@ -7042,7 +7056,7 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     const RenderConfig cfg = get_render_config();
     // The 2D layer's size (hud_extent) in the output's place; a screenshot and Nebula's menus keep the output's own.
     const auto layer = [&](const FrameMap& full_size) {
-        if (!shot_output_.empty() || sharp_2d_requested()) return full_size;
+        if (display_in_ || !shot_output_.empty() || sharp_2d_requested()) return full_size;  // a display's 2D is its own pixels
         const Extent made = hud_extent(cfg, {full_size.width, full_size.height},
                                        upscale_output_.empty() ? Extent{full_size.width, full_size.height}
                                                                : Extent{upscale_output_.width, upscale_output_.height});
@@ -7066,7 +7080,8 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     const FrameMap target = upscale_output_.empty() ? output : upscale_output_;
     const SceneExtents sizes{{target.width, target.height}, {live_->map.width, live_->map.height}};
     const bool full = resolve_msaa_only || temporal || rectangle ||
-                      render_hud_at_output(cfg, {output.width, output.height}, sizes) || sharp_2d_requested() ||
+                      (display_in_ ? output != live_->map
+                                   : render_hud_at_output(cfg, {output.width, output.height}, sizes) || sharp_2d_requested()) ||
                       (!shot_output_.empty() && output != live_->map);  // a screenshot's size, whatever the upscaler says
     if (output_scene_active_ || !full) {
         return false;
@@ -7101,7 +7116,7 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
         scene_temporal_ = false;
         temporal_history_valid_ = temporal_history_valid_ && upscaled;
     } else if (!rectangle && !resolve_msaa_only &&
-               (output.width < live_->map.width || output.height < live_->map.height ||
+               (output.width < live_->map.width || output.height < live_->map.height || (display_in_ && output != live_->map) ||
                 (cfg.upscaler != 0u && target != (shot_output_.empty() ? output : content_output_)))) {
         // A scene larger than the output is averaged down, and a spatial upscaler makes the internal resolution first.
         resolve_scene(false);
@@ -7113,7 +7128,7 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
         command_list_->ClearDepthStencilView(
             live_->dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
             far_values.reversed_depth, 0u, 0u, nullptr);
-        if (shot_output_.empty()) {  // that one picture without its in-between (another size than the chain's)
+        if (shot_output_.empty() && !display_in_) {  // that one picture without its in-between (another size than the chain's)
             take_fg_hudless_scene();
         }
         return true;
@@ -7416,6 +7431,29 @@ void RendererD3D12::finish_pictures() {
     }
     debug_log_backbuffer_readback();
     wait_picture_files();
+}
+
+void RendererD3D12::record_plain_blit(ID3D12Resource* source, D3D12_CPU_DESCRIPTOR_HANDLE target,
+                                      const D3D12_VIEWPORT& viewport) {
+    const DescriptorRing::Table table = srv_ring_.allocate(1);
+    D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+    view.Format = source->GetDesc().Format;
+    view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    view.Texture2D.MipLevels = 1;
+    srv_ring_.write_view(table.cpu, source, view);
+    const D3D12_RECT scissor{static_cast<LONG>(viewport.TopLeftX), static_cast<LONG>(viewport.TopLeftY),
+                             static_cast<LONG>(viewport.TopLeftX + viewport.Width),
+                             static_cast<LONG>(viewport.TopLeftY + viewport.Height)};
+    command_list_->OMSetRenderTargets(1, &target, FALSE, nullptr);
+    command_list_->SetGraphicsRootSignature(s_blit_root_sig.Get());
+    command_list_->SetPipelineState(blit_pipeline_.Get());
+    command_list_->SetGraphicsRootDescriptorTable(0, table.gpu);
+    command_list_->RSSetViewports(1, &viewport);
+    command_list_->RSSetScissorRects(1, &scissor);
+    command_list_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    command_list_->DrawInstanced(3, 1, 0, 0);
+    invalidate_draw_bindings();
 }
 
 void RendererD3D12::set_debug_capture_paths(std::string backbuffer_ppm_path) {

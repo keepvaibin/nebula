@@ -50,4 +50,8 @@ namespace NebulaFrameClock {
     // The picture's shape the game draws for, latched at each frame from the host's output shape: the screen width,
     // the camera's aspect and the layout canvas follow it (wide == 0: 16:9).
     const NebulaDisplay& display();
+    // svc.display: while one of a mod's displays is drawn, display() is its shape, so the screen's units, the camera's
+    // aspect and the layouts' canvas are those of a screen of that shape (null: the game's own screen again). Game thread,
+    // inside the frame's drawing.
+    void shapeFor(const NebulaDisplay* pShape);
 }  // namespace NebulaFrameClock

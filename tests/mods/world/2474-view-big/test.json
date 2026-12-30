@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2474-view-big",
-  "about": "fv-big: four views of 2048 x 2048 (draw.view 1.4), the player from four sides, as four small pictures over the screen's top-left quarter (four); released, gone (gone)",
+  "about": "fv-big: four views of 2048 x 2048 (draw.view 1.4), the player from four sides, as four small pictures over the screen's top-left quarter (four); released, gone (gone); then one view of 4096 x 4096 (1.5), which fills the mod's texture room (most)",
   "proves": [
     "draw.view"
   ],
@@ -49,6 +49,28 @@
     },
     {
       "at": 380,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2473
+      ]
+    },
+    {
+      "at": 440,
+      "picture": "most"
+    },
+    {
+      "at": 450,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2474
+      ]
+    },
+    {
+      "at": 460,
       "end": true
     }
   ],
@@ -71,6 +93,18 @@
     },
     {
       "fact": "mod.fv-big.at",
+      "is": 0
+    },
+    {
+      "fact": "mod.fv-big.most",
+      "is": 0
+    },
+    {
+      "fact": "mod.fv-big.most_side",
+      "is": 4096
+    },
+    {
+      "fact": "mod.fv-big.most_release",
       "is": 0
     },
     {

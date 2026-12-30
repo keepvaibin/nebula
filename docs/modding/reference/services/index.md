@@ -45,6 +45,7 @@ Each page lists a service's limits, types, events and functions as its C header 
 | `draw.post` | [draw.post](draw-post.md) | Full-screen pixel programs. |
 | `draw.view` | [draw.view](draw-view.md) | Extra cameras. |
 | `viewport` | [viewport](viewport.md) | Split-screen: up to four views with their own cameras. |
+| `display` | [display](display.md) | Second screens and windows of your own, with the 3D scene, 2D, screens, touch, mouse and pen. |
 | `xr` | [xr](xr.md) | Virtual reality: stereo from a tracked head, and the hands' controllers, through OpenXR. |
 | `anim` | [anim](anim.md) | Animations and their marks. |
 | `content.fx` | [content.fx](content-fx.md) | Particle effects. |

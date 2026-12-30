@@ -126,6 +126,7 @@ The mod's built libraries in `code/`.
 | L511 | Error | {mod}: {file} cannot run on iOS: {why}. |
 | L512 | Error | {mod}: {file}: luma_mod cannot be used: {why}. |
 | L513 | Error | {mod}: {file}: {mod} is built with LumaScript runtime layout {version} and {other}, whose {name} it calls, with layout {value}. Rebuild the older one with a current LumaLink, or update it. |
+| L514 | Error | {mod}: {file} uses the service "{service}" at version {version}, which is new in Nebula {expected}. Write "nebula": ">={expected}" in luma.json. |
 
 ## Data for a library (L700)
 

@@ -72,6 +72,14 @@ bool SceneCamera::initialize(ID3D12Device* device) {
         std::cerr << "[scene-camera] meter pipeline failed\n";
         return false;
     }
+    if (!make_exposure(exposure_)) {
+        return false;
+    }
+    ready_ = true;
+    return true;
+}
+
+bool SceneCamera::make_exposure(Microsoft::WRL::ComPtr<ID3D12Resource>& out) {
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC rd{};
@@ -85,12 +93,20 @@ bool SceneCamera::initialize(ID3D12Device* device) {
     rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     if (FAILED(create_texture(device_, &heap, D3D12_HEAP_FLAG_NONE, &rd,
                                                 gpu::Use::ShaderRead,
-                                                nullptr, IID_PPV_ARGS(&exposure_)))) {
+                                                nullptr, IID_PPV_ARGS(&out)))) {
         std::cerr << "[scene-camera] exposure target failed\n";
         return false;
     }
-    exposure_->SetName(L"scene camera exposure");
-    ready_ = true;
+    out->SetName(L"scene camera exposure");
+    return true;
+}
+
+bool SceneCamera::swap_targets(Targets& other) {
+    if (!other.exposure && (!ready_ || !make_exposure(other.exposure))) {
+        return false;
+    }
+    std::swap(exposure_, other.exposure);
+    std::swap(exposure_ready_, other.exposure_ready);
     return true;
 }
 

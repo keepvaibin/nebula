@@ -40,7 +40,7 @@ void LayoutActor::calcAnim() {
 }
 
 void LayoutActor::draw() const {
-    if (MR::isExecuteDrawLayout(this) && !luma::ui::hudHidden(this)) {
+    if (MR::isExecuteDrawLayout(this) && !luma::ui::hudHidden(this) && luma::ui::drawsNow(this)) {
         MotionSignal::drawObject(mDrawSlot, mMotionEpoch);
         mLayoutManager->setDrawGeneration(mMotionEpoch);
         luma::ui::paintHeld();

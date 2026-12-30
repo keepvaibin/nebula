@@ -346,6 +346,11 @@ void GameSystemSceneController::drawScene() {
     }
 }
 
+GameScene* GameSystemSceneController::drawnGameScene() const {
+    Scene* const pScene = getCurrentSceneForExecute();
+    return pScene != nullptr && isNerveNormal() && mCurrSceneControlInfo.mScene == SceneKind_Game ? static_cast< GameScene* >(pScene) : nullptr;
+}
+
 void GameSystemSceneController::drawSceneOverlay() {
     Scene* pScene = getCurrentSceneForExecute();
     if (pScene != nullptr && mCurrSceneControlInfo.mScene == SceneKind_Game) {

@@ -286,6 +286,17 @@ if(WIN32 AND TARGET nebula_vulkan_headers)
     target_compile_definitions(galaxy_xr_bridge_tests PRIVATE "XR_TEST_RUNTIME_DLL=L\"$<TARGET_FILE:galaxy_xr_test_runtime>\"")
     add_dependencies(galaxy_xr_bridge_tests galaxy_xr_test_runtime)
 endif()
+# svc.display's host side without a window or a device.
+galaxy_test(galaxy_display_outputs_tests SOURCES ${render_src}/display_outputs_tests.cpp ${render_src}/display_outputs.cpp)
+target_include_directories(galaxy_display_outputs_tests PRIVATE "${galaxy_root}/native/include")
+if(WIN32)
+    galaxy_test(galaxy_display_windows_tests SOURCES ${render_src}/display_windows_tests.cpp LIBS user32)
+    target_include_directories(galaxy_display_windows_tests PRIVATE "${galaxy_root}/native/include")
+endif()
+galaxy_test(galaxy_display_budget_tests SOURCES ${render_src}/display_budget_tests.cpp)
+# What the Metal pictures and Apple's windows work out without a screen.
+galaxy_test(galaxy_display_apple_shape_tests SOURCES ${render_src}/display_apple_shape_tests.cpp)
+target_include_directories(galaxy_display_apple_shape_tests PRIVATE "${galaxy_root}/native/include")
 # draw.post's registry (mod_post.cpp) without a device.
 galaxy_test(galaxy_mod_post_tests SOURCES ${render_src}/mod_post_tests.cpp ${render_src}/mod_post.cpp)
 

@@ -650,7 +650,11 @@ namespace {
         Page* mPage;
         u32 mFrame;      // the frame (sFrame) it was last taken for writing
         u32 mTrimFrame;  // the frame its lists and ring were last trimmed (P-343)
+        u32 mOutput;     // svc.display: 1 + the output the list is a picture of; 0: the step's own
     };
+
+    // svc.display: 1 + the output of the list being written (Frame::displayBegin to displayEnd), 0 otherwise.
+    u32 sWritingOutput = 0;
 
     Store* sStores;
     u32 sNumber;
@@ -1213,6 +1217,7 @@ namespace {
         resetStore(pFree);
         pFree->mFrame = sFrame;
         pFree->mId = ++sListIds;
+        pFree->mOutput = sWritingOutput;
         R.mCurrent = pFree;
         R.mOpenDraw = -1;
         R.mSortRun = NEBULA_NONE32;
@@ -1922,6 +1927,9 @@ namespace Frame {
         }
     }
 
+    // The records of the writer's list, whole: what the host is given.
+    static NebulaFrameList& finishList(Recorder& R, Store* pStore);
+
     void end() {
         if (sChunk != nullptr) {
             chunkEnd();
@@ -1930,7 +1938,14 @@ namespace Frame {
             NEBULA_PANIC("Frame: %u deferred category runs never recorded (runChunks) at the list's end (G3.6 part 2c-3)", sJobs.mCount);
         }
         Recorder& R = rec();
-        Store* pStore = store();
+        NebulaFrameList& rList = finishList(R, store());
+        host()->submit_frame(host()->user, &rList);
+        R.mCurrent = nullptr;
+        sNumber++;
+        R.mPhase = 0xFF;
+    }
+
+    static NebulaFrameList& finishList(Recorder& R, Store* pStore) {
         if (pStore->mMarks.mCount != 0) {
             joinChunks(pStore);
         }
@@ -2012,10 +2027,52 @@ namespace Frame {
         rList.zones_stamp = sZonesStamp;
         rList.reserved_zones = 0;
         rList.released = 0;
-        host()->submit_frame(host()->user, &rList);
+        return rList;
+    }
+
+    // ---- svc.display: a display's picture as a list of its own ----
+
+    // The most lists of one output the renderer holds at once; past them the display misses a picture.
+    const u32 cDisplayListsOut = 4u;
+    Writer* sDisplayWriter = nullptr;
+
+    bool displayBegin(u32 output) {
+        u32 out = 0;
+        for (Store* p = sStores; p != nullptr; p = p->mNext) {
+            out += p->mOutput == output + 1u && nebula_frame_list_released(&p->mList) == 0 ? 1u : 0u;
+        }
+        if (out >= cDisplayListsOut || sRecorder != &sMainRecorder || sChunk != nullptr) {
+            return false;
+        }
+        if (sDisplayWriter == nullptr) {
+            sDisplayWriter = newWriter();
+        }
+        // The main writer's values, none of its records: nothing goes back to it.
+        Recorder& D = sDisplayWriter->mRecorder;
+        seedRecorder(D, sMainRecorder);
+        D.mCurrent = nullptr;
+        D.mSeam = false;
+        D.mWindowed = false;
+        D.mTarget = 0;
+        D.mLayer = NEBULA_LAYER_SCREEN;
+        D.mMainLayer = NEBULA_LAYER_SCREEN;
+        D.mPhase = 0xFF;
+        sWritingOutput = output + 1u;
+        (void)useWriter(sDisplayWriter);
+        (void)store();
+        setObject(0, 0);
+        useView(View::whole());
+        return true;
+    }
+
+    void displayEnd(const NebulaOutputPicture& rPicture) {
+        Recorder& R = rec();
+        NebulaFrameList& rList = finishList(R, store());
+        host()->output_submit(host()->user, sWritingOutput - 1u, &rPicture, &rList);
         R.mCurrent = nullptr;
-        sNumber++;
         R.mPhase = 0xFF;
+        sWritingOutput = 0;
+        (void)useWriter(nullptr);
     }
 
     void* localState(LocalKind kind, u32 bytes, u32 align, bool* pMade) {

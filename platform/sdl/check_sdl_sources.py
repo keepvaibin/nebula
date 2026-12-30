@@ -42,6 +42,7 @@ VK_HEADER = os.path.join("runtime", "include", "galaxy", "render", "vk", "stream
 # Sources of runtime/src/render/vk that no SDL system builds, each with why.
 WINDOWS_ONLY = {
     "streamline_vk.cpp": "NVIDIA Streamline: its libraries are Windows'; elsewhere streamline_vk.h holds stand-ins",
+    "display_window_win32.cpp": "a mod's window shown through DXGI; an SDL system shows it through its Vulkan surface",
     "surface_win32.cpp": "the Win32 game window's Vulkan surface; the SDL host makes its own",
     "vk_layers.cpp": "the implicit layers Windows' registry names, turned off for the Windows renderer",
     "driver_key_tests.cpp": "a test of the Windows Vulkan build (CMakeLists.txt galaxy_vk_driver_key_tests)",

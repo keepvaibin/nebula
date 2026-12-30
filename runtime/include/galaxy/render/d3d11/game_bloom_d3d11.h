@@ -87,6 +87,10 @@ public:
     // dropped (Direct3D 11 keeps them alive while the GPU still reads them); the next bloom makes them again.
     void trim_idle();
 
+    // svc.display: the pass's targets and what they hold, traded for a display's own.
+    struct Targets;
+    void swap_targets(Targets& other) noexcept;
+
 private:
     struct Target {
         std::shared_ptr<Texture> texture;
@@ -125,6 +129,13 @@ private:
     Target level2_in_;  // level 1 at level 2's resolution
     std::array<Target, 3> blur2_h_;
     Target level2_;
+
+public:
+    struct Targets {
+        Target keep, glow, work, box_tmp, mask, level1, level2_in, level2;
+        std::array<Target, 3> blur_h, blur2_h;
+        bool kept = false, glow_given = false;
+    };
 };
 
 }  // namespace galaxy::render::d3d11

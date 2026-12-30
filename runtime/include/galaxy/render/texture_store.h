@@ -94,6 +94,8 @@ public:
     // The operations change an image some draw may show (an update, one made again smaller or whole):
     // a list drawn with them is no repeat of the one before (render_core.cpp list_still_run). Null: none.
     [[nodiscard]] static bool updates_images(const Ops* ops) noexcept;
+    // The operations free an id: its image goes when the operations after these are applied (held_frees_). Null: none.
+    [[nodiscard]] static bool frees_images(const Ops* ops) noexcept;
 
     bool initialize(gpu::Device* device, DeviceGate& gate);
     void shutdown();

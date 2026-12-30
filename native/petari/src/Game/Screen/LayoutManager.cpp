@@ -1,4 +1,5 @@
 #include "Game/System/DisplayShape.hpp"
+#include "Game/System/LumaDisplay.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Screen/LayoutManager.hpp"
 #include "Game/Screen/LayoutAspect.hpp"
@@ -152,7 +153,24 @@ void LayoutManager::draw() const {
     }
 
     MR::setupDrawForLayout();
+    const s32 display = luma::display::current();
+    if (display < 0) {
+        mLayout->Draw(mDrawInfo);
+        return;
+    }
+    // svc.display: the panes' places are those of a screen of the display's shape for this draw, then the main screen's
+    // again, which the next step's pointing reads.
+    recalcForShape();
     mLayout->Draw(mDrawInfo);
+    luma::display::shapeEnd();
+    recalcForShape();
+    luma::display::shapeBegin(static_cast< u32 >(display));
+}
+
+void LayoutManager::recalcForShape() const {
+    LayoutAspect::prepare(const_cast< LayoutManager* >(this));
+    mLayout->CalculateMtx(mDrawInfo);
+    const_cast< LayoutManager* >(this)->copyPaneMtxRefs();
 }
 
 void LayoutManager::setDrawGeneration(u32 generation) const {

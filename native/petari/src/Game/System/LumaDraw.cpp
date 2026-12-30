@@ -188,6 +188,8 @@ namespace luma {
             u32 sPoint = kPoints;
             const LumaMod* sMod = nullptr;
             ModDraw* sModDraw = nullptr;
+            bool sOnDisplay = false;  // the call is svc.display's (callOnDisplay): its screen is the display's
+            u32 sDisplaySlot = 0;     // svc.display's draws' object in the list, made at the first
             f32 sScreenW = 608.0f;
             f32 sScreenH = 456.0f;
             struct Clip {
@@ -734,7 +736,7 @@ namespace luma {
                     return LUMA_E_ARGUMENT;
                 }
                 LumaDrawScreen screen;
-                screenNow(screen, sMod == pMod ? sPoint : kPoints);
+                screenNow(screen, sMod == pMod && !sOnDisplay ? sPoint : kPoints);
                 const u32 size = given < sizeof(screen) ? given : static_cast< u32 >(sizeof(screen));
                 screen.size = size;
                 if (sKernel->copy_out(pMod, pOut, &screen, size) != LUMA_OK) {
@@ -2179,6 +2181,43 @@ namespace luma {
                 writer.SetCursor(x + offset, y + offset);
                 (void)writer.PrintRuns(rText, begin, end);
             }
+        }
+
+        void callOnDisplay(const LumaMod* pMod, u32 kind, const void* pFn, void* pUser, const void* pArgument) {
+            if (sKernel == nullptr || sPoint != kPoints || sKernel->mod_live(pMod) == 0) {
+                return;
+            }
+            const u32 before = Frame::viewId();
+            LumaDrawScreen screen;
+            screenNow(screen, kPoints);
+            sScreenW = screen.w;
+            sScreenH = screen.h;
+            MR::setupScreen2D();
+            ModDraw* const pDraw = modDraw(pMod, true);
+            if (sDisplaySlot == 0) {
+                sDisplaySlot = Frame::newSlot();
+            }
+            Frame::setObject(sDisplaySlot, 0);
+            sPoint = LUMA_DRAW_HUD_AFTER;  // the 2-D calls hold as at a 2-D point
+            sOnDisplay = true;
+            sMod = pMod;
+            sModDraw = pDraw;
+            sClipDepth = 0;
+            sClips[0] = {0.0f, 0.0f, screen.w, screen.h};
+            sTransformDepth = 0;
+            const f32 identity[6] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+            memcpy(sTransforms[0], identity, sizeof(identity));
+            (void)sKernel->call_words(pMod, "display", kind, pFn, reinterpret_cast<uintptr_t>(pUser),
+                                      reinterpret_cast<uintptr_t>(pArgument));
+            sPoint = kPoints;
+            sOnDisplay = false;
+            sMod = nullptr;
+            sModDraw = nullptr;
+            sClipDepth = 0;
+            sTransformDepth = 0;
+            Frame::useViewId(before);
+            MR::setDefaultViewportAndScissor();
+            Frame::setObject(0, 0);
         }
 
         void point(u32 point) {

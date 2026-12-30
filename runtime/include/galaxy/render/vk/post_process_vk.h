@@ -123,18 +123,32 @@ public:
     }
 
 private:
+    struct Target {
+        std::shared_ptr<Texture> texture;  // its framebuffer is the pass's (with the stencil for edges and weights)
+        unsigned width = 0;
+        unsigned height = 0;
+        std::uint64_t used = 0;  // idle_clock() when a pass last asked for it
+    };
+
+public:
+    // The pictures between the passes, which are one size each: an output of svc.display keeps a set of its own, so the
+    // main screen's are not made again when the two alternate. swap_targets puts `other`'s in place and hands back these.
+    struct Targets {
+        Target edges, weights, stencil, antialiased, scaled, internal;
+        std::shared_ptr<Texture> traded;
+        std::uint64_t traded_used = 0, smaa_used = 0;
+        unsigned part_width = 0u, part_height = 0u;
+        bool scene_traded = false;
+    };
+    void swap_targets(Targets& other) noexcept;
+
+private:
     // The passes' vertex and pixel shaders, compiled at build.
     enum Program : unsigned {
 #define POST(name, pass, library, quality, stage) name,
 #include "galaxy/render/vk/post_programs_vk.inc"
 #undef POST
         kProgramCount
-    };
-    struct Target {
-        std::shared_ptr<Texture> texture;  // its framebuffer is the pass's (with the stencil for edges and weights)
-        unsigned width = 0;
-        unsigned height = 0;
-        std::uint64_t used = 0;  // idle_clock() when a pass last asked for it
     };
     // Target pipelines by the render pass they draw in.
     struct PassPipelines {

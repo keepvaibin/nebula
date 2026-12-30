@@ -24,6 +24,7 @@
 #include "galaxy/input/input_sample_hook.h"
 #include "galaxy/render/vk/present_refresh.h"
 #include "galaxy/render/vk/swapchain_extent.h"
+#include "galaxy/render/vk/turned_rect_vk.h"
 #if defined(_WIN32)
 #include "galaxy/render/streamline_bridge.h"
 #endif
@@ -71,6 +72,9 @@
 
 namespace galaxy::render {
 
+using vk::quarter_turns;
+using vk::turned_rect;
+
 void RendererVk::lose_device() {
     vk::Context::get().simulate_device_loss();
 }
@@ -83,34 +87,6 @@ bool trace_present_stats_enabled() {
 
 constexpr std::uint32_t kPushConstantBytes = 64u;
 constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-
-// The picture's rectangle (in the window as displayed, `width` x `height`) in an image turned by `transform`.
-VkRect2D turned_rect(VkSurfaceTransformFlagBitsKHR transform, int width, int height, int left, int top, int w, int h) {
-    switch (transform) {
-    case VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR:
-        return {{height - top - h, left}, {static_cast<std::uint32_t>(h), static_cast<std::uint32_t>(w)}};
-    case VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR:
-        return {{width - left - w, height - top - h}, {static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h)}};
-    case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR:
-        return {{top, width - left - w}, {static_cast<std::uint32_t>(h), static_cast<std::uint32_t>(w)}};
-    default:
-        return {{left, top}, {static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h)}};
-    }
-}
-
-// Clockwise quarter turns of `transform` (turned_rect's three; any other is drawn upright, as there).
-unsigned quarter_turns(VkSurfaceTransformFlagBitsKHR transform) {
-    switch (transform) {
-    case VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR:
-        return 1u;
-    case VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR:
-        return 2u;
-    case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR:
-        return 3u;
-    default:
-        return 0u;
-    }
-}
 
 }  // namespace
 
@@ -2008,6 +1984,7 @@ void RendererVk::shutdown() {
         vk::FsrFrameGenerationVk::release_composition();  // an earlier swap chain's too: the last one may be an ordinary one
         // Release every renderer-owned child while its device and allocator still exist.
         // Member destructors run after Context::shutdown and cannot perform this cleanup then.
+        release_displays();  // svc.display's outputs, while the post chain and the texture store stand
         upscaler_report_.cleared();
         temporal_pending_ = {};
         temporal_.reset();

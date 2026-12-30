@@ -718,6 +718,19 @@ void window_made(void* sdl_window) noexcept {
     @autoreleasepool {
         // The window's screen (potentialEDRHeadroom: iOS 16, the oldest this app runs on).
         UIWindow* const window = uikit_window();
+        // The game's window is on the device's own screen: SDL may have taken an external display's scene, which was
+        // connected before it (svc.display, display_backend_ios.mm).
+        if (window.windowScene != nil &&
+            ![window.windowScene.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) {
+            for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
+                if ([scene isKindOfClass:UIWindowScene.class] &&
+                    [scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) {
+                    window.windowScene = (UIWindowScene*)scene;
+                    window.frame = window.windowScene.coordinateSpace.bounds;
+                    break;
+                }
+            }
+        }
         UIScreen* const screen = window != nil && window.windowScene != nil ? window.windowScene.screen : nil;
         const float headroom = screen != nil ? static_cast<float>(screen.potentialEDRHeadroom) : 1.0f;
         g_edr_headroom.store(std::max(headroom, 1.0f), std::memory_order_release);

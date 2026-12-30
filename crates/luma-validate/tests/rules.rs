@@ -599,7 +599,7 @@ fn every_rule_has_a_broken_mod() {
         }
     }
     // The rules no broken mod here can reach yet, each with why (`libraries.rs` covers the code rules on libraries).
-    let elsewhere: [(u16, &str); 28] = [
+    let elsewhere: [(u16, &str); 29] = [
         (900, "packs.rs"),
         (901, "packs.rs"),
         (902, "packs.rs"),
@@ -622,6 +622,7 @@ fn every_rule_has_a_broken_mod() {
         (510, "libraries.rs"),
         (512, "libraries.rs"),
         (513, "libraries.rs"),
+        (514, "libraries.rs"),
         (805, "libraries.rs"),
         (511, "libraries.rs"),
         (806, "renderer.rs"),

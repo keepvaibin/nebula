@@ -190,6 +190,21 @@ void GameBloom::give_glow(std::shared_ptr<Texture> glow, const Inputs& in) {
     glow_given_ = glow_.texture != nullptr;
 }
 
+void GameBloom::swap_targets(Targets& other) noexcept {
+    std::swap(keep_, other.keep);
+    std::swap(glow_, other.glow);
+    std::swap(work_, other.work);
+    std::swap(box_tmp_, other.box_tmp);
+    std::swap(mask_, other.mask);
+    std::swap(blur_h_, other.blur_h);
+    std::swap(level1_, other.level1);
+    std::swap(level2_in_, other.level2_in);
+    std::swap(blur2_h_, other.blur2_h);
+    std::swap(level2_, other.level2);
+    std::swap(kept_, other.kept);
+    std::swap(glow_given_, other.glow_given);
+}
+
 void GameBloom::trim_idle() {
     const auto trim = [&](Target& target) {
         if (target.texture && idle_since(target.used)) {

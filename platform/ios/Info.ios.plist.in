@@ -61,6 +61,17 @@
                     <string>SDLUIKitSceneDelegate</string>
                 </dict>
             </array>
+            <!-- svc.display (display_backend_ios.mm): an external display shows a mod's own picture while the mod has it
+                 open, and mirrors otherwise. -->
+            <key>UIWindowSceneSessionRoleExternalDisplayNonInteractive</key>
+            <array>
+                <dict>
+                    <key>UISceneConfigurationName</key>
+                    <string>Nebula External Display</string>
+                    <key>UISceneDelegateClassName</key>
+                    <string>NebulaExternalSceneDelegate</string>
+                </dict>
+            </array>
         </dict>
     </dict>
     <!-- The Home Screen quick action (ios_setup.mm NebulaQuickActions): the game starts, or goes on, with the on-screen

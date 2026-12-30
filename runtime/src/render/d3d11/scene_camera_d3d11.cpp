@@ -42,15 +42,31 @@ bool SceneCamera::initialize(ID3D11Device* device) {
         shutdown();
         return false;
     }
-    exposure_ = Context::get().create_texture(2u, 1u, 1u, DXGI_FORMAT_R32_FLOAT,
-                                              D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS,
-                                              "scene camera exposure");
-    if (!exposure_) {
-        std::cerr << "[scene-camera] exposure target failed\n";
+    if (!make_exposure(exposure_)) {
         shutdown();
         return false;
     }
     ready_ = true;
+    return true;
+}
+
+bool SceneCamera::make_exposure(std::shared_ptr<Texture>& out) {
+    out = Context::get().create_texture(2u, 1u, 1u, DXGI_FORMAT_R32_FLOAT,
+                                              D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS,
+                                              "scene camera exposure");
+    if (!out) {
+        std::cerr << "[scene-camera] exposure target failed\n";
+        return false;
+    }
+    return true;
+}
+
+bool SceneCamera::swap_targets(Targets& other) {
+    if (!other.exposure && (!ready_ || !make_exposure(other.exposure))) {
+        return false;
+    }
+    std::swap(exposure_, other.exposure);
+    std::swap(exposure_ready_, other.exposure_ready);
     return true;
 }
 

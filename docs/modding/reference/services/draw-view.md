@@ -13,13 +13,13 @@ A view shows the scene's models (map, objects, the player, enemies and the sky) 
 
 The main camera calls (`main_eye`, and `main_rig` from 1.1) set the picture's own camera. The game's camera still works out its own pose each frame, then your camera replaces it before anything reads it, so the stick directions, culling, the pointer and sound all follow your camera. Nothing blends across a cut, neither the picture between two frames nor the player's animation. Taking over the view, another mod taking it, a new scene and giving the view back are cuts; a turn or a move of the camera never is, however fast. Call `main_cut` (1.2) for a jump of your own, such as a cutscene's next shot.
 
-A mod has up to four views at once, each up to 2048 by 2048 pixels (1.4). A view's pixels count in your mod's 64 MiB of textures, so four views of 2048 by 2048 fill it. A view that does not fit in the graphics memory is refused with `LUMA_E_LIMIT`. Each view draws the scene once more, so use the smallest size and count that look right.
+A mod has up to four views at once (1.4), each up to 4096 by 4096 pixels (1.5). A view's pixels count in your mod's 64 MiB of textures, so one view of 4096 by 4096 fills it, as four of 2048 by 2048 do. A view that does not fit in the graphics memory is refused with `LUMA_E_LIMIT`. Each view draws the scene once more, so use the smallest size and count that look right.
 
 A staged view (`stage`, 1.3) shows one model alone, not the scene: a model preview. The model is drawn in the middle of the picture in white light, with the camera fitted to its size.
 
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
-| `draw.view` | 1.4 | None | `LUMA_SERVICE(slot, "draw.view", "1.4")` | `use svc.draw.view` |
+| `draw.view` | 1.5 | None | `LUMA_SERVICE(slot, "draw.view", "1.5")` | `use svc.draw.view` |
 
 The header is `native/include/luma_draw_view.h`. In LumaScript, a service is called by the last part of its name, such as `view.` for `draw.view`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
 
@@ -60,7 +60,7 @@ on draw draw.Point.HudAfter {
 |---|---|---|
 | `LUMA_DRAW_VIEWS_MOST` | `4` | Views one mod has at once, and all mods together. |
 | `LUMA_DRAW_VIEWS_ALL_MOST` | `8` | Views all mods have at once, together. |
-| `LUMA_DRAW_VIEW_SIDE_MOST` | `2048` | 1024 before 1.4. |
+| `LUMA_DRAW_VIEW_SIDE_MOST` | `4096` | 1024 before 1.4, 2048 before 1.5. |
 | `LUMA_DRAW_VIEW_AHEAD_MOST` | `1000.0f` | The farthest main_rig moves the eye along its look (`LumaDrawViewLook`.ahead), game units. |
 | `LUMA_DRAW_VIEW_FOV_LEAST` | `1.0f` | A camera's vertical field of view: above 1 degree, under 179. |
 | `LUMA_DRAW_VIEW_FOV_MOST` | `179.0f` | A camera's vertical field of view: under this, in degrees. |

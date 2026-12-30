@@ -151,6 +151,8 @@ add_library(galaxy_render_vk STATIC
     ${rt}/render/affine.cpp
     ${rt}/render/core/compose_plan.cpp
     ${rt}/render/core/draw_walker.cpp
+    ${rt}/render/core/display_walk.cpp
+    ${rt}/render/display_outputs.cpp
     ${rt}/render/core/pairing.cpp
     ${rt}/render/core/pipelines.cpp
     ${rt}/render/core/program_table.cpp
@@ -190,6 +192,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/render/vk/mod_shader_present_vk.cpp
     ${rt}/render/vk/shader_compile_vk.cpp
     ${rt}/render/vk/compile_journal.cpp
+    ${rt}/render/vk/display_vk.cpp
     ${rt}/render/vk/renderer_vk.cpp
     ${rt}/render/present_slots.cpp
     ${rt}/render/vk/ambient_occlusion_vk.cpp
@@ -471,10 +474,17 @@ if(ANDROID)
     # luma_capture.cpp asks the player for a microphone or camera through SDL (SDL_RequestAndroidPermission, plan
     # 8.2 c): SDL's headers here; the function comes with libSDL3.so, which main links.
     target_link_libraries(galaxy_render_vk PRIVATE SDL3::Headers)
+    # svc.display's second screens (display_backend_android.cpp, with the app's Displays.kt).
+    target_sources(galaxy_render_vk PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/display_backend_android.cpp")
+    target_compile_definitions(galaxy_render_vk PRIVATE NEBULA_DISPLAY_BACKEND=1)
+    target_link_libraries(galaxy_render_vk PRIVATE android)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # luma_capture.cpp's Linux backend: SDL3's recording and camera.
     target_link_libraries(galaxy_render_vk PRIVATE SDL3::SDL3)
     target_compile_definitions(galaxy_render_vk PRIVATE NEBULA_CAPTURE_SDL=1)
+    # svc.display's windows and second screens (display_backend_sdl.cpp).
+    target_sources(galaxy_render_vk PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/display_backend_sdl.cpp")
+    target_compile_definitions(galaxy_render_vk PRIVATE NEBULA_DISPLAY_BACKEND=1)
     # The same backend against the machine's own microphone and camera, without the game (capture_probe.cpp): built by hand,
     # `cmake --build <build> --target nebula_capture_probe`, on a machine that has them.
     add_executable(nebula_capture_probe EXCLUDE_FROM_ALL "${CMAKE_CURRENT_SOURCE_DIR}/capture_probe.cpp"
@@ -517,6 +527,9 @@ endif()
 target_sources(main PRIVATE ${galaxy_programs_spirv})
 target_include_directories(main PRIVATE "${nebula_root}/native/include" "${nebula_root}/runtime/include")
 target_compile_definitions(main PRIVATE NEBULA_HOST_RENDERER=1 NEBULA_HOST_SDL=1)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+    target_compile_definitions(main PRIVATE NEBULA_DISPLAY_SDL=1)
+endif()
 target_include_directories(main PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(main PRIVATE galaxy_render_vk SDL3::SDL3)
 if(TARGET adrenotools)

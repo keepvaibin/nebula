@@ -110,6 +110,11 @@ public:
 
     [[nodiscard]] const PostProcessSettings& settings() const noexcept { return settings_; }
 
+    // svc.display (renderer_d3d12_display.cpp): everything whose size follows the picture, and the counters that go with
+    // it. A display's pictures are made with a set of its own in place, so the main screen's targets stay as they are.
+    struct Targets;
+    void swap_targets(Targets& other) noexcept;
+
     // Takes new settings between frames on the render thread. A quality change rebuilds the two SMAA
     // pipelines; the replaced ones are released `frames_in_flight` frames later. Everything else is read per frame.
     void apply_settings(const PostProcessSettings& settings,
@@ -218,6 +223,15 @@ private:
     // pixel. `rtv` holds its DSV.
     Target stencil_;
     std::vector<Retired> retired_;
+
+public:
+    struct Targets {
+        Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> rtv_heap, dsv_heap;  // made at the first target
+        Target edges, weights, antialiased, scaled, internal, stencil;
+        Microsoft::WRL::ComPtr<ID3D12Resource> traded;
+        std::uint64_t traded_step = 0;
+        PostProcessStatus status{};  // the main chain's at first
+    };
 };
 
 }  // namespace galaxy::render

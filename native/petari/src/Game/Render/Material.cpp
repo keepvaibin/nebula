@@ -1,3 +1,4 @@
+#include "Game/System/LumaDisplay.hpp"
 #include "Game/Render/Material.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/FrameList.hpp"
@@ -248,14 +249,25 @@ u32 Material::instanceOf() {
         mInstance.mFresh = true;
     }
     const u32 frame = Frame::number();
-    if (!mInstance.mFresh && mInstance.mFrame == frame) {
+    // svc.display: a display's list, which is written after the step's own, leaves the record of what the step's lists
+    // said as it is, so the main screen's lists are what they are with no display open.
+    const bool display = luma::display::current() >= 0;
+    if (display) {
+        if (mInstance.mDisplayList == Frame::listId()) {
+            return mInstance.mId;
+        }
+        mInstance.mDisplayList = Frame::listId();
+    } else if (!mInstance.mFresh && mInstance.mFrame == frame) {
         return mInstance.mId;
     }
     const bool whole = mInstance.mFresh || frame - mInstance.mFrame > NEBULA_INSTANCE_RESEND_LISTS;
-    mInstance.mFrame = frame;
-    if (!whole && mInstance.mSentStamp == mSources.getStamp()) {
+    if (!display) {
+        mInstance.mFrame = frame;
+    }
+    if (!whole && !mInstance.mStale && mInstance.mSentStamp == mSources.getStamp()) {
         return mInstance.mId;
     }
+    const bool stale = mInstance.mStale;
     u32 flags = whole ? static_cast< u32 >(NEBULA_FRAME_SOURCE_FIRST) : 0u;
     for (u32 i = 0; i < mInstance.mSourceCount; i++) {
         InstanceSource& rSource = mInstance.mSources[i];
@@ -265,13 +277,21 @@ u32 Material::instanceOf() {
         if (rows == 0) {
             continue;
         }
-        if (whole || rSource.mRows != rows || memcmp(rSource.mSent, value, rows * sizeof(value[0])) != 0) {
-            rSource.mRows = static_cast< u8 >(rows);
-            memcpy(rSource.mSent, value, rows * sizeof(value[0]));
+        if (whole || stale || rSource.mRows != rows || memcmp(rSource.mSent, value, rows * sizeof(value[0])) != 0) {
+            if (!display) {
+                rSource.mRows = static_cast< u8 >(rows);
+                memcpy(rSource.mSent, value, rows * sizeof(value[0]));
+            }
             Frame::addSource(mInstance.mId, rSource.mSource, rSource.mIndex, rows, flags, Frame::addSourceValues(value, rows));
             flags = 0;
         }
     }
+    if (display) {
+        // The host now holds the display's values: the step's next list says all of them again.
+        mInstance.mStale = !mInstance.mFresh;
+        return mInstance.mId;
+    }
+    mInstance.mStale = false;
     mInstance.mSentStamp = mSources.getStamp();
     mInstance.mFresh = false;
     return mInstance.mId;

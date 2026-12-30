@@ -810,6 +810,9 @@ void RendererMtl::clear_depth_in_pass(float reversed_depth, const gpu::Rect& rec
 }
 
 FrameMap RendererMtl::output_frame_for_window() const {
+    if (display_ != nullptr) {
+        return content_output_;  // the display's fitted picture (begin_display)
+    }
     const auto aspect = galaxy::drawn_display_aspect();
     const galaxy::ContentViewport content = galaxy::fit_content_viewport(
         static_cast<int>(host_window::backbuffer_width), static_cast<int>(host_window::backbuffer_height),
@@ -1015,6 +1018,12 @@ void RendererMtl::free_target(std::uint32_t id, TextureStore& textures) {
             ++it;
         }
     }
+    // The displays' own copies (and, while one is drawn, the main screen's, which it holds).
+    for (const std::shared_ptr<DisplayState>& state : displays_) {
+        if (state != nullptr) {
+            free_display_copies(*state, id);
+        }
+    }
     // A target pass's set for this texture: ids are not used again, so no pass draws into it under this key after this. It
     // waits as a spare for the next scene's target of its size (kSpareTargetSlot, idle_clock.h).
     spare_target_slots(target_slots_, [&](std::uint64_t key) {
@@ -1109,6 +1118,10 @@ unsigned RendererMtl::dynamic_resolution_floor() const {
 }
 
 void RendererMtl::begin_scene_rectangle() {
+    if (display_ != nullptr) {
+        display_scene_rectangle();
+        return;
+    }
     // The main scene target only, at the size the rectangle is taken from (a target pass, the output scene and the wide
     // scene are each their own size).
     if (output_scene_active_ || target_pass_active_ || live_->wide || *live_extent_ != scene_extent_) {

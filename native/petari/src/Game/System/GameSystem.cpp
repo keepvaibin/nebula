@@ -6,6 +6,7 @@
 #include "Game/System/LumaUi.hpp"
 #include "Game/System/LumaDraw.hpp"
 #include "Game/System/LumaViewport.hpp"
+#include "Game/System/LumaDisplay.hpp"
 #include "Game/System/LumaMovie.hpp"
 #include "Game/System/LumaServices.hpp"
 // state
@@ -246,6 +247,7 @@ void GameSystem::drawFrame() {
     Frame::worldSteps(luma::time::worldSteps());
     draw();
     GameFrame::end();
+    luma::display::draw();  // the mods' displays, each a list of its own after the step's; one load with none
 }
 
 void GameSystem::draw() {
@@ -323,6 +325,7 @@ void GameSystem::update() {
     luma::takeOutRequested();  // mods asked to be taken out (reload.md 2); one load when none is
     luma::frame();             // replaced hook lists and taken-out mods no call holds; nothing when there are none
     luma::services::frameStart();  // the services' events, then time's frame handlers; one load when nothing waits
+    luma::display::frame();        // the screens', displays' and pointers' events (before ui: its screens read them)
     luma::content::fx::frame();    // the mods' open effects: their actors' ends and clipping; one load when none is open
     luma::mii::frame();    // the mods' Mii heads and library watches; one load when there are none
     luma::content::model::frame(); // the mods' attached models: their actors' ends; one load when none is attached

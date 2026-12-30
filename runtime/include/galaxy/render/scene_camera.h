@@ -23,6 +23,13 @@ public:
     ~SceneCamera() { shutdown(); }
 
     bool initialize(ID3D12Device* device);
+    // svc.display: the eye (the exposure it has settled at) traded for a display's own, made here when it has none. False:
+    // it cannot be made, and nothing was traded.
+    struct Targets {
+        Microsoft::WRL::ComPtr<ID3D12Resource> exposure;
+        bool exposure_ready = false;
+    };
+    [[nodiscard]] bool swap_targets(Targets& other);
     void shutdown();
     // Every pipeline of the pass for each sample count up to `max_samples` (a power of two, at most 8) while the renderer
     // starts (P-052), so a frame never makes one; one the device refuses is not tried again. On any thread, while no
@@ -54,6 +61,7 @@ public:
     bool widen(ID3D12GraphicsCommandList* list, DescriptorRing& ring, const WidenInputs& in);
 
 private:
+    [[nodiscard]] bool make_exposure(Microsoft::WRL::ComPtr<ID3D12Resource>& out);
     [[nodiscard]] ID3D12PipelineState* camera_pipeline(unsigned samples, bool resolve);
     [[nodiscard]] ID3D12PipelineState* widen_pipeline(unsigned samples);
 

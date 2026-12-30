@@ -38,6 +38,8 @@
 #include "Game/System/NebulaClock.hpp"
 #include "Game/Util/PlayerInputUtil.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
+#include "Game/System/LumaDisplay.hpp"
+#include "Game/Screen/LayoutManager.hpp"
 #include "Game/Ui/Font.hpp"
 #include "Game/Ui/Pane.hpp"
 #include "Game/Ui/TextBox.hpp"
@@ -141,6 +143,7 @@ namespace luma {
                 // animation play loops.
                 u8 shown;
                 char loopName[64];
+                u32 display;  // svc.display attach_ui: 1 + the output it shows on alone; 0: the main screen
             };
 
             // A LUMA_UI_EVENT_ANIMATION_END on its way: its own copy of what it says (its screen may end or be used
@@ -312,6 +315,20 @@ namespace luma {
                     return cStage;
                 }
                 return pController->isStarSelectOnScreen() ? cStarSelect : cNowhere;
+            }
+
+            // drawsNow's passes (SceneExecutor, drawDisplayScreens).
+            bool sOnlyScreens = false;  // the main screen's HUD pass with the game's HUD on a display: mods' screens alone
+            bool sGiven = false;        // the screens given to a display are being drawn
+
+            const Screen* screenWith(const LayoutActor* pActor) {
+                for (u32 i = 0; i < sHigh; i++) {
+                    const Screen& rScreen = sScreens.at(i);
+                    if (rScreen.handle != 0 && rScreen.made != nullptr && rScreen.made->actor == pActor) {
+                        return &rScreen;
+                    }
+                }
+                return nullptr;
             }
 
             Screen* screenOf(const LumaMod* pMod, LumaHandle handle) {
@@ -2099,7 +2116,7 @@ namespace luma {
                 Screen* pTop = nullptr;
                 for (u32 i = 0; i < sHigh; i++) {
                     Screen& rScreen = sScreens.at(i);
-                    if (rScreen.handle == 0 || rScreen.menu.count == 0u || rScreen.made == nullptr) {
+                    if (rScreen.handle == 0 || rScreen.menu.count == 0u || rScreen.made == nullptr || rScreen.display != 0u) {
                         continue;
                     }
                     const LayoutActor* const pActor = rScreen.made->actor;
@@ -2113,6 +2130,46 @@ namespace luma {
                 return pTop == nullptr || NebulaSettingsMenu::isShown() ? nullptr : pTop;
             }
 
+            // A screen given to a display (svc.display attach_ui) takes that display's mouse or first finger and nothing
+            // else: the row under it is focused, a press takes it. Its rows' places are those of the display's shape.
+            void givenMenus() {
+                for (u32 i = 0; i < sHigh; i++) {
+                    Screen& rScreen = sScreens.at(i);
+                    if (rScreen.handle == 0 || rScreen.display == 0u || rScreen.menu.count == 0u || rScreen.made == nullptr) {
+                        continue;
+                    }
+                    LayoutActor* const pActor = rScreen.made->actor;
+                    f32 x = 0.0f;
+                    f32 y = 0.0f;
+                    bool pressed = false;
+                    if (MR::isDead(pActor) || MR::isHiddenLayout(pActor) || isUnseen(*rScreen.made) ||
+                        !luma::display::uiPointer(rScreen.display - 1u, &x, &y, &pressed)) {
+                        continue;
+                    }
+                    Menu& rMenu = rScreen.menu;
+                    LayoutManager* const pManager = pActor->getLayoutManager();
+                    luma::display::shapeBegin(rScreen.display - 1u);
+                    pManager->recalcForShape();
+                    s32 under = -1;
+                    for (u32 row = 0; row < rMenu.count && under < 0; row++) {
+                        if (rMenu.panes[row]->IsVisible() && pManager->isPointing(rMenu.panes[row], Vec2f(x, y))) {
+                            under = static_cast< s32 >(row);
+                        }
+                    }
+                    luma::display::shapeEnd();
+                    pManager->recalcForShape();
+                    if (under >= 0 && rMenu.on[under]) {
+                        if (rMenu.focus != under) {
+                            rMenu.focus = under;
+                            lookMenu(rMenu);
+                        }
+                        if (pressed) {
+                            rMenu.chosen = under;
+                        }
+                    }
+                }
+            }
+
             // The newest shown screen with a menu takes the player's controls this frame: the
             // game's own reading after the bindings (its pad's press edges, its pointer and touch). Nothing while a
             // host menu is open. A row taken stays menu_chosen's until the next reading: this runs after the mods'
@@ -2122,6 +2179,7 @@ namespace luma {
                 for (u32 i = 0; i < sHigh; i++) {
                     sScreens.at(i).menu.chosen = -1;
                 }
+                givenMenus();
                 Screen* const pTop = topMenu();
                 if (pTop == nullptr) {
                     return;
@@ -2166,8 +2224,8 @@ namespace luma {
                         continue;
                     }
                     const LayoutActor* const pActor = rScreen.made != nullptr ? rScreen.made->actor : nullptr;
-                    if (pActor == nullptr || MR::isDead(pActor) || MR::isHiddenLayout(pActor) || !MR::isExecuteDrawLayout(pActor) ||
-                        isUnseen(*rScreen.made)) {
+                    if (pActor == nullptr || rScreen.display != 0u || MR::isDead(pActor) || MR::isHiddenLayout(pActor) ||
+                        !MR::isExecuteDrawLayout(pActor) || isUnseen(*rScreen.made)) {
                         return nullptr;
                     }
                     return pActor;
@@ -2238,6 +2296,70 @@ namespace luma {
                 }
             }
         }  // namespace
+
+        bool giveToDisplay(const LumaMod* pMod, LumaHandle screen, u32 display) {
+            Screen* const pScreen = screenOf(pMod, screen);
+            if (pScreen == nullptr) {
+                return false;
+            }
+            pScreen->display = display;
+            return true;
+        }
+
+        void displayGone(u32 output) {
+            for (u32 i = 0; i < sHigh; i++) {
+                Screen& rScreen = sScreens.at(i);
+                if (rScreen.handle != 0 && rScreen.display == output + 1u) {
+                    rScreen.display = 0;
+                    rScreen.shown = 2;
+                    if (rScreen.made != nullptr) {
+                        MR::hideLayout(rScreen.made->actor);
+                    }
+                }
+            }
+        }
+
+        void drawDisplayScreens(u32 output) {
+            // The HUD layer's under the PAUSE layer's, and of one layer the older under the newer, as on the main screen.
+            sGiven = true;
+            for (u32 layer = 0; layer <= LUMA_UI_PAUSE; layer++) {
+                LumaHandle last = 0;
+                for (;;) {
+                    const Screen* pNext = nullptr;
+                    for (u32 i = 0; i < sHigh; i++) {
+                        const Screen& rScreen = sScreens.at(i);
+                        if (rScreen.display == output + 1u && rScreen.made != nullptr && rScreen.made->layer == layer &&
+                            rScreen.handle > last && (pNext == nullptr || rScreen.handle < pNext->handle)) {
+                            pNext = &rScreen;
+                        }
+                    }
+                    if (pNext == nullptr) {
+                        break;
+                    }
+                    last = pNext->handle;
+                    const LayoutActor* const pActor = pNext->made->actor;
+                    if (!MR::isDead(pActor) && !MR::isHiddenLayout(pActor) && !isUnseen(*pNext->made)) {
+                        pActor->draw();
+                    }
+                }
+            }
+            sGiven = false;
+        }
+
+        void onlyScreens(bool on) {
+            sOnlyScreens = on;
+        }
+
+        bool drawsNow(const LayoutActor* pActor) {
+            if (sGiven || (sLive == 0 && !sOnlyScreens)) {
+                return true;
+            }
+            const Screen* const pScreen = screenWith(pActor);
+            if (luma::display::current() >= 0) {
+                return pScreen == nullptr;
+            }
+            return pScreen != nullptr ? pScreen->display == 0u : !sOnlyScreens;
+        }
 
         bool takesControls() {
             return sLive != 0 && topMenu() != nullptr;

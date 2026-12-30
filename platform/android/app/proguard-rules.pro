@@ -9,6 +9,12 @@
     public void *();
     public void pickFiles(int);
     public void restartGame(int);
+    public void displayOpen(int, long, long);
+    public void displayClose(int, long);
+}
+# svc.display's second screens: libmain.so's functions, by name (platform/sdl/display_backend_android.cpp).
+-keep class dev.nebula.galaxy.DisplayNative {
+    native <methods>;
 }
 # The real Wii Remote's USB link (platform/sdl/wiimote_link_android.cpp) calls these by name.
 -keep class dev.nebula.galaxy.WiimoteUsb {

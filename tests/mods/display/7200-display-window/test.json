@@ -1,0 +1,462 @@
+{
+ "harness": 1,
+ "name": "7200-display-window",
+ "about": "svc.display 1.0: a window with the game's camera, then a rig camera with a draw.view texture, 2-D under and over and an attached ui screen; 720x1280, 1000x1000 and 3840x2160; the HUD here and on both; the update modes; the pointer; the mod reloaded and taken out, after which the main picture is as with the window.",
+ "proves": [
+  "display.window"
+ ],
+ "mods": [
+  "../mods/dp-window"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 900,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 120,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3001
+   ]
+  },
+  {
+   "at": 200,
+   "freeze": true
+  },
+  {
+   "at": 210,
+   "picture": "main_game"
+  },
+  {
+   "at": 214,
+   "picture": "win_game",
+   "display": 0
+  },
+  {
+   "at": 220,
+   "freeze": false
+  },
+  {
+   "at": 230,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3002
+   ]
+  },
+  {
+   "at": 320,
+   "picture": "win_dressed",
+   "display": 0
+  },
+  {
+   "at": 324,
+   "picture": "main_dressed"
+  },
+  {
+   "at": 330,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3003
+   ]
+  },
+  {
+   "at": 380,
+   "picture": "win_tall",
+   "display": 0
+  },
+  {
+   "at": 390,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3004
+   ]
+  },
+  {
+   "at": 440,
+   "picture": "win_square",
+   "display": 0
+  },
+  {
+   "at": 450,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3005
+   ]
+  },
+  {
+   "at": 500,
+   "picture": "win_uhd",
+   "display": 0
+  },
+  {
+   "at": 510,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3006
+   ]
+  },
+  {
+   "at": 580,
+   "picture": "win_here",
+   "display": 0
+  },
+  {
+   "at": 584,
+   "picture": "main_here"
+  },
+  {
+   "at": 590,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3007
+   ]
+  },
+  {
+   "at": 640,
+   "picture": "win_both",
+   "display": 0
+  },
+  {
+   "at": 644,
+   "picture": "main_both"
+  },
+  {
+   "at": 650,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3008
+   ]
+  },
+  {
+   "at": 710,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3009
+   ]
+  },
+  {
+   "at": 770,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3010
+   ]
+  },
+  {
+   "at": 790,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3011
+   ]
+  },
+  {
+   "at": 800,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3012
+   ]
+  },
+  {
+   "at": 860,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3013
+   ]
+  },
+  {
+   "at": 880,
+   "display_event": {
+    "display": 0,
+    "event": "mouse_move",
+    "at": [
+     0.5,
+     0.5
+    ]
+   }
+  },
+  {
+   "at": 882,
+   "display_event": {
+    "display": 0,
+    "event": "mouse_down",
+    "at": [
+     0.5,
+     0.5
+    ]
+   }
+  },
+  {
+   "at": 886,
+   "display_event": {
+    "display": 0,
+    "event": "mouse_up",
+    "at": [
+     0.5,
+     0.5
+    ]
+   }
+  },
+  {
+   "at": 890,
+   "display_event": {
+    "display": 0,
+    "event": "mouse_move",
+    "at": [
+     0.943,
+     0.794
+    ]
+   }
+  },
+  {
+   "at": 892,
+   "display_event": {
+    "display": 0,
+    "event": "mouse_down",
+    "at": [
+     0.943,
+     0.794
+    ]
+   }
+  },
+  {
+   "at": 896,
+   "display_event": {
+    "display": 0,
+    "event": "mouse_up",
+    "at": [
+     0.943,
+     0.794
+    ]
+   }
+  },
+  {
+   "at": 900,
+   "display_event": {
+    "display": 0,
+    "event": "touch_down",
+    "at": [
+     0.25,
+     0.5
+    ]
+   }
+  },
+  {
+   "at": 904,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3014
+   ]
+  },
+  {
+   "at": 908,
+   "display_event": {
+    "display": 0,
+    "event": "touch_up",
+    "at": [
+     0.25,
+     0.5
+    ]
+   }
+  },
+  {
+   "at": 920,
+   "reload": "dp-window"
+  },
+  {
+   "at": 960,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3001
+   ]
+  },
+  {
+   "at": 990,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3002
+   ]
+  },
+  {
+   "at": 995,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3015
+   ]
+  },
+  {
+   "at": 1000,
+   "freeze": true
+  },
+  {
+   "at": 1010,
+   "picture": "main_with"
+  },
+  {
+   "at": 1020,
+   "take_out": "dp-window"
+  },
+  {
+   "at": 1080,
+   "picture": "main_without"
+  },
+  {
+   "at": 1100,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.dp-window.open",
+   "is": true
+  },
+  {
+   "fact": "mod.dp-window.count",
+   "is": true
+  },
+  {
+   "fact": "mod.dp-window.dressed",
+   "is": true
+  },
+  {
+   "fact": "mod.dp-window.first_w",
+   "is": 1280
+  },
+  {
+   "fact": "mod.dp-window.first_h",
+   "is": 720
+  },
+  {
+   "fact": "mod.dp-window.tall_w",
+   "is": 720
+  },
+  {
+   "fact": "mod.dp-window.tall_h",
+   "is": 1280
+  },
+  {
+   "fact": "mod.dp-window.square_w",
+   "is": 1000
+  },
+  {
+   "fact": "mod.dp-window.square_h",
+   "is": 1000
+  },
+  {
+   "fact": "mod.dp-window.uhd_w",
+   "is": 3840
+  },
+  {
+   "fact": "mod.dp-window.uhd_h",
+   "is": 2160
+  },
+  {
+   "fact": "mod.dp-window.first_showing",
+   "is": 1
+  },
+  {
+   "fact": "mod.dp-window.over_calls",
+   "is": true
+  },
+  {
+   "fact": "mod.dp-window.under_calls",
+   "is": true
+  },
+  {
+   "fact": "mod.dp-window.idle_pictures",
+   "is": 0
+  },
+  {
+   "fact": "mod.dp-window.asked_pictures",
+   "is": 1
+  },
+  {
+   "fact": "mod.dp-window.half_pictures",
+   "at_least": 28
+  },
+  {
+   "fact": "mod.dp-window.half_pictures",
+   "at_most": 32
+  },
+  {
+   "fact": "mod.dp-window.mouse_inside",
+   "is": 1
+  },
+  {
+   "fact": "mod.dp-window.mouse_down",
+   "is": 2
+  },
+  {
+   "fact": "mod.dp-window.touch_down",
+   "is": 1
+  },
+  {
+   "fact": "mod.dp-window.touches",
+   "is": 1
+  },
+  {
+   "fact": "mod.dp-window.second",
+   "is": true
+  },
+  {
+   "fact": "mod.dp-window.third",
+   "is": true
+  },
+  {
+   "fact": "mod.dp-window.fourth",
+   "is": true
+  },
+  {
+   "fact": "mod.dp-window.chosen",
+   "is": 0
+  },
+  {
+   "no_log": "GUARD"
+  }
+ ]
+}

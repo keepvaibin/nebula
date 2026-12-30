@@ -7,7 +7,9 @@
      give way, the other mods' sections and the mod's other lines stay, and no second section is written;
   3. an option given {"free_port": "<name>"} gets a port free on this computer, one per name for the run, and one
      given {"free_port": "<name>", "text": "...{port}..."} the text with that port in it (a server's address); a
-     malformed one is a harness error naming the option.
+     malformed one is a harness error naming the option;
+  4. a picture of a mod's window or second screen has no size asked of it (windows_asked): its size is the display's
+     own, not the game window's.
 Exit 0 only when every check holds.
 """
 import pathlib
@@ -103,6 +105,11 @@ def main():
                                                         encoding="utf-8")
         check(luma_test.read_test(pathlib.Path(folder))["mods"][0]["options"] == {"port": {"free_port": "split"}},
               "a well-formed free_port option is read as given")
+
+    pictures = {"window": [1280, 720], "steps": [{"action": "picture", "picture": "game", "line": "picture game"},
+                {"action": "picture", "picture": "mod", "line": "display_picture mod 0"}]}
+    asked = luma_test.windows_asked(pictures, (3840, 2160))
+    check(asked == {"game": [1280, 720], "mod": None}, "no size is asked of a display's picture: %r" % asked)
 
     if failed:
         print("harness_options_test.py: FAILED:\n  " + "\n  ".join(failed))

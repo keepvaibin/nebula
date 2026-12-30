@@ -68,9 +68,7 @@ bool SceneCameraVk::initialize() {
         shutdown();
         return false;
     }
-    exposure_ = Context::get().create_texture(2u, 1u, 1u, VK_FORMAT_R32_SFLOAT,
-                                              VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, false,
-                                              "scene camera exposure");
+    exposure_ = create_exposure();
     if (!exposure_) {
         shutdown();
         return false;
@@ -78,6 +76,21 @@ bool SceneCameraVk::initialize() {
     exposure_ready_ = false;
     ready_ = true;
     return true;
+}
+
+std::shared_ptr<Texture> SceneCameraVk::create_exposure() {
+    return Context::get().create_texture(2u, 1u, 1u, VK_FORMAT_R32_SFLOAT,
+                                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, false,
+                                         "scene camera exposure");
+}
+
+void SceneCameraVk::swap_targets(Targets& other) {
+    std::swap(exposure_, other.exposure);
+    std::swap(exposure_ready_, other.exposure_ready);
+    if (ready_ && !exposure_) {
+        exposure_ = create_exposure();
+        exposure_ready_ = false;
+    }
 }
 
 void SceneCameraVk::shutdown() noexcept {
@@ -102,7 +115,7 @@ void SceneCameraVk::shutdown() noexcept {
 }
 
 bool SceneCameraVk::can_show(VkRenderPass scene, VkRenderPass output, VkRenderPass wide, unsigned samples_log2) {
-    return ready_ && pipeline(kWiden, wide, samples_log2) != VK_NULL_HANDLE &&
+    return ready_ && exposure_ && pipeline(kWiden, wide, samples_log2) != VK_NULL_HANDLE &&
            pipeline(samples_log2 != 0u ? kCameraSamples : kCamera, scene, samples_log2) != VK_NULL_HANDLE &&
            (samples_log2 == 0u || pipeline(kCameraResolve, output, 0u) != VK_NULL_HANDLE);
 }

@@ -1,0 +1,71 @@
+{
+ "harness": 1,
+ "name": "7202-display-beach",
+ "about": "svc.display 1.0: Beach Bowl's water, waterfall and sky in a window with the game's camera, beside the main screen's picture of the same frozen moment.",
+ "proves": [
+  "display.window"
+ ],
+ "mods": [
+  "../mods/dp-window"
+ ],
+ "stage": {
+  "name": "HeavenlyBeachGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 900,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 120,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3001
+   ]
+  },
+  {
+   "at": 200,
+   "freeze": true
+  },
+  {
+   "at": 210,
+   "picture": "main_beach"
+  },
+  {
+   "at": 214,
+   "picture": "win_beach",
+   "display": 0
+  },
+  {
+   "at": 230,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.dp-window.open",
+   "is": true
+  },
+  {
+   "picture": "win_beach",
+   "like": "refs/{renderer}/win_beach.png",
+   "within": {
+    "rmse": 6.0
+   }
+  },
+  {
+   "no_log": "GUARD"
+  }
+ ]
+}

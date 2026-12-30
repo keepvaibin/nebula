@@ -103,6 +103,13 @@ bool AmbientOcclusion::ensure(std::shared_ptr<Texture>& target, DXGI_FORMAT form
     return target != nullptr;
 }
 
+void AmbientOcclusion::swap_targets(Targets& other) noexcept {
+    std::swap(distance_, other.distance);
+    std::swap(raw_, other.raw);
+    std::swap(denoised_, other.denoised);
+    std::swap(used_, other.used);
+}
+
 void AmbientOcclusion::trim_idle() {
     if (idle_since(used_) && (distance_ || raw_ || denoised_ || objects_.buffer || tiles_.buffer)) {
         distance_.reset();

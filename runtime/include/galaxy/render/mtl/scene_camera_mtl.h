@@ -69,6 +69,19 @@ private:
     std::vector<Made> pipelines_;
     bool exposure_ready_ = false;
     bool ready_ = false;
+
+public:
+    // svc.display: one output's own metered exposure (renderer_mtl_display.mm). make_targets makes its texture once;
+    // false: none could be made.
+    struct Targets {
+        std::shared_ptr<Texture> exposure;
+        bool exposure_ready = false;
+    };
+    [[nodiscard]] static bool make_targets(Targets& targets);
+    void swap_targets(Targets& other) noexcept {
+        std::swap(exposure_, other.exposure);
+        std::swap(exposure_ready_, other.exposure_ready);
+    }
 };
 
 }  // namespace galaxy::render::mtl

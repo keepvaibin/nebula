@@ -732,3 +732,13 @@ namespace luma::viewport {
         return 1;
     }
 }  // namespace luma::viewport
+
+// No mod's display has a camera here.
+namespace luma::display {
+    bool cameras() {
+        return false;
+    }
+    u32 clipViews(viewport::ClipView*, u32) {
+        return 0;
+    }
+}  // namespace luma::display

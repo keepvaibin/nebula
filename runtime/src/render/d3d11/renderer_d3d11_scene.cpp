@@ -177,6 +177,9 @@ void RendererD3D11::resolve_scene_depth() {
 }
 
 FrameMap RendererD3D11::output_frame_for_window() const {
+    if (display_in_) {
+        return content_output_;  // the display's picture, fitted into its window
+    }
     const auto aspect = galaxy::drawn_display_aspect();
     const galaxy::ContentViewport content = galaxy::fit_content_viewport(
         static_cast<int>(host_window::backbuffer_width), static_cast<int>(host_window::backbuffer_height),
@@ -470,7 +473,7 @@ bool RendererD3D11::begin_output_scene(bool resolve_msaa_only) {
                       : resolve_msaa_only || content_output_.empty() ? output_frame_for_window()
                                                                       : content_output_;
     const FrameMap target = target_map_.empty() ? output : target_map_;
-    if (shot_output_.empty() && !sharp_2d_requested()) {  // the 2D layer's size (hud_extent)
+    if (!display_in_ && shot_output_.empty() && !sharp_2d_requested()) {  // the 2D layer's size (hud_extent)
         const Extent made = hud_extent(cfg, {output.width, output.height}, {target.width, target.height});
         output = FrameMap(made.first, made.second);
     }
@@ -484,13 +487,16 @@ bool RendererD3D11::begin_output_scene(bool resolve_msaa_only) {
         // at the output's size, whatever the step (the HUD never follows it).
         const bool rectangle = *live_map_ != *live_extent_;
         const SceneExtents sizes{{target.width, target.height}, {live_map_->width, live_map_->height}};
-        const bool full = rectangle || render_hud_at_output(cfg, {output.width, output.height}, sizes) || sharp_2d_requested() ||
+        const bool full = rectangle ||
+                          (display_in_ ? output != *live_map_
+                                       : render_hud_at_output(cfg, {output.width, output.height}, sizes) || sharp_2d_requested()) ||
                           (!shot_output_.empty() && output != *live_map_);  // a screenshot's size (RendererD3D12)
         if (!full || (output == *live_map_ && !rectangle)) {
             return false;
         }
         // A scene larger than the output is averaged down, and a spatial upscaler makes the internal resolution first.
         finished = !rectangle && (output.width < live_map_->width || output.height < live_map_->height ||
+                                  (display_in_ && output != *live_map_) ||
                                   (cfg.upscaler != 0u && target != (shot_output_.empty() ? output : content_output_)));
     }
     if (!shot_output_.empty()) {

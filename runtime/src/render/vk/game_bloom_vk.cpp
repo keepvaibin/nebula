@@ -345,6 +345,35 @@ void GameBloomVk::give_glow(std::shared_ptr<Texture> glow) {
     glow_given_ = glow_ != nullptr;
 }
 
+void GameBloomVk::swap_targets(Targets& other) noexcept {
+    std::swap(kept_, other.kept);
+    std::swap(glow_given_, other.glow_given);
+    std::swap(pending_, other.pending);
+    std::swap(pending_additive_, other.pending_additive);
+    std::swap(composite_constants_, other.composite_constants);
+    std::swap(composite_width_, other.composite_width);
+    std::swap(composite_height_, other.composite_height);
+    std::swap(keep_, other.keep);
+    std::swap(glow_, other.glow);
+    std::swap(lit_, other.lit);
+    std::swap(work_, other.work);
+    std::swap(box_tmp_, other.box_tmp);
+    std::swap(mask_, other.mask);
+    std::swap(level1_, other.level1);
+    std::swap(level2_in_, other.level2_in);
+    std::swap(level2_, other.level2);
+    std::swap(blur_h_, other.blur_h);
+    std::swap(blur2_h_, other.blur2_h);
+    std::swap(keep_used_, other.keep_used);
+    std::swap(lit_used_, other.lit_used);
+    std::swap(glow_used_, other.glow_used);
+    std::swap(work_used_, other.work_used);
+    std::swap(normal_used_, other.normal_used);
+    for (std::size_t i = 0; i < other.composite_inputs.size(); ++i) {
+        std::swap(composite_inputs_[i], other.composite_inputs[i]);
+    }
+}
+
 void GameBloomVk::trim_idle() {
     const auto idle = [&](std::uint64_t used) { return idle_since(used); };
     if (idle(keep_used_)) keep_.reset();

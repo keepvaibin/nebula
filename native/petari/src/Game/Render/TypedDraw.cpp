@@ -1,3 +1,4 @@
+#include "Game/System/LumaDisplay.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/Model.hpp"
 #include "Game/Render/ModelData.hpp"
@@ -8,6 +9,7 @@
 #include "Game/Render/IndexPatterns.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Util/CameraUtil.hpp"
+#include "Game/Util/Array.hpp"
 #include "Game/System/Arenas.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/NebulaState.hpp"
@@ -723,7 +725,24 @@ SiteStateData::SiteStateData()
       mSentVertices(nullptr), mSentVertexBytes(0), mSentVertexRoom(0), mSentIndices(nullptr), mSentIndexCount(0), mSentIndexRoom(0) {
 }
 
+struct SiteStateData::OtherShape {
+    u32 mId;
+    u32 mList;  // the display's list that draws it (Frame::listId); 0: none
+    u32 mVertexBytes;
+    u32 mIndexCount;
+    MR::GrowBuffer< u8 > mVertices;  // what it holds
+    MR::GrowBuffer< u32 > mIndices;
+};
+
 SiteStateData::~SiteStateData() {
+    if (mDisplay != nullptr) {
+        if (mDisplay->mId != 0) {
+            NebulaState::meshFree(mDisplay->mId);
+        }
+        delete[] mDisplay->mVertices.mItems;
+        delete[] mDisplay->mIndices.mItems;
+        delete mDisplay;
+    }
     if (mId != 0) {
         NebulaState::meshFree(mId);
     }
@@ -786,7 +805,56 @@ void* SiteStateData::runData(IndexPatterns::Kind kind, u32 count) {
     return pOut;
 }
 
+void SiteStateData::sendForDisplay() {
+    const u32 bytes = mVertexCount * mStride;
+    if (mId != 0 && bytes == mSentVertexBytes && mIndexCount == mSentIndexCount && memcmp(mVertices, mSentVertices, bytes) == 0 &&
+        memcmp(mIndices, mSentIndices, mIndexCount * sizeof(u32)) == 0) {
+        if (mDisplay != nullptr) {
+            mDisplay->mList = 0;  // the step's own mesh
+        }
+        return;
+    }
+    if (mDisplay == nullptr) {
+        // Where this is, as its own buffers go: it lives as long as this does.
+        NebulaArena* pHome = NebulaArena::findFromRoot(this);
+        if (pHome == nullptr) {
+            pHome = NebulaArena::outside(this);
+        }
+        mDisplay = new (pHome, 0) OtherShape();
+    }
+    OtherShape& rOther = *mDisplay;
+    rOther.mList = Frame::listId();
+    if (rOther.mId != 0 && bytes == rOther.mVertexBytes && mIndexCount == rOther.mIndexCount &&
+        memcmp(mVertices, rOther.mVertices.mItems, bytes) == 0 &&
+        memcmp(mIndices, rOther.mIndices.mItems, mIndexCount * sizeof(u32)) == 0) {
+        return;
+    }
+    if (rOther.mId != 0) {
+        NebulaState::meshFree(rOther.mId);
+        rOther.mId = 0;
+    }
+    rOther.mVertexBytes = bytes;
+    rOther.mIndexCount = mIndexCount;
+    if (mIndexCount == 0) {
+        return;
+    }
+    NebulaFrameMesh mesh;
+    mesh.vertices = mVertices;
+    mesh.vertex_bytes = bytes;
+    mesh.stride = mStride;
+    mesh.indices = mIndices;
+    mesh.index_count = mIndexCount;
+    mesh.kind = NEBULA_MESH_PLAIN;
+    rOther.mId = NebulaState::meshRegister(&mesh);
+    memcpy(rOther.mVertices.room(bytes), mVertices, bytes);
+    memcpy(rOther.mIndices.room(mIndexCount), mIndices, mIndexCount * sizeof(u32));
+}
+
 void SiteStateData::send() {
+    if (luma::display::current() >= 0) {
+        sendForDisplay();
+        return;
+    }
     const u32 bytes = mVertexCount * mStride;
     if (mId != 0 && bytes == mSentVertexBytes && mIndexCount == mSentIndexCount && memcmp(mVertices, mSentVertices, bytes) == 0 &&
         memcmp(mIndices, mSentIndices, mIndexCount * sizeof(u32)) == 0) {
@@ -832,13 +900,21 @@ void SiteStateData::send() {
 
 void SiteStateData::drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 firstIndex, u32 indexCount,
                              u32 flags) const {
-    if (mId == 0 || firstIndex >= mSentIndexCount) {
+    u32 id = mId;
+    u32 sent = mSentIndexCount;
+    bool other = false;
+    if (mDisplay != nullptr && mDisplay->mList == Frame::listId()) {
+        id = mDisplay->mId;
+        sent = mDisplay->mIndexCount;
+        other = true;
+    }
+    if (id == 0 || firstIndex >= sent) {
         return;
     }
-    const u32 count = indexCount < mSentIndexCount - firstIndex ? indexCount : mSentIndexCount - firstIndex;
+    const u32 count = indexCount < sent - firstIndex ? indexCount : sent - firstIndex;
     // Drawn again in a later step without a new hand-over (a thing that stopped writing its shape), it has not moved.
-    const u32 motion = (flags & cStill) != 0u || mChangedIn != Frame::number() ? 0u : mMotionId;
-    rDraw.drawSiteMesh(mId, count, mStride, pInputs, inputCount, NEBULA_ITEM_ONE_MATRIX | (flags & ~cStill), firstIndex, motion);
+    const u32 motion = other || (flags & cStill) != 0u || mChangedIn != Frame::number() ? 0u : mMotionId;
+    rDraw.drawSiteMesh(id, count, mStride, pInputs, inputCount, NEBULA_ITEM_ONE_MATRIX | (flags & ~cStill), firstIndex, motion);
 }
 
 void SiteMeshData::drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags, u32 indexCount,

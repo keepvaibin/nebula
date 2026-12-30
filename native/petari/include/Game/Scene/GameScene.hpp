@@ -58,6 +58,8 @@ public:
     void drawScene() const;
     void drawView() const;
     void draw2D() const;
+    // The scene's world is drawn: not under a movie, nor while the scene holds its 3-D back.
+    bool drawsWorld() const;
     bool isValidScenarioOpeningCamera() const;
     // A scene a benchmark run asked for starts in play: no opening tour, no flight in, no welcome. Known before the first
     // actor is made and the same for the scene's whole life (nebula_game_api.h benchmark_arrival).

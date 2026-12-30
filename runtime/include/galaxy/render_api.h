@@ -19,6 +19,7 @@
 #include <vector>
 
 struct NebulaFrameList;
+struct NebulaOutputPicture;
 
 namespace galaxy::render {
 
@@ -137,6 +138,11 @@ void count_every_draw(bool on) noexcept;
 [[nodiscard]] TextureStore& textures() noexcept;
 // The list the next render_frame hands over.
 void attach_frame_list(NebulaFrameList* list) noexcept;
+// svc.display (galaxy/render/display_outputs.h): `list` is output `output`'s picture, after the step's own; it is released,
+// shown or not. Simulation thread; never waits for the render thread.
+void submit_display(std::uint32_t output, const NebulaOutputPicture& picture, NebulaFrameList* list);
+// Any thread: an output's surface is there or has to go (Manager::set_wake).
+void wake_displays() noexcept;
 // Simulation thread: how the game's bloom goes through the renderer (NEBULA_OPTION_BLOOM: 0 not at all, 1 its scene
 // kept, 2 drawn by it; galaxy/render/game_bloom.h).
 [[nodiscard]] unsigned bloom_route() noexcept;

@@ -804,6 +804,41 @@ fn a_virtual_call_and_a_class_number_are_checked_against_the_types_file() {
     assert_eq!(Types::from_json(twice.as_bytes()).unwrap_err().to_string(), "types[1].virtuals[0]: a second virtual \"A::f\" \"void()\"");
 }
 
+/// L514: a service that came with a later release needs a `nebula` range that starts there. The library asks for net 1.0;
+/// here its two texts are changed to one of the services that are new.
+#[test]
+fn a_new_service_needs_the_release_that_has_it() {
+    let w = "windows-x64";
+    let asking = |name: &[u8; 4], version: &[u8; 4]| {
+        let mut dll = lib("pe-x64/service.dll");
+        for (from, to) in [(b"net\0", name), (b"1.0\0", version)] {
+            let at: Vec<usize> = (0..dll.len() - 4).filter(|i| dll[*i..].starts_with(from) && (*i == 0 || dll[*i - 1] == 0)).collect();
+            assert_eq!(at.len(), 1, "{from:?}");
+            dll[at[0]..at[0] + 4].copy_from_slice(to);
+        }
+        dll
+    };
+    let with = |dll: &[u8], nebula: Option<&str>| {
+        let code = format!(r#"{{"platforms": ["{w}"]}}"#);
+        let range = nebula.map(|n| format!("{n:?}"));
+        let mut keys = vec![("code", code.as_str())];
+        if let Some(r) = &range {
+            keys.push(("nebula", r.as_str()));
+        }
+        check_with(&luma(&keys, &[file(&format!("code/{w}/mod.dll"), dll)]), w, None)
+    };
+    let new = asking(b"mii\0", b"1.3\0");
+    for (nebula, said) in [(Some(">=2.0.0"), true), (Some(">=2.0.2 <3.0.0"), true), (Some("^2"), true), (Some(">=2.1.0"), false), (Some("^2.1.0"), false), (Some(">2.0.2"), false)] {
+        assert_eq!(codes(&with(&new, nebula)).contains(&514), said, "{nebula:?}");
+    }
+    let r = with(&new, Some(">=2.0.0"));
+    assert_eq!(english(&r, 514), "test.mod: code/windows-x64/mod.dll uses the service \"mii\" at version 1.3, which is new in Nebula 2.1.0. Write \"nebula\": \">=2.1.0\" in luma.json.");
+    // What 2.0 has keeps its range.
+    for old in [asking(b"mii\0", b"1.2\0"), asking(b"net\0", b"1.0\0")] {
+        assert!(!codes(&with(&old, Some(">=2.0.0"))).contains(&514));
+    }
+}
+
 /// Registry 2's grammar is L505 whatever the flags; an optional import of a service the
 /// game lacks gives nothing; an optional import of a permissioned service the mod does not declare is L506 and is not
 /// a required service. A catalog row with a key other than the four does not read.

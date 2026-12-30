@@ -53,6 +53,17 @@ public:
     // deferred destruction, behind the fence of any submission naming them.
     void trim_idle();
 
+public:
+    // The images of one scene size: an output of svc.display keeps its own (swap_targets puts `other`'s in place and
+    // hands back these).
+    struct Targets {
+        std::shared_ptr<Texture> distance, raw, denoised, scale;
+        std::uint64_t used = 0;
+        unsigned target_width = 0u, target_height = 0u;
+        bool fused = false;
+    };
+    void swap_targets(Targets& other) noexcept;
+
 private:
     enum Pass : unsigned { kDistance, kOcclusion, kDenoise, kSsao, kPassCount };
     [[nodiscard]] VkShaderModule module(unsigned index) const;

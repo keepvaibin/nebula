@@ -1,0 +1,241 @@
+{
+ "harness": 1,
+ "name": "7201-display-effects",
+ "about": "svc.display 1.0: what other mods draw is in a window's 3-D picture too. Meshes at a world draw point, then a draw.post program over the world (red, green): the main screen's picture and the window's. One over the whole frame (the left half blue) is the main screen's alone.",
+ "proves": [
+  "display.window"
+ ],
+ "mods": [
+  "../mods/dp-window",
+  "../../world/mods/fw-mesh",
+  "../../world/mods/fp-post"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 900,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 60,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    2450
+   ]
+  },
+  {
+   "at": 120,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    3001
+   ]
+  },
+  {
+   "at": 200,
+   "freeze": true
+  },
+  {
+   "at": 210,
+   "picture": "main_mesh"
+  },
+  {
+   "at": 214,
+   "picture": "win_mesh",
+   "display": 0
+  },
+  {
+   "at": 230,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    2481
+   ]
+  },
+  {
+   "at": 260,
+   "picture": "main_red"
+  },
+  {
+   "at": 264,
+   "picture": "win_red",
+   "display": 0
+  },
+  {
+   "at": 280,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    2482
+   ]
+  },
+  {
+   "at": 310,
+   "picture": "main_green"
+  },
+  {
+   "at": 314,
+   "picture": "win_green",
+   "display": 0
+  },
+  {
+   "at": 330,
+   "call": "MR::getRandom",
+   "signature": "s32(s32, s32)",
+   "args": [
+    0,
+    2483
+   ]
+  },
+  {
+   "at": 360,
+   "picture": "main_left"
+  },
+  {
+   "at": 364,
+   "picture": "win_left",
+   "display": 0
+  },
+  {
+   "at": 380,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.dp-window.open",
+   "is": true
+  },
+  {
+   "picture": "win_mesh",
+   "like": "refs/{renderer}/win_mesh.png",
+   "within": {
+    "rmse": 6.0
+   }
+  },
+  {
+   "fact": "mod.fw-mesh.mesh",
+   "is": 0
+  },
+  {
+   "fact": "mod.fp-post.set_world",
+   "is": 0
+  },
+  {
+   "fact": "mod.fp-post.set_frame",
+   "is": 0
+  },
+  {
+   "picture": "main_red",
+   "box": [
+    480,
+    240,
+    320,
+    200
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 3
+  },
+  {
+   "picture": "main_green",
+   "box": [
+    480,
+    240,
+    320,
+    200
+   ],
+   "mean_rgb": [
+    0,
+    255,
+    0
+   ],
+   "within": 3
+  },
+  {
+   "picture": "main_left",
+   "box": [
+    16,
+    120,
+    600,
+    380
+   ],
+   "mean_rgb": [
+    0,
+    0,
+    255
+   ],
+   "within": 3
+  },
+  {
+   "picture": "win_red",
+   "box": [
+    480,
+    240,
+    320,
+    200
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 3,
+   "one_colour": true
+  },
+  {
+   "picture": "win_green",
+   "box": [
+    480,
+    240,
+    320,
+    200
+   ],
+   "mean_rgb": [
+    0,
+    255,
+    0
+   ],
+   "within": 3,
+   "one_colour": true
+  },
+  {
+   "picture": "win_left",
+   "box": [
+    16,
+    16,
+    600,
+    688
+   ],
+   "mean_rgb": [
+    0,
+    255,
+    0
+   ],
+   "within": 3,
+   "one_colour": true
+  },
+  {
+   "no_log": "GUARD"
+  }
+ ]
+}

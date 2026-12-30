@@ -1,3 +1,4 @@
+#include "Game/System/LumaDisplay.hpp"
 #include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/LiveActor/ClippingDirector.hpp"
 #include "Game/LiveActor/ReferenceVolume.hpp"
@@ -26,9 +27,11 @@ namespace {
     u32 sViewCount;
     // Not a field either: the step's DRAW DISTANCE.
     bool sConsoleDistance;
-    Hex3f sViewRun[LUMA_VIEWPORTS_MOST][ClippingJudge::cFarClipLevelNum];
-    Hex3f sViewDraw[LUMA_VIEWPORTS_MOST];
-    PictureVolume sViewPicture[LUMA_VIEWPORTS_MOST];
+    // svc.viewport's views and svc.display's cameras.
+    const u32 cViewsMost = LUMA_VIEWPORTS_MOST + LUMA_DISPLAYS_MOST;
+    Hex3f sViewRun[cViewsMost][ClippingJudge::cFarClipLevelNum];
+    Hex3f sViewDraw[cViewsMost];
+    PictureVolume sViewPicture[cViewsMost];
 
     bool viewRuns(const Vec3f& rPos, f32 radius, s32 level) {
         for (u32 i = 0; i < sViewCount; i++) {
@@ -159,9 +162,10 @@ void ClippingJudge::calcViewingVolumes(f32 farZ) {
         mPictureBefore = mPicture;
     }
     sViewCount = 0;
-    if (luma::viewport::on()) {
-        luma::viewport::ClipView views[LUMA_VIEWPORTS_MOST];
-        const u32 count = luma::viewport::clipViews(views, LUMA_VIEWPORTS_MOST);
+    if (luma::viewport::on() || luma::display::cameras()) {
+        luma::viewport::ClipView views[LUMA_VIEWPORTS_MOST + LUMA_DISPLAYS_MOST];
+        u32 count = luma::viewport::clipViews(views, LUMA_VIEWPORTS_MOST);
+        count += luma::display::clipViews(views + count, LUMA_DISPLAYS_MOST);  // svc.display's cameras
         for (u32 i = 0; i < count; i++) {
             const f32 half = tanf(views[i].fovY * (3.14159265358979f / 360.0f));
             ReferenceVolume::tangents(views[i].fovY, &across, &up);

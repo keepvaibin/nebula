@@ -18,6 +18,7 @@
 
 #include "galaxy/content_viewport.h"
 #include "galaxy/platform_time.h"
+#include "galaxy/render/display_outputs.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/ambient_occlusion_objects.h"
 #include "galaxy/render/game_bloom_shape.h"
@@ -170,6 +171,13 @@ public:
                             void* submission_context = nullptr, bool generated = false);
     [[nodiscard]] std::uint64_t completed_fence_value() const;
     [[nodiscard]] std::uint64_t submitted_fence_value() const noexcept { return last_submitted_; }
+
+    // svc.display (render_core.h says what each does; renderer_d3d11_display.cpp).
+    [[nodiscard]] bool begin_display(const display::Target& target, const NebulaOutputPicture& picture);
+    void show_display();
+    [[nodiscard]] bool end_display();
+    [[nodiscard]] bool drop_display(std::uint32_t output);
+    [[nodiscard]] double display_gpu_ms(std::uint32_t output) const noexcept;
     // What the render core holds that the breakdown line (log_video_memory) adds to the renderer's own figures.
     struct VideoMemoryOutside {
         std::uint64_t staging_bytes = 0u;
@@ -675,6 +683,13 @@ private:
     camera::MeterClock camera_clock_;
 
     // The renderer's parts (fx_d3d11.h).
+    // svc.display: each output's swap chain and targets; the output being drawn into.
+    struct DisplayOutput;
+    struct DisplayOutputs;
+    std::shared_ptr<DisplayOutputs> displays_;
+    bool display_in_ = false;  // between begin_display and end_display: the targets in place are a display's
+    [[nodiscard]] bool display_swap_chain(DisplayOutput& display, const display::Target& target);
+    void display_swap_targets(DisplayOutput& display) noexcept;  // the display's targets in, or out again
     d3d11::PostProcessor post_;
     d3d11::GameBloom bloom_;
     d3d11::AmbientOcclusion ao_;

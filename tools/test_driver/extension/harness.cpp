@@ -50,6 +50,7 @@
 #include "Game/Render/RenderPath.hpp"
 
 #include <luma_harness.h>
+#include <nebula_game_api.h>
 
 #include <cctype>
 #include <algorithm>
@@ -394,7 +395,7 @@ std::string json_string(std::string_view text) {
 // --- The plan ------------------------------------------------------------------------------------------------------
 
 enum class Action { Controller, Mouse, Hold, Stick, Shake, Pointer, Look, Key, Text, Settings, SettingsRow, Picture, Between, Wait, End, Game, TakeOut,
-                    Reload, Forget, Window, LoseDevice, Menu, MenuFact };
+                    Reload, Forget, Window, LoseDevice, DisplayEvent, Menu, MenuFact };
 
 struct Cond {
     bool log = false;
@@ -429,6 +430,7 @@ struct Step {
     std::uint64_t writes_before = 0u;  // take_out: takeout.<id>'s writes when the step ran
     std::int64_t wait_from = 0;        // take_out: the frame the step ran
     std::optional<std::int64_t> armed;  // an after step: the frame its wait began
+    NebulaOutputEvent event{};  // display_event
     // A menu step: its longest wait, and when the steps before it were done.
     std::chrono::milliseconds limit{0};
     std::optional<std::chrono::steady_clock::time_point> menu_from;
@@ -454,6 +456,7 @@ struct Picture {
     std::uint64_t game_frame;
     std::string name;
     bool between = false;  // a picture drawn between two of the game's, not the game's own
+    std::uint32_t display = 0u;  // 1 to 3: a picture of svc.display's output 0 to 2
 };
 
 struct State {
@@ -914,6 +917,39 @@ bool read_line(const std::string& line, std::string& why) {
             s.key = static_cast<std::uint32_t>(value);
         } else if (a == "picture" && args.size() == 1u) {
             s.action = Action::Picture;
+        } else if (a == "display_picture" && args.size() == 2u) {
+            // The next picture of a mod's second screen or window: its name, and which one (0 to 2).
+            s.action = Action::Picture;
+            if (!number(args[1], value) || value < 0.0 || value > 2.0 || value != std::floor(value)) {
+                why = "step " + std::to_string(s.number) + ": display_picture takes a name and a display, 0 to 2";
+                return false;
+            }
+            s.key = static_cast<std::uint32_t>(value) + 1u;
+            s.text = args[0];
+        } else if (a == "display_event" && args.size() == 11u) {
+            // A pointer of a mod's second screen or window: the output, the event's kind, x, y, value, finger,
+            // pressure, flags, the wheel's two and the buttons (the runner writes NebulaOutputEvent's own numbers).
+            s.action = Action::DisplayEvent;
+            double v[11] = {};
+            bool good = true;
+            for (std::size_t i = 0; i < 11u && good; ++i) {
+                good = number(args[i], v[i]);
+            }
+            if (!good || v[0] < 0.0 || v[0] > 2.0) {
+                why = "step " + std::to_string(s.number) + ": not a display_event step";
+                return false;
+            }
+            s.event.output = static_cast<std::uint32_t>(v[0]);
+            s.event.kind = static_cast<std::uint32_t>(v[1]);
+            s.event.x = static_cast<float>(v[2]);
+            s.event.y = static_cast<float>(v[3]);
+            s.event.value = static_cast<std::uint64_t>(v[4]);
+            s.event.finger = static_cast<std::uint32_t>(v[5]);
+            s.event.pressure = static_cast<float>(v[6]);
+            s.event.flags = static_cast<std::uint32_t>(v[7]);
+            s.event.wheel_x = static_cast<float>(v[8]);
+            s.event.wheel_y = static_cast<float>(v[9]);
+            s.event.buttons = static_cast<std::uint32_t>(v[10]);
         } else if (a == "between" && args.size() == 1u) {
             s.action = Action::Between;
         } else if (a == "wait" && args.empty()) {
@@ -1168,6 +1204,14 @@ void run_step(Step& s, std::int64_t now) {
         }
         ask_host([&] { g.host->resize_window(g.host->host, s.width, s.height); });
         break;
+    case Action::DisplayEvent:
+        if (g.host == nullptr || g.host->size < offsetof(NebulaHostForExtension, display_event) + sizeof(g.host->display_event) ||
+            g.host->display_event == nullptr) {
+            finish("harness-error", "step " + std::to_string(s.number) + ": this host has no displays");
+            return;
+        }
+        ask_host([&] { g.host->display_event(g.host->host, &s.event); });
+        break;
     case Action::LoseDevice:
         if (g.host == nullptr || g.host->lose_gpu_device == nullptr) {
             finish("harness-error", "step " + std::to_string(s.number) + ": this host cannot lose its graphics device");
@@ -1203,7 +1247,7 @@ void run_step(Step& s, std::int64_t now) {
             return;
         }
         break;
-    case Action::Picture: g.pictures.push_back({g.game_frame, s.text}); break;
+    case Action::Picture: g.pictures.push_back({g.game_frame, s.text, false, s.key}); break;
     case Action::Between: g.pictures.push_back({g.game_frame, s.text, true}); break;
     case Action::Menu:
     case Action::MenuFact: return;  // run_menu_step's
@@ -1794,7 +1838,9 @@ const char* picture_path(std::uint64_t game_frame, std::uint32_t kind) {
         finish({}, {});
         return nullptr;
     }
+    const std::uint32_t display = kind >= NEBULA_EXT_PICTURE_DISPLAY ? kind - NEBULA_EXT_PICTURE_DISPLAY + 1u : 0u;
     if (!g.on || g.pictures.empty() || (kind == NEBULA_EXT_PICTURE_GENERATED) != g.pictures.front().between ||
+        display != g.pictures.front().display ||
         game_frame < g.pictures.front().game_frame) {
         return nullptr;
     }

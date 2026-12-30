@@ -15,8 +15,11 @@ std::atomic<bool> s_wanted{false};
 std::atomic<bool> s_ahead{false};
 std::atomic<int> s_started{0};
 std::atomic<bool> s_warming{false};
+thread_local bool t_left_out = false;
 
 }  // namespace
+
+void set_rt_left_out(bool out) noexcept { t_left_out = out; }
 
 void set_rt_wanted(bool wanted) noexcept { s_wanted.store(wanted, std::memory_order_relaxed); }
 
@@ -25,7 +28,7 @@ bool rt_wanted() noexcept { return s_wanted.load(std::memory_order_relaxed); }
 void set_rt_ahead(bool ahead) noexcept { s_ahead.store(ahead, std::memory_order_relaxed); }
 
 bool rt_active() noexcept {
-    return s_started.load(std::memory_order_relaxed) > 0 && !s_warming.load(std::memory_order_relaxed) && s_wanted.load(std::memory_order_relaxed) &&
+    return !t_left_out && s_started.load(std::memory_order_relaxed) > 0 && !s_warming.load(std::memory_order_relaxed) && s_wanted.load(std::memory_order_relaxed) &&
            rt_capable(rt_caps());
 }
 
