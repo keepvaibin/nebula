@@ -1904,6 +1904,10 @@ bool real_time() {
     return g.on && g.real_time;
 }
 
+bool takes_pictures() {
+    return std::any_of(g.steps.begin(), g.steps.end(), [](const Step& s) { return s.action == Action::Picture; });
+}
+
 void motor(std::uint8_t strength) {
     if (!g.on) {
         return;
