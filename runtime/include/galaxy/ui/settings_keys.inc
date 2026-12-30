@@ -152,6 +152,7 @@ SETTING_RUNTIME(CoStar, co_star, "co_star", Bool(), Controls, CoStar, Now, "-y-"
 SETTING_RUNTIME(DeviceMotion, device_motion, "device_motion_with_controller", Named(kDeviceMotionNames), Controls, DeviceMotion, Now, "-y-", "Use device motion with controller", "Android; a controller")
 SETTING_RUNTIME(PhoneGyroPointer, phone_gyro_pointer, "phone_gyro_pointer", Bool(), Controls, PhonePointer, Now, "-y-", "Gyro pointer", "Android playing by touch; a gyroscope")
 SETTING_RUNTIME(PhoneGyroSensitivity, phone_gyro_sensitivity, "phone_gyro_sensitivity", Number(0.2f, 5.0f, 0.1f), Controls, PhoneGyroSensitivity, Now, "-y-", "Gyro sensitivity", "Android playing by touch; the gyro pointer on")
+SETTING_RUNTIME(PhoneInvertPointerX, phone_invert_pointer_x, "phone_invert_pointer_x", Bool(), Controls, PhoneInvertX, Now, "-y-", "Invert pointer left/right", "Android playing by touch; the gyro pointer on")
 SETTING_RUNTIME(PhoneInvertPointerY, phone_invert_pointer_y, "phone_invert_pointer_y", Bool(), Controls, PhoneInvertY, Now, "-y-", "Invert pointer up/down", "Android playing by touch; the gyro pointer on")
 SETTING_RUNTIME(PhoneShake, phone_shake, "phone_shake", Bool(), Controls, PhoneShake, Now, "-y-", "Motion shake", "Android playing by touch; an accelerometer")
 SETTING_RUNTIME(PhoneShakeSensitivity, phone_shake_sensitivity, "phone_shake_sensitivity", Whole(1u, 5u, 1u), Controls, PhoneShakeSensitivity, Now, "-y-", "Shake sensitivity", "Android playing by touch; an accelerometer")

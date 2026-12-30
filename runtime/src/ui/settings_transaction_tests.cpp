@@ -1205,6 +1205,7 @@ void pages() {
         // The phone's motion rows, with every one of them on the page.
         for (const ControlsRow row : phone_motion_rows(
                  [] { galaxy::RuntimeSettings on; on.phone_gyro_pointer = true; return on; }(), true, true)) {
+            if (row == ControlsRow::PhoneRecentre) continue;  // a button: it changes no setting
             unsigned moved = 0u;
             for (const int delta : {1, -1}) {
                 SettingsValues start;

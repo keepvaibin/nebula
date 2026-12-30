@@ -710,7 +710,12 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
             controls_frame.device_gyro_y = state.device_motion.gyro_y;
             controls_frame.device_finger_down = state.finger_down;
         }
-        if (now_us < state.recentre_until_us) {
+        // Settings' Recenter waits out its own menu, then presses as the on-screen button does.
+        static std::uint64_t s_asked_until_us = 0;
+        if (!captured && in::g_recentre_asked.exchange(false, std::memory_order_relaxed)) {
+            s_asked_until_us = now_us + 100'000u;
+        }
+        if (now_us < state.recentre_until_us || now_us < s_asked_until_us) {
             controls_frame.extra.pressed |= in::game_input_bit(in::GameInput::PointerRecenter);
         }
 #endif

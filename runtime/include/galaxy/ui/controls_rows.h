@@ -50,7 +50,9 @@ enum class ControlsRow {
     Reset,
     PhonePointer,  // the phone's own motion while it is played by touch (Android; runtime_settings phone_*)
     PhoneGyroSensitivity,
+    PhoneInvertX,
     PhoneInvertY,
+    PhoneRecentre,  // a button: the gyroscope's pointer back to the middle once the menu has closed
     PhoneShake,
     PhoneShakeSensitivity,
 };
@@ -129,7 +131,9 @@ inline std::vector<ControlsRow> phone_motion_rows(const RuntimeSettings& setting
         rows.push_back(ControlsRow::PhonePointer);
         if (settings.phone_gyro_pointer) {
             rows.push_back(ControlsRow::PhoneGyroSensitivity);
+            rows.push_back(ControlsRow::PhoneInvertX);
             rows.push_back(ControlsRow::PhoneInvertY);
+            rows.push_back(ControlsRow::PhoneRecentre);
         }
     }
     if (accelerometer) {
@@ -149,6 +153,7 @@ inline bool change_phone_motion(ControlsRow row, RuntimeSettings& settings, int 
         settings.phone_gyro_sensitivity = std::clamp((from + static_cast<float>(delta)) * 0.1f, 0.2f, 5.0f);
         return true;
     }
+    case ControlsRow::PhoneInvertX: settings.phone_invert_pointer_x = !settings.phone_invert_pointer_x; return true;
     case ControlsRow::PhoneInvertY: settings.phone_invert_pointer_y = !settings.phone_invert_pointer_y; return true;
     case ControlsRow::PhoneShake: settings.phone_shake = !settings.phone_shake; return true;
     case ControlsRow::PhoneShakeSensitivity:

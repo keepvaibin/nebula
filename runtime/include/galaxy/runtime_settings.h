@@ -176,6 +176,7 @@ struct RuntimeSettings {
     // Android, playing by touch: the device's sensors point, and shaking it spins.
     bool phone_gyro_pointer = false;
     float phone_gyro_sensitivity = 1.0f;  // as SchemeTuning::gyro_sensitivity
+    bool phone_invert_pointer_x = false;
     bool phone_invert_pointer_y = false;
     bool phone_shake = true;
     unsigned phone_shake_sensitivity = 3u;  // 1 (strong shake) .. 5 (light)

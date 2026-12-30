@@ -75,6 +75,8 @@ struct MotionPad {
 }
 
 inline std::atomic<int> g_lent_scheme{-1};
+// Settings asked for the phone's pointer back at the middle: taken by the next controller read after the menu closes.
+inline std::atomic<bool> g_recentre_asked{false};
 inline std::atomic<bool> g_device_has_gyroscope{false};
 inline std::atomic<bool> g_device_has_accelerometer{false};
 inline std::atomic<bool> g_built_in_pad{false};  // a built-in controller is connected: what Auto goes by

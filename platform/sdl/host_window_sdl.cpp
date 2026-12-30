@@ -238,7 +238,8 @@ std::atomic<bool> g_device_accelerometer{false};
 // pointer, 4 none: the settings are open.
 std::atomic<int> g_device_motion_wanted{0};
 // The phone's choices as the last pump read them (Java's thread feeds the samples).
-std::atomic<bool> g_phone_pointer{false}, g_phone_invert{false}, g_phone_shake{true};
+std::atomic<bool> g_phone_pointer{false}, g_phone_shake{true};
+std::atomic<bool> g_phone_invert_x{false}, g_phone_invert_y{false};
 std::atomic<float> g_phone_gyro_sensitivity{1.0f};
 std::atomic<unsigned> g_phone_shake_sensitivity{3u};
 std::uint64_t g_device_samples = 0u;               // fed to the borrower since it took them
@@ -1071,7 +1072,8 @@ void reset_pad_motion(std::size_t index) {
 // sensors all change during play. True: the activity has to be told (deviceMotionChanged). g_input_mutex held.
 bool choose_motion_borrower(const galaxy::RuntimeSettings& settings, bool wii_remote, bool settings_open) {
     g_phone_pointer.store(settings.phone_gyro_pointer, std::memory_order_relaxed);
-    g_phone_invert.store(settings.phone_invert_pointer_y, std::memory_order_relaxed);
+    g_phone_invert_x.store(settings.phone_invert_pointer_x, std::memory_order_relaxed);
+    g_phone_invert_y.store(settings.phone_invert_pointer_y, std::memory_order_relaxed);
     g_phone_shake.store(settings.phone_shake, std::memory_order_relaxed);
     g_phone_gyro_sensitivity.store(settings.phone_gyro_sensitivity, std::memory_order_relaxed);
     g_phone_shake_sensitivity.store(settings.phone_shake_sensitivity, std::memory_order_relaxed);
@@ -2751,8 +2753,9 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativePhon
     galaxy::sdl::PadMotion& motion = galaxy::sdl::g_input.device_motion;
     motion.imu_live = true;
     motion.has_gyro = galaxy::sdl::g_device_gyroscope.load(std::memory_order_relaxed);
-    const float up = galaxy::sdl::g_phone_invert.load(std::memory_order_relaxed) ? -out.pointer_y : out.pointer_y;
-    motion.gyro_x = std::clamp(motion.gyro_x + out.pointer_x, -4.0f, 4.0f);
+    const float right = galaxy::sdl::g_phone_invert_x.load(std::memory_order_relaxed) ? -out.pointer_x : out.pointer_x;
+    const float up = galaxy::sdl::g_phone_invert_y.load(std::memory_order_relaxed) ? -out.pointer_y : out.pointer_y;
+    motion.gyro_x = std::clamp(motion.gyro_x + right, -4.0f, 4.0f);
     motion.gyro_y = std::clamp(motion.gyro_y + up, -4.0f, 4.0f);
     motion.gravity = s_motion.gravity();
     motion.gravity_valid = s_motion.gravity_ready();

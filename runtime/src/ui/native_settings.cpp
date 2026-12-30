@@ -1462,7 +1462,7 @@ void step_native_setting_round(int direction) {
         (controls_row(row).kind == ControlsRow::Binding || controls_row(row).kind == ControlsRow::ModAction ||
          controls_row(row).kind == ControlsRow::Reset ||
          controls_row(row).kind == ControlsRow::PairJoyCon || controls_row(row).kind == ControlsRow::ArrangeTouch ||
-         controls_row(row).kind == ControlsRow::TouchPlaces)) {
+         controls_row(row).kind == ControlsRow::TouchPlaces || controls_row(row).kind == ControlsRow::PhoneRecentre)) {
         adjust_native_setting(direction);
         return;
     }
@@ -1584,6 +1584,7 @@ void adjust_native_setting_unlogged(int delta) {
         }
         case ControlsRow::PhonePointer:
         case ControlsRow::PhoneGyroSensitivity:
+        case ControlsRow::PhoneInvertX:
         case ControlsRow::PhoneInvertY:
         case ControlsRow::PhoneShake:
         case ControlsRow::PhoneShakeSensitivity: {
@@ -1598,6 +1599,9 @@ void adjust_native_setting_unlogged(int delta) {
         }
         case ControlsRow::PairJoyCon:
             if (delta > 0) open_joycon_pairing();
+            return;
+        case ControlsRow::PhoneRecentre:
+            if (delta > 0) galaxy::input::g_recentre_asked.store(true, std::memory_order_relaxed);
             return;
         case ControlsRow::ArrangeTouch:
             if (delta > 0) galaxy::host::arrange_touch_controls();
@@ -1846,7 +1850,7 @@ bool handle_controls_key(std::uintptr_t key, bool was_down, bool from_pad) {
             return true;
         }
         if (info.kind == ControlsRow::Reset || info.kind == ControlsRow::PairJoyCon || info.kind == ControlsRow::ArrangeTouch ||
-            info.kind == ControlsRow::TouchPlaces) {
+            info.kind == ControlsRow::TouchPlaces || info.kind == ControlsRow::PhoneRecentre) {
             adjust_native_setting(1);
             return true;
         }
@@ -1883,7 +1887,7 @@ std::size_t selected_settings_buttons() {
     if (tab == kControlsTab) {
         const ControlsRow kind = controls_row(row).kind;
         return kind == ControlsRow::Reset || kind == ControlsRow::PairJoyCon || kind == ControlsRow::ArrangeTouch ||
-                       kind == ControlsRow::TouchPlaces
+                       kind == ControlsRow::TouchPlaces || kind == ControlsRow::PhoneRecentre
                    ? 1u
                    : 0u;
     }
@@ -7928,6 +7932,10 @@ std::string controls_row_text(const ControlsRowInfo& info, const std::vector<gal
     case ControlsRow::PhoneGyroSensitivity:
         std::snprintf(text, sizeof(text), "GYRO SENSITIVITY: %.1f", static_cast<double>(s_runtime_draft.phone_gyro_sensitivity));
         return text;
+    case ControlsRow::PhoneInvertX:
+        return std::string("INVERT POINTER X: ") + on_off(s_runtime_draft.phone_invert_pointer_x);
+    case ControlsRow::PhoneRecentre:
+        return "RECENTER";
     case ControlsRow::PhoneInvertY:
         return std::string("INVERT POINTER Y: ") + on_off(s_runtime_draft.phone_invert_pointer_y);
     case ControlsRow::PhoneShake:
@@ -9529,6 +9537,9 @@ NativeSettingsView build_native_settings_view() {
                 shown.value = "ARRANGE";
             } else if (info.kind == ControlsRow::TouchPlaces) {
                 shown.buttons = true;
+            } else if (info.kind == ControlsRow::PhoneRecentre) {
+                shown.buttons = true;
+                shown.value = "CENTER";
             }
             if (row == view.selected) {
                 switch (info.kind) {
@@ -9537,6 +9548,9 @@ NativeSettingsView build_native_settings_view() {
                     view.help = "AIM THE STAR POINTER BY MOVING THE DEVICE, OR BY TOUCH";
                     break;
                 case ControlsRow::PhoneShake: view.help = "SHAKE THE DEVICE TO SPIN"; break;
+                case ControlsRow::PhoneRecentre:
+                    view.help = "THE POINTER GOES BACK TO THE MIDDLE WHEN THIS MENU CLOSES";
+                    break;
                 case ControlsRow::DeviceMotion:
                     view.help = "USES THIS DEVICE'S MOTION SENSORS IF YOUR CONTROLLER HAS NO GYROSCOPE. AUTO ONLY DOES THIS FOR "
                                 "BUILT-IN CONTROLS";

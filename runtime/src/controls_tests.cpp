@@ -2480,6 +2480,15 @@ void test_device_motion() {
         expect(galaxy::ui::change_phone_motion(ControlsRow::PhonePointer, phone, 1) && phone.phone_gyro_pointer &&
                    has(rows_of(true, true), ControlsRow::PhoneGyroSensitivity) && has(rows_of(true, true), ControlsRow::PhoneInvertY),
                "pointer on: its sensitivity and invert");
+        expect(rows_of(true, true) == std::vector<ControlsRow>{ControlsRow::PhonePointer, ControlsRow::PhoneGyroSensitivity,
+                                                              ControlsRow::PhoneInvertX, ControlsRow::PhoneInvertY,
+                                                              ControlsRow::PhoneRecentre, ControlsRow::PhoneShake,
+                                                              ControlsRow::PhoneShakeSensitivity},
+               "pointer on: left/right, up/down and Recenter (GitHub 149)");
+        expect(!phone.phone_invert_pointer_x && galaxy::ui::change_phone_motion(ControlsRow::PhoneInvertX, phone, 1) &&
+                   phone.phone_invert_pointer_x && !phone.phone_invert_pointer_y,
+               "left/right is off at first and inverts by itself");
+        expect(!galaxy::ui::change_phone_motion(ControlsRow::PhoneRecentre, phone, 1), "Recenter changes no setting");
         (void)galaxy::ui::change_phone_motion(ControlsRow::PhoneShake, phone, 1);
         expect(!phone.phone_shake && phone.phone_gyro_pointer && !has(rows_of(true, true), ControlsRow::PhoneShakeSensitivity),
                "shake off leaves the aim");
