@@ -1,8 +1,8 @@
 /* ju-share (3815, ui 1.3 share_rows and shared_focus): two mod rows join the game's own menu focus under the pause
    menu's buttons. PauseMenu::appear (after) opens the mod's layout JuRow (share/LayoutData/JuRow.arc, cooked at
    install: one picture pane Row) twice on the pause layer, so the two rows are on two screens: row 1 placed at 0,-122
-   (between the menu's lower button, centred at 0,-73, and its Settings button at 0,-161), row 2 at 0,-215 (under the
-   Settings button). Facts "open_1", "open_2", "pane_1", "pane_2", "move_1", "move_2", "share"; refusals: null rows
+   (under the menu's column of buttons: Back at 0,42, Settings at 0,-22, Quit at 0,-86), row 2 at 0,-215 (under
+   row 1). Facts "open_1", "open_2", "pane_1", "pane_2", "move_1", "move_2", "share"; refusals: null rows
    with a count and 33 rows LUMA_E_ARGUMENT ("null_rows", "many"), a handle never given LUMA_E_HANDLE ("unknown"),
    shared_focus with a null out LUMA_E_ARGUMENT ("focus_null"); "share" again after them (the refusals left the rows).
    A time frame handler reads shared_focus each frame: "focused" (1 row 1, 2 row 2, 0 none) when it changes, "chosen"
