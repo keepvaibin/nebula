@@ -5311,14 +5311,14 @@ bool the_raster_names_list_items() {
     ok &= expect(forms, "aux 5 and 7 draw the vis form (the motion form for programs without one); 0, 4, 6 and 10 the base or sample");
     // The temporal scene's shared pass (Vulkan): each form a scene draw takes has one there that writes the same, and all
     // three are drawn in one set of targets, so no pass and no recorded chunk ends between a solid and a blended draw.
-    bool shared = true;
+    bool shared_pass = true;
     for (const unsigned aux : {0u, 1u, 2u, 4u}) {
         const unsigned form = aux_with_shared(aux);
-        shared &= aux_shared(form) && program_form(form, false, true) == plain[aux] && aux_motion_form(form) == aux_motion_form(aux) &&
+        shared_pass &= aux_shared(form) && program_form(form, false, true) == plain[aux] && aux_motion_form(form) == aux_motion_form(aux) &&
                   aux_bound(form) == kAuxSharedMotion && aux_bound(aux) == aux;
     }
-    shared &= aux_with_shared(3u) == kAuxSharedReactive;
-    ok &= expect(shared, "the shared pass's forms write what 0, 1, 2 and 4 write, in one set of targets");
+    shared_pass &= aux_with_shared(3u) == kAuxSharedReactive;
+    ok &= expect(shared_pass, "the shared pass's forms write what 0, 1, 2 and 4 write, in one set of targets");
     ok &= expect(aux_with_vis(1u) == 5u && aux_with_vis(4u) == 6u && aux_with_vis(0u) == 0u && aux_with_vis(2u) == 2u &&
                      aux_with_vis(3u) == 3u,
                  "a motion draw takes the word with it; a blended one keeps its reactive or layer targets");
