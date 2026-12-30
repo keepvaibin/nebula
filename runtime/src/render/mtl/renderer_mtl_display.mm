@@ -425,7 +425,8 @@ void RendererMtl::show_display() {
         }
     }
     // The test capture: the fitted picture without the bars, written as the window's is.
-    if (!backbuffer_capture_path_.empty()) {
+    // Once: the path is this display's own, and the walk empties the main screen's afterwards.
+    if (const std::string path = std::exchange(backbuffer_capture_path_, {}); !path.empty()) {
         const std::uint32_t width = state.fitted.width, height = state.fitted.height;
         std::shared_ptr<mtl::Texture> made = mtl::Context::get().create_texture(
             width, height, 1u, mtl::Format::Rgba8, mtl::kUseTarget | mtl::kUseSample, mtl::Storage::Private, "display capture");
@@ -450,7 +451,7 @@ void RendererMtl::show_display() {
                     destinationBytesPerImage:NSUInteger{width} * height * 4u];
                 [blit endEncoding];
             }
-            captures_.recorded({std::move(readback), 0u, backbuffer_capture_path_, width, height, width * 4u,
+            captures_.recorded({std::move(readback), 0u, path, width, height, width * 4u,
                                 Captures::Form::Rgba8});
             retire(std::move(made));
         }
