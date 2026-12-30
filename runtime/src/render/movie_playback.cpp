@@ -1175,7 +1175,7 @@ private:
                 if (result == 0) {
                     ++decoded_;
                     decode_ms_ += ms;
-                } else {
+                } else if (result != kPassed) {
                     if (failed_ == 0u) {
                         std::cerr << "[movie] " << name_ << " frame " << frame << ": the decoder refused it (" << result << ")\n";
                     }
@@ -1191,11 +1191,12 @@ private:
         }
     }
 
-#if defined(NEBULA_AV1)
     static constexpr std::int32_t kStopped = -1000;  // decode_av1: stop_ came while it caught up
+    static constexpr std::int32_t kPassed = -1001;   // decode_av1: a jump came while it caught up, and the frame is not needed
 
+#if defined(NEBULA_AV1)
     // Frame `frame` of an AV1 movie into the planes: from frame 0 again when it is behind the decoder's place, the frames
-    // between decoded and dropped. 0, kStopped, or the error (a frame of another size or form than the header's: -2).
+    // between decoded and dropped. 0, kStopped, kPassed, or the error (a frame of another size or form than the header's: -2).
     std::int32_t decode_av1(Av1Frames& av1, std::int32_t frame, std::uint64_t generation, std::uint8_t* base,
                             const std::array<std::uint64_t, 3>& offsets, const std::array<std::uint32_t, 3>& pitches) {
         if (frame < av1.next()) {
@@ -1247,7 +1248,7 @@ private:
                 return kStopped;
             }
             if (generation != generation_) {
-                return 1;  // dropped by the caller as from before the jump
+                return kPassed;
             }
         }
     }
