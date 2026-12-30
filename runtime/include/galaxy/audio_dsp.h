@@ -17,7 +17,8 @@
 //   shaping of an output that takes 16-bit samples (NoiseShaper).
 // - AD6: the fold-down of 5.1 or 7.1 to two channels with ITU-R BS.775 coefficients, the low-frequency channel through
 //   its 120 Hz low-pass.
-// Every state is flushed below 1e-30, so no tail ever runs in denormals; NaN or infinite input never reaches a state.
+// Every state is flushed below 1e-30, so no tail ever runs in denormals; NaN or infinite input never reaches a state, and
+// a state that runs away past kRunawayLevel is cleared.
 #ifndef GALAXY_AUDIO_DSP_H
 #define GALAXY_AUDIO_DSP_H
 
@@ -46,6 +47,11 @@ struct DspSettings {
 
 // Values below this are flushed to 0 in every state (far above the smallest normal float, 1.2e-38).
 inline constexpr float kDenormalFloor = 1e-30f;
+
+// No sound comes near this level (a full voice is 1). A state that passes it, or that is infinite or not a number, is
+// cleared and starts again (GitHub 123): a feedback loop would otherwise keep it for good.
+inline constexpr float kRunawayLevel = 1.0e6f;
+[[nodiscard]] inline bool sane_level(float v) noexcept { return v >= -kRunawayLevel && v <= kRunawayLevel; }
 
 // ---- AD5: biquads ----
 

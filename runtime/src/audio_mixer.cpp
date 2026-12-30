@@ -544,7 +544,10 @@ void AudioMixer::render_source(VoiceState& state, NebulaVoice& voice, float* out
         return;
     }
     // The source samples this subframe covers, after the previous subframe's last taps.
-    const double span = std::min(static_cast<double>(voice.rate) / kSubframesPerSecond, static_cast<double>(kMaxSourceSpan));
+    double span = std::min(static_cast<double>(voice.rate) / kSubframesPerSecond, static_cast<double>(kMaxSourceSpan));
+    if (!(span >= 0.0)) {
+        span = 0.0;  // a rate that is not a number: the voice holds its place (the phase would keep it for good)
+    }
     const double end_position = state.phase + span;
     const auto needed = static_cast<std::uint32_t>(end_position);
     float* x = source_.data();
@@ -643,7 +646,7 @@ void AudioMixer::render_oscillator(VoiceState& state, const NebulaVoice& voice, 
     const std::uint32_t n = samples_;
     const double per_authored_sample = static_cast<double>(voice.rate) / kAuthoredRate;
     const double step = per_authored_sample / authored_ratio_;
-    double cycle = state.cycle;
+    double cycle = std::isfinite(state.cycle) ? state.cycle : 0.0;
     const auto advance = [&](double by) {
         cycle += by;
         cycle -= std::floor(cycle);
@@ -865,13 +868,13 @@ void AudioMixer::apply_iir(VoiceState& state, const NebulaVoice& voice, float* s
         return;
     }
     ++stats_.iir_renders;
-    // One sample through `f`. A filter that ran away (a non-finite output) starts again from silence; a tail decayed
+    // One sample through `f`. A filter that ran away (past kRunawayLevel, or not a number) starts again from silence; a tail decayed
     // below any audible level is zero, so the feedback never runs on denormals.
     const auto run = [this](Biquad& f, float x) noexcept {
         float y = x;
         if (!f.through) {
             y = f.b0 * x + f.b1 * f.x1 + f.b2 * f.x2 + f.a1 * f.y1 + f.a2 * f.y2;
-            if (!std::isfinite(y)) {
+            if (!sane_level(y)) {
                 f.x1 = f.x2 = f.y1 = f.y2 = 0.0f;
                 y = 0.0f;
                 filter_restarts_.fetch_add(1u, std::memory_order_relaxed);
@@ -1189,7 +1192,7 @@ void AudioMixer::effects_end() {
         }
         const std::size_t size = e.delay.size();
         for (std::size_t i = 0, at = e.position; i < n; ++i) {
-            e.delay[at] = e.input[i];
+            e.delay[at] = sane_level(e.input[i]) ? e.input[i] : 0.0f;  // the loop keeps nothing absurd
             at = at + 1u == size ? 0u : at + 1u;
         }
         e.position = (e.position + n) % e.delay.size();

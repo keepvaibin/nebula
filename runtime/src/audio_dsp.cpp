@@ -146,11 +146,16 @@ bool RampedBiquad::set_target(const BiquadCoefficients& c, std::uint32_t ramp) n
 }
 
 float RampedBiquad::process_sample(float x) noexcept {
-    x = finite_or_zero(x);
+    if (!sane_level(x)) x = 0.0f;
     const BiquadCoefficients& c = current_;
-    const float y = c.b0 * x + s1_;
-    s1_ = flush(c.b1 * x - c.a1 * y + s2_);
-    s2_ = flush(c.b2 * x - c.a2 * y);
+    float y = c.b0 * x + s1_;
+    if (sane_level(y)) {
+        s1_ = flush(c.b1 * x - c.a1 * y + s2_);
+        s2_ = flush(c.b2 * x - c.a2 * y);
+    } else {
+        clear();
+        y = 0.0f;
+    }
     if (left_ != 0u) {
         if (--left_ == 0u) {
             current_ = target_;
@@ -469,8 +474,12 @@ void FeedbackDelayNetwork::process(const float* in, float* const* out, std::size
             const auto back = static_cast<std::size_t>(whole);
             const float d = (1.0f - f) * line[(write_[k] - back) & mask] + f * line[(write_[k] - back - 1u) & mask];
             Shelf& s = shelf_[k];
-            const float v = s.b0 * d + s.z;
-            s.z = flush(s.b1 * d - s.a1 * v);
+            float v = s.b0 * d + s.z;
+            if (sane_level(v)) {
+                s.z = flush(s.b1 * d - s.a1 * v);
+            } else {
+                s.z = v = 0.0f;  // the line's sample dies here: it is not fed back
+            }
             y[k] = flush(v);
             out[k][i] = y[k] * wet_;
             length_[k] += length_step_[k];

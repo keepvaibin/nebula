@@ -778,6 +778,82 @@ void test_iir_restart_counted() {
     expect(std::all_of(out.begin(), out.end(), [](float x) { return std::isfinite(x); }), "and the mix stays finite");
 }
 
+// GitHub 123: a volume that is not a number, or an absurd one, reaches an echo line or the reverb once. The sound after it
+// is a fresh mixer's: nothing of it stays in a feedback line.
+void test_poisoned_send_does_not_stay() {
+    const auto sounds = [](AudioMixer& mixer, Game& game) {
+        NebulaVoice& v = game.pcm16(1u, 0u, 4096u, NEBULA_AUDIO_BUS_EFFECT0, 16000, true);
+        v.sends[1] = {NEBULA_AUDIO_BUS_LEFT, 0.25f, 0.25f};
+        std::vector<float> all;
+        for (int f = 0; f < 10; ++f) {
+            const std::vector<float> out = run(mixer, 20u);
+            all.insert(all.end(), out.begin(), out.end());
+        }
+        v.active = 0u;
+        return all;
+    };
+    const auto setup = [](Game& game) {
+        for (std::uint32_t i = 0; i < 4096u; ++i) {
+            game.put16(i * 2u, static_cast<std::int16_t>(i % 64u < 32u ? 8000 : -8000));
+        }
+        NebulaEffectLine& e = game.effects[0];
+        e.filter = 1u;
+        e.subframes = 8u;
+        e.bus_a = NEBULA_AUDIO_BUS_EFFECT0;  // back into itself: a loop
+        e.volume_a = 1.0f;
+        e.bus_b = NEBULA_AUDIO_BUS_LEFT;
+        e.volume_b = 0.5f;
+        e.fir[7] = 0.25f;
+        e.generation = 1u;
+    };
+    for (const auto profile : {galaxy::audio::DspProfile::Authored, galaxy::audio::DspProfile::Native}) {
+        for (const float poison : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), 3.0e38f}) {
+            Game game, clean;
+            setup(game);
+            setup(clean);
+            AudioMixer mixer(48000u), fresh(48000u);
+            game.attach(mixer);
+            clean.attach(fresh);
+            mixer.set_dsp({profile, galaxy::audio::SpaceChoice::Auto, false});
+            fresh.set_dsp({profile, galaxy::audio::SpaceChoice::Auto, false});
+            NebulaVoice& bad = game.pcm16(0u, 0u, 4096u, NEBULA_AUDIO_BUS_EFFECT0, 16000, true);
+            bad.sends[0] = {NEBULA_AUDIO_BUS_EFFECT0, poison, poison};
+            (void)run(mixer, 20u);
+            bad.active = 0u;
+            for (int f = 0; f < 600; ++f) {  // 30 s of silence, past every tail
+                (void)run(mixer, 20u);
+                (void)run(fresh, f == 0 ? 40u : 20u);
+            }
+            const std::vector<float> got = sounds(mixer, game);
+            const std::vector<float> want = sounds(fresh, clean);
+            double difference = 0.0, level = 0.0;
+            for (std::size_t i = 0; i < std::min(got.size(), want.size()); ++i) {
+                difference += std::isfinite(got[i]) ? std::fabs(static_cast<double>(got[i]) - want[i]) : 1.0;
+                level += std::fabs(static_cast<double>(want[i]));
+            }
+            expect(level > 1.0 && difference < 0.01 * level, "123: after a bad volume the sound is a fresh mixer's", difference / level);
+        }
+    }
+}
+
+// GitHub 123: a playing voice whose rate is not a number for a moment plays on once it is one again.
+void test_voice_rate_not_a_number() {
+    Game game;
+    for (std::uint32_t i = 0; i < 4096u; ++i) {
+        game.put16(i * 2u, 8192);
+    }
+    NebulaVoice& v = game.pcm16(0u, 0u, 4096u, NEBULA_AUDIO_BUS_LEFT, 32767, true);
+    AudioMixer mixer(48000u);
+    game.attach(mixer);
+    (void)run(mixer, 4u);
+    v.rate = std::numeric_limits<float>::quiet_NaN();
+    (void)run(mixer, 4u);
+    v.rate = 32000.0f;
+    const std::vector<float> out = run(mixer, 8u);
+    expect(std::all_of(out.begin(), out.end(), [](float x) { return std::isfinite(x); }) && std::fabs(out[out.size() - 2u]) > 0.01f,
+           "123: a voice plays on after a rate that was not a number", out[out.size() - 2u]);
+}
+
 // AD3: a voice's IIR switched on (the underwater filter coming in), changed and switched off moves from the old filter
 // to the new over 64 samples, both running: the output bends no more at the switch than the tone does on its own (its
 // second difference stays under 1.5 times the steady sound's). A change asked during a fade (8 kHz: a subframe is 20
@@ -1734,6 +1810,8 @@ int main() {
     test_fir_delay();
     test_iir();
     test_iir_restart_counted();
+    test_poisoned_send_does_not_stay();
+    test_voice_rate_not_a_number();
     test_iir_switch_fades();
     test_square();
     test_categories();

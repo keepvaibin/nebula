@@ -875,6 +875,87 @@ void test_chain_through_limiter() {
     }
 }
 
+// GitHub 123: a filter or a reverb line that was given an absurd level (its sums overflow to infinity, then to NaN) must
+// not keep it: the state restarts and the sound that follows is the sound of a fresh one.
+void test_runaway_state_restarts() {
+    const std::array<float, 4> poisons{std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), 3.0e38f,
+                                       1.0e20f};
+    const BiquadCoefficients c = biquad_peaking(kRate, 1000.0, 8.0, 18.0);
+    const std::vector<float> tone = sine(440.0, 4800u, 0.5);
+    for (const float poison : poisons) {
+        RampedBiquad filter, fresh;
+        (void)filter.reset(c);
+        (void)fresh.reset(c);
+        for (int i = 0; i < 8; ++i) (void)filter.process_sample(i % 2 == 0 ? poison : -poison);
+        std::vector<float> got = tone, want = tone;
+        filter.process(got.data(), got.size());
+        fresh.process(want.data(), want.size());
+        bool clean = true;
+        for (std::size_t i = 2400u; i < got.size(); ++i) clean = clean && std::fabs(got[i] - want[i]) < 1e-3f;
+        expect(clean, "123: a biquad given an absurd level sounds as a fresh one within 50 ms", poison);
+
+        const SpaceParams params = space_preset(SpaceChoice::Cave);
+        FeedbackDelayNetwork network, clear;
+        network.configure(kRate, params);
+        clear.configure(kRate, params);
+        constexpr std::size_t kLines = FeedbackDelayNetwork::kLines;
+        const auto run = [](FeedbackDelayNetwork& n, const std::vector<float>& in) {
+            std::vector<std::vector<float>> out(kLines, std::vector<float>(in.size()));
+            std::array<float*, kLines> to{};
+            for (std::size_t k = 0; k < kLines; ++k) to[k] = out[k].data();
+            n.process(in.data(), to.data(), in.size());
+            return out;
+        };
+        std::vector<float> burst(kRate / 10u, 0.0f);
+        for (std::size_t i = 0; i < 2000u; ++i) burst[i] = i % 64u < 32u ? poison : -poison;
+        (void)run(network, burst);
+        // One second of silence: every line has been read once, and more.
+        const auto after = run(network, std::vector<float>(kRate, 0.0f));
+        (void)run(clear, std::vector<float>(burst.size() + kRate, 0.0f));
+        bool finite = true;
+        for (const auto& line : after) {
+            for (float v : line) finite = finite && std::isfinite(v) && std::fabs(v) <= 1.0e6f;
+        }
+        expect(finite, "123: the reverb gives no absurd value after an absurd input", poison);
+        std::vector<float> impulse(kRate / 2u, 0.0f);
+        impulse[0] = 1.0f;
+        // Whatever of the burst still circles dies with the space's own decay; an absurd one is gone at once.
+        for (int second = 0; second < 30; ++second) {
+            (void)run(network, std::vector<float>(kRate, 0.0f));
+            (void)run(clear, std::vector<float>(kRate, 0.0f));
+        }
+        const auto got_tail = run(network, impulse);
+        const auto want_tail = run(clear, impulse);
+        float difference = 0.0f;
+        for (std::size_t k = 0; k < kLines; ++k) {
+            for (std::size_t i = 0; i < impulse.size(); ++i) {
+                const float d = std::fabs(got_tail[k][i] - want_tail[k][i]);
+                difference = std::isfinite(d) ? std::max(difference, d) : 1.0f;
+            }
+        }
+        expect(difference < 1e-4f, "123: the reverb's echo of a click is a fresh one's afterwards", difference);
+    }
+}
+
+// Healthy sound is untouched: the biquad's samples are those of the plain recurrence, bit for bit.
+void test_healthy_biquad_is_bit_identical() {
+    const BiquadCoefficients c = biquad_lowpass(kRate, 2000.0, 0.7);
+    RampedBiquad filter;
+    (void)filter.reset(c);
+    std::mt19937 random(123u);
+    std::uniform_real_distribution<float> level(-4.0f, 4.0f);
+    float s1 = 0.0f, s2 = 0.0f;
+    bool same = true;
+    for (int i = 0; i < 48000; ++i) {
+        const float x = level(random);
+        const float y = c.b0 * x + s1;
+        s1 = c.b1 * x - c.a1 * y + s2;
+        s2 = c.b2 * x - c.a2 * y;
+        same = same && filter.process_sample(x) == y;
+    }
+    expect(same, "123: healthy audio through a biquad is bit-identical to the plain recurrence");
+}
+
 }  // namespace
 
 // MONO SOUND: both sides the same, nothing left out and nothing left apart.
@@ -913,6 +994,8 @@ int main() {
     test_vbap();
     test_fold_down();
     test_nan_and_denormals_everywhere();
+    test_runaway_state_restarts();
+    test_healthy_biquad_is_bit_identical();
     test_chain_through_limiter();
     if (failures != 0) {
         std::printf("audio dsp: %d failed\n", failures);
