@@ -24,4 +24,16 @@ namespace galaxy::render::vk {
     return static_cast<std::int64_t>(std::llround(static_cast<double>(frequency) / display_hz));
 }
 
+// The display's refresh interval, from the driver's figure and the period the system states for its vsyncs (Android's
+// Choreographer; 0: not known), in the runtime's ticks. A variable-refresh panel's driver may give its base tick instead
+// of the interval in use: a 240 Hz LTPO panel says 4.167 ms while it refreshes every 8.333 or 16.667 ms. Where the
+// system's period is a whole multiple (two or more) of the driver's, the system's is the interval.
+[[nodiscard]] constexpr std::int64_t display_refresh_qpc(std::int64_t driver_qpc, std::int64_t system_qpc) noexcept {
+    if (system_qpc <= 0) return driver_qpc;
+    if (driver_qpc <= 0) return system_qpc;
+    const std::int64_t ticks = (system_qpc + driver_qpc / 2) / driver_qpc;
+    const std::int64_t off = system_qpc - ticks * driver_qpc;
+    return ticks >= 2 && (off < 0 ? -off : off) <= driver_qpc / 8 ? system_qpc : driver_qpc;
+}
+
 }  // namespace galaxy::render::vk

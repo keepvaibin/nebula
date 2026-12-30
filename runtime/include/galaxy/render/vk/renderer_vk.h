@@ -697,6 +697,7 @@ private:
         bool hdr = false;       // the images are HDR10 (a 10-bit format in the ST 2084 colour space)
         bool ten_bit_asked = false;  // wants_ten_bit() when it was made (the surface may not list a 10-bit sRGB format)
         bool ten_bit = false;        // the images are 10-bit SDR (A2B10G10R10 or A2R10G10B10 in the sRGB colour space)
+        bool own_queue = false; // Android, VSync off: made FIFO for the game's own frames (present_slots.h queues_own_frames)
         bool relaxed = false;   // made with {FIFO, FIFO_RELAXED}: a late present may ask for the second (present_swapchain_image)
         bool copyable = false;  // transfer source (test snapshots of the backbuffer)
         // Made for present timing (Context::present_timing and the surface's support): its presents carry present
@@ -1508,6 +1509,8 @@ private:
     };
     PresentTiming present_timing_;
     void report_present_timing();
+    // Whether the swap chain is FIFO for the game's own frames with VSync off (present_slots.h queues_own_frames).
+    [[nodiscard]] bool wants_own_queue() const;
     // G10.7's queue bounds (--diagnostics queue-two, queue-past): the present of `self` waits (renderer_vk.cpp).
     void bound_present_queue(std::uint32_t self, std::int64_t vsync);
     // Every ten seconds ([vk-gpu]): the GPU's frame time (timestamps), and how often the scene target pass reopened (each

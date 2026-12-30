@@ -1160,8 +1160,8 @@ void plant_gpu_ramp() {
 }  // namespace
 
 // The game's 60 on a display that cannot show it evenly (brief AD point 3), once the display's kind is known (the system's
-// answer or the presents' proof, g_refresh_kind): the display is asked for an even rate of its own where it has one
-// (g_even_refresh_hz, g_even_refresh_asked), and on a first start whose display does not take it the frame rate becomes the
+// answer or the presents' proof, g_refresh_kind): where the display has an even rate of its own (g_even_refresh_hz;
+// Android's activity asks for it, DisplayRate.modeFor) it is given a while to take it, and on a first start whose display does not take it the frame rate becomes the
 // display's own (first_start.h EvenRate). That is saved as the first start's height is: the player's setting then, shown on
 // the menu and theirs to change. A rate the player chose before (config.ini) is never changed.
 void RenderCore::choose_even_first_rate() {
@@ -1169,7 +1169,6 @@ void RenderCore::choose_even_first_rate() {
     const double even_hz = g_even_refresh_hz.load(std::memory_order_relaxed);
     if (!galaxy::ordinary_start() || galaxy::bench::running() || (!first && !(even_hz > 1.0))) {
         even_rate_done_ = true;
-        g_even_refresh_asked.store(false, std::memory_order_relaxed);
         return;
     }
     const double hz = renderer_.display_refresh_hz();
@@ -1181,7 +1180,6 @@ void RenderCore::choose_even_first_rate() {
          .even_hz = even_hz, .now_ns = galaxy::qpc_to_ns(galaxy::qpc_now())},
         calibration_.stage != 0u, [](const RenderConfig& chosen) { set_render_config(chosen); },
         [] { (void)save_render_config_to_file(); });
-    g_even_refresh_asked.store(even_rate_.asking(), std::memory_order_relaxed);
     if (even_rate_.asking() && !was_asking) {
         std::fprintf(stderr, "[display] %.2f Hz, a fixed refresh 60 is uneven on: %.2f asked for\n", hz, even_hz);
     } else if (was_asking && !even_rate_.asking()) {

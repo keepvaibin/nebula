@@ -40,7 +40,28 @@ final class FrameRates {
         return refreshes >= 1 && Math.abs(refreshes * stepRate / displayRate - 1.0f) <= 0.002f;
     }
 
-    /** The game's own frames: each step shown as it is; the display mode is left to the system. */
+    /**
+     * The refresh rate whose display mode a frame-rate setting asks for, of the panel's rates at its resolution; 0: none,
+     * the system chooses. The game's own frames take the slowest rate that shows each step evenly (60 on a 60/120 Hz
+     * panel) and hold the panel there: left to the system, a variable-rate panel went from 60 to 120 and back every
+     * second. A panel with no even rate is left alone. Other rates take the slowest rate that shows them, and 0 (the
+     * display's own) or a rate above every one the fastest.
+     */
+    static float modeRate(float[] rates, float maxFps, float stepRate) {
+        final boolean own = own(maxFps, stepRate);
+        float fastest = 0.0f;
+        float best = 0.0f;
+        for (final float rate : rates) {
+            fastest = Math.max(fastest, rate);
+            final boolean shows = own ? even(rate, stepRate) : maxFps > 0.0f && rate + 0.5f >= maxFps;
+            if (shows && (best == 0.0f || rate < best)) {
+                best = rate;
+            }
+        }
+        return best != 0.0f || own ? best : fastest;
+    }
+
+    /** The game's own frames: each step shown as it is. */
     static boolean own(float maxFps, float stepRate) {
         return maxFps > 0.0f && maxFps <= stepRate + OWN_RATE_ALLOWANCE;
     }

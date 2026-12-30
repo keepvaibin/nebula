@@ -12,8 +12,7 @@ public final class DisplayRate {
     private DisplayRate() {}
 
     /**
-     * The fastest mode. Any rate: interpolated pictures are timed by their moments on the display's vsyncs, and the
-     * game's own 30 or 60 frames leave the mode to the system (the surface's fixed-source vote).
+     * The fastest mode. Any rate: interpolated pictures are timed by their moments on the display's vsyncs.
      */
     public static Display.Mode fastestMode(Display display) {
         final Display.Mode current = display.getMode();
@@ -41,26 +40,22 @@ public final class DisplayRate {
         return best;
     }
 
-    /**
-     * The mode for a frame rate: the slowest that shows it (at or above it), or the fastest for 0 (the display's own
-     * rate) and for a rate above every mode.
-     */
-    public static Display.Mode modeFor(Display display, float frameRate) {
-        final Display.Mode fastest = fastestMode(display);
-        if (frameRate <= 0.0f) {
-            return fastest;
-        }
+    /** The mode for a frame-rate setting (FrameRates.modeRate), or null to leave the mode to the system. */
+    public static Display.Mode modeFor(Display display, float frameRate, float stepRate) {
         final Display.Mode current = display.getMode();
-        Display.Mode best = null;
-        for (final Display.Mode mode : display.getSupportedModes()) {
-            if (mode.getPhysicalWidth() != current.getPhysicalWidth() ||
-                mode.getPhysicalHeight() != current.getPhysicalHeight() || mode.getRefreshRate() + 0.5f < frameRate) {
-                continue;
-            }
-            if (best == null || mode.getRefreshRate() < best.getRefreshRate()) {
-                best = mode;
+        final Display.Mode[] modes = display.getSupportedModes();
+        final float[] rates = new float[modes.length];
+        for (int i = 0; i < modes.length; i++) {
+            final boolean sameSize = modes[i].getPhysicalWidth() == current.getPhysicalWidth() &&
+                modes[i].getPhysicalHeight() == current.getPhysicalHeight();
+            rates[i] = sameSize ? modes[i].getRefreshRate() : 0.0f;
+        }
+        final float rate = FrameRates.modeRate(rates, frameRate, stepRate);
+        for (int i = 0; i < modes.length; i++) {
+            if (rate > 0.0f && rates[i] == rate) {
+                return modes[i];
             }
         }
-        return best != null ? best : fastest;
+        return null;
     }
 }

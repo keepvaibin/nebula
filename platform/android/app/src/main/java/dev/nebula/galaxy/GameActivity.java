@@ -117,7 +117,6 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     static native void nativeDeviceMotion(int type, long timeNs, float x, float y, float z);
     static native void nativePanelRate(float hz, float evenHz);
     static native void nativeCutouts(int[] sides);
-    static native boolean nativeEvenRefreshAsked();
     static native float nativeStepRate();
     static native void nativeDisplayVaries(int sdk, boolean hasArrSupport);
     static native void nativePlatformOffers(int gameMode, boolean powerKnown, boolean sustainedSupported);
@@ -240,18 +239,16 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     }
 
     // The display mode for a frame-rate setting (max_fps; 0: the display's own; infinite: unlimited, the fastest
-    // mode). Interpolated rates take the mode that
-    // shows them (DisplayRate.modeFor): without the request most variable-rate panels hold the game at 60 Hz. The
-    // game's own frames (FrameRates.own: up to the step rate) leave the mode to the system, unless the game has seen it
-    // stay at a rate that shows them unevenly (nativeEvenRefreshAsked): then the slowest even mode is asked for.
+    // mode), by FrameRates.modeRate. Interpolated rates take the mode that shows them: without the request most
+    // variable-rate panels hold the game at 60 Hz. The game's own frames (up to the step rate) take the slowest even
+    // mode, so the panel does not go between its rates in play. The window keeps the request through the background
+    // and a new surface; a change of the display itself asks again (displayListener).
     private void applyDisplayRate(float maxFps) {
         final Display display = windowDisplay();
         if (display == null) {
             return;
         }
-        final boolean own = FrameRates.own(maxFps, nativeStepRate());
-        final Display.Mode mode = !own ? DisplayRate.modeFor(display, maxFps)
-            : nativeEvenRefreshAsked() ? DisplayRate.evenMode(display, nativeStepRate()) : null;
+        final Display.Mode mode = DisplayRate.modeFor(display, maxFps, nativeStepRate());
         final int wanted = mode != null ? mode.getModeId() : 0;
         final WindowManager.LayoutParams attributes = getWindow().getAttributes();
         if (attributes.preferredDisplayModeId == wanted) {
@@ -378,6 +375,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             final Display display = windowDisplay();
             if (display != null && display.getDisplayId() == displayId) {
                 reportPanelRate();
+                // Another screen (a foldable) or resolution has its own mode ids; the same one asks nothing new.
+                applyDisplayRate(nativeWantedFrameRate());
             }
         }
     };

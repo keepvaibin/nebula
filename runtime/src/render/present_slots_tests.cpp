@@ -974,7 +974,135 @@ void check_unreached() {
     check("play after it", play(20, 0, false), 1, 3u);
 }
 
+namespace {
+
+// Android, VSync off (its default) at the game's own 60 a second, as a phone's log had it: each step starts on a vsync,
+// its render thread wakes 3 to 6 ms late and the GPU takes 8.4 to 13 ms, so a picture is ready 13 to 20 ms after its
+// step. The panel refreshes at 60 Hz, at 120 Hz, or goes between the two every second. The swap chain is the one
+// queues_own_frames chooses: FIFO with each picture asking its slot, else MAILBOX, which asks none. The times between
+// the pictures shown, after ten seconds, are what a player sees.
+struct OwnPlay {
+    double low_fps = 0.0;    // the 1 % low of the pictures shown: the slowest hundredth's average
+    double delay_ms = 0.0;   // a step's start to its picture shown, on average
+    double asked_off = 0.0;  // the furthest two asked times in a row were from a game step apart, ms
+};
+
+enum class Panel { Sixty, OneTwenty, Flipping };
+
+OwnPlay play_own_frames(Panel panel, bool fifo) {
+    constexpr std::int64_t kBase = 1'000'000'000;
+    constexpr std::int64_t kFine = 8'333'333;  // the 120 Hz grid; 60 Hz is every second vsync of it
+    constexpr std::int64_t kStep = 2 * kFine;
+    const auto vsync_at = [&](std::int64_t t) {
+        if (panel == Panel::Sixty) return kStep;
+        if (panel == Panel::OneTwenty) return kFine;
+        return ((t - kBase) / 1'000'000'000) % 2 == 0 ? kFine : kStep;
+    };
+    // The first refresh at or after `t`.
+    const auto refresh_from = [&](std::int64_t t) {
+        std::int64_t v = kBase + (t - kBase + kFine - 1) / kFine * kFine;
+        while ((v - kBase) % vsync_at(v) != 0) v += kFine;
+        return v;
+    };
+    struct Present {
+        std::int64_t start, requested, ready, actual, reference, vsync;
+    };
+    Random random;
+    PresentSlots slots;
+    std::vector<Present> made;
+    std::int64_t shown_last = 0, asked_last = 0;
+    OwnPlay out;
+    constexpr unsigned kSteps = 60u * 60u;
+    for (unsigned i = 0; i < kSteps; ++i) {
+        const std::int64_t start = kBase + static_cast<std::int64_t>(i) * kStep;
+        const auto wake = static_cast<std::int64_t>(3e6 + random.next() * 3e6);
+        const auto gpu = static_cast<std::int64_t>(8.4e6 + random.next() * 4.6e6);
+        Present p{start, 0, start + wake + kCpuNs + gpu, 0, 0, vsync_at(start)};
+        if (fifo) {
+            PresentClock clock;
+            clock.frame_start = start;
+            clock.period = kStep;
+            clock.step = kStep;
+            clock.vsync = p.vsync;
+            clock.images = 4u;
+            p.requested = slots.place(clock);
+            p.reference = slots.reference();
+            const std::int64_t desired = PresentSlots::asked_time(p.requested, p.vsync);
+            if (asked_last != 0 && i > 600u) {
+                out.asked_off = std::max(out.asked_off, std::abs(static_cast<double>(desired - asked_last - kStep)) / 1e6);
+            }
+            asked_last = desired;
+            // In order, from its asked time, once ready by the latch, a refresh each.
+            p.actual = refresh_from(std::max({desired, p.ready + kLatchNs, shown_last + 1}));
+            shown_last = p.actual;
+        } else {
+            p.actual = refresh_from(p.ready + kLatchNs);
+        }
+        made.push_back(p);
+        // The past presentation times, a few presents late, as display timing gives them.
+        if (fifo && made.size() > kFeedbackLag) {
+            const Present& q = made[made.size() - 1u - kFeedbackLag];
+            const Told t = told(q.actual, q.ready, kLatchNs, q.vsync);
+            slots.allow(i < 120u, false);  // a load, then play: the depth holds
+            slots.observe(q.requested, t.earliest, q.actual, PresentSlots::need_of(t.earliest, t.margin, q.reference), kStep,
+                          q.vsync / 2);
+        }
+    }
+    // MAILBOX shows the newest picture ready at each refresh: a picture the next one replaces in time is never seen.
+    std::vector<double> gaps;
+    double delay = 0.0;
+    std::int64_t last = 0;
+    for (std::size_t i = 600u; i < made.size(); ++i) {
+        if (!fifo && i + 1u < made.size() && made[i + 1u].actual == made[i].actual) continue;
+        if (last != 0) gaps.push_back(static_cast<double>(made[i].actual - last) / 1e6);
+        last = made[i].actual;
+        delay += static_cast<double>(made[i].actual - made[i].start) / 1e6;
+    }
+    std::sort(gaps.begin(), gaps.end(), [](double a, double b) { return a > b; });
+    const std::size_t slow = std::max<std::size_t>(1u, gaps.size() / 100u);
+    double sum = 0.0;
+    for (std::size_t i = 0; i < slow; ++i) sum += gaps[i];
+    out.low_fps = 1000.0 / (sum / static_cast<double>(slow));
+    out.delay_ms = delay / static_cast<double>(gaps.size() + 1u);
+    return out;
+}
+
+void check_own_frames_android() {
+    static_assert(queues_own_frames(false, 60.0, true, 120.0) && queues_own_frames(false, 30.0, true, 60.0) &&
+                  queues_own_frames(false, 60.0, true, 0.0) && queues_own_frames(false, 60.0, true, 59.0));
+    static_assert(!queues_own_frames(true, 60.0, true, 120.0), "VSync on is FIFO already");
+    static_assert(!queues_own_frames(false, 120.0, true, 120.0) && !queues_own_frames(false, 0.0, true, 120.0),
+                  "in-between pictures keep MAILBOX's newest");
+    static_assert(!queues_own_frames(false, 60.0, false, 120.0), "no present's time to ask: as before");
+    static_assert(!queues_own_frames(false, 60.0, true, 48.0), "a display slower than the game never queues it");
+    const Panel panels[] = {Panel::Sixty, Panel::OneTwenty, Panel::Flipping};
+    const char* const names[] = {"60 Hz", "120 Hz", "60 and 120 Hz by turns"};
+    for (std::size_t i = 0; i < 3u; ++i) {
+        const double hz = panels[i] == Panel::Sixty ? 60.0 : 120.0;
+        const OwnPlay chosen = play_own_frames(panels[i], queues_own_frames(false, 60.0, true, hz));
+        const OwnPlay newest = play_own_frames(panels[i], false);
+        std::printf("own frames, %s: 1%% low %.1f FPS, delay %.1f ms (MAILBOX: %.1f FPS, %.1f ms); asked times off a step by "
+                    "%.2f ms at most\n",
+                    names[i], chosen.low_fps, chosen.delay_ms, newest.low_fps, newest.delay_ms, chosen.asked_off);
+        if (chosen.low_fps < 58.0) {
+            std::printf("FAIL: the game's own frames under 58 FPS at the 1 %% low on %s: %.1f\n", names[i], chosen.low_fps);
+            ++failures;
+        }
+        if (chosen.asked_off > 0.01) {
+            std::printf("FAIL: the asked times not a game step apart on %s: off by %.2f ms\n", names[i], chosen.asked_off);
+            ++failures;
+        }
+        if (newest.low_fps >= 58.0) {
+            std::printf("FAIL: this load does not show MAILBOX's unevenness on %s: %.1f FPS\n", names[i], newest.low_fps);
+            ++failures;
+        }
+    }
+}
+
+}  // namespace
+
 int main() {
+    check_own_frames_android();
     check_unreached();
     check_latency_pacer();
     check_slot_phase();

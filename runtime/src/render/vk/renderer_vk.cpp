@@ -1150,7 +1150,8 @@ bool RendererVk::create_swapchain() {
     // whatever was chosen (set before wants_vsync reads the settings).
     set_present_waits_for_refresh(!supported(VK_PRESENT_MODE_MAILBOX_KHR) && !supported(VK_PRESENT_MODE_IMMEDIATE_KHR));
     const bool vsync = wants_vsync();
-    const VkPresentModeKHR mode = vk::choose_present_mode(modes, vsync);
+    const bool own_queue = wants_own_queue();
+    const VkPresentModeKHR mode = own_queue ? VK_PRESENT_MODE_FIFO_KHR : vk::choose_present_mode(modes, vsync);
 
     // The image count, one rule on every platform from the surface's own limits: MAILBOX and IMMEDIATE take 3 (clamped to the
     // surface's minimum and maximum); FIFO the minimum plus one, and enough for the presents in flight where a present wait
@@ -1324,6 +1325,7 @@ bool RendererVk::create_swapchain() {
     swapchain_.copyable = (info.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0u;
     swapchain_.mode = mode;
     swapchain_.vsync = vsync;
+    swapchain_.own_queue = own_queue;
     swapchain_.relaxed = relaxed;
     swapchain_.ids2 = !amd && timing_stage != 0u;
     swapchain_.timed = false;
@@ -1435,7 +1437,8 @@ bool RendererVk::create_swapchain() {
                        : offer == VK_PRESENT_MODE_FIFO_RELAXED_KHR ? " PRESENT_MODE_FIFO_RELAXED"
                                                                    : " other";
         }
-        const bool waits = (context.present_wait() || swapchain_.ids2) && mode == VK_PRESENT_MODE_FIFO_KHR && !amd;
+        const bool waits =
+            (context.present_wait() || swapchain_.ids2) && mode == VK_PRESENT_MODE_FIFO_KHR && !own_queue && !amd;
         std::fprintf(stderr, "[vk] swap chain: %u images, %s (offered:%s); late frames %s; frame latency by %s\n", count, name,
                      offered.c_str(), relaxed ? "present as FIFO_RELAXED" : "wait for the next refresh",
                      waits ? (swapchain_.ask_time
@@ -2680,6 +2683,18 @@ std::FILE* present_records() {
 
 }  // namespace
 
+bool RendererVk::wants_own_queue() const {
+#if defined(__ANDROID__)
+    const vk::Context& context = vk::Context::get();
+    return !fsr_generation_wanted() && !frame_generation_running() &&
+           queues_own_frames(wants_vsync(), get_render_config().max_fps,
+                             context.display_timing() || (context.present_at_time() && !present_timing_refused_),
+                             display_refresh_hz_);
+#else
+    return false;
+#endif
+}
+
 bool RendererVk::present_timing_open() const noexcept {
     return swapchain_.timed && window_shown_ && !frame_generation_running() && swapchain_.timing_outstanding < 31u;
 }
@@ -2687,7 +2702,7 @@ bool RendererVk::present_timing_open() const noexcept {
 unsigned RendererVk::present_queue() const noexcept {
     const vk::Context& context = vk::Context::get();
     const bool waits = (context.present_wait() || swapchain_.ids2) && swapchain_.mode == VK_PRESENT_MODE_FIFO_KHR &&
-                       !swapchain_fsr_ && !frame_generation_running();
+                       !swapchain_.own_queue && !swapchain_fsr_ && !frame_generation_running();
     return present_timing_open() && !swapchain_.ask_time && waits ? 1u : 0u;
 }
 
@@ -2770,7 +2785,9 @@ void RendererVk::present_swapchain_image() {
     // was drawn for. The proof hears a present shown by present wait or present timing's reports; with neither it never
     // runs. Nor where its probe rate would hold the game's steps back (probe_keeps_steps).
     refresh_probe_hz_ = refresh_answer_.probe(
-        true, swapchain_.mode == VK_PRESENT_MODE_FIFO_KHR && !swapchain_fsr_ && !frame_generation_running(),
+        true,
+        swapchain_.mode == VK_PRESENT_MODE_FIFO_KHR && !swapchain_.own_queue && !swapchain_fsr_ &&
+            !frame_generation_running(),
         (context.present_wait() || swapchain_.ids2 || swapchain_.timed) &&
             probe_keeps_steps(display_refresh_hz_, static_cast<double>(kGameStepsPerSecond)));
     const float paced_fps = paced_proof_rate(
@@ -2816,8 +2833,9 @@ void RendererVk::present_swapchain_image() {
     // flight, as Direct3D's frame latency object of one (R-009: with no model a picture queued behind another stayed so,
     // every picture of 240 a second a refresh later, 23.2 ms; with the model and a wait for the one before the last,
     // half of the 120 a second's in-between pictures were left out).
+    // Not on the own queue (VSync off, above): the slots bound it, and a wait would hold the render thread as no VSync does.
     const bool ids = (context.present_wait() || swapchain_.ids2) && swapchain_.mode == VK_PRESENT_MODE_FIFO_KHR &&
-                     !swapchain_fsr_ && !frame_generation_running();
+                     !swapchain_.own_queue && !swapchain_fsr_ && !frame_generation_running();
     // The picture's moment (set_present_moment), for this present only.
     const std::int64_t moment = present_moment_;
     present_moment_ = 0;
@@ -2953,7 +2971,9 @@ void RendererVk::present_swapchain_image() {
         // --diagnostics present-plain (G10.12's A/B): no asked time, so the platform takes the picture as plain FIFO (an
         // automatic timestamp: one picture a refresh, shown at the first after it is ready); the id is still recorded.
         present_time.desiredPresentTime =
-            ::galaxy::diagnosing(::galaxy::kDiagnosePresentPlain) ? 0u : static_cast<std::uint64_t>(slot - vsync / 2);
+            ::galaxy::diagnosing(::galaxy::kDiagnosePresentPlain)
+                ? 0u
+                : static_cast<std::uint64_t>(PresentSlots::asked_time(slot, vsync));
         const auto at = present_time.presentID % timing.requested.size();
         timing.requested[at] = slot;
         timing.called[at] = now;
@@ -3162,8 +3182,10 @@ void RendererVk::present_swapchain_image() {
     if (swapchain_.timed && swapchain_.timing_outstanding != 0u) {
         report_present_times();
     }
-    // Android keeps only the last few frames' timings: read them often (where its display timing is the one in use).
-    if (context.display_timing() && !swapchain_.ask_time &&
+    // Android keeps only the last few frames' timings: read them often (where its display timing is the one in use; not
+    // on a MAILBOX swap chain, whose presents ask no time: read there, the loader's refresh cycle, an LTPO panel's 4.167
+    // ms base tick, became the period the pictures were judged by, with no picture ever matched).
+    if (display_timing_open() &&
         (present_timing_.next_id % 4u == 0u || ::galaxy::diagnosing(::galaxy::kDiagnoseTimingEvery))) {
         report_present_timing();
     }
@@ -3320,6 +3342,11 @@ void RendererVk::report_present_times() {
             swapchain_.refresh_qpc = varies ? 0
                                             : static_cast<std::int64_t>(static_cast<double>(timing.refreshDuration) *
                                                                         static_cast<double>(galaxy::qpc_frequency()) / 1e9);
+#if defined(__ANDROID__)
+            if (std::int64_t vblank = 0, system = 0; swapchain_.refresh_qpc > 0 && vblank_grid(vblank, system)) {
+                swapchain_.refresh_qpc = vk::display_refresh_qpc(swapchain_.refresh_qpc, system);
+            }
+#endif
             // Once for each change: what the driver says of the display (a tester's log names the refresh it paced to).
             std::fprintf(stderr, "[vulkan] present timing: refreshDuration %llu ns, refreshInterval %llu ns: %s\n",
                          static_cast<unsigned long long>(timing.refreshDuration),
@@ -3378,6 +3405,20 @@ void RendererVk::refuse_present_timing() {
     // no longer asked or read, and no picture asks its time by them.
     swapchain_.timed = false;
     swapchain_.ask_time = false;
+    swapchain_.refresh_qpc = 0;
+    swapchain_.refresh_kind = RefreshKind::kUnknown;
+    swapchain_.shortest_s = 0.0;
+    swapchain_.timing_properties_counter = ~std::uint64_t{0};
+    swapchain_.timing_outstanding = 0u;
+    swapchain_.calibration_local = 0u;
+    swapchain_.calibration_qpc = 0;
+    // Display timing starts from nothing on this swap chain; its ids go on rising.
+    const std::uint32_t next_id = present_timing_.next_id;
+    present_timing_ = PresentTiming{};
+    present_timing_.next_id = next_id;
+    untimed_presents_ = 0u;
+    // The display asked again: the answer it gave the refresh question came with the refused reports.
+    g_display_recheck.store(true, std::memory_order_release);
     display_model_.reset();
     galaxy::pacing::reports_refused();  // the moments and period it gave so far were on another clock
     const DisplayReports next = choose_display_reports(false, vk::Context::get().display_timing(), true);
@@ -3406,6 +3447,12 @@ void RendererVk::report_present_timing() {
     if (vkGetPastPresentationTimingGOOGLE(device, swapchain_.handle, &count, past.data()) < VK_SUCCESS) {
         return;
     }
+    // The display's interval: the system's vsync period (read again at a mode change) before the driver's cycle duration,
+    // which is read once a swap chain and may be a base tick (present_refresh.h).
+    std::int64_t vblank = 0, system_period = 0;
+    if (!vblank_grid(vblank, system_period)) {
+        system_period = timing.vsync_ns;
+    }
     const std::int64_t half_vsync = (timing.vsync_ns != 0 ? timing.vsync_ns : kGameStepNs / 2) / 2;
     // The depth's moments (PresentDepth): it moves only while the screen is covered or a scene loads; a refresh-rate change
     // or a stage load leaves the late pictures of the next 2 s out. qpc_now() is CLOCK_MONOTONIC nanoseconds off Windows,
@@ -3433,10 +3480,9 @@ void RendererVk::report_present_timing() {
         }
         timing.reported_id = std::max(timing.reported_id, past[i].presentID);
         if (!swapchain_.timed) {  // present timing's reports, where it is there, are the recorder's
-            // The display clock's refresh (the vsync the presents are placed on, read again at a mode change) before the
-            // driver's cycle duration, which is read once a swap chain and is not the panel's: Android's loader gave 33.33 ms
-            // on a 120 Hz panel (P-335; "driver refresh" in the [present-timing] line).
-            galaxy::pacing::displayed(past[i].presentID, actual, timing.vsync_ns != 0 ? timing.vsync_ns : timing.refresh_ns);
+            // By the system's period, not the loader's cycle duration, which is not the panel's: 33.33 ms on a 120 Hz panel
+            // (P-335), 4.167 ms on a 240 Hz LTPO one ("driver refresh" in the [present-timing] line).
+            galaxy::pacing::displayed(past[i].presentID, actual, system_period > 0 ? system_period : timing.refresh_ns);
         }
         const auto at = past[i].presentID % timing.requested.size();
         const bool identified = timing.requested_id[at] == past[i].presentID;
@@ -3921,7 +3967,8 @@ void RendererVk::follow_window_and_resize() {
     if (get_render_config().frame_generation != 2u) {
         fsr_swapchain_refused_ = false;
     }
-    if (wants_vsync() != swapchain_.vsync || fsr_generation_wanted() != swapchain_fsr_) {
+    if (wants_vsync() != swapchain_.vsync || wants_own_queue() != swapchain_.own_queue ||
+        fsr_generation_wanted() != swapchain_fsr_) {
         swapchain_dirty_ = true;
     }
     bool monitor_moved = false;

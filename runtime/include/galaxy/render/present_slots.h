@@ -12,6 +12,8 @@
 // frame's on the game's frame grid (host_window::present_grid), a pipeline depth after the latest frame start. A
 // picture not ready by its slot is shown at the next vsync; the slots after it keep their places.
 
+#include "galaxy/game_step.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -32,6 +34,18 @@ enum class SwapQueue : std::uint8_t {
 // the misses, more thrown away, down to a few shown a second and pauses of seconds.
 [[nodiscard]] constexpr bool presents_timed(SwapQueue queue) noexcept {
     return queue == SwapQueue::EveryPicture;
+}
+
+// Android, VSync off: its surfaces do not tear, so the swap chain is MAILBOX, whose presents ask no time, and each
+// picture shows at whatever refresh follows its present: with the render thread waking a few milliseconds early or late,
+// one game frame stayed one refresh and the next three. At the game's own rate (`max_fps` up to the step rate) such a
+// swap chain is made FIFO instead and each picture asks its slot (`slot_timing`: the device takes a present's time, by
+// either extension). Not for in-between pictures or an unlimited rate, where MAILBOX's newest picture is the point, nor
+// on a display slower than the game (a battery saver's 30 or 48 Hz), where a FIFO queue would hold the game back.
+// `refresh_hz` 0: not known yet.
+[[nodiscard]] constexpr bool queues_own_frames(bool vsync, double max_fps, bool slot_timing, double refresh_hz) noexcept {
+    return !vsync && slot_timing && galaxy::own_frame_rate(max_fps) &&
+           (refresh_hz <= 1.0 || refresh_hz >= galaxy::kGameStepRate - 1.0);
 }
 
 // Interpolated pictures on the display's refreshes wherever every picture shows whole from a refresh on. A slot clock
@@ -213,6 +227,14 @@ class PresentSlots {
 public:
     // The pipeline depth's bounds: at least the GPU's work and the compositor's latch, at most four frame periods.
     static constexpr std::int64_t kLeastDepthNs = 12'000'000;
+    // The time a present asks for (VkPresentTimeGOOGLE::desiredPresentTime) to be shown at `slot`: a picture is shown at
+    // the first refresh at or after it, so half a refresh before the slot, and never more than half a 120 Hz one: the
+    // refresh stated when it was asked may not be the one in use when it is shown (a panel that goes from 120 to 60 Hz
+    // and back), and 8.3 ms before a slot was the refresh before it at 120 Hz.
+    static constexpr std::int64_t kAskAheadNs = 4'166'667;
+    [[nodiscard]] static constexpr std::int64_t asked_time(std::int64_t slot, std::int64_t vsync) noexcept {
+        return slot - (vsync / 2 < kAskAheadNs ? vsync / 2 : kAskAheadNs);
+    }
 
     // The slot (the vsync the picture asks to show at) of the next present.
     [[nodiscard]] std::int64_t place(const PresentClock& clock) noexcept;

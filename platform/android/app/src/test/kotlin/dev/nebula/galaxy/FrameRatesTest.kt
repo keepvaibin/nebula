@@ -57,6 +57,28 @@ class FrameRatesTest {
     }
 
     @Test
+    fun theGamesOwnRateHoldsTheSlowestEvenMode() {
+        val ltpo = floatArrayOf(1.0f, 10.0f, 30.0f, 60.000004f, 120.00001f)
+        assertEquals(60.000004f, FrameRates.modeRate(ltpo, 60.0f, 60.0f))
+        assertEquals(60.000004f, FrameRates.modeRate(ltpo, 30.0f, 60.0f))
+        // The order of the modes and another resolution's (given as 0) do not matter.
+        assertEquals(60.0f, FrameRates.modeRate(floatArrayOf(120.0f, 0.0f, 60.0f, 90.0f), 60.0f, 60.0f))
+        // No 60 Hz mode: the next even one. None even at all: the system's choice.
+        assertEquals(120.0f, FrameRates.modeRate(floatArrayOf(90.0f, 120.0f), 60.0f, 60.0f))
+        assertEquals(0.0f, FrameRates.modeRate(floatArrayOf(90.0f, 144.0f), 60.0f, 60.0f))
+    }
+
+    @Test
+    fun otherRatesTakeTheModeThatShowsThem() {
+        val panel = floatArrayOf(60.0f, 90.0f, 120.0f)
+        assertEquals(90.0f, FrameRates.modeRate(panel, 90.0f, 60.0f))
+        assertEquals(120.0f, FrameRates.modeRate(panel, 120.0f, 60.0f))
+        assertEquals(120.0f, FrameRates.modeRate(panel, 144.0f, 60.0f))
+        assertEquals(120.0f, FrameRates.modeRate(panel, 0.0f, 60.0f))
+        assertEquals(120.0f, FrameRates.modeRate(panel, Float.POSITIVE_INFINITY, 60.0f))
+    }
+
+    @Test
     fun theActivityHasNoLiteralRate() {
         // savedFrameRate and applyDisplayRate read the step rate from the library, never a 60 or 61 of their own.
         val source = File("src/main/java/dev/nebula/galaxy/GameActivity.java").readText()
