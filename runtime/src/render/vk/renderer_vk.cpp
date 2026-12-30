@@ -2618,6 +2618,10 @@ void RendererVk::report_window() {
 VkResult RendererVk::wait_for_present(std::uint64_t id, std::uint64_t timeout_ns) {
     timeout_ns = std::min<std::uint64_t>(timeout_ns, 100'000'000ull);
     const vk::Context& context = vk::Context::get();
+    // The display's time, as the wait for Direct3D's frame latency object is: counted as the step's own work it made every
+    // step longer than its budget, so the step clock never followed the refreshes (host_main.cpp next_frame_start) and a
+    // picture waited up to a refresh more.
+    const DisplayWait waits;
     if (swapchain_.ids2) {
         VkPresentWait2InfoKHR wait{VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR};
         wait.presentId = id;
