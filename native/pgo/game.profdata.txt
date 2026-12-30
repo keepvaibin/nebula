@@ -1,10 +1,10 @@
 The game's profile (tools/gate/pgo.py make): the tour's stops on Direct3D 12, fixed steps, with the rows module (smg_game);
 merged with the counts of the plain module (smg_game_plain, the players' start) over the in-game benchmark.
-commit: 2f6c801c89
-made: 2026-12-29
+commit: 4981997a16
+made: 2026-12-30
 llvm: clang version 22.1.6 (https://github.com/llvm/llvm-project fc4aad7b5db3fff421df9a9637605b9ca5667881)
 starts counted: 103
 tour: 102 of 102 stops played to their end; the last picture of 034-FloaterOtaKingGalaxy-1 is black (Mario has just lost a life), as in 2.0.0;
 benchmark: 15 stages (complete)
-tree: blink
-build: D:/NebulaWork/v203/pgo/build
+tree: D:/NebulaWork/v203/main
+build: D:/NebulaWork/v203/pgo2/build
