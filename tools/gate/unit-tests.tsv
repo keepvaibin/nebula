@@ -29,6 +29,7 @@ unit/windows	galaxy_buffer_guard_tests
 unit/windows	galaxy_busy_window_tests
 unit/windows	galaxy_capture_handover_tests
 unit/windows	galaxy_capture_removals_tests
+unit/windows	galaxy_card_grid_tests
 unit/windows	galaxy_clean_pictures_tests
 unit/windows	galaxy_co_star_tests
 unit/windows	galaxy_colour_assist_tests
@@ -50,7 +51,11 @@ unit/windows	galaxy_dev_tools_tests
 unit/windows	galaxy_device_presence_tests
 unit/windows	galaxy_diag_report_tests
 unit/windows	galaxy_discord_presence_tests
+unit/windows	galaxy_display_apple_shape_tests
+unit/windows	galaxy_display_budget_tests
+unit/windows	galaxy_display_outputs_tests
 unit/windows	galaxy_display_rate_tests
+unit/windows	galaxy_display_windows_tests
 unit/windows	galaxy_fast_build_tests
 unit/windows	galaxy_ffx_memory_type_tests
 unit/windows	galaxy_file_moves_check
@@ -113,6 +118,7 @@ unit/windows	galaxy_mod_check_tests
 unit/windows	galaxy_mod_consent_tests
 unit/windows	galaxy_mod_post_tests
 unit/windows	galaxy_mod_reload_tests
+unit/windows	galaxy_mod_shader_build_tests
 unit/windows	galaxy_mod_shaders_tests
 unit/windows	galaxy_mod_support_tests
 unit/windows	galaxy_model_sections_tests

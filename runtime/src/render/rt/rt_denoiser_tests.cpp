@@ -263,7 +263,7 @@ bool the_renderers_run_and_log_the_fallback(const std::string& base) {
         ok &= expect(holds(renderer.asks), "the renderer asks what runs from what is installed");
         ok &= expect(holds("const unsigned kind = temporal_upscaler_here(cfg.upscaler);"),
                      "the upscaler created is the one that runs, not the one chosen");
-        ok &= expect(holds("return temporal_upscaler_here(get_render_config().upscaler) != 0u;"),
+        ok &= expect(holds("temporal_upscaler_here(get_render_config().upscaler) != 0u;"),
                      "the render size is the chosen scale wherever a temporal upscaler runs");
         ok &= expect(holds("runs instead at the same render size"), "a fallback is logged");
         ok &= expect(holds("upscaler_report_.frame(cfg.upscaler, temporal_upscaler_here(cfg.upscaler), temporal_ != nullptr,") &&

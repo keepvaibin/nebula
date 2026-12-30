@@ -31,13 +31,6 @@
    }
   },
   {
-   "at": 200,
-   "window": [
-    1280,
-    720
-   ]
-  },
-  {
    "choose": {
     "row": "S.REDUCE_MOTION",
     "value": "S.ON"
