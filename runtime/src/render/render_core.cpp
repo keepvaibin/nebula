@@ -1943,9 +1943,13 @@ void RenderCore::render_loop() {
         // resources stay as they are, so a return costs no rebuild.
         // A window in sight but not in front is shown as one in front, in-between pictures and all (PW4, render_api.h).
         const bool hidden = out_of_sight();
+        // A test's hidden run that photographs the pictures between two steps makes them.
+        const bool between_kept = (galaxy::extensions::flags() & NEBULA_EXT_IN_BETWEEN) != 0u;
         if (hidden) {
             try {
-                end_interp_sequences();
+                if (!between_kept) {
+                    end_interp_sequences();
+                }
                 const std::int64_t now = galaxy::qpc_now();
                 if (renderer_.occluded() && now >= occlusion_probe_due_qpc_) {
                     occlusion_probe_due_qpc_ = now + galaxy::qpc_frequency() / 10;
@@ -1964,7 +1968,7 @@ void RenderCore::render_loop() {
         {
             std::unique_lock<std::mutex> lock(queue_mutex_);
             // Draining for a stop, out of sight or behind another window: queued frames present without generated frames.
-            interp_stopping_ = stop_render_thread_ || hidden;
+            interp_stopping_ = stop_render_thread_ || (hidden && !between_kept);
             // A native overlay over a game showing no interpolated frames (the HOME Menu's paused game draws no 3D
             // scene): the latest frame again at each display slot, so the overlay keeps the rate play had instead of the
             // game's 60 Hz frame rate.
@@ -3021,6 +3025,16 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         // step's. Without them the step's own picture is presented from the take, so its refresh is missed by the take.
         record_step_work(chunk.list_step_qpc, schedule_.configured() != 0u && chunk.list_asked_qpc != 0 ? chunk.list_asked_qpc
                                                                                                        : galaxy::qpc_now());
+        constexpr std::uint32_t kFixedBetween = NEBULA_EXT_FIXED_STEPS | NEBULA_EXT_IN_BETWEEN;
+        if ((galaxy::extensions::flags() & kFixedBetween) == kFixedBetween) {
+            // A test's fixed steps have no real time to be between: each shows the picture half way to it, then its own.
+            render_generated_frame(0.5f);
+            interp_presenting_real_ = true;
+            render_generated_frame(1.0f);
+            interp_presenting_real_ = false;
+            (void)schedule_.supersede();
+            return;
+        }
         advance_interp_sequence(false);
         return;
     }

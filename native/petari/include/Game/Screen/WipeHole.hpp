@@ -11,7 +11,7 @@ namespace WipeHole {
 
     struct Shape {
         Rect mSquare;    // `cReach` radii each way
-        bool mHole;      // false: the hole is closed and the first of mBlack is the whole canvas
+        bool mHole;      // false: the hole is closed and mBlack covers the whole canvas
         Rect mBlack[4];  // left, right, below and above of it, each a little under the square
     };
 
@@ -27,16 +27,13 @@ namespace WipeHole {
         Shape out = {};
         const f32 farLeft = -halfWidth - cAside, farRight = halfWidth + cAside;
         const f32 farBottom = -halfHeight - cAside, farTop = halfHeight + cAside;
-        if (!(radius > 0.0f)) {
-            out.mBlack[0] = Rect{farLeft, farBottom, farRight, farTop};
-            out.mBlack[1] = Rect{halfWidth, farBottom, farRight, farTop};
-            out.mBlack[2] = Rect{farLeft, farBottom, farRight, -halfHeight};
-            out.mBlack[3] = Rect{farLeft, halfHeight, farRight, farTop};
-            return out;
+        // Closed, the sides lie over each other where the hole was: they come from where they stood a step before, so the
+        // picture between the last open step and the closed one is black too.
+        out.mHole = radius > 0.0f;
+        const f32 under = out.mHole ? radius * cUnder : -cAside;
+        if (out.mHole) {
+            out.mSquare = Rect{x - radius * cReach, y - radius * cReach, x + radius * cReach, y + radius * cReach};
         }
-        out.mHole = true;
-        out.mSquare = Rect{x - radius * cReach, y - radius * cReach, x + radius * cReach, y + radius * cReach};
-        const f32 under = radius * cUnder;
         const auto within = [](f32 value, f32 least, f32 most) { return value < least ? least : value > most ? most : value; };
         out.mBlack[0] = Rect{farLeft, farBottom, within(x - under, -halfWidth, farRight), farTop};
         out.mBlack[1] = Rect{within(x + under, farLeft, halfWidth), farBottom, farRight, farTop};

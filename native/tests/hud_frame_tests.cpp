@@ -158,13 +158,15 @@ namespace {
         bool covered = true;
         bool clear = true;
         bool drawn = true;
-        for (const f32 cx : {0.0f, -150.0f, 380.0f}) {
+        for (const f32 cx : {0.0f, -150.0f, 380.0f, 700.0f}) {
             const f32 cy = cx * 0.4f;
-            for (f32 radius = 900.0f; radius > 12.0f; radius -= 12.0f) {
+            for (f32 radius = 900.0f; radius > 0.0f; radius -= 12.0f) {
                 const WipeHole::Shape a = WipeHole::shape(cx, cy, radius, w, h);
                 const WipeHole::Shape b = WipeHole::shape(cx, cy, radius - 12.0f, w, h);
-                const f32 middle = radius - 6.0f;
-                const WipeHole::Rect square = halfWay(a.mSquare, b.mSquare);
+                // The last step closes: the square is drawn in only one of the two, so nothing of the picture shows between
+                // them but what the sides leave: no more than the last circle's own square.
+                const f32 middle = b.mHole ? radius - 6.0f : 0.0f;
+                const WipeHole::Rect square = b.mHole ? halfWay(a.mSquare, b.mSquare) : a.mSquare;
                 for (u32 i = 0; i < 4; i++) {
                     drawn &= a.mBlack[i].mRight > a.mBlack[i].mLeft && a.mBlack[i].mTop > a.mBlack[i].mBottom;
                 }

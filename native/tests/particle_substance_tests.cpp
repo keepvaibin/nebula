@@ -103,7 +103,7 @@ int main() {
     // The galaxy choice's puffs keep their paint: the launch star's white puff was brown by the dome's room light. Mario's
     // own dust there takes the light of the place.
     {
-        const ParticleSubstanceData dust = {0, ParticleSubstance::Kind_Dust};
+        const ParticleSubstanceData dust = {0, 0, ParticleSubstance::Kind_Dust, 0};
         const auto shared = [&](const char* pName) {
             const ParticleSubstance::Optics optics = ParticleSubstance::opticsOf(&dust);
             return ParticleSubstance::isGalaxyChoicePuff(ParticleSubstance::hashOf(pName)) ? ParticleSubstance::asPainted(optics).mScatter : optics.mScatter;

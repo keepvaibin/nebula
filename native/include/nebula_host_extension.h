@@ -148,6 +148,8 @@ enum {
     /* Every texture target pass makes its target again at the same size, as a size change does: a test of a target
        made again while frames are in flight (Direct3D 12, P-028). The pictures are the same as without it. */
     NEBULA_EXT_REMAKE_TARGETS = 1u << 4,
+    /* it keeps pictures between two steps of the game: a hidden run draws them too, as a window in sight does */
+    NEBULA_EXT_IN_BETWEEN = 1u << 5,
 };
 
 /* What the host offers. Any thread unless said. */

@@ -1909,6 +1909,10 @@ bool real_time() {
     return g.on && g.real_time;
 }
 
+bool takes_between() {
+    return std::any_of(g.steps.begin(), g.steps.end(), [](const Step& s) { return s.action == Action::Between; });
+}
+
 bool takes_pictures() {
     return std::any_of(g.steps.begin(), g.steps.end(), [](const Step& s) { return s.action == Action::Picture || s.action == Action::Between; });
 }

@@ -45,6 +45,7 @@ const void* service(const char* name, std::uint32_t major, std::uint32_t minor);
 [[nodiscard]] bool real_time();
 // Whether a step of the plan keeps a picture.
 [[nodiscard]] bool takes_pictures();
+bool takes_between();  // a step photographs a picture between two steps of the game
 // Game thread: the controller's motor strength at a change (the fact input.motor).
 void motor(std::uint8_t strength);
 // Game thread: the setup is not done yet (frame 0 not fixed), so a menu the boot hid stays hidden: the setup's save and
