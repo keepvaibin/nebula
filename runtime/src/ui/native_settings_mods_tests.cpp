@@ -91,8 +91,8 @@ bool button_of(const NativeSettingsView& v, const std::string& word, int& row, i
 void dump(const NativeSettingsView& v) {
     for (const auto& r : v.rows) std::fprintf(stderr, "  [%s] [%s]%s\n", r.label.c_str(), r.value.c_str(), r.buttons ? " buttons" : "");
 }
-// Selects the list row named `label` and presses DETAILS: its page. False when either is missing.
-bool open_page(const std::string& label) {
+// Selects the list row named `label` and presses `word` (DETAILS, SETTINGS) under the lists. False when either is missing.
+bool open_page(const std::string& label, const char* word = "DETAILS") {
     NativeSettingsView v = view();
     const int row = row_of(v, label);
     if (row < 0) return false;
@@ -100,7 +100,7 @@ bool open_page(const std::string& label) {
     v = view();
     int buttons = -1;
     int place = -1;
-    if (!button_of(v, "DETAILS", buttons, place)) return false;
+    if (!button_of(v, word, buttons, place)) return false;
     galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, buttons);
     galaxy::render::native_settings_input(NativeSettingsInput::Press, place);
     return true;
@@ -666,6 +666,54 @@ int heading_of(const NativeSettingsView& v, const std::string& label) {
     return -1;
 }
 
+// The Settings page's draft: a change waits for Apply, Back asks about it, Discard and Undo drop it.
+void settings_draft() {
+    using galaxy::render::NativeSettingsFooter;
+    using galaxy::render::NativeSettingsStatus;
+    const auto turn = [] {
+        const int row = row_of(view(), "Show the panel");
+        galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
+        // A step stops at the ends: left turns it off, right on.
+        (void)galaxy::render::native_settings_handle_window_key(value_of("Show the panel") == "ON" ? 0x25u : 0x27u, false);
+    };
+    const auto key = [](unsigned vk) { (void)galaxy::render::native_settings_handle_window_key(vk, false); };
+    expect(open_page("Card Mod", "SETTINGS"), "the card mod's SETTINGS opens");
+    NativeSettingsView v = view();
+    expect(value_of("Show the panel") == "ON", "a toggle that is on reads ON");
+    expect(v.footer == NativeSettingsFooter::Page && row_of(v, "SOURCE") < 0 && row_of(v, "Ana") < 0,
+           "Apply and Back, and nothing of DETAILS");
+    turn();
+    expect(value_of("Show the panel") == "OFF", "the row shows the draft");
+    key(0x1Bu);
+    expect(view().status == NativeSettingsStatus::Leave, "Back with a change not applied asks");
+    key(0x1Bu);
+    expect(view().status != NativeSettingsStatus::Leave && value_of("Show the panel") == "OFF", "Escape stays, the draft kept");
+    key(0x1Bu);
+    key(0x08u);
+    v = view();
+    expect(!v.locked && row_of(v, "Card Mod") >= 0, "Discard drops the draft and goes back to the lists");
+    expect(open_page("Card Mod", "SETTINGS") && value_of("Show the panel") == "ON", "read again, it is as it was");
+    turn();
+    key(0x08u);
+    expect(view().locked && value_of("Show the panel") == "ON", "Undo drops the draft and stays");
+    turn();
+    key(0x0Du);
+    expect(view().locked && value_of("Show the panel") == "OFF", "Apply keeps the page up");
+    expect(galaxy::test_wait([&key] {
+               key(0x1Bu);
+               return !view().locked || view().status == NativeSettingsStatus::Leave;
+           }) && view().status != NativeSettingsStatus::Leave,
+           "after Apply, Back goes to the lists without a question");
+    expect(open_page("Card Mod", "SETTINGS") && value_of("Show the panel") == "OFF", "the applied value is read again");
+    turn();
+    key(0x0Du);
+    expect(galaxy::test_wait([&key] {
+               key(0x1Bu);
+               return !view().locked;
+           }),
+           "back to the lists, the option on again as the rest of the test has it");
+}
+
 // A format 1.1 mod's page, its card: source and issues, the Nebula range, categories and tags, then CREDITS, each name
 // with what they did.
 void card() {
@@ -675,8 +723,7 @@ void card() {
     expect(value_of("MADE FOR") == "Nebula >=2.0.0 <3.0.0", "the Nebula versions it is made for");
     expect(value_of("CATEGORIES") == "Gameplay, Quality of Life", "its categories");
     expect(value_of("TAGS") == "speedrun, hard", "its tags");
-    expect(value_of("Show the panel") == "ON", "a toggle that is on reads ON");
-    if (value_of("Show the panel") != "ON") dump(v);
+    expect(row_of(v, "Show the panel") < 0, "DETAILS holds no option: those are on SETTINGS");
     const int credits = heading_of(v, "CREDITS");
     const int ana = row_of(v, "Ana", credits);
     const int bo = row_of(v, "Bo", credits);
@@ -1397,6 +1444,7 @@ int main(int argc, char** argv) {
     fault_marks(toolkit);
     export_choice();
     export_head_text();
+    settings_draft();  // first: its Apply writes the whole list as drafted
     needs_and_overlaps();
     pack_contents();
     card();

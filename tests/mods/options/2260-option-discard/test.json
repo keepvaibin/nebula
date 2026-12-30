@@ -1,0 +1,304 @@
+{
+ "harness": 1,
+ "name": "2260-option-discard",
+ "about": "a change on a mod's Settings page is a draft: Back asks and Discard drops it, Undo drops it",
+ "proves": [
+  "services.mods"
+ ],
+ "mods": [
+  {
+   "path": "../mods/opt-kinds",
+   "options": {
+    "word": "abc"
+   }
+  }
+ ],
+ "steps": [
+  {
+   "menu": "mods"
+  },
+  {
+   "select": {
+    "mod": "opt-kinds"
+   }
+  },
+  {
+   "press": "S.SETTINGS"
+  },
+  {
+   "wait": {
+    "screen": "mod_page"
+   }
+  },
+  {
+   "at": 200,
+   "window": [
+    1280,
+    720
+   ]
+  },
+  {
+   "at": 260,
+   "picture": "settings"
+  },
+  {
+   "choose": {
+    "row": "S.REDUCE_MOTION",
+    "value": "S.ON"
+   }
+  },
+  {
+   "choose": {
+    "row": "S.VIBRATION",
+    "value": "S.ON"
+   }
+  },
+  {
+   "choose": {
+    "row": "S.QUALITY",
+    "value": "S.HIGH"
+   }
+  },
+  {
+   "select": {
+    "row": "S.DETAIL"
+   }
+  },
+  {
+   "at": 320,
+   "key": "right"
+  },
+  {
+   "select": {
+    "row": "S.DISPLAY"
+   }
+  },
+  {
+   "at": 380,
+   "key": "space"
+  },
+  {
+   "wait": {
+    "row": "S.ULTRA"
+   }
+  },
+  {
+   "at": 440,
+   "key": "right"
+  },
+  {
+   "at": 500,
+   "key": "right"
+  },
+  {
+   "at": 560,
+   "key": "right"
+  },
+  {
+   "at": 620,
+   "key": "space"
+  },
+  {
+   "wait": {
+    "row": "S.REDUCE_MOTION"
+   }
+  },
+  {
+   "select": {
+    "row": "S.BLOOM"
+   }
+  },
+  {
+   "at": 680,
+   "key": "space"
+  },
+  {
+   "wait": {
+    "screen": "mod_question"
+   }
+  },
+  {
+   "at": 740,
+   "key": "right"
+  },
+  {
+   "at": 800,
+   "key": "right"
+  },
+  {
+   "at": 860,
+   "key": "enter"
+  },
+  {
+   "wait": {
+    "row": "S.REDUCE_MOTION"
+   }
+  },
+  {
+   "select": {
+    "row": "S.SCREEN"
+   }
+  },
+  {
+   "at": 920,
+   "key": "right"
+  },
+  {
+   "wait": {
+    "screen": "text"
+   }
+  },
+  {
+   "at": 980,
+   "key": "backspace"
+  },
+  {
+   "at": 1040,
+   "key": "enter"
+  },
+  {
+   "wait": {
+    "row": "S.REDUCE_MOTION"
+   }
+  },
+  {
+   "at": 1100,
+   "picture": "draft"
+  },
+  {
+   "at": 1160,
+   "key": "esc"
+  },
+  {
+   "wait": {
+    "screen": "leave"
+   }
+  },
+  {
+   "at": 1220,
+   "picture": "leave"
+  },
+  {
+   "answer": "other"
+  },
+  {
+   "wait": {
+    "screen": "mods"
+   }
+  },
+  {
+   "press": "S.SETTINGS"
+  },
+  {
+   "wait": {
+    "screen": "mod_page"
+   }
+  },
+  {
+   "at": 1280,
+   "picture": "reopened"
+  },
+  {
+   "choose": {
+    "row": "S.QUALITY",
+    "value": "S.HIGH"
+   }
+  },
+  {
+   "at": 1340,
+   "key": "backspace"
+  },
+  {
+   "at": 1400,
+   "picture": "undone"
+  },
+  {
+   "wait": {
+    "screen": "mod_page"
+   }
+  },
+  {
+   "at": 1460,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Quality"
+   },
+   "field": "value",
+   "is": "High",
+   "when": "any"
+  },
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Screen"
+   },
+   "field": "value",
+   "is": "ab",
+   "when": "any"
+  },
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Reduce motion"
+   },
+   "field": "value",
+   "is": "OFF",
+   "when": "last"
+  },
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Quality"
+   },
+   "field": "value",
+   "is": "Low",
+   "when": "last"
+  },
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Detail"
+   },
+   "field": "value",
+   "is": "50%",
+   "when": "last"
+  },
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Screen"
+   },
+   "field": "value",
+   "is": "abc",
+   "when": "last"
+  },
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Display"
+   },
+   "field": "value",
+   "is": "Auto",
+   "when": "last"
+  },
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Bloom"
+   },
+   "field": "buttons",
+   "is": [
+    "#3366CC"
+   ],
+   "when": "last"
+  },
+  {
+   "no_log": "crash: "
+  }
+ ]
+}

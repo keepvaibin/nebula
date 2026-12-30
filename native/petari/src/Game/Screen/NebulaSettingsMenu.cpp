@@ -19,6 +19,7 @@
 #include "Game/Screen/NebulaIcons.hpp"
 #include "Game/Screen/NebulaPaneKit.hpp"
 #include "Game/Screen/NebulaRichPage.hpp"
+#include "Game/Screen/NebulaCardGrid.hpp"
 #include "Game/Screen/NebulaModsPage.hpp"
 #include "Game/Screen/NebulaRowButtons.hpp"
 #include "Game/Screen/NebulaRunGraph.hpp"
@@ -1690,6 +1691,7 @@ private:
                       f32 width, f32 height, f32 up);
     void placeButton(Button& rButton, f32 x, f32 y, f32 width);
     void placeRowButtons(const NebulaSettingsView& rView);
+    void placeCard(const NebulaSettingsView& rView, s32 row);
     void placeRows(const NebulaSettingsView& rView);
     void placeMods(const NebulaSettingsView& rView);
     // The MODS page's buttons: each one's width with `perRow` to a row, and button `i`'s centre (its row's).
@@ -1816,13 +1818,17 @@ private:
     f32 mTabMoreX[2];
     s32 mHoverTabMore;  // the pointer on one: -1 before, 1 after
     bool mTouchRows;  // arranged for fingers
-    bool mCardRows;   // arranged for a page of cards: rows three times as high
+    bool mCardRows;   // the page's rows are cards, laid in a grid
+    NebulaCardGrid::Grid mGrid;
+    s32 mGridSent;    // the columns and lines last told to the host, which moves by them; -1 none
+    bool mScrollSnap;  // the list is at its target at once (a grid that opens on a card far down)
     // The cards' pictures as textures, by the host's pointer (which holds one picture for as long as the game runs);
     // a choice has at most 64 values.
     struct CardRecord {
         const u8* mFrom;
         u8* mRecord;
         u32 mRoom;
+        f32 mCorner;
     };
     CardRecord mCards[64];
     u32 mCardNext;
@@ -2109,6 +2115,9 @@ NebulaSettingsScreen::NebulaSettingsScreen()
     mHoverTabMore = 0;
     mTouchRows = false;
     mCardRows = false;
+    memset(&mGrid, 0, sizeof(mGrid));
+    mGridSent = -1;
+    mScrollSnap = false;
     memset(mCards, 0, sizeof(mCards));
     mCardNext = 0;
     mRowHeight = NebulaSettingsLayout::cRowLeast;
@@ -2863,11 +2872,6 @@ void NebulaSettingsScreen::arrange(bool narrowest) {
     mTouchRows = mShown.input == NEBULA_SETTINGS_INPUT_TOUCH;
     mRowHeight = NebulaSettingsLayout::rows(room, NebulaSettingsLayout::leastRow(mTouchRows, dpUnit, room)).mHeight;
     mRowButton = NebulaSettingsLayout::rowButton(mRowHeight, cRowButtonLeast, cRowButtonMost);
-    if (mCardRows) {
-        // Whole rows still, two of them at least.
-        const s32 whole = static_cast< s32 >(room / (mRowHeight * 3.0f));
-        mRowHeight = room / static_cast< f32 >(whole < 2 ? 2 : whole);
-    }
     mKnob = NebulaSettingsLayout::rowButton(mRowHeight, cRowButtonLeast, cKnobSize);
     mValueRight = mRight - 16.0f;
 
@@ -3015,7 +3019,9 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         const u32 labelColor = heading                                          ? ink().mAccent
                                : (rData.flags & NEBULA_SETTINGS_ROW_OFF) != 0  ? ink().mDisabled
                                                                                : ink().mText;
-        setTextStyle(rRow.mLabel, heading ? cHeadingSize : cTextSize, labelColor, labelColor, 3);
+        // A card's label stands centred under its picture.
+        setTextStyle(rRow.mLabel, heading ? cHeadingSize : cTextSize, labelColor, labelColor,
+                     (rData.flags & NEBULA_SETTINGS_ROW_CARD) != 0 ? 4 : 3);
         setLine(rRow.mLabel, rRow.mLabelLine, text.c_str());
         rRow.mLabelWidth = rRow.mLabelLine.mFullWidth;
         rRow.mRule->SetVisible(heading);
@@ -5022,7 +5028,17 @@ void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
         if (hasModLists(rView)) {
             readModsPointer(rView, x, y, wheel);
         } else if (x >= mLeft && x <= mRight && y <= mListTop && y >= mListBottom && !mScrollDrag && mSwipeFrames == 0) {
-            const s32 row = static_cast< s32 >((mListTop - y + mScroll) / mRowHeight);
+            s32 row = static_cast< s32 >((mListTop - y + mScroll) / mRowHeight);
+            if (mCardRows) {
+                // The card under the pointer; none in the gaps between them.
+                const f32 across = x - mLeft;
+                const f32 down = mListTop - y + mScroll;
+                const s32 column = static_cast< s32 >(across / (mGrid.width + NebulaCardGrid::cGap));
+                const s32 line = static_cast< s32 >(down / mGrid.line);
+                const bool gap = across - column * (mGrid.width + NebulaCardGrid::cGap) > mGrid.width ||
+                                 down - line * mGrid.line > mGrid.line - NebulaCardGrid::cGap;
+                row = gap || column >= mGrid.columns ? -1 : line * mGrid.columns + column;
+            }
             const NebulaSettingsRow* pData = row >= 0 ? rowAt(rView, static_cast< u32 >(row)) : nullptr;
             if (pData != nullptr && (pData->flags & NEBULA_SETTINGS_ROW_HEADING) == 0) {
                 mHoverRow = row;
@@ -6020,10 +6036,15 @@ bool NebulaSettingsScreen::rowChipWanted(const NebulaSettingsView& rView, const 
     if (rPooled.mButton == ChipKnob) {
         return rRow.mSliderRight > rRow.mSliderLeft;
     }
+    const NebulaSettingsRow& rData = rView.rows[rPooled.mRow];
+    const bool card = (rData.flags & NEBULA_SETTINGS_ROW_CARD) != 0;
     if (rPooled.mButton == ChipSwatch) {
-        const NebulaSettingsRow& rData = rView.rows[rPooled.mRow];
         const bool face = rData.mii != nullptr && rData.mii[0] != 0;
-        return ((rData.flags & NEBULA_SETTINGS_ROW_SWATCH) != 0 || face || rData.thumb != nullptr) && rRow.mButtonCount > 0;
+        return (card || (rData.flags & NEBULA_SETTINGS_ROW_SWATCH) != 0 || face || rData.thumb != nullptr) && rRow.mButtonCount > 0;
+    }
+    // A card's only button shown is the chosen one's mark.
+    if (card && (rData.flags & NEBULA_SETTINGS_ROW_CHOSEN) == 0) {
+        return false;
     }
     return rPooled.mButton >= 0 && rPooled.mButton < rRow.mButtonCount;
 }
@@ -6066,6 +6087,7 @@ RowChip* NebulaSettingsScreen::useRowChip(s32 row, s32 button, u32 version, cons
         const bool arrow = button == ChipLess || button == ChipMore;
         setTextStyle(rChip.mText, arrow ? cArrowSize : cRowButtonSize, arrow ? ink().mAccent : ink().mButtonText, arrow ? ink().mAccent : ink().mButtonText, 4);
         setText(rChip.mText, pWord);
+        rChip.mText->mScale = uniform(1.0f);
         rChip.mText->mRotate.z = button == ChipLess ? 90.0f : button == ChipMore ? -90.0f : 0.0f;
         f32 height = 0.0f;
         measure(rChip.mText, 4000.0f, &rChip.mText->mSize.width, &height);
@@ -6105,6 +6127,10 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
         }
         const s32 row = i;
         const NebulaSettingsRow& rData = rView.rows[i];
+        if ((rData.flags & NEBULA_SETTINGS_ROW_CARD) != 0) {
+            placeCard(rView, i);
+            continue;
+        }
         for (s32 a = 0; a < 2 && rRow.mArrows; a++) {
             // The ▲ turned to point back or on, its ink centred on the button whatever the glyph's own margins: turned
             // a quarter (90 back, -90 on), its ink's offset turns with it.
@@ -6183,46 +6209,107 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
         // A Mii's face beside its button, on the same kind of box as a colour.
         // A card: its picture there, larger, and over its head the Mii's face.
         const bool face = rData.mii != nullptr && rData.mii[0] != 0;
-        RowChip* pFace = (face || rData.thumb != nullptr) && rRow.mButtonCount > 0 ? useRowChip(i, ChipSwatch, 0, u"") : nullptr;
+        RowChip* pFace = face && rRow.mButtonCount > 0 ? useRowChip(i, ChipSwatch, 0, u"") : nullptr;
         if (pFace != nullptr) {
-            // A card's box stays inside the row, clear of its edge and focus ring.
-            const f32 side = rData.thumb != nullptr ? mRowHeight - cRowGap - cRowCardInset * 2.0f : mRowHeight - 4.0f;
+            const f32 side = mRowHeight - 4.0f;
             placeRowBox(*pFace, x - side * 0.5f, y, side, side, cRowButtonRadius, false, false);
             paint(pFace->mFace, cRowButtonOff, cFrameRing);
             pFace->mEdge->SetVisible(false);
-            const GameTexture* pMii = face ? NebulaMiiIcons::find(rData.mii) : nullptr;
-            if (rData.thumb == nullptr) {
-                placeThumb(*pFace, pMii, side);
-                placePicture(*pFace, pFace->mOver, pFace->mOverMap, nullptr, 0, 0, 0.0f, 0.0f, 0.0f);
-            } else {
-                const f32 inner = side - cRowGap;
-                const f32 longest = static_cast< f32 >(rData.thumb_width > rData.thumb_height ? rData.thumb_width : rData.thumb_height);
-                placePicture(*pFace, pFace->mThumb, pFace->mThumbMap,
-                             cardRecord(rData.thumb, rData.thumb_width, rData.thumb_height, cRowButtonRadius * longest / inner),
-                             rData.thumb_width, rData.thumb_height, inner, inner, 0.0f);
-                placePicture(*pFace, pFace->mOver, pFace->mOverMap, pMii != nullptr ? pMii->image() : nullptr,
-                             NebulaMiiIcons::cSide * 2, NebulaMiiIcons::cSide * 2, inner * 0.45f, inner * 0.45f, inner * 0.27f);
-            }
-            // A shut card's pictures are dimmed with its text and button, the focus on it or not.
-            const f32 lit = (rData.flags & NEBULA_SETTINGS_ROW_OFF) != 0 ? 0.4f : 1.0f;
-            if (pFace->mThumb != nullptr) {
-                pFace->mThumb->SetAlpha(lit);
-            }
-            if (pFace->mOver != nullptr) {
-                pFace->mOver->SetAlpha(lit);
-            }
+            placeThumb(*pFace, NebulaMiiIcons::find(rData.mii), side);
         }
     }
+}
+
+// A card: its picture whole inside its place, the chosen one's mark over it, and over the picture's head the Mii's face.
+// The row's frame and label are placeRows'.
+void NebulaSettingsScreen::placeCard(const NebulaSettingsView& rView, s32 row) {
+    Row& rRow = mRows[row];
+    const NebulaSettingsRow& rData = rView.rows[row];
+    const bool chosen = (rData.flags & NEBULA_SETTINGS_ROW_CHOSEN) != 0;
+    const bool shut = (rData.flags & NEBULA_SETTINGS_ROW_OFF) != 0;
+    const f32 x = rRow.mRoot->mTranslate.x;
+    const f32 top = rRow.mRoot->mTranslate.y + (mGrid.line - NebulaCardGrid::cGap) * 0.5f;
+    const f32 wide = mGrid.width - NebulaCardGrid::cPad * 2.0f;
+    const f32 high = mGrid.picture;
+    const f32 middle = top - NebulaCardGrid::cPad - high * 0.5f;
+    for (s32 b = 0; b < rRow.mButtonCount; b++) {
+        rRow.mButtons[b].mWidth = 0.0f;  // a click anywhere on the card presses it
+    }
+    // The mark's button taken from the pool first: taking one may move the pool.
+    const bool marked = chosen && rRow.mButtonCount > 0;
+    if (marked) {
+        (void)useRowChip(row, 0, rRow.mButtonsVersion, rRow.mButtons[0].mWord.mItems);
+    }
+    // Without a picture (not read yet, or none to read) its place shows a question mark.
+    const bool pictured = rData.thumb != nullptr;
+    RowChip* pFace = useRowChip(row, ChipSwatch, pictured ? 0 : 1, pictured ? u"" : u"?");
+    if (pFace == nullptr) {
+        return;
+    }
+    placeRowBox(*pFace, x, middle, wide, high, cRowButtonRadius, false, false);
+    paint(pFace->mFace, cRowButtonOff, chosen ? ink().mHighlightRing : cFrameRing);
+    pFace->mEdge->SetVisible(false);
+    pFace->mChip.mText->mTranslate = Vec3f(0.0f, textCentre(0.0f, cRowButtonSize), 0.0f);
+    setTextColor(pFace->mChip.mText, ink().mDisabled, ink().mDisabled);
+    const f32 innerWide = wide - cRowGap;
+    const f32 innerHigh = high - cRowGap;
+    if (pictured && rData.thumb_width > 0 && rData.thumb_height > 0) {
+        const f32 across = innerWide / rData.thumb_width;
+        const f32 down = innerHigh / rData.thumb_height;
+        const f32 fit = across < down ? across : down;
+        placePicture(*pFace, pFace->mThumb, pFace->mThumbMap,
+                     cardRecord(rData.thumb, rData.thumb_width, rData.thumb_height, cRowButtonRadius / fit), rData.thumb_width,
+                     rData.thumb_height, innerWide, innerHigh, 0.0f);
+    }
+    const GameTexture* pMii = rData.mii != nullptr && rData.mii[0] != 0 ? NebulaMiiIcons::find(rData.mii) : nullptr;
+    const f32 side = innerWide < innerHigh ? innerWide : innerHigh;
+    placePicture(*pFace, pFace->mOver, pFace->mOverMap, pMii != nullptr ? pMii->image() : nullptr, NebulaMiiIcons::cSide * 2,
+                 NebulaMiiIcons::cSide * 2, side * 0.45f, side * 0.45f, side * 0.27f);
+    // A shut card's pictures are dimmed with its text, the focus on it or not.
+    const f32 lit = shut ? 0.4f : 1.0f;
+    if (pFace->mThumb != nullptr) {
+        pFace->mThumb->SetAlpha(lit);
+    }
+    if (pFace->mOver != nullptr) {
+        pFace->mOver->SetAlpha(lit);
+    }
+    // The chosen card's mark: its word on the accent colour, in the picture's upper right corner.
+    RowChip* pMark = marked ? useRowChip(row, 0, rRow.mButtonsVersion, rRow.mButtons[0].mWord.mItems) : nullptr;
+    if (pMark == nullptr) {
+        return;
+    }
+    const f32 full = pMark->mChip.mText->mSize.width;
+    const f32 most = wide - 24.0f;
+    const f32 squeeze = full > most ? most / full : 1.0f;
+    const f32 width = full * squeeze + 18.0f;
+    const f32 height = cRowButtonSize + 9.0f;
+    placeRowBox(*pMark, x + wide * 0.5f - width * 0.5f - 4.0f, middle + high * 0.5f - height * 0.5f - 4.0f, width, height,
+                height * 0.5f, false, false);
+    paint(pMark->mFace, ink().mAccent, 0xFFFFFFFF);
+    pMark->mEdge->SetVisible(false);
+    pMark->mChip.mText->mScale = uniform(squeeze);
+    setTextColor(pMark->mChip.mText, 0xFFFFFFFF, 0xFFFFFFFF);
+    pMark->mChip.mText->mTranslate = Vec3f(0.0f, textCentre(0.0f, cRowButtonSize * squeeze), 0.0f);
+    // Over the picture, whatever order the pool made the two.
+    mList->RemoveChild(pMark->mChip.mRoot);
+    mList->AppendChild(pMark->mChip.mRoot);
 }
 
 // A card's picture as a texture record; null without memory.
 const u8* NebulaSettingsScreen::cardRecord(const u8* pFrom, u32 width, u32 height, f32 corner) {
     for (u32 i = 0; i < 64; i++) {
-        if (mCards[i].mFrom == pFrom) {
+        if (mCards[i].mFrom == pFrom && __builtin_fabsf(mCards[i].mCorner - corner) < 2.0f) {
             return mCards[i].mRecord;
         }
     }
-    CardRecord& rCard = mCards[mCardNext++ % 64];
+    // A picture already held with other corners (the window was resized) is made again in its own place.
+    u32 slot = 64;
+    for (u32 i = 0; i < 64 && slot == 64; i++) {
+        if (mCards[i].mFrom == pFrom) {
+            slot = i;
+        }
+    }
+    CardRecord& rCard = mCards[slot < 64 ? slot : mCardNext++ % 64];
     const u32 room = NEBULA_TEXTURE_HEADER + width * height * 4;
     if (rCard.mRecord != nullptr) {
         RenderTexture::forget(reinterpret_cast< uintptr_t >(rCard.mRecord), reinterpret_cast< uintptr_t >(rCard.mRecord) + rCard.mRoom);
@@ -6230,6 +6317,7 @@ const u8* NebulaSettingsScreen::cardRecord(const u8* pFrom, u32 width, u32 heigh
     }
     rCard.mRecord = static_cast< u8* >(NebulaArena::alloc(room, 16, NebulaArena::root()));
     rCard.mRoom = room;
+    rCard.mCorner = corner;
     rCard.mFrom = rCard.mRecord != nullptr ? pFrom : nullptr;
     if (rCard.mRecord != nullptr) {
         nebula_texture_init(rCard.mRecord, width, height, 1, NEBULA_TEXTURE_RGBA8, 0);
@@ -6296,11 +6384,24 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
     mClipTop = mListTop + 2.0f;
     mClipBottom = mListBottom - 2.0f;
     const f32 listHeight = mListTop - mListBottom;
-    const f32 content = rView.total_rows * mRowHeight;
+    // A page of cards is a grid: several on a line, lines as high as a card.
+    if (mCardRows) {
+        mGrid = NebulaCardGrid::layout(mRight - mLeft, listHeight, mTouchRows);
+        const s32 told = mGrid.columns | mGrid.lines << 8;
+        if (told != mGridSent) {
+            mGridSent = told;
+            NebulaHost::settingsInput(NEBULA_SETTINGS_GRID, told);
+        }
+    } else {
+        mGridSent = -1;
+    }
+    const s32 columns = mCardRows ? mGrid.columns : 1;
+    const f32 lineHeight = mCardRows ? mGrid.line : mRowHeight;
+    const f32 content = static_cast< f32 >((rView.total_rows + columns - 1) / columns) * lineHeight;
     const f32 maxScroll = content > listHeight ? content - listHeight : 0.0f;
-    const f32 selectedTop = rView.selected * mRowHeight;
+    const f32 selectedTop = static_cast< f32 >(rView.selected / columns) * lineHeight;
     // A row kept on each side of the selection, when the list has room for all three.
-    const f32 room = mPointerMode || listHeight < mRowHeight * 3.0f ? 0.0f : mRowHeight;
+    const f32 room = mPointerMode || listHeight < lineHeight * 3.0f ? 0.0f : lineHeight;
     // The list follows a selection that moved, and only one the keys or a controller moved: a row the pointer chose is
     // where the pointer is. The view a pick is sent from still shows the selection before it: no move, nothing followed.
     const bool selectionMoved =
@@ -6312,17 +6413,18 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
         if (selectedTop - room < mScrollTarget) {
             mScrollTarget = selectedTop - room;
         }
-        if (selectedTop + mRowHeight + room > mScrollTarget + listHeight) {
-            mScrollTarget = selectedTop + mRowHeight + room - listHeight;
+        if (selectedTop + lineHeight + room > mScrollTarget + listHeight) {
+            mScrollTarget = selectedTop + lineHeight + room - listHeight;
         }
     }
     mMaxScroll = maxScroll;
     mScrollTarget = clamp(mScrollTarget, 0.0f, maxScroll);
     // Under the pointer or gliding, the list is where it is taken to; moved by the keys or the wheel, it eases there
     // (with REDUCE MOTION it is there at once).
-    mScroll = mFrame <= 1 || mScrollDrag || mBar.mDrag || mGlide != 0.0f || PlayOptionsOf::now().mReduceMotion
+    mScroll = mFrame <= 1 || mScrollSnap || mScrollDrag || mBar.mDrag || mGlide != 0.0f || PlayOptionsOf::now().mReduceMotion
                   ? mScrollTarget
                   : mScroll + (mScrollTarget - mScroll) * 0.35f;
+    mScrollSnap = false;
     // A list the pointer or the finger drags follows it at the picture's moment (P-163): the pointer at `base` puts the
     // list at its top, and the list is held to its ends.
     mList->mpMove = nullptr;
@@ -6337,9 +6439,11 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
         const NebulaSettingsRow& rData = rView.rows[i];
         const bool heading = (rData.flags & NEBULA_SETTINGS_ROW_HEADING) != 0;
         const s32 row = i;
-        const f32 y = mListTop - row * mRowHeight - mRowHeight * 0.5f + mScroll;
-        rRow.mRoot->mTranslate = Vec3f(0.0f, y, 0.0f);
-        const bool inView = mFitAll || (y < mListTop + mRowHeight && y > mListBottom - mRowHeight);
+        const f32 y = mListTop - static_cast< f32 >(row / columns) * lineHeight - lineHeight * 0.5f + mScroll;
+        const f32 x = mCardRows ? mLeft + static_cast< f32 >(row % columns) * (mGrid.width + NebulaCardGrid::cGap) + mGrid.width * 0.5f
+                                : 0.0f;
+        rRow.mRoot->mTranslate = Vec3f(x, y, 0.0f);
+        const bool inView = mFitAll || (y < mListTop + lineHeight && y > mListBottom - lineHeight);
         rRow.mRoot->SetVisible(inView);
         if (!inView) {
             continue;  // out of sight: nothing of it is laid out until it scrolls in
@@ -6351,6 +6455,17 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
         rRow.mSliderRight = 0.0f;
         rRow.mSliderTrack->SetVisible(false);
         rRow.mSliderFill->SetVisible(false);
+        if (mCardRows) {
+            // A card: its box, the selected one ringed, and its label centred under the picture's place.
+            const bool chosenBox = row == static_cast< s32 >(rView.selected) && !asking;
+            const u32 face = chosenBox ? cHighlightFill : cFrameFill;
+            paint(rRow.mFrame, face, chosenBox ? ink().mHighlightRing : face);
+            const f32 tall = lineHeight - NebulaCardGrid::cGap;
+            shape(rRow.mFrame, 0.0f, 0.0f, mGrid.width, tall, cRowCardRadius);
+            placeLine(rRow.mLabel, rRow.mLabelLine, 0.0f, -tall * 0.5f + NebulaCardGrid::cPad + NebulaCardGrid::cLabel * 0.5f,
+                      mGrid.width - NebulaCardGrid::cPad * 2.0f, NebulaCardGrid::cLabel);
+            continue;
+        }
         if (heading) {
             // A line wider than the page (a screen's sentence, a long name) on two lines, never past its right edge
             // (MODQA-069); its rule after it where room is left.
@@ -7111,11 +7226,10 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
     readScreen(&width, &height);
     bool cards = false;
     for (u32 i = 0; rView.open && i < rView.total_rows; i++) {
-        cards = cards || rView.rows[i].thumb != nullptr;
+        cards = cards || (rView.rows[i].flags & NEBULA_SETTINGS_ROW_CARD) != 0;
     }
-    const bool cardsChanged = rView.open && cards != mCardRows;
     mCardRows = rView.open ? cards : mCardRows;
-    if (cardsChanged || __builtin_fabsf(width - mScreenWidth) > 0.5f || __builtin_fabsf(height - mScreenHeight) > 0.5f ||
+    if (__builtin_fabsf(width - mScreenWidth) > 0.5f || __builtin_fabsf(height - mScreenHeight) > 0.5f ||
         static_cast< s32 >(NebulaHost::option(NEBULA_OPTION_MENU_TEXT_SIZE)) != mTextSizeChosen ||
         static_cast< s32 >(NebulaHost::option(NEBULA_OPTION_WINDOW_WIDTH_DP)) != mWindowDp ||
         (!mHome && rView.open && (rView.input == NEBULA_SETTINGS_INPUT_TOUCH) != mTouchRows)) {
@@ -7230,6 +7344,12 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
             mScrollTarget = 0.0f;
             mPlacedSelected = static_cast< s32 >(rView.selected);
             mPlacedButton = static_cast< s32 >(rView.selected_button);
+            if (mCardRows) {
+                // A grid of cards opens with its chosen card in sight.
+                mPlacedSelected = -1;
+                mDraggedAt = -1;
+                mScrollSnap = true;
+            }
         }
         fillTexts(view, inked ? nullptr : &mShown);
         if (!mBuilt) {

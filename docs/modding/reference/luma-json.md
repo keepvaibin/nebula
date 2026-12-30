@@ -162,7 +162,7 @@ These keys and kinds need `"format": "1.2"` and Nebula 2.0.1. Nebula 2.0.0 refus
 
 | Kind | `default` | Additional keys | `mods.option` reads | On the Settings page |
 |---|---|---|---|---|
-| `color` | `"#RRGGBB"`, or `"#RRGGBBAA"` with `alpha` | `alpha` (`true` adds opacity) | `"#RRGGBB"` or `"#RRGGBBAA"` in capitals | A swatch and a color wheel with brightness, opacity and quick colors. **Apply** keeps the color, **Cancel** leaves the old one. |
+| `color` | `"#RRGGBB"`, or `"#RRGGBBAA"` with `alpha` | `alpha` (`true` adds opacity) | `"#RRGGBB"` or `"#RRGGBBAA"` in capitals | A swatch and a color wheel with brightness, opacity and quick colors. **Apply** puts the color on the Settings page, **Cancel** leaves the old one. |
 | `mii` | `""` | None | The chosen Mii's ID (16 lowercase hex digits), or `""` | A list of the Miis imported into Nebula with their faces, and **None**. With no Miis imported it says so. |
 | `button` | Not allowed | None | Refused: a button has no value | A **Run** button. Pressing it sends `on option KEY`. A button is in no profile, modpack or save, and cannot be a layer's `when.option`. |
 
@@ -227,7 +227,11 @@ A rule is one comparison of another option's value, or a group of rules:
 }
 ```
 
-The **Mods** list shows **Settings** for a mod that declares options, and **Details** for every mod. **Reset to Defaults** at the end of the Settings page asks once, then resets that mod's options.
+The **Mods** list shows **Settings** for a mod that declares options, and **Details** for every mod. **Details** shows what the mod is: its description, what is in it, its log and the buttons that remove or block it. **Settings** holds what can be changed: its options, its keys and, for a texture pack, its texture categories.
+
+Every change on the Settings page waits for **Apply**. **Back** asks what to do with changes that were not applied, and **Undo** drops them. After **Apply**, an option the running mod watches takes effect at once, and Nebula asks for a restart only when an option that the mod read at its start has changed. A **Run** button does nothing while the page has changes that were not applied, so the mod's code reads the values you see. A rule such as `visible_when` follows the values on the page before they are applied.
+
+A choice with `value_images` opens its cards in a grid of two to four columns, with the chosen card marked **In use**. **Reset to Defaults** at the end of the Settings page asks once, then sets the options on the page back to their defaults.
 
 Nebula 2.0.0 does not load a format 1.2 mod, in a modpack or a profile as anywhere else.
 

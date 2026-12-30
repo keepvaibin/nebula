@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2258-option-live",
-  "about": "an option a running mod watches is saved from the Mods page: the mod is told, the menu closes and no restart is asked for",
+  "about": "an option a running mod watches is changed on the mod's Settings page: Apply tells the mod at once and no restart is asked for",
   "proves": [
     "services.mods"
   ],
@@ -18,7 +18,7 @@
       }
     },
     {
-      "press": "S.DETAILS"
+      "press": "S.SETTINGS"
     },
     {
       "wait": {
@@ -32,26 +32,24 @@
       }
     },
     {
-      "at": 600,
-      "key": "esc"
-    },
-    {
-      "at": 660,
-      "key": "esc"
-    },
-    {
-      "wait": {
-        "screen": "leave"
-      }
-    },
-    {
-      "answer": "yes"
+      "press": "SettingsApply"
     },
     {
       "expect": {
         "fact": "mod.opt-live.told_on",
         "is": 1
       }
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
+    },
+    {
+      "press": "SettingsBack"
     },
     {
       "wait": {

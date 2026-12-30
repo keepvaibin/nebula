@@ -70,7 +70,8 @@ int check(Route route, bool say) {
                         continue;
                     }
                     const SettingsScreen screen = flow.screen;
-                    const bool looks = screen == SettingsScreen::ModPage || screen == SettingsScreen::ModLog;
+                    const bool settings = screen == SettingsScreen::ModSettings;
+                    const bool looks = screen == SettingsScreen::ModPage || settings || screen == SettingsScreen::ModLog;
                     const bool asks = screen == SettingsScreen::ModOffer || screen == SettingsScreen::ModInstall ||
                                       screen == SettingsScreen::ModCrash || screen == SettingsScreen::ModCommon ||
                                       screen == SettingsScreen::ModConsent || screen == SettingsScreen::ModStack ||
@@ -89,15 +90,17 @@ int check(Route route, bool say) {
                         if (got != want) bad("Escape and B: Done, Back or the safe no");
                     }
                     if (key == SettingsKey::Backspace) {
-                        const SettingsKeyRoute want = result ? SettingsKeyRoute::Done
+                        const SettingsKeyRoute want = settings ? SettingsKeyRoute::Undo
+                                                      : result ? SettingsKeyRoute::Done
                                                       : looks ? SettingsKeyRoute::Back
                                                       : asks  ? SettingsKeyRoute::Cancel
                                                               : SettingsKeyRoute::Ignore;
-                        if (got != want) bad("Backspace and X never undo behind a screen");
+                        if (got != want) bad("Backspace and X undo on a Settings page only, never behind a screen");
                     }
                     if (key == SettingsKey::Enter) {
-                        const SettingsKeyRoute want = busy ? SettingsKeyRoute::Ignore : result ? SettingsKeyRoute::Done : SettingsKeyRoute::Ignore;
-                        if (got != want) bad("Enter and Y: an import's result's Done, else nothing (no answer, never Apply)");
+                        const SettingsKeyRoute want = busy ? SettingsKeyRoute::Ignore : result ? SettingsKeyRoute::Done
+                                                      : settings ? SettingsKeyRoute::Apply : SettingsKeyRoute::Ignore;
+                        if (got != want) bad("Enter and Y: Done, a Settings page's Apply, else nothing (never a question's answer)");
                     }
                     if (is(key, {SettingsKey::Space, SettingsKey::Accept})) {
                         const SettingsKeyRoute want = busy                ? SettingsKeyRoute::Ignore
@@ -145,7 +148,8 @@ int check_looks(bool say) {
         }
         const bool mods = screen != SettingsScreen::SaveAsk && screen != SettingsScreen::SaveWriting;
         if (!same(look.crumbs[0], mods ? "MODS" : "GENERAL")) fail("the first part is the page", s);
-        if (look.footer == SettingsFooter::Page) fail("a screen has no Apply", s);
+        const bool applies = screen == SettingsScreen::ModSettings;
+        if ((look.footer == SettingsFooter::Page) != applies) fail("Apply and Back on a mod's Settings page, on no other screen", s);
     }
     const auto look = [](SettingsScreen s) { return galaxy::ui::settings_screen_look(s); };
     if (look(SettingsScreen::ModImportResult).footer != SettingsFooter::Done || !same(look(SettingsScreen::ModImportResult).footer_word, "DONE")) {
@@ -180,6 +184,10 @@ SettingsKeyRoute pages_turn(const SettingsFlow& flow, SettingsKey key, bool open
 }
 SettingsKeyRoute enter_applies(const SettingsFlow& flow, SettingsKey key, bool open, bool notice) {
     if (open && flow.screen == SettingsScreen::ModConsent && key == SettingsKey::Enter) return SettingsKeyRoute::Page;  // Y applies
+    return galaxy::ui::settings_key_route(flow, key, open, notice);
+}
+SettingsKeyRoute settings_enter_ignored(const SettingsFlow& flow, SettingsKey key, bool open, bool notice) {
+    if (open && flow.screen == SettingsScreen::ModSettings && key == SettingsKey::Enter) return SettingsKeyRoute::Ignore;  // no Apply
     return galaxy::ui::settings_key_route(flow, key, open, notice);
 }
 SettingsKeyRoute back_undoes(const SettingsFlow& flow, SettingsKey key, bool open, bool notice) {
@@ -253,6 +261,7 @@ int main() {
         {"RB turns the page under a screen", &pages_turn},
         {"Y applies under the consent question", &enter_applies},
         {"X undoes the page's changes behind the log", &back_undoes},
+        {"Enter does not apply on a mod's Settings page", &settings_enter_ignored},
         {"Tab reaches the page under the display's countdown", &keep_display_leaks},
         {"F1 opens the menu over the update notice", &notice_opens},
         {"Enter does nothing on an import's result", &result_enter_ignored},

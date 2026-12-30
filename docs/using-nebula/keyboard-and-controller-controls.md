@@ -450,6 +450,10 @@ To enable, disable, or reorder a mod:
 
 Action buttons below the lists let you import a file or folder, open the selected mod's options, open the `mods` folder, and rescan the folder. Selecting **Apply** prompts you to restart Nebula so the updated mod load order takes effect. To uninstall a mod permanently, use the external **Nebula Settings** application.
 
+A mod's **Details** page shows what the mod is, and its **Settings** page holds its options, keys and texture categories. A change on the Settings page takes effect when you select **Apply** (<kbd>Enter</kbd>, or the confirm button shown at the bottom). **Back** asks whether to apply or discard changes that were not applied.
+
+An option whose choices have pictures opens a grid of cards. Move in it with the D-pad, stick or arrow keys, and by a screenful with LB and RB (<kbd>Page Up</kbd>, <kbd>Page Down</kbd>). Select a card with **A**, <kbd>Space</kbd>, a click or a tap.
+
 ## HOME Menu
 
 Press <kbd>H</kbd>, **Home** (Switch), **PS** (PlayStation), or **Steam** (Steam controllers) to open the HOME Menu over the paused game. It provides **Return to game**, **Reset**, and **Quit** (**Reset** and **Quit** ask for confirmation).

@@ -522,6 +522,11 @@ void set_options_watched(bool (*watched)(std::string_view mod_id));
 // True when `mods` (the current choices) differ from what this run started with; a restart applies them. An option of a
 // .luma counts when a layer is chosen by it, or when the mod's code runs and does not watch its options.
 [[nodiscard]] bool mods_differ_from_session(std::span<const ModInfo> mods);
+// Whether going from `before` to `after` changes anything that takes a restart (which mods are on, their order, a choice
+// that waits for a start): what an Apply asks a restart for.
+[[nodiscard]] bool mods_restart_differs(std::span<const ModInfo> before, std::span<const ModInfo> after);
+// Whether two reads of one mod offer the same things to set: its version and its options with their choices.
+[[nodiscard]] bool same_mod_settings_shape(const ModInfo& a, const ModInfo& b);
 
 // The layers with `"code": true` the mods' content is cooked with, by mod id, as their code chose them
 // (mods/.cooked/code-layers: one line a mod, its id then each name, tab-separated). The scan and the plan use a code

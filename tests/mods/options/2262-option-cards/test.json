@@ -1,0 +1,214 @@
+{
+ "harness": 1,
+ "name": "2262-option-cards",
+ "about": "a choice with pictures opens a grid of cards: down goes a line down, up from the first goes to the column's end",
+ "proves": [
+  "services.mods"
+ ],
+ "mods": [
+  {
+   "path": "../mods/opt-kinds",
+   "options": {
+    "word": "abc"
+   }
+  }
+ ],
+ "steps": [
+  {
+   "menu": "mods"
+  },
+  {
+   "select": {
+    "mod": "opt-kinds"
+   }
+  },
+  {
+   "press": "S.SETTINGS"
+  },
+  {
+   "wait": {
+    "screen": "mod_page"
+   }
+  },
+  {
+   "at": 200,
+   "window": [
+    1280,
+    720
+   ]
+  },
+  {
+   "select": {
+    "row": "S.DISPLAY"
+   }
+  },
+  {
+   "at": 260,
+   "key": "space"
+  },
+  {
+   "wait": {
+    "row": "S.ULTRA"
+   }
+  },
+  {
+   "at": 320,
+   "picture": "cards"
+  },
+  {
+   "at": 380,
+   "key": "down"
+  },
+  {
+   "at": 440,
+   "picture": "down"
+  },
+  {
+   "at": 500,
+   "key": "space"
+  },
+  {
+   "wait": {
+    "row": "S.REDUCE_MOTION"
+   }
+  },
+  {
+   "at": 560,
+   "picture": "picked"
+  },
+  {
+   "press": "SettingsApply"
+  },
+  {
+   "select": {
+    "row": "S.GRAPHICS"
+   }
+  },
+  {
+   "at": 620,
+   "key": "space"
+  },
+  {
+   "wait": {
+    "row": "S.CUSTOM"
+   }
+  },
+  {
+   "at": 680,
+   "picture": "many"
+  },
+  {
+   "at": 740,
+   "key": "up"
+  },
+  {
+   "at": 800,
+   "picture": "many-end"
+  },
+  {
+   "at": 860,
+   "key": "space"
+  },
+  {
+   "wait": {
+    "row": "S.REDUCE_MOTION"
+   }
+  },
+  {
+   "at": 920,
+   "picture": "many-picked"
+  },
+  {
+   "select": {
+    "row": "S.DISPLAY"
+   }
+  },
+  {
+   "at": 980,
+   "key": "space"
+  },
+  {
+   "wait": {
+    "row": "S.ULTRA"
+   }
+  },
+  {
+   "at": 1040,
+   "mouse": {
+    "plug": true
+   }
+  },
+  {
+   "at": 1100,
+   "mouse": {
+    "at": [
+     0.605,
+     0.27
+    ],
+    "frames": 20
+   }
+  },
+  {
+   "at": 1160,
+   "picture": "hover"
+  },
+  {
+   "at": 1220,
+   "mouse": {
+    "at": [
+     0.605,
+     0.27
+    ],
+    "hold": [
+     "LEFT"
+    ],
+    "frames": 8
+   }
+  },
+  {
+   "wait": {
+    "row": "S.REDUCE_MOTION"
+   }
+  },
+  {
+   "at": 1280,
+   "picture": "clicked"
+  },
+  {
+   "at": 1340,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Display"
+   },
+   "field": "value",
+   "is": "A very long name th...",
+   "when": "any"
+  },
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Display"
+   },
+   "field": "value",
+   "is": "Ultra",
+   "when": "last"
+  },
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Graphics"
+   },
+   "field": "value",
+   "is": "Card 29",
+   "when": "last"
+  },
+  {
+   "no_log": "crash: "
+  }
+ ]
+}

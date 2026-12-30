@@ -1,0 +1,200 @@
+{
+  "format": "1.2",
+  "id": "opt-kinds",
+  "name": "opt-kinds",
+  "summary": "opt-kinds (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  },
+  "options": [
+    {
+      "key": "calm",
+      "kind": "toggle",
+      "name": "Reduce motion",
+      "default": false
+    },
+    {
+      "key": "extra",
+      "kind": "toggle",
+      "name": "Vibration",
+      "default": false,
+      "visible_when": {
+        "option": "calm",
+        "equals": true
+      }
+    },
+    {
+      "key": "speed",
+      "kind": "choice",
+      "name": "Quality",
+      "values": [
+        "slow",
+        "fast"
+      ],
+      "value_names": {
+        "slow": "Low",
+        "fast": "High"
+      },
+      "default": "slow"
+    },
+    {
+      "key": "size",
+      "kind": "number",
+      "name": "Detail",
+      "min": 0,
+      "max": 100,
+      "step": 10,
+      "default": 50,
+      "display": "slider",
+      "unit": "%"
+    },
+    {
+      "key": "word",
+      "kind": "text",
+      "name": "Screen",
+      "max_length": 16,
+      "default": "hello"
+    },
+    {
+      "key": "tint",
+      "kind": "color",
+      "name": "Bloom",
+      "default": "#3366CC"
+    },
+    {
+      "key": "look",
+      "kind": "choice",
+      "name": "Display",
+      "values": [
+        "plain",
+        "wide",
+        "tall",
+        "gold",
+        "long",
+        "bare"
+      ],
+      "value_names": {
+        "plain": "Auto",
+        "wide": "Medium",
+        "tall": "Ultra",
+        "gold": "Native",
+        "long": "A very long name that needs two lines",
+        "bare": "None"
+      },
+      "value_images": {
+        "plain": "media/plain.png",
+        "wide": "media/wide.png",
+        "tall": "media/tall.png",
+        "gold": "media/gold.png",
+        "long": "media/long.png"
+      },
+      "default": "plain"
+    },
+    {
+      "key": "many",
+      "kind": "choice",
+      "name": "Graphics",
+      "values": [
+        "c01",
+        "c02",
+        "c03",
+        "c04",
+        "c05",
+        "c06",
+        "c07",
+        "c08",
+        "c09",
+        "c10",
+        "c11",
+        "c12",
+        "c13",
+        "c14",
+        "c15",
+        "c16",
+        "c17",
+        "c18",
+        "c19",
+        "c20",
+        "c21",
+        "c22",
+        "c23",
+        "c24",
+        "c25",
+        "c26",
+        "c27",
+        "c28",
+        "c29",
+        "c30"
+      ],
+      "value_names": {
+        "c01": "Card 1",
+        "c02": "Card 2",
+        "c03": "Card 3",
+        "c04": "Card 4",
+        "c05": "Card 5",
+        "c06": "Card 6",
+        "c07": "Card 7",
+        "c08": "Card 8",
+        "c09": "Card 9",
+        "c10": "Card 10",
+        "c11": "Card 11",
+        "c12": "Card 12",
+        "c13": "Card 13",
+        "c14": "Card 14",
+        "c15": "Card 15",
+        "c16": "Card 16",
+        "c17": "Card 17",
+        "c18": "Card 18",
+        "c19": "Card 19",
+        "c20": "Card 20",
+        "c21": "Card 21",
+        "c22": "Card 22",
+        "c23": "Card 23",
+        "c24": "Card 24",
+        "c25": "Card 25",
+        "c26": "Card 26",
+        "c27": "Card 27",
+        "c28": "Card 28",
+        "c29": "Card 29",
+        "c30": "Custom"
+      },
+      "value_images": {
+        "c01": "media/c01.png",
+        "c02": "media/c02.png",
+        "c03": "media/c03.png",
+        "c04": "media/c04.png",
+        "c05": "media/c05.png",
+        "c06": "media/c06.png",
+        "c07": "media/c07.png",
+        "c08": "media/c08.png",
+        "c09": "media/c09.png",
+        "c10": "media/c10.png",
+        "c11": "media/c11.png",
+        "c12": "media/c12.png",
+        "c13": "media/c13.png",
+        "c14": "media/c14.png",
+        "c15": "media/c15.png",
+        "c16": "media/c16.png",
+        "c17": "media/c17.png",
+        "c18": "media/c18.png",
+        "c19": "media/c19.png",
+        "c20": "media/c20.png",
+        "c21": "media/c21.png",
+        "c22": "media/c22.png",
+        "c23": "media/c23.png",
+        "c24": "media/c24.png",
+        "c25": "media/c25.png",
+        "c26": "media/c26.png",
+        "c27": "media/c27.png",
+        "c28": "media/c28.png",
+        "c29": "media/c29.png",
+        "c30": "media/c30.png"
+      },
+      "default": "c01"
+    }
+  ]
+}

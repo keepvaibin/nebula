@@ -94,6 +94,8 @@ native_test(native_sub_meter_place_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sub_
 native_test(native_panel_fit_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/panel_fit_tests.cpp")
 native_test(native_row_buttons_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/row_buttons_tests.cpp")
 native_test(native_mods_page_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/mods_page_tests.cpp")
+# The measures of the picker's grid of cards (header only).
+native_test(native_card_grid_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/card_grid_tests.cpp")
 # The settings menu: its rows, page buttons, answers and scroll bar, and its colours' contrast (header only).
 native_test(native_settings_layout_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/settings_layout_tests.cpp")
 # The benchmark's run panel: its frame-time line and the bars of a frame's parts (header only).

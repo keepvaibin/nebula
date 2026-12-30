@@ -4015,6 +4015,19 @@ void set_options_watched(bool (*watched)(std::string_view mod_id)) {
     g_options_watched.store(watched, std::memory_order_release);
 }
 
+bool mods_restart_differs(std::span<const ModInfo> before, std::span<const ModInfo> after) {
+    const std::set<std::string, std::less<>> readers = option_readers(after);
+    return mods_signature(before, readers) != mods_signature(after, readers);
+}
+
+bool same_mod_settings_shape(const ModInfo& a, const ModInfo& b) {
+    if ((a.luma != nullptr) != (b.luma != nullptr) || (a.luma != nullptr && a.luma->version != b.luma->version)) return false;
+    return std::equal(a.options.begin(), a.options.end(), b.options.begin(), b.options.end(),
+                      [](const ModOption& x, const ModOption& y) {
+                          return x.key == y.key && x.kind == y.kind && x.choices == y.choices && x.choice_ids == y.choice_ids;
+                      });
+}
+
 bool mods_differ_from_session(std::span<const ModInfo> mods) {
     // Asked before the session's lock: the options' own lock is held while the session's mods are read.
     const std::set<std::string, std::less<>> readers = option_readers(mods);

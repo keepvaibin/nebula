@@ -1,0 +1,251 @@
+{
+ "harness": 1,
+ "name": "2261-option-apply",
+ "about": "Apply keeps every kind of change on a mod's Settings page: Back then asks nothing and the page reads it again",
+ "proves": [
+  "services.mods"
+ ],
+ "mods": [
+  {
+   "path": "../mods/opt-kinds",
+   "options": {
+    "word": "abc"
+   }
+  }
+ ],
+ "steps": [
+  {
+   "menu": "mods"
+  },
+  {
+   "select": {
+    "mod": "opt-kinds"
+   }
+  },
+  {
+   "press": "S.SETTINGS"
+  },
+  {
+   "wait": {
+    "screen": "mod_page"
+   }
+  },
+  {
+   "at": 200,
+   "window": [
+    1280,
+    720
+   ]
+  },
+  {
+   "choose": {
+    "row": "S.REDUCE_MOTION",
+    "value": "S.ON"
+   }
+  },
+  {
+   "choose": {
+    "row": "S.VIBRATION",
+    "value": "S.ON"
+   }
+  },
+  {
+   "choose": {
+    "row": "S.QUALITY",
+    "value": "S.HIGH"
+   }
+  },
+  {
+   "select": {
+    "row": "S.DETAIL"
+   }
+  },
+  {
+   "at": 260,
+   "key": "right"
+  },
+  {
+   "select": {
+    "row": "S.DISPLAY"
+   }
+  },
+  {
+   "at": 320,
+   "key": "space"
+  },
+  {
+   "wait": {
+    "row": "S.ULTRA"
+   }
+  },
+  {
+   "at": 380,
+   "key": "right"
+  },
+  {
+   "at": 440,
+   "key": "right"
+  },
+  {
+   "at": 500,
+   "key": "right"
+  },
+  {
+   "at": 560,
+   "key": "space"
+  },
+  {
+   "wait": {
+    "row": "S.REDUCE_MOTION"
+   }
+  },
+  {
+   "select": {
+    "row": "S.BLOOM"
+   }
+  },
+  {
+   "at": 620,
+   "key": "space"
+  },
+  {
+   "wait": {
+    "screen": "mod_question"
+   }
+  },
+  {
+   "at": 680,
+   "key": "right"
+  },
+  {
+   "at": 740,
+   "key": "right"
+  },
+  {
+   "at": 800,
+   "key": "enter"
+  },
+  {
+   "wait": {
+    "row": "S.REDUCE_MOTION"
+   }
+  },
+  {
+   "select": {
+    "row": "S.SCREEN"
+   }
+  },
+  {
+   "at": 860,
+   "key": "right"
+  },
+  {
+   "wait": {
+    "screen": "text"
+   }
+  },
+  {
+   "at": 920,
+   "key": "backspace"
+  },
+  {
+   "at": 980,
+   "key": "enter"
+  },
+  {
+   "wait": {
+    "row": "S.REDUCE_MOTION"
+   }
+  },
+  {
+   "press": "SettingsApply"
+  },
+  {
+   "at": 1040,
+   "picture": "applied"
+  },
+  {
+   "press": "SettingsBack"
+  },
+  {
+   "wait": {
+    "screen": "mods"
+   }
+  },
+  {
+   "press": "S.SETTINGS"
+  },
+  {
+   "wait": {
+    "screen": "mod_page"
+   }
+  },
+  {
+   "at": 1100,
+   "picture": "reopened"
+  },
+  {
+   "at": 1160,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Bloom"
+   },
+   "field": "value",
+   "is": "#3352CC",
+   "when": "last"
+  },
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Display"
+   },
+   "field": "value",
+   "is": "Native",
+   "when": "last"
+  },
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Reduce motion"
+   },
+   "field": "value",
+   "is": "ON",
+   "when": "last"
+  },
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Quality"
+   },
+   "field": "value",
+   "is": "High",
+   "when": "last"
+  },
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Detail"
+   },
+   "field": "value",
+   "is": "60%",
+   "when": "last"
+  },
+  {
+   "fact": "modscreen.opt-kinds",
+   "matching": {
+    "label": "Screen"
+   },
+   "field": "value",
+   "is": "ab",
+   "when": "last"
+  },
+  {
+   "no_log": "crash: "
+  }
+ ]
+}

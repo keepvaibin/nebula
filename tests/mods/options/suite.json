@@ -6,6 +6,9 @@
     "2256-option-set",
     "2257-option-kept",
     "2258-option-live",
-    "2259-option-restart"
+    "2259-option-restart",
+    "2260-option-discard",
+    "2261-option-apply",
+    "2262-option-cards"
   ]
 }

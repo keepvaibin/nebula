@@ -45,6 +45,8 @@ struct SettingsRow {
     bool waiting = false;  // it waits for one now
     bool off = false;  // disabled (a mod option's enabled_when): dimmed, its help says why
     bool swatch = false;  // its button's word is a colour (#RRGGBB, #RRGGBBAA), shown beside it
+    bool card = false;    // a choice with a picture, laid in the picker's grid of cards (card_grid.h)
+    bool chosen = false;  // the card of the value the option has
     std::string mii;
     // A card's picture, before the row's button (a choice with value_images); `mii` is then the face drawn over it.
     std::shared_ptr<const galaxy::render::NativeSettingsPicture> thumb;      // a Mii's ID (16 hex digits) whose face is shown beside its button; "" none

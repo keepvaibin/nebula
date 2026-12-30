@@ -294,6 +294,8 @@ struct NativeSettingsViewRow {
     bool changed = false;     // the player changed it and has not applied it
     bool off = false;         // disabled: dimmed
     bool swatch = false;      // its button's word is a colour, shown beside it
+    bool card = false;        // a choice with a picture, laid in a grid of cards
+    bool chosen = false;      // the card of the value the option has
     std::string mii;          // a Mii's ID whose face is shown beside its button; "" none
     std::shared_ptr<const struct NativeSettingsPicture> thumb;  // a card's picture (NativeSettingsPicture)
     unsigned slider_steps = 0u;  // a setting along a range: its steps, and the one it is at
@@ -432,7 +434,7 @@ void save_mod_option_writes();
 // closes a menu that asks nothing; one that asks is hidden as it stands, nothing answered, until
 // native_settings_reopen_held at the game's first 3D scene opens it again (asked at each scene frame: the first one no
 // host extension holds, galaxy::extensions::holds_menus).
-enum class NativeSettingsInput : unsigned { Open = 1, Close, SelectPage, SelectRow, Change, Apply, Revert, Press, MoveMod, SetValue, CloseUnseen, Pick };
+enum class NativeSettingsInput : unsigned { Open = 1, Close, SelectPage, SelectRow, Change, Apply, Revert, Press, MoveMod, SetValue, CloseUnseen, Pick, Grid };
 void native_settings_input(NativeSettingsInput input, int arg);
 void native_settings_reopen_held();
 

@@ -18,7 +18,7 @@
       }
     },
     {
-      "press": "S.DETAILS"
+      "press": "S.SETTINGS"
     },
     {
       "wait": {
@@ -33,10 +33,6 @@
     },
     {
       "at": 600,
-      "key": "esc"
-    },
-    {
-      "at": 660,
       "key": "esc"
     },
     {

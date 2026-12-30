@@ -3391,6 +3391,7 @@ static_assert(static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::Prepar
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::ModColor) == NEBULA_SETTINGS_STATUS_MOD_COLOR &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::RetroPhone) == NEBULA_SETTINGS_STATUS_RETRO_PHONE &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsInput::Pick) == NEBULA_SETTINGS_PICK &&
+              static_cast<uint32_t>(galaxy::render::NativeSettingsInput::Grid) == NEBULA_SETTINGS_GRID &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::BenchmarkAsk) == NEBULA_SETTINGS_STATUS_BENCHMARK_ASK &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::BenchmarkResults) ==
                   NEBULA_SETTINGS_STATUS_BENCHMARK_RESULTS &&
@@ -3484,7 +3485,8 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
                     (row.inputs ? NEBULA_SETTINGS_ROW_BINDING : 0u) |
                     (row.shared ? NEBULA_SETTINGS_ROW_SHARED : 0u) | (row.changed ? NEBULA_SETTINGS_ROW_CHANGED : 0u) |
                     (row.off ? NEBULA_SETTINGS_ROW_OFF : 0u) |
-                    (row.swatch ? NEBULA_SETTINGS_ROW_SWATCH : 0u);
+                    (row.swatch ? NEBULA_SETTINGS_ROW_SWATCH : 0u) | (row.card ? NEBULA_SETTINGS_ROW_CARD : 0u) |
+                    (row.chosen ? NEBULA_SETTINGS_ROW_CHOSEN : 0u);
         out.slider_steps = static_cast<uint16_t>(row.slider_steps);
         out.slider_at = static_cast<uint16_t>(row.slider_at);
         if (row.mod_list != 0u && row.mod_list <= 2u && !row.heading) ++next.mod_list_count[row.mod_list - 1u];
@@ -3639,7 +3641,7 @@ void svc_settings_input(void*, uint32_t action, int32_t arg) {
         // 3D scene (svc_submit_frame). A close in a later frame is a press on the menu the game shows (its launcher, a
         // question it lets stand in the boot) and answers as Escape.
         galaxy::render::native_settings_input(galaxy::render::NativeSettingsInput::CloseUnseen, arg);
-    } else if ((action >= NEBULA_SETTINGS_OPEN && action <= NEBULA_SETTINGS_SET_VALUE) || action == NEBULA_SETTINGS_PICK) {
+    } else if ((action >= NEBULA_SETTINGS_OPEN && action <= NEBULA_SETTINGS_SET_VALUE) || action == NEBULA_SETTINGS_PICK || action == NEBULA_SETTINGS_GRID) {
         galaxy::render::native_settings_input(static_cast<galaxy::render::NativeSettingsInput>(action), arg);
     }
 #else

@@ -631,6 +631,8 @@ enum {
     NEBULA_SETTINGS_ROW_CHANGED = 4096,  /* the player changed it and has not applied it: marked */
     NEBULA_SETTINGS_ROW_OFF = 8192,      /* disabled: dimmed */
     NEBULA_SETTINGS_ROW_SWATCH = 16384,  /* its button's word is a colour (#RRGGBB or #RRGGBBAA), shown beside it */
+    NEBULA_SETTINGS_ROW_CARD = 32768,    /* a choice with a picture: the page's cards are laid in a grid */
+    NEBULA_SETTINGS_ROW_CHOSEN = 65536,  /* the card of the value the option has */
 };
 
 /* The game's button icons (its picture font's A, B, C, Z, 1, 2, Plus, Minus, HOME and Control Pad, in this order):
@@ -1048,6 +1050,7 @@ enum {
     NEBULA_SETTINGS_MOVE_MOD,    /* the selected mod dropped: arg >> 16 the list (1 off, 2 on), its low 16 bits the place */
     NEBULA_SETTINGS_SET_VALUE,   /* arg: the step the selected setting's slider is dragged to */
     NEBULA_SETTINGS_PICK = 12,   /* arg: a press on the colour picker's picture (nebula_color::pack_press) */
+    NEBULA_SETTINGS_GRID = 13,   /* arg: the picker's grid as drawn, its columns | lines in sight << 8 */
 };
 
 /* A Mii as the game draws it (the Mii library's character info): every part, colour, scale and position as a number,

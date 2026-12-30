@@ -23,7 +23,7 @@
       }
     },
     {
-      "press": "S.DETAILS"
+      "press": "S.SETTINGS"
     },
     {
       "wait": {
@@ -43,7 +43,7 @@
     {
       "fact": "modscreen.k1-port",
       "has": {
-        "page": "page",
+        "page": "settings",
         "label": "Port",
         "value": "20000"
       },
