@@ -7542,6 +7542,74 @@ std::vector<std::string> gGameLanguages;
 // The mods' disc files, cooked once into a store the game reads over its own (cook/overlay.rs): by the cooker beside
 // this program, again when what they change has changed. A failure leaves the game as it is and says why in the log.
 void cook_mod_files(const galaxy::mods::ModPlan& plan, const fs::path& settings_folder, const std::string& game_id);
+
+// The shaders the mods' models need and no file brought (mod_shaders.h). They are built once the renderer has started,
+// as the device it chose decides their forms, and looked at again at every start: what is missing is built then, so
+// a build that failed, was stopped or left a damaged file mends itself.
+struct ModShaders {
+    bool wanted = false;  // the mods have files to cook, so the cooked folder's texts are theirs
+    fs::path folder;      // <mods>/.cooked
+    std::vector<fs::path> brought;
+    std::string mod;  // the one mod the log's line can name; "" with more
+};
+ModShaders gModShaders;
+std::mutex gModShadersMutex;
+std::condition_variable gRendererChosen;
+bool gRendererIsChosen = false;
+bool gModCookRunning = false;  // the cook's own thread builds the shaders before it starts the game again
+std::string cooker_identity();
+
+galaxy::render::ModShaderOptions mod_shader_options() {
+    galaxy::render::ModShaderOptions options;
+    options.build = cooker_identity();
+    return options;
+}
+
+// Builds what is missing and says what failed, in the run's log and in Mods > Log. A progress file while it runs.
+galaxy::render::ModShaderBuild build_mod_shaders() {
+    fs::path progress = gModShaders.folder / "mods.progress";
+    const auto start = Clock::now();
+    const galaxy::render::ModShaderBuild built = galaxy::render::build_missing_mod_shaders(
+        gModShaders.folder / "mods.sources", gModShaders.brought, gModShaders.folder / "built.shaders",
+        [progress](unsigned done, unsigned total) {
+            std::ofstream out(progress);
+            out << done << ' ' << total << '\n';
+        },
+        mod_shader_options());
+    std::error_code error;
+    fs::remove(progress, error);
+    char text[96];
+    if (built.wanted != 0u) {
+        std::snprintf(text, sizeof(text), "%u of %u shaders built here (%u forms, %lld ms)", built.built, built.wanted, built.stages,
+                      static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count()));
+        log_line("mods:", text);
+    }
+    if (built.failed != 0u) {
+        std::snprintf(text, sizeof(text), "%u shader programs are missing, %u of them tried again at the next start",
+                      built.failed, built.again);
+        log_line("mods:", text);
+        log_line("mods:", built.problem.c_str());
+        const std::string count = std::to_string(built.failed);
+        const std::string why = built.problem;
+        const std::string mod = gModShaders.mod;
+        const bool again = built.again != 0u;
+        galaxy::modlog::after_begin([count, why, mod, again] {
+            galaxy::modlog::add_row(galaxy::modlog::kSourceCook, 0u, mod, again ? 176u : 175u, "",
+                                    again ? "ModShaders.Later" : "ModShaders.Failed", {{"count", count}, {"why", why}});
+        });
+    }
+    return built;
+}
+
+void load_built_mod_shaders() {
+    std::error_code error;
+    const fs::path built = gModShaders.folder / "built.shaders";
+    if (fs::is_regular_file(built, error) &&
+        galaxy::render::load_mod_shaders(built) != galaxy::render::ModShadersResult::Loaded) {
+        log_line("mods:", "the shaders built here could not be read: they are built again at the next start");
+        fs::remove(built, error);
+    }
+}
 #if defined(NEBULA_HOST_RENDERER)
 // Where a runtime cook's shaders are built (prepare_mod_files sets it, the assets cooking thread uses it).
 fs::path gRuntimeShaderWork;
@@ -7752,16 +7820,10 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
     gRuntimeShaderWork = settings_folder / "mods" / ".cooked" / "runtime-shaders";
     galaxy::luma_assets::set_shader_builder(&build_runtime_shaders);
 #endif
-    // What the .luma mods' materials need: what they brought, then what the game built for them.
-    {
-        std::error_code built_error;
-        const fs::path built = settings_folder / "mods" / ".cooked" / "built.shaders";
-        if (fs::is_regular_file(built, built_error)) {
-            galaxy::render::load_mod_shaders(built);
-        }
-        // The flags program_table keeps for its own programs, for the mods' (the cook's, beside the texts).
-        galaxy::render::load_mod_program_flags(settings_folder / "mods" / ".cooked" / "mods.sources" / "flags.tsv");
-    }
+    // What the .luma mods' materials need: what they brought (here), then what the game builds for them
+    // (mod_shaders_ready, once the renderer has chosen the device). The flags program_table keeps for its own programs
+    // are the cook's for the mods', beside the texts.
+    galaxy::render::load_mod_program_flags(settings_folder / "mods" / ".cooked" / "mods.sources" / "flags.tsv");
     for (const fs::path& folder : plan.luma_folders) {
         std::error_code shaders_error;
         const fs::path shaders = folder / "shaders" / galaxy::render::program_file_name();
@@ -7777,6 +7839,47 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
         }
     }
 }
+
+#if defined(NEBULA_HOST_RENDERER)
+// Called once the renderer has chosen its device, before the game starts.
+void mod_shaders_ready() {
+    {
+        const std::lock_guard<std::mutex> lock(gModShadersMutex);
+        gRendererIsChosen = true;
+    }
+    gRendererChosen.notify_all();
+    if (gModCookRunning || !gModShaders.wanted) {
+        return;
+    }
+    std::error_code error;
+    const fs::path restarted = gModShaders.folder / "shaders.restarted";
+    const bool may_restart = !fs::remove(restarted, error);
+    const unsigned missing = galaxy::render::missing_mod_shader_stages(
+        gModShaders.folder / "mods.sources", gModShaders.brought, gModShaders.folder / "built.shaders", mod_shader_options());
+    // As the cook: the game's own screen while they compile. Then the game starts again, so that no model was read before
+    // its programs were there. Never twice running, and not at all when nothing new was built.
+    if (missing != 0u && (!::galaxy::launch_args().started_hidden || (galaxy::extensions::flags() & NEBULA_EXT_MODS_SCREEN) != 0u)) {
+        gModsProgressFile = gModShaders.folder / "mods.progress";
+        gModsPreparing.store(2u, std::memory_order_release);
+        log_line("mods:", "preparing their shaders");
+        std::thread([may_restart, restarted]() {
+            const galaxy::render::ModShaderBuild built = build_mod_shaders();
+            if (may_restart && built.added) {
+                std::ofstream(restarted, std::ios::binary) << "shaders\n";
+                galaxy::mods::quit_mods(kQuitModsWait);
+                finish_and_exit(true);
+            }
+            load_built_mod_shaders();
+            gModsPreparing.store(0u, std::memory_order_release);
+        }).detach();
+        return;
+    }
+    // Nothing to compile (the call then only says again what failed before), or a hidden run, which measures the game
+    // with its mods from the start.
+    (void)build_mod_shaders();
+    load_built_mod_shaders();
+}
+#endif
 
 // The cooker failed as a whole: why is in `<store>.why` (cook/overlay.rs), as it has no console to say it in.
 void cook_failed(const fs::path& overlay) {
@@ -7940,7 +8043,9 @@ galaxy::mods::OverlayRecook dev_recook(bool shaders) {
             out.why = built.problem;
             return out;
         }
-        if (built.built != 0u && galaxy::render::load_mod_shaders(programs) != galaxy::render::ModShadersResult::Loaded) {
+        std::error_code programs_error;
+        if (fs::is_regular_file(programs, programs_error) &&
+            galaxy::render::load_mod_shaders(programs) != galaxy::render::ModShadersResult::Loaded) {
             out = {};
             out.why = "the mods' new shaders could not be read";
             return out;
@@ -7985,6 +8090,13 @@ void cook_mod_files(const galaxy::mods::ModPlan& plan, const fs::path& settings_
         if (!texture.mod_id.empty()) gCookOwners.emplace_back(galaxy::path_text(texture.host), texture.mod_id);
     }
     const fs::path folder = settings_folder / "mods" / ".cooked";
+    gModShaders.wanted = true;
+    gModShaders.folder = folder;
+    gModShaders.brought.clear();
+    for (const fs::path& mod : plan.luma_folders) {
+        gModShaders.brought.push_back(mod / "shaders" / galaxy::render::program_file_name());
+    }
+    gModShaders.mod = plan.luma_folders.size() == 1u ? galaxy::path_text(plan.luma_folders.front().filename()) : std::string();
     const fs::path overlay = folder / "mods.pak";
     const fs::path signature_file = folder / "mods.signature";
     // Another build's shader interface or shader compiler means their shaders are built again; another cooker, that
@@ -8035,32 +8147,6 @@ void cook_mod_files(const galaxy::mods::ModPlan& plan, const fs::path& settings_
                 log_line("mods: patch:", line.c_str());
             }
         }
-        {
-            // What their materials need and they didn't bring.
-            std::vector<fs::path> brought;
-            for (const fs::path& mod : plan.luma_folders) {
-                brought.push_back(mod / "shaders" / galaxy::render::program_file_name());
-            }
-            fs::path sources = overlay;
-            sources.replace_extension("sources");
-            fs::path progress = overlay;
-            progress.replace_extension("progress");
-            const galaxy::render::ModShaderBuild built = galaxy::render::build_missing_mod_shaders(
-                sources, brought, folder / "built.shaders", [progress](unsigned done, unsigned total) {
-                    std::ofstream out(progress);
-                    out << done << ' ' << total << '\n';
-                });
-            std::error_code progress_error;
-            fs::remove(progress, progress_error);
-            if (built.wanted != 0u) {
-                char text[96];
-                std::snprintf(text, sizeof(text), "%u of %u shaders built here", built.built, built.wanted);
-                log_line("mods:", text);
-                if (!built.problem.empty()) {
-                    log_line("mods:", built.problem.c_str());
-                }
-            }
-        }
         if (!galaxy::io::write_file_atomically(signature_file, signature)) {
             log_line("mods:", "the signature could not be written");
         }
@@ -8084,6 +8170,7 @@ void cook_mod_files(const galaxy::mods::ModPlan& plan, const fs::path& settings_
                 const std::lock_guard<std::mutex> lock(gLayersMutex);
                 gLayersWait = true;
             }
+            gModCookRunning = true;
             std::thread([cook_now, signature_of, plan, signature, waits]() {
                 galaxy::mods::ModPlan used = plan;
                 std::string used_signature = signature;
@@ -8100,6 +8187,16 @@ void cook_mod_files(const galaxy::mods::ModPlan& plan, const fs::path& settings_
                 }
                 if (chosen) used_signature = signature_of(used);
                 if (cook_now(used, used_signature)) {
+                    // The texts are the cook's now: their shaders are built before the game starts again.
+                    {
+                        std::unique_lock<std::mutex> lock(gModShadersMutex);
+                        gRendererChosen.wait(lock, [] { return gRendererIsChosen; });
+                    }
+                    gModShaders.brought.clear();
+                    for (const fs::path& mod : used.luma_folders) {
+                        gModShaders.brought.push_back(mod / "shaders" / galaxy::render::program_file_name());
+                    }
+                    (void)build_mod_shaders();
                     // Planned with this start's answer: the next start does not start again for layers.
                     if (chosen) std::ofstream(galaxy::mods::code_layers_restart_file(), std::ios::binary) << "layers\n";
                     galaxy::mods::quit_mods(kQuitModsWait);
@@ -9480,6 +9577,7 @@ int main(int argc, char** argv) {
 #endif
         die("the renderer did not start%s%s", reason.empty() ? "" : ": ", reason.c_str());
     }
+    mod_shaders_ready();
     boot_mark("renderer started");
     // While the start runs ahead, the frames' presents alone reach the screen (svc_frame_started).
     galaxy::render::set_frame_end_presents(!gBootFast.load(std::memory_order_relaxed));

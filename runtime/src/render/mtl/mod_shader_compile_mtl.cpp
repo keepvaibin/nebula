@@ -18,11 +18,6 @@ std::uint32_t mod_shader_compiler_revision() noexcept {
     return vk::kCompilerRevision * 256u + mtl::kMslRevision;
 }
 
-bool mod_shader_has_bound_form() noexcept {
-    // A GPU with argument buffers tier 1 (or before macOS 13 and iOS 16) draws the bound-table form.
-    return true;
-}
-
 std::string mod_shader_compiler_missing(const std::filesystem::path&) {
     return {};  // the front end and SPIRV-Cross are linked in
 }

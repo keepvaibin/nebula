@@ -19,10 +19,6 @@ std::uint32_t mod_shader_compiler_revision() noexcept {
     return 0u;
 }
 
-bool mod_shader_has_bound_form() noexcept {
-    return false;
-}
-
 std::string mod_shader_compiler_missing(const std::filesystem::path& cache_folder) {
     namespace fs = std::filesystem;
     const fs::path folder = fs::path(windows::executable_path()).parent_path() / "dxc";
@@ -98,9 +94,11 @@ std::vector<std::uint8_t> compile_mod_shader_stage(const std::string& source, co
     std::wstring command = L"\"" + compiler.wstring() + L"\" -nologo -T " + (pixel ? L"ps_6_0 -E program_ps" : L"vs_6_0 -E program_vs") +
                            L" -O3 -WX -Qstrip_debug -Qstrip_reflect";
     for (const char* define : defines) {
+        const ShaderDefine parts = split_define(define);
         command += L" -D";
-        for (const char* c = define; *c != 0; ++c) command += static_cast<wchar_t>(*c);
-        command += L"=1";
+        command.append(parts.name.begin(), parts.name.end());
+        command += L"=";
+        command.append(parts.value.begin(), parts.value.end());
     }
     // The compiler's messages go to a file (-Fe): a refusal names its first error (draw.post's 541; a material's log).
     fs::path messages = stem;

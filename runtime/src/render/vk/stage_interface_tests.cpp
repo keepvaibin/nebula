@@ -270,7 +270,19 @@ float4 ps_plain(In i) : SV_Target0 { return i.color + i.second; }
 
 }  // namespace
 
+// A mod program's defines (compile_mod_stage): "NAME" is 1, "NAME=VALUE" its value. Metal's bound-table form passes
+// "NEBULA_METAL_TABLE_BIAS=1", which once became "#define NEBULA_METAL_TABLE_BIAS=1 1", no HLSL.
+void mod_defines() {
+    const std::string source =
+        "float4 program_ps() : SV_TARGET0 {\n#if NEBULA_METAL_TABLE_BIAS == 1\n    return float4(SCALE, FLAG, 0, 0);\n#endif\n}\n";
+    std::string problem;
+    const std::vector<std::uint32_t> spirv = galaxy::render::vk::compile_mod_stage(
+        source, {}, true, {"NEBULA_METAL_TABLE_BIAS=1", "SCALE=0.25", "FLAG"}, problem, false);
+    expect(!spirv.empty(), "a mod program's NAME=VALUE defines compile: " + problem);
+}
+
 int main() {
+    mod_defines();
     the_mask_moves_beside_the_motion();
     the_pair_agrees_as_its_hlsl_does();
     a_vertex_stage_still_drops_an_unread_input();

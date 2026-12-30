@@ -217,10 +217,6 @@ std::uint32_t mod_shader_compiler_revision() noexcept {
     return compiler().revision;
 }
 
-bool mod_shader_has_bound_form() noexcept {
-    return true;
-}
-
 std::string mod_shader_compiler_missing(const std::filesystem::path&) {
     const Compiler& c = compiler();
     if (c.compile == nullptr) {

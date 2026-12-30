@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Programs a mod needs and didn't bring, or brought for an earlier Nebula: built here from the texts the cooker wrote, in the file
-// format of mod_shaders.h. Each graphics interface compiles a stage its own way (compile_mod_shader_stage).
+// format of mod_shaders.h. Each graphics interface compiles a stage its own way (compile_mod_shader_stage). What is built is
+// kept as it goes and checked again at every call, so a build that was stopped or a file that is damaged mends itself.
 #include "galaxy/atomic_file.h"
 #include "galaxy/cpu_count.h"
 #include "galaxy/path_text.h"
@@ -10,15 +11,29 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
-#include <string_view>
+#include <map>
 #include <mutex>
 #include <set>
+#include <sstream>
+#include <string_view>
 #include <thread>
 #include <utility>
+
+#if defined(_WIN32)
+#include "galaxy/windows_api.h"
+#elif defined(__APPLE__)
+#include <sys/sysctl.h>
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include <os/proc.h>
+#endif
+#endif
 
 namespace galaxy::render {
 namespace {
@@ -35,7 +50,7 @@ struct Variant {
     std::vector<const char*> defines;
 };
 
-// compile_programs.py's forms of a generated program.
+// compile_programs.py's forms of a generated program, the ones drawn most first.
 const std::vector<Variant>& variants() {
     static const std::vector<Variant> list = {
         {kProgramBase, true, false, {}},
@@ -84,25 +99,7 @@ std::string read_all(const fs::path& file) {
 }
 
 using Program = std::pair<std::uint64_t, bool>;  // id, pixel
-
-// The programs a file of this build's interface holds.
-void programs_in(const fs::path& file, std::set<Program>& found) {
-    const std::string bytes = read_all(file);
-    if (bytes.size() < kHeaderBytes || bytes.compare(0, 8, "NBSHADER") != 0 || bytes.compare(16, 40, program_interface(), 40) != 0) {
-        return;
-    }
-    std::uint32_t count = 0u;
-    std::memcpy(&count, bytes.data() + 12, 4);
-    if (kHeaderBytes + std::uint64_t{count} * kEntryBytes > bytes.size()) {
-        return;
-    }
-    for (std::uint32_t i = 0u; i < count; ++i) {
-        const char* entry = bytes.data() + kHeaderBytes + i * kEntryBytes;
-        std::uint64_t id = 0u;
-        std::memcpy(&id, entry, 8);
-        found.emplace(id, entry[9] != 0);
-    }
-}
+using StageKey = std::pair<Program, unsigned>;   // and the stored variant
 
 struct Stage {
     std::uint64_t id;
@@ -135,23 +132,137 @@ std::string file_of(const std::vector<Stage>& stages) {
     return out;
 }
 
-}  // namespace
-
-ModShaderBuild build_missing_mod_shaders(const std::filesystem::path& sources, const std::vector<std::filesystem::path>& brought,
-                                         const std::filesystem::path& output, const std::function<void(unsigned, unsigned)>& progress) {
-    ModShaderBuild result;
-    std::error_code error;
-    fs::remove(output, error);
-    std::set<Program> present;
-    for (const fs::path& file : brought) {
-        programs_in(file, present);
+// Written once, whole: to a temporary file beside it, then renamed over, so a crash or a full disk never leaves a
+// half-written file for the next start to read.
+bool write_whole(const fs::path& file, const std::string& bytes) {
+    fs::path temporary = file;
+    temporary += ".tmp";
+    bool written = false;
+    {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        out.flush();
+        written = static_cast<bool>(out);
     }
-    struct Job {
-        std::uint64_t id;
-        bool pixel;
-        std::string text;
-    };
+    std::error_code error;
+    if (written) {
+        io::move_path(temporary, file, error);
+    }
+    if (!written || error) {
+        fs::remove(temporary, error);
+        return false;
+    }
+    return true;
+}
+
+// What a failure was, and so when its program is compiled again.
+enum class Failure : char {
+    refused = 'e',  // the compiler refused the text at a place in it: not until the text, the compiler or the build changes
+    slow = 't',     // it took longer than the limit: at kModShaderTries calls
+    other = 'o',    // memory, the disk, a compiler that would not start: at every call
+};
+struct Failed {
+    Failure why = Failure::other;
+    unsigned tries = 0u;
+    std::string words;
+    [[nodiscard]] bool again() const noexcept {
+        return why == Failure::other || (why == Failure::slow && tries < kModShaderTries);
+    }
+};
+
+// `output`'s record: the key of what compiled it, then the programs that failed.
+//   nebula-mod-shaders 1 / <key> / <p|v> <id> <e|t|o> <tries> <words>, one a line.
+std::map<Program, Failed> read_record(const fs::path& file, const std::string& key, bool& same_key) {
+    std::map<Program, Failed> failed;
+    std::istringstream in(read_all(file));
+    std::string line;
+    same_key = std::getline(in, line) && line == "nebula-mod-shaders 1" && std::getline(in, line) && line == key;
+    while (same_key && std::getline(in, line)) {
+        std::istringstream words(line);
+        char stage = 0;
+        char why = 0;
+        std::uint64_t id = 0u;
+        Failed entry;
+        if (words >> stage >> std::hex >> id >> std::dec >> why >> entry.tries && (stage == 'p' || stage == 'v') &&
+            (why == 'e' || why == 't' || why == 'o')) {
+            entry.why = static_cast<Failure>(why);
+            std::getline(words >> std::ws, entry.words);
+            failed[{id, stage == 'p'}] = std::move(entry);
+        }
+    }
+    return failed;
+}
+
+std::string record_of(const std::string& key, const std::map<Program, Failed>& failed) {
+    std::ostringstream out;
+    out << "nebula-mod-shaders 1\n" << key << '\n';
+    for (const auto& [program, entry] : failed) {
+        char id[17];
+        std::snprintf(id, sizeof(id), "%016llx", static_cast<unsigned long long>(program.first));
+        out << (program.second ? 'p' : 'v') << ' ' << id << ' ' << static_cast<char>(entry.why) << ' ' << entry.tries << ' '
+            << entry.words << '\n';
+    }
+    return out.str();
+}
+
+// One form of one program still to compile.
+struct Form {
+    std::uint8_t stored;
+    bool bound;
+    const std::vector<const char*>* defines;
+};
+struct Job {
+    Program program;
+    std::string text;
+    std::vector<Form> forms;
+};
+struct Plan {
     std::vector<Job> jobs;
+    std::vector<Stage> kept;  // of `output`: the stages of programs still wanted
+    std::map<Program, Failed> failed;
+    std::string key;
+    bool stale = false;  // `output` holds something the plan leaves out
+};
+
+Plan plan_build(const fs::path& sources, const std::vector<fs::path>& brought, const fs::path& output,
+                const ModShaderOptions& options) {
+    Plan plan;
+    plan.key = std::string(program_interface(), 40) + " " + std::to_string(mod_shader_compiler_revision()) + " " +
+               program_file_name() + " " + options.build;
+    std::replace(plan.key.begin(), plan.key.end(), '\n', ' ');
+    fs::path record = output;
+    record += ".record";
+    bool same_key = false;
+    std::map<Program, Failed> remembered = read_record(record, plan.key, same_key);
+    // What a converted mod's own file holds, by the forms this device draws with.
+    std::set<StageKey> given;
+    for (const fs::path& file : brought) {
+        std::vector<ModShaderEntry> entries;
+        if (read_mod_shaders(read_all(file), entries) == ModShadersResult::Loaded) {
+            for (const ModShaderEntry& entry : entries) {
+                given.insert({{entry.id, entry.pixel}, entry.variant});
+            }
+        }
+    }
+    // What an earlier call built.
+    std::map<StageKey, Stage> have;
+    std::error_code error;
+    const bool output_there = fs::is_regular_file(output, error);
+    if (same_key && output_there) {
+        const std::string bytes = read_all(output);
+        std::vector<ModShaderEntry> entries;
+        if (read_mod_shaders(bytes, entries) == ModShadersResult::Loaded) {
+            for (const ModShaderEntry& entry : entries) {
+                const auto* at = reinterpret_cast<const std::uint8_t*>(bytes.data()) + entry.offset;
+                have[{{entry.id, entry.pixel}, entry.variant}] = {entry.id, entry.variant, entry.pixel, {at, at + entry.size}};
+            }
+        } else {
+            plan.stale = true;
+        }
+    } else {
+        plan.stale = output_there;
+    }
+    std::set<Program> wanted;
     // increment(ec) ends the list when the folder goes away mid-walk; the range-for form throws there.
     for (auto it = fs::directory_iterator(sources, error); !error && it != fs::directory_iterator(); it.increment(error)) {
         const fs::directory_entry& entry = *it;
@@ -161,95 +272,222 @@ ModShaderBuild build_missing_mod_shaders(const std::filesystem::path& sources, c
         }
         const std::uint64_t id = std::strtoull(name.substr(1, 16).c_str(), nullptr, 16);
         const bool pixel = name[0] == 'p';
-        if (present.count({id, pixel}) == 0u && program_bytes(id, kProgramBase, pixel).size == 0u) {
-            jobs.push_back({id, pixel, pixel ? with_vis_inputs(read_all(entry.path())) : read_all(entry.path())});
+        const bool bound = pixel && options.forms.bound_pixels;
+        const unsigned offset = bound ? kProgramBoundOffset : 0u;
+        const Program program{id, pixel};
+        if (given.count({program, kProgramBase + offset}) != 0u || program_bytes(id, kProgramBase, pixel).size != 0u) {
+            continue;
+        }
+        wanted.insert(program);
+        Job job{program, pixel ? with_vis_inputs(read_all(entry.path())) : read_all(entry.path()), {}};
+        const bool discards = job.text.find("discard") != std::string::npos;
+        for (const Variant& variant : variants()) {
+            if ((!pixel && !variant.vertex) || (variant.only_with_discard && !discards) ||
+                (variant.number == kProgramVis && !options.forms.vis) ||
+                (variant.number != kProgramBase && variant.number != kProgramSample && variant.number != kProgramVis &&
+                 !options.forms.temporal)) {
+                continue;
+            }
+            const auto stored = static_cast<std::uint8_t>(variant.number + offset);
+            if (have.count({program, stored}) == 0u) {
+                job.forms.push_back({stored, bound, &variant.defines});
+            }
+        }
+        const auto failed = remembered.find(program);
+        if (failed != remembered.end() && !job.forms.empty()) {
+            plan.failed.insert(*failed);
+            if (!failed->second.again()) {
+                continue;
+            }
+        }
+        if (!job.forms.empty()) {
+            plan.jobs.push_back(std::move(job));
         }
     }
-    if (jobs.empty()) {
-        return result;
+    for (auto& [key, stage] : have) {
+        if (wanted.count(key.first) != 0u) {
+            plan.kept.push_back(std::move(stage));
+        } else {
+            plan.stale = true;
+        }
     }
+    return plan;
+}
+
+// The memory the system says a new allocation can have now; 0 when it is not told.
+std::uint64_t available_memory() noexcept {
+#if defined(_WIN32)
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    return GlobalMemoryStatusEx(&status) != 0 ? status.ullAvailPhys : 0u;
+#elif defined(__APPLE__)
+#if TARGET_OS_IPHONE
+    return os_proc_available_memory();
+#else
+    std::uint64_t all = 0u;
+    std::size_t size = sizeof(all);
+    return sysctlbyname("hw.memsize", &all, &size, nullptr, 0) == 0 ? all / 2u : 0u;
+#endif
+#else
+    std::ifstream in("/proc/meminfo");
+    std::string name;
+    std::uint64_t kib = 0u;
+    while (in >> name >> kib) {
+        if (name == "MemAvailable:") {
+            return kib * 1024u;
+        }
+        in.ignore(64, '\n');
+    }
+    return 0u;
+#endif
+}
+
+}  // namespace
+
+ModShaderForms mod_shader_forms() noexcept {
+    ModShaderForms forms;
+    forms.bound_pixels = program_bound_tables();
+#if defined(NEBULA_GPU_D3D11)
+    forms.temporal = false;  // no temporal upscaler (RendererD3D11::temporal_mode) and no ray tracing
+    forms.vis = false;
+#elif defined(__ANDROID__)
+    forms.vis = false;  // no ray tracing (rt_active.h)
+#endif
+    return forms;
+}
+
+unsigned missing_mod_shader_stages(const std::filesystem::path& sources, const std::vector<std::filesystem::path>& brought,
+                                   const std::filesystem::path& output, const ModShaderOptions& options) {
+    std::size_t stages = 0u;
+    for (const Job& job : plan_build(sources, brought, output, options).jobs) {
+        stages += job.forms.size();
+    }
+    return static_cast<unsigned>(stages);
+}
+
+ModShaderBuild build_missing_mod_shaders(const std::filesystem::path& sources, const std::vector<std::filesystem::path>& brought,
+                                         const std::filesystem::path& output, const std::function<void(unsigned, unsigned)>& progress,
+                                         const ModShaderOptions& options) {
+    ModShaderBuild result;
+    Plan plan = plan_build(sources, brought, output, options);
+    std::vector<Job>& jobs = plan.jobs;
     result.wanted = static_cast<unsigned>(jobs.size());
+    fs::path record = output;
+    record += ".record";
     std::mutex lock;
-    std::vector<Stage> built;
+    std::vector<Stage> stages = std::move(plan.kept);
+    std::map<Program, Failed>& failed = plan.failed;
     std::atomic<std::size_t> next{0u};
     std::atomic<unsigned> done{0u};
-    // One worker per logical processor, and no more than there are programs to build.
-    const auto threads = static_cast<unsigned>(std::min<std::size_t>(logical_cores(), jobs.size()));
-    std::vector<std::thread> pool;
-    for (unsigned t = 0u; t < threads; ++t) {
-        pool.emplace_back([&]() {
-            for (std::size_t at = next.fetch_add(1u); at < jobs.size(); at = next.fetch_add(1u)) {
-                const Job& job = jobs[at];
-                std::vector<Stage> stages;
-                bool good = true;
-                for (const Variant& variant : variants()) {
-                    if ((!job.pixel && !variant.vertex) ||
-                        (variant.only_with_discard && job.text.find("discard") == std::string::npos)) {
-                        continue;
-                    }
-                    // A pixel program's second form, where this build has one.
-                    for (const bool bound : {false, true}) {
-                        if (bound && (!job.pixel || !mod_shader_has_bound_form())) {
-                            continue;
-                        }
-                        std::string problem;
-                        std::vector<std::uint8_t> bytes = compile_within(
-                            [text = job.text, sources, pixel = job.pixel, defines = variant.defines, bound](std::string& words) {
-                                return compile_mod_shader_stage(text, sources, pixel, defines, words, bound);
-                            },
-                            problem);
-                        if (bytes.empty()) {
-                            good = false;
-                            const std::lock_guard<std::mutex> guard(lock);
-                            if (result.problem.empty()) {
-                                result.problem = first_compile_error(problem);
-                            }
-                            break;
-                        }
-                        const unsigned stored = variant.number + (bound ? kProgramBoundOffset : 0u);
-                        stages.push_back({job.id, static_cast<std::uint8_t>(stored), job.pixel, std::move(bytes)});
-                    }
-                    if (!good) {
-                        break;
-                    }
+    bool unsaved = plan.stale;
+    bool new_stages = false;
+    auto saved_at = std::chrono::steady_clock::now();
+    // Under `lock`. The record is written first: its key says what the file beside it was compiled by.
+    const auto save = [&]() {
+        std::error_code error;
+        const bool recorded = write_whole(record, record_of(plan.key, failed));
+        bool written = recorded;
+        if (stages.empty()) {
+            fs::remove(output, error);
+        } else {
+            written = recorded && write_whole(output, file_of(stages));
+        }
+        if (written) {
+            unsaved = false;
+            result.added = result.added || new_stages;
+        }
+        saved_at = std::chrono::steady_clock::now();
+        return written;
+    };
+    if (plan.stale) {
+        std::error_code error;
+        fs::remove(output, error);  // before its record names another key
+    }
+    const unsigned asked = options.workers != 0u ? options.workers
+                                                 : mod_compile_workers(logical_cores(), available_memory(), kModCompilePhone);
+    const auto threads = static_cast<unsigned>(std::min<std::size_t>(asked, jobs.size()));
+    const auto work = [&]() {
+        for (std::size_t at = next.fetch_add(1u); at < jobs.size(); at = next.fetch_add(1u)) {
+            const Job& job = jobs[at];
+            std::vector<Stage> made;
+            Failed why;
+            bool good = true;
+            for (const Form& form : job.forms) {
+                std::string problem;
+                bool slow = false;
+                std::vector<std::uint8_t> bytes = compile_within(
+                    [text = job.text, sources, pixel = job.program.second, defines = *form.defines,
+                     bound = form.bound](std::string& words) {
+                        return compile_mod_shader_stage(text, sources, pixel, defines, words, bound);
+                    },
+                    problem, options.limit, &slow);
+                if (!bytes.empty()) {
+                    made.push_back({job.program.first, form.stored, job.program.second, std::move(bytes)});
+                    continue;
                 }
+                std::string said = first_compile_error(problem);
+                const Failure kind = slow ? Failure::slow : said != problem ? Failure::refused : Failure::other;
                 if (good) {
-                    const std::lock_guard<std::mutex> guard(lock);
-                    built.insert(built.end(), std::make_move_iterator(stages.begin()), std::make_move_iterator(stages.end()));
-                    ++result.built;
+                    std::replace(said.begin(), said.end(), '\n', ' ');
+                    std::replace(said.begin(), said.end(), '\r', ' ');
+                    why = {kind, 0u, said.substr(0u, 400u)};
+                    good = false;
                 }
-                const unsigned count = done.fetch_add(1u) + 1u;
-                if (progress) {
-                    progress(count, static_cast<unsigned>(jobs.size()));
+                if (slow) {
+                    break;  // each further form would take the limit again
                 }
             }
-        });
+            const std::lock_guard<std::mutex> guard(lock);
+            new_stages = new_stages || !made.empty();
+            result.stages += static_cast<unsigned>(made.size());
+            unsaved = unsaved || !made.empty();
+            stages.insert(stages.end(), std::make_move_iterator(made.begin()), std::make_move_iterator(made.end()));
+            if (good) {
+                failed.erase(job.program);
+                ++result.built;
+            } else {
+                const auto before = failed.find(job.program);
+                why.tries = (before != failed.end() && before->second.why == why.why ? before->second.tries : 0u) + 1u;
+                failed[job.program] = std::move(why);
+                unsaved = true;
+            }
+            // Kept as it goes: a phone may end a game that compiles for long.
+            if (unsaved && std::chrono::steady_clock::now() - saved_at >= std::chrono::seconds(2)) {
+                (void)save();
+            }
+            const unsigned count = done.fetch_add(1u) + 1u;
+            if (progress) {
+                progress(count, static_cast<unsigned>(jobs.size()));
+            }
+        }
+    };
+    std::vector<std::thread> pool;
+    for (unsigned t = 1u; t < threads; ++t) {
+        try {
+            pool.emplace_back(work);
+        } catch (const std::exception&) {
+            break;  // the threads there are do it
+        }
     }
+    work();
     for (std::thread& thread : pool) {
         thread.join();
     }
-    if (!built.empty()) {
-        // Written once, whole: to a temporary file beside it, then renamed over, so a crash or a full disk never leaves a
-        // half-written file for the next start to read.
-        const std::string bytes = file_of(built);
-        fs::path temporary = output;
-        temporary += ".tmp";
-        bool written = false;
-        {
-            std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-            out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-            written = static_cast<bool>(out);
+    bool written = true;
+    if (unsaved) {
+        written = save();
+    }
+    result.failed = static_cast<unsigned>(failed.size());
+    for (const auto& [program, entry] : failed) {
+        result.again += entry.again() ? 1u : 0u;
+        if (result.problem.empty()) {
+            result.problem = entry.words;
         }
-        std::error_code rename_error;
-        if (written) {
-            io::move_path(temporary, output, rename_error);
-        }
-        if (!written || rename_error) {
-            fs::remove(temporary, rename_error);
-            if (result.problem.empty()) {
-                result.problem = "the built shaders could not be written";
-            }
-        }
+    }
+    if (!written) {
+        result.problem = "the built shaders could not be written";
+        result.again = std::max(result.again, 1u);
+        result.failed = std::max(result.failed, 1u);
     }
     return result;
 }

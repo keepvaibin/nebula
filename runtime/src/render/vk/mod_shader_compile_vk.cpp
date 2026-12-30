@@ -13,10 +13,6 @@ std::uint32_t mod_shader_compiler_revision() noexcept {
     return vk::kCompilerRevision;
 }
 
-bool mod_shader_has_bound_form() noexcept {
-    return true;
-}
-
 std::vector<std::uint8_t> compile_mod_shader_stage(const std::string& source, const std::filesystem::path& includes, bool pixel,
                                                    const std::vector<const char*>& defines, std::string& problem, bool bound_tables) {
     const std::vector<std::uint32_t> spirv = vk::compile_mod_stage(source, includes, pixel, defines, problem, bound_tables);

@@ -74,6 +74,44 @@ Key key_of(std::uint64_t id, unsigned variant, bool pixel) noexcept {
 
 }  // namespace
 
+ModShadersResult read_mod_shaders(std::string_view file, std::vector<ModShaderEntry>& entries) {
+    entries.clear();
+    const auto bytes = reinterpret_cast<const unsigned char*>(file.data());
+    const std::uint64_t total = file.size();
+    if (total < kHeaderBytes || std::memcmp(bytes, "NBSHADER", 8) != 0) {
+        return ModShadersResult::Unreadable;
+    }
+    std::uint32_t version = 0u;
+    std::uint32_t count = 0u;
+    std::memcpy(&version, bytes + 8, 4);
+    std::memcpy(&count, bytes + 12, 4);
+    if (version != 3u || kHeaderBytes + std::uint64_t{count} * kEntryBytes > total) {
+        return ModShadersResult::Unreadable;
+    }
+    if (std::memcmp(bytes + 16, program_interface(), 40) != 0) {
+        return ModShadersResult::OtherInterface;
+    }
+    // Nothing of a file that is wrong anywhere is used.
+    entries.reserve(count);
+    for (std::uint32_t i = 0u; i < count; ++i) {
+        const unsigned char* entry = bytes + kHeaderBytes + i * kEntryBytes;
+        std::uint64_t id = 0u;
+        std::uint64_t offset = 0u;
+        std::uint64_t length = 0u;
+        std::memcpy(&id, entry, 8);
+        std::memcpy(&offset, entry + 16, 8);
+        std::memcpy(&length, entry + 24, 8);
+        // A program starts on a word of 8 bytes (the writer pads to it); a binary one is read as 32-bit words.
+        if (entry[8] >= kProgramStored || entry[9] > 1u || offset > total || length > total - offset || length == 0u ||
+            (offset & 7u) != 0u || (length & kProgramLengthMask) != 0u) {
+            entries.clear();
+            return ModShadersResult::Unreadable;
+        }
+        entries.push_back({id, entry[8], entry[9] != 0u, static_cast<std::size_t>(offset), static_cast<std::size_t>(length)});
+    }
+    return ModShadersResult::Loaded;
+}
+
 ModShadersResult load_mod_shaders(const std::filesystem::path& file) {
     std::ifstream in(file, std::ios::binary | std::ios::ate);
     if (!in) {
@@ -91,37 +129,19 @@ ModShadersResult load_mod_shaders(const std::filesystem::path& file) {
     }
     in.seekg(0);
     const auto bytes = reinterpret_cast<const unsigned char*>(words->data());
-    if (!in.read(reinterpret_cast<char*>(words->data()), size) || std::memcmp(bytes, "NBSHADER", 8) != 0) {
+    if (!in.read(reinterpret_cast<char*>(words->data()), size)) {
         return ModShadersResult::Unreadable;
     }
-    std::uint32_t version = 0u;
-    std::uint32_t count = 0u;
-    std::memcpy(&version, bytes + 8, 4);
-    std::memcpy(&count, bytes + 12, 4);
-    const auto total = static_cast<std::uint64_t>(size);
-    if (version != 3u || kHeaderBytes + std::uint64_t{count} * kEntryBytes > total) {
-        return ModShadersResult::Unreadable;
+    std::vector<ModShaderEntry> entries;
+    const ModShadersResult read =
+        read_mod_shaders({reinterpret_cast<const char*>(bytes), static_cast<std::size_t>(size)}, entries);
+    if (read != ModShadersResult::Loaded) {
+        return read;
     }
-    if (std::memcmp(bytes + 16, program_interface(), 40) != 0) {
-        return ModShadersResult::OtherInterface;
-    }
-    // Nothing of a file that is wrong anywhere is used.
     std::vector<std::pair<Key, ProgramBytes>> found;
-    found.reserve(count);
-    for (std::uint32_t i = 0u; i < count; ++i) {
-        const unsigned char* entry = bytes + kHeaderBytes + i * kEntryBytes;
-        std::uint64_t id = 0u;
-        std::uint64_t offset = 0u;
-        std::uint64_t length = 0u;
-        std::memcpy(&id, entry, 8);
-        std::memcpy(&offset, entry + 16, 8);
-        std::memcpy(&length, entry + 24, 8);
-        // A program starts on a word of 8 bytes (the writer pads to it); a binary one is read as 32-bit words.
-        if (entry[8] >= kProgramStored || entry[9] > 1u || offset > total || length > total - offset || length == 0u ||
-            (offset & 7u) != 0u || (length & kProgramLengthMask) != 0u) {
-            return ModShadersResult::Unreadable;
-        }
-        found.emplace_back(key_of(id, entry[8], entry[9] != 0u), ProgramBytes{bytes + offset, static_cast<std::size_t>(length)});
+    found.reserve(entries.size());
+    for (const ModShaderEntry& entry : entries) {
+        found.emplace_back(key_of(entry.id, entry.variant, entry.pixel), ProgramBytes{bytes + entry.offset, entry.size});
     }
     Registry& r = registry();
     const std::lock_guard<std::mutex> lock(r.writing);

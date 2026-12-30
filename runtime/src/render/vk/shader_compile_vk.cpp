@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // HLSL to SPIR-V through glslang (shader_compile_vk.h).
 #include "galaxy/render/vk/shader_compile_vk.h"
+
+#include "galaxy/render/mod_shaders.h"
 #include "../materials/nebula_limits.hlsli"
 
 // The release libraries are built with the HLSL front end; this exposes its switch for semantic decorations.
@@ -568,7 +570,8 @@ std::vector<std::uint32_t> compile_mod_stage(const std::string& source, const st
     }
     std::string head;
     for (const char* define : defines) {
-        head += std::string("#define ") + define + " 1\n";
+        const ShaderDefine parts = split_define(define);
+        head += "#define " + parts.name + " " + parts.value + "\n";
     }
     head += pixel ? "#define program_ps main\n" : "#define program_vs main\n";
     return compile_hlsl(annotate(head + text, draw_bindings()), pixel ? ShaderStage::Fragment : ShaderStage::Vertex,
