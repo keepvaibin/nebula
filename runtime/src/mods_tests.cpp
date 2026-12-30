@@ -2372,7 +2372,7 @@ bool live_options_need_no_restart() {
           R"({"format":"1.0","id":"cam","name":"Cam","version":"1.0.0","game":{"id":"RMG"},)"
           R"("pre_standard":{"save":{"mode":"own","player_can_change":true}},"options":[)" + option("blur") + "," + option("layered") + "," + option("nested") + "," + option("without") +
               R"(,{"key":"speed","name":"n","kind":"number","min":1,"max":9,"default":1},{"key":"say","name":"n","kind":"text"}],)"
-              R"("layers":[{"name":"layer","when":{"options":{"layered":["on"]}}}],"code":{"platforms":[")" + platform + R"("]}})");
+              R"("layers":[{"name":"layer","when":{"option":{"layered":true}}}],"code":{"platforms":[")" + platform + R"("]}})");
     write(root / "mods" / "cam" / fs::path(galaxy::luma::code_entry(platform)), "code");
     write(root / "mods" / "cam" / "layer" / "files" / "a.txt", "a");
     write(root / "mods.ini", "[cam]\nenabled=1\norder=1\n");

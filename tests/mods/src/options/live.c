@@ -16,7 +16,7 @@ static void changed(void* user, const LumaEvent* event) {
     (void)user;
     (void)event;
     const int64_t n = mods->option(lt_mod, "calm", buf, sizeof(buf));
-    lt_fact("told_on", n == 2 && buf[0] == 'o' && buf[1] == 'n');
+    lt_fact("told_on", n == 1 && buf[0] == '1');
 }
 
 static void begin(void) { lt_fact("watch", mods->watch_options(lt_mod, changed, 0)); }
