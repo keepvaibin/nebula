@@ -1253,6 +1253,14 @@ kbd {
 .mod-detail .actions .button {
   text-decoration: none;
 }
+.mod-detail .mod-install-note {
+  margin: 12px 0 0;
+  font:
+    13px/1.6 'Trebuchet MS',
+    Arial,
+    sans-serif;
+  color: #3f5f80;
+}
 html:has(.mod-dialog[open]) {
   overflow: hidden;
 }

@@ -5,6 +5,7 @@ import { resolve, dirname, relative, sep } from 'node:path';
 import { pageFile } from '../scripts/render-pages.mjs';
 import { docRoutes as listDocRoutes } from '../scripts/render-docs.mjs';
 import { blogRoutes as listBlogRoutes } from '../scripts/render-blog.mjs';
+import { isInstallLink } from '../scripts/lib/mods.mjs';
 const root = resolve(import.meta.dirname, '..');
 const docRoutes = new Set(listDocRoutes());
 const blogRoutes = new Set(listBlogRoutes());
@@ -22,6 +23,8 @@ test('player pages have valid local links, anchors and unique IDs', () => {
     for (const match of html.matchAll(/\bhref="([^"]+)"/g)) {
       const href = match[1];
       if (/^(https?:|mailto:)/.test(href)) continue;
+      // A 1-Click link opens Nebula itself.
+      if (isInstallLink(href)) continue;
       const [path, anchor] = href.split('#');
       // The 404 page links from the site root, since it is served at any address.
       let target = !path

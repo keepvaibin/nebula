@@ -17,9 +17,10 @@
   "icon": "mod-media/my-mod/icon.webp",
   "media": { "type": "banner", "src": "mod-media/my-mod/banner.webp" },
   "links": {
-    "github": "https://github.com/you/my-mod",
+    "github": "https://github.com/keepvaibin/my-mod",
     "gamebanana": "https://gamebanana.com/mods/1",
-    "download": "https://github.com/you/my-mod/releases/download/v1.0.0/my-mod.luma"
+    "download": "https://github.com/keepvaibin/my-mod/releases/download/v1.0.0/my-mod.luma",
+    "install": "nebula:https://github.com/keepvaibin/my-mod/releases/download/v1.0.0/my-mod.luma"
   }
 }
 ```
@@ -35,7 +36,12 @@
 - `media`: what sits above the title.
   - `{ "type": "banner", "src": "…" }`: a 16:9 picture.
   - `{ "type": "video", "src": "…", "poster": "…" }`: a trailer. `src` is a YouTube address, an `https://` `.mp4`, or an `.mp4` under `website/public/`. `poster` is the picture shown before it plays, and may be left out.
-- `links`: `github`, `gamebanana` and `download`, each an `https://` address. Leave out the ones the mod doesn't have. `links` itself may be left out.
+- `links`: `github`, `gamebanana` and `download` are `https://` addresses, and `install` is a 1-Click link. Leave out the ones the mod doesn't have. `links` itself may be left out.
+- `links.install`: opens Nebula 2.1 or newer and asks to install the mod. It has to be one of these two forms, because Nebula takes nothing else (`runtime/include/galaxy/mod_link.h`):
+  - `nebula:https://github.com/keepvaibin/<repo>/releases/download/<tag>/<name>.luma`
+  - `nebula:https://gamebanana.com/mmdl/<file>` or `nebula:https://gamebanana.com/mmdl/<file>,Mod,<mod>`
+
+When you release a new version of a mod, change both `download` and `install`.
 
 ## Adding a trailer later
 

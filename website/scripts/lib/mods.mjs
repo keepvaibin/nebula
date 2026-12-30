@@ -11,7 +11,7 @@ export const catalogFile = resolve(root, 'content/mods/mods.json');
 export const publicDir = resolve(root, 'public');
 
 const FIELDS = ['id', 'title', 'author', 'tags', 'description', 'icon', 'media', 'links'];
-const LINKS = ['github', 'gamebanana', 'download'];
+const LINKS = ['github', 'gamebanana', 'download', 'install'];
 // Ids the page itself uses.
 const TAKEN = ['main-content', 'main-navigation', 'catalog', 'mod-search', 'mod-dialog-title'];
 
@@ -32,6 +32,19 @@ const isHttps = (value) => {
     return false;
   }
 };
+
+// A part of a GitHub address as Nebula takes it: no "..", begun by a letter or digit.
+const PART = String.raw`(?!\S*\.\.)[A-Za-z0-9][A-Za-z0-9._+-]{0,127}`;
+const INSTALLS = [
+  new RegExp(
+    `^nebula:https://github\\.com/keepvaibin/${PART}/releases/download/${PART}/${PART}(?<=.\\.luma)$`,
+  ),
+  /^nebula:https:\/\/gamebanana\.com\/mmdl\/[1-9]\d{0,11}(,[A-Za-z]{1,32},[1-9]\d{0,11})?$/,
+];
+
+/** Whether Nebula takes this 1-Click link: the rules of runtime/include/galaxy/mod_link.h, written in small letters only. */
+export const isInstallLink = (value) =>
+  typeof value === 'string' && value.length <= 512 && INSTALLS.some((form) => form.test(value));
 
 /** Whether the file is there under exactly this name: the web server tells capitals apart, Windows does not. */
 function fileExists(dir, path) {
@@ -112,7 +125,10 @@ export function catalogProblems(mods, dir = publicDir) {
       else
         for (const [key, value] of Object.entries(mod.links)) {
           if (!LINKS.includes(key)) say(`has an unknown link "${key}" (use ${LINKS.join(', ')})`);
-          else if (!isText(value) || !isHttps(value))
+          else if (key === 'install') {
+            if (!isInstallLink(value))
+              say(`links.install is not a 1-Click link that Nebula takes: ${value}`);
+          } else if (!isText(value) || !isHttps(value))
             say(`links.${key} is not an https address: ${value}`);
         }
     }
@@ -150,12 +166,21 @@ ${poster ? picture(poster, '', 1280, 720, ' loading="lazy"') : ''}<a class="mod-
 </div>`;
 }
 
+// The buttons as they stand: the way in first. Only the first of the two downloads is the primary button.
+const BUTTONS = ['install', 'download', 'github', 'gamebanana'];
+
 function linksHtml(mod, text) {
-  const links = LINKS.filter((key) => mod.links?.[key]).map(
-    (key) =>
-      `<a class="button ${key === 'download' ? 'primary' : 'secondary'}" data-link="${key}" href="${escapeHtml(mod.links[key])}" rel="noopener">${escapeHtml(text[`label_${key}`])}</a>`,
-  );
-  return links.length ? `<div class="actions">${links.join('')}</div>` : '';
+  const shown = BUTTONS.filter((key) => mod.links?.[key]);
+  const links = shown.map((key, at) => {
+    const primary = at === 0 && (key === 'install' || key === 'download');
+    const note = key === 'install' ? ` title="${escapeHtml(text.note_install)}"` : '';
+    return `<a class="button ${primary ? 'primary' : 'secondary'}" data-link="${key}" href="${escapeHtml(mod.links[key])}" rel="noopener"${note}>${escapeHtml(text[`label_${key}`])}</a>`;
+  });
+  if (!links.length) return '';
+  const note = mod.links.install
+    ? `<p class="mod-install-note">${escapeHtml(text.note_install)}</p>`
+    : '';
+  return `<div class="actions">${links.join('')}</div>${note}`;
 }
 
 function modHtml(mod, text) {

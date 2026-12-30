@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { catalogHtml, catalogProblems, loadCatalog } from '../scripts/lib/mods.mjs';
+import { catalogHtml, catalogProblems, isInstallLink, loadCatalog } from '../scripts/lib/mods.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const read = (path) => readFileSync(resolve(root, path), 'utf8');
@@ -30,6 +30,11 @@ test('the catalog the site ships is right and holds Nebula Free Cam', () => {
   const mods = loadCatalog();
   const cam = mods.find((mod) => mod.id === 'nebula-free-cam');
   assert.equal(cam.links.github, 'https://github.com/keepvaibin/NebulaFreeCam');
+  assert.ok(mods.some((mod) => mod.id === 'lumacore-devkit'));
+  // The 1-Click link and the download are the same file.
+  for (const { id, links } of mods)
+    if (links.install && links.download)
+      assert.equal(links.install, `nebula:${links.download}`, id);
   assert.deepEqual(catalogProblems([good()], dir), []);
 });
 
@@ -43,6 +48,10 @@ test('each kind of bad entry is refused with a message that names it', () => {
     [(m) => (m.links.github = 'http://github.com/x'), /links\.github is not an https address/],
     [(m) => (m.links.download = 'javascript:alert(1)'), /links\.download is not an https address/],
     [(m) => (m.icon = 'http://example.com/i.png'), /icon is not an https address/],
+    [
+      (m) => (m.links.install = 'https://github.com/keepvaibin/a/releases/download/v1/a.luma'),
+      /links\.install is not a 1-Click link/,
+    ],
     [(m) => (m.links.gamebannana = 'https://gamebanana.com/'), /unknown link "gamebannana"/],
     [(m) => (m.descripton = 'x'), /unknown field "descripton"/],
     [(m) => (m.icon = 'm/nothing.webp'), /names a file that is not in website\/public/],
@@ -91,8 +100,56 @@ test('text from the catalog is escaped, and only the links a mod has are written
   };
   assert.deepEqual(
     [...catalogHtml(copy, [mod]).matchAll(/data-link="(\w+)"/g)].map((m) => m[1]),
-    ['github', 'gamebanana', 'download'],
+    ['download', 'github', 'gamebanana'],
   );
+  assert.match(catalogHtml(copy, [mod]), /class="button primary" data-link="download"/);
+  mod.links.install = 'nebula:https://gamebanana.com/mmdl/123,Mod,456';
+  const buttons = catalogHtml(copy, [mod]);
+  assert.deepEqual(
+    [...buttons.matchAll(/class="button (\w+)" data-link="(\w+)"/g)].map((m) => `${m[2]} ${m[1]}`),
+    ['install primary', 'download secondary', 'github secondary', 'gamebanana secondary'],
+  );
+  assert.match(buttons, />1-Click Install<\/a>/);
+  assert.match(buttons, /class="mod-install-note">[^<]*Nebula 2\.1/);
+});
+
+test('a 1-Click link is taken only in the forms Nebula takes', () => {
+  const release = 'nebula:https://github.com/keepvaibin/a/releases/download';
+  for (const link of [
+    `${release}/v1.0.3/a-mod-1.0.3.luma`,
+    'nebula:https://gamebanana.com/mmdl/1234567',
+    'nebula:https://gamebanana.com/mmdl/1234567,Mod,766351',
+  ])
+    assert.ok(isInstallLink(link), link);
+  for (const link of [
+    `${release}/v1/a.zip`,
+    `${release}/v1/.luma`,
+    `${release}/v1/a..luma`,
+    `${release}/../a.luma`,
+    `${release}/v1/b/a.luma`,
+    `${release}/v1/a.luma?x=1`,
+    `${release}/v1/a.luma#x`,
+    `${release}/v1/a.luma\n`,
+    `${release}/v1/a%2f.luma`,
+    `${release}/v1/a b.luma`,
+    'nebula:https://github.com/keepvaibin//releases/download/v1/a.luma',
+    'nebula:https://github.com/someone/a/releases/download/v1/a.luma',
+    'nebula:https://github.com/keepvaibin/a/raw/main/a.luma',
+    'nebula:https://github.com.example.com/keepvaibin/a/releases/download/v1/a.luma',
+    'nebula:https://github.com:443/keepvaibin/a/releases/download/v1/a.luma',
+    `${release}/v1/a.luma`.replace('https://', 'https://user@'),
+    'nebula:http://github.com/keepvaibin/a/releases/download/v1/a.luma',
+    'https://github.com/keepvaibin/a/releases/download/v1/a.luma',
+    'nebula:https://gamebanana.com/mods/766351',
+    'nebula:https://gamebanana.com/mmdl/0123',
+    'nebula:https://gamebanana.com/mmdl/123,Mod',
+    'nebula:https://gamebanana.com/mmdl/123,M0d,1',
+    'nebula:https://evil.gamebanana.com/mmdl/123',
+    'javascript:alert(1)',
+    `${release}/v1/${'a'.repeat(600)}.luma`,
+    undefined,
+  ])
+    assert.ok(!isInstallLink(link), String(link));
 });
 
 test('a trailer is a plain link until it is played, and an unrecorded one shows its poster', () => {

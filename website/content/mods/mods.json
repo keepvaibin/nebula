@@ -4,12 +4,36 @@
     "title": "Nebula Free Cam",
     "author": "keepvaibin",
     "tags": ["camera", "pointerless", "controller", "mouse and keyboard", "touch", "gyro"],
-    "description": "A free 3D camera and pointerless play mod for Nebula 2.0.1 and newer. You can turn the camera however you want on every planet, and you don’t need a pointer for Star Bits, Pull Stars, Sling Pods, bubbles or cannons.\n\nIt works with a controller, mouse and keyboard, touch, gyro and a Wii Remote.\n\nTo install it, drag the downloaded file onto the Nebula window, turn on Nebula Free Cam under Settings > Mods, choose Apply and restart the game.",
+    "description": "A free 3D camera and pointerless play mod for Nebula 2.0.1 and newer. You can turn the camera however you want on every planet, and you don’t need a pointer for Star Bits, Pull Stars, Sling Pods, bubbles or cannons.\n\nIt works with a controller, mouse and keyboard, touch, gyro and a Wii Remote.\n\nTo install it, use 1-Click Install or drag the downloaded file onto the Nebula window. Then turn on Nebula Free Cam under Settings > Mods, choose Apply and restart the game.",
     "icon": "mod-media/nebula-free-cam/icon.webp",
     "media": { "type": "banner", "src": "mod-media/nebula-free-cam/banner.webp" },
     "links": {
       "github": "https://github.com/keepvaibin/NebulaFreeCam",
-      "download": "https://github.com/keepvaibin/NebulaFreeCam/releases/download/v1.0.0/nebula-free-cam-1.0.0.luma"
+      "gamebanana": "https://gamebanana.com/mods/766351",
+      "download": "https://github.com/keepvaibin/NebulaFreeCam/releases/download/v1.0.1/nebula-free-cam-1.0.1.luma",
+      "install": "nebula:https://github.com/keepvaibin/NebulaFreeCam/releases/download/v1.0.1/nebula-free-cam-1.0.1.luma"
+    }
+  },
+  {
+    "id": "lumacore-devkit",
+    "title": "LumaCore Devkit",
+    "author": "keepvaibin",
+    "tags": [
+      "developer tools",
+      "freecam",
+      "photo mode",
+      "warper",
+      "inspector",
+      "profiler",
+      "console"
+    ],
+    "description": "A free set of in-game tools for making and testing Nebula mods. It has a freecam with a photo mode, a warper for every galaxy, an inspector for actors, collision and gravity, a sandbox, a profiler, a console and a test recorder.\n\nIt works with a keyboard or a controller, and you can change every key under Settings > Controls.\n\nTo install it, use 1-Click Install or drag the downloaded file onto the Nebula window. Then turn on LumaKit Developer Toolkit under Settings > Mods, choose Apply and restart the game.",
+    "icon": "mod-media/lumacore-devkit/icon.webp",
+    "media": { "type": "banner", "src": "mod-media/lumacore-devkit/banner.webp" },
+    "links": {
+      "github": "https://github.com/keepvaibin/LumaCoreDevkit",
+      "download": "https://github.com/keepvaibin/LumaCoreDevkit/releases/download/v1.0.3/lumakit-dev-toolkit-1.0.3.luma",
+      "install": "nebula:https://github.com/keepvaibin/LumaCoreDevkit/releases/download/v1.0.3/lumakit-dev-toolkit-1.0.3.luma"
     }
   }
 ]
