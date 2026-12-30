@@ -1,5 +1,7 @@
 # Nebula
 
+[![Listed on Reversed with AI](https://reversedwithai.com/badge.svg)](https://reversedwithai.com/p/super-mario-galaxy-6e3b5348)
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="installer/assets/nebula-icon-light.svg" />
