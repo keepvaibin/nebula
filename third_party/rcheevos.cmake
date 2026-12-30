@@ -25,4 +25,10 @@ if(MSVC)
     target_compile_definitions(nebula_rcheevos PRIVATE _CRT_SECURE_NO_WARNINGS)
 else()
     target_compile_options(nebula_rcheevos PRIVATE -w)
+    # rc_internal.h RC_OFFSETOF takes a member's place through a null pointer (12.5.0; no memory is read). The files stay as
+    # released, so the undefined-behaviour sanitizer's `null` check is off for this library; its others and the address
+    # sanitizer, which stops at a real null read, stay on.
+    if(CMAKE_C_FLAGS MATCHES "-fsanitize=[a-z,]*undefined")
+        target_compile_options(nebula_rcheevos PRIVATE -fno-sanitize=null)
+    endif()
 endif()
