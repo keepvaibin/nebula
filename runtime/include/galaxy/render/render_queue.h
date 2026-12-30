@@ -146,4 +146,65 @@ private:
     std::uint32_t left_ = 0u;
 };
 
+// A picture that missed its refresh, on a display of a fixed refresh the steps are locked to with VSync: the next is handed
+// over while it still waits, and as each step makes one picture and each refresh takes one, the queue never empties again.
+// Every picture is then shown a refresh late for good, its present waiting for the refresh before. A step clock that moves
+// its steps earlier across a refresh leaves one the same way. Once kHeldSteps steps in a row waited so, the next step's
+// picture is left undrawn: the display shows the waiting one in its place, and the pictures after it have an empty queue.
+// kTries at most while the steps stay at their place: a display or a driver that waits at every present loses no more. One
+// more every kAgainSteps steps once kClearSteps steps in a row waited for nothing, and all of them after kClearSteps steps
+// that were not at their place (a load, the phase lost or on its way): what waits then is another picture. The render
+// thread's.
+class LockedBacklog {
+public:
+    // A picture was presented with `waited` of the time from its step to its hand-over asleep for the display (the end of
+    // the wait for the picture before). Ticks of any one clock. Only of a step at its place.
+    constexpr void presented(std::int64_t waited, std::int64_t step) noexcept {
+        away_ = 0u;
+        if (waited * kLeastPart < step) {
+            held_ = 0u;
+            helped_ = helped_ || ++clear_ >= kClearSteps;
+        } else {
+            clear_ = 0u;
+            ++held_;
+        }
+        if (tries_ < kTries && helped_ && ++since_ >= kAgainSteps) {
+            since_ = 0u;
+            ++tries_;
+        }
+    }
+    // A step that is not locked to the display, not at its place yet, or a load's: its waits say nothing.
+    constexpr void unlocked() noexcept {
+        held_ = 0u;
+        clear_ = 0u;
+        if (away_ < kClearSteps && ++away_ == kClearSteps) {
+            tries_ = kTries;
+            since_ = 0u;
+        }
+    }
+    [[nodiscard]] constexpr bool may_leave() noexcept {
+        if (tries_ == 0u || held_ < kHeldSteps) return false;
+        --tries_;
+        held_ = 0u;
+        clear_ = 0u;
+        helped_ = false;
+        return true;
+    }
+
+private:
+    // 1.4 ms of a step at 60: under FramePhase::kMarginNs, which a step whose picture waits for the one before always sleeps
+    // up to the refresh, and well over a step's that waits for nothing.
+    static constexpr std::int64_t kLeastPart = 12;
+    static constexpr std::uint32_t kHeldSteps = 8u;
+    static constexpr std::uint32_t kClearSteps = 8u;
+    static constexpr std::uint32_t kTries = 4u;
+    static constexpr std::uint32_t kAgainSteps = 120u;
+    std::uint32_t held_ = 0u;
+    std::uint32_t clear_ = 0u;
+    std::uint32_t away_ = 0u;
+    std::uint32_t since_ = 0u;
+    std::uint32_t tries_ = kTries;
+    bool helped_ = false;
+};
+
 }  // namespace galaxy::render

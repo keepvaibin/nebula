@@ -38,6 +38,9 @@ void input_sampled() noexcept;
 bool marker(unsigned index) noexcept;
 // Streamline's sleep when Reflex is not bound: begin_frame under the player's mode. False when no vendor is bound here.
 bool sleep(bool generating) noexcept;
+// Whether a vendor's low latency (Reflex too) may sleep at this frame's start: not while the game's step clock holds it on a
+// fixed display with VSync (galaxy/math/latency_policy.h latency_sleeps).
+[[nodiscard]] bool may_sleep(bool generating) noexcept;
 // The player's mode from the config (Off, On, Boost), as every vendor reads it.
 [[nodiscard]] galaxy::math::LatencyMode chosen_mode() noexcept;
 

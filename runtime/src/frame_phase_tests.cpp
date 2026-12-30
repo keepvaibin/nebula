@@ -114,8 +114,28 @@ void test_falls_back() {
     std::int64_t start = 1'000'000;
     for (int i = 0; i < 1000; ++i) start = phase.next_start(start, 3'000'000, kFrame, display, false);
     expect(!phase.plain(), "steady work keeps the phase");
-    const std::int64_t missed = phase.next_start(start, phase.budget_ns() + 1, kFrame, display, false);
-    expect(phase.plain() && missed == start + kFrame, "a missed frame: plain pacing at once");
+    expect(phase.locked(), "and is locked to the display");
+    // One missed frame (a hitch, a late present) keeps the phase and moves the next start by a slew at most; ten seconds on
+    // another does too.
+    for (int again = 0; again < 3; ++again) {
+        const std::int64_t late = phase.next_start(start, phase.budget_ns() + 1'000'000, kFrame, display, false);
+        expect(!phase.plain() && phase.locked() && std::llabs(late - (start + kFrame)) <= FramePhase::kSlewNs,
+               "one missed frame keeps the phase");
+        start = late;
+        for (int i = 0; i < 600; ++i) start = phase.next_start(start, 3'000'000, kFrame, display, false);
+    }
+    // Missed again and again: plain pacing.
+    std::int64_t missed = start;
+    int misses = 0;
+    while (!phase.plain() && misses < 20) {
+        start = missed;
+        missed = phase.next_start(start, kFrame - 1, kFrame, display, false);
+        if (!phase.plain() && phase.budget_ns() >= kFrame - 1) break;
+        ++misses;
+        if (!phase.plain()) missed = phase.next_start(missed, 3'000'000, kFrame, display, false);
+    }
+    expect(phase.plain() && !phase.locked() && missed == start + kFrame && misses == FramePhase::kMissesKept + 1,
+           "missed again and again: plain pacing at once");
     start = missed;
     for (int i = 0; i < FramePhase::kPlainFrames - 2; ++i) {
         const std::int64_t next = phase.next_start(start, 3'000'000, kFrame, display, false);
@@ -216,6 +236,56 @@ void test_step_work() {
     expect(std::llabs(own.budget_ns() - (5 * kMs + FramePhase::kMarginNs)) < 50'000,
            "the step's own 5 ms: the budget is the work and the margin");
     expect(before.budget_ns() != own.budget_ns(), "the real picture's 30 ms gave another budget");
+}
+
+// The fast boot's steps of 2 ms teach the phase nothing: play starts with the first budget, not one cut to half a
+// millisecond, and is locked at once. A load's long steps in a closed wipe leave it locked, its budget as it was; in play
+// the same steps are refreshes missed.
+void test_boot_and_loads() {
+    constexpr std::int64_t kMs = 1'000'000;
+    const DisplayRefresh display{0, kFrame};
+    FramePhase phase;
+    std::int64_t start = 0;
+    for (int i = 0; i < 1200; ++i) start = phase.next_start(start, i % 7 * kMs, 2 * kMs, display, false);
+    expect(!phase.locked() && phase.state() == FramePhase::State::Starting, "a boot step follows its own period");
+    start = phase.next_start(start, 2 * kMs, kFrame, display, false);
+    expect(phase.locked() && phase.budget_ns() > 3 * kMs, "play after the fast boot is locked at once, with room");
+    for (int i = 0; i < 400; ++i) start = phase.next_start(start, 2 * kMs, kFrame, display, false);
+    const std::int64_t room = phase.budget_ns();
+    expect(!phase.slewing(), "after a second the steps are at their place");
+    for (const bool loading : {true, false}) {
+        FramePhase now = phase;
+        std::int64_t at = start;
+        for (int i = 0; i < 12; ++i) at = now.next_start(at, (i % 2 != 0 ? 40 : 12) * kMs, kFrame, display, false, loading);
+        expect(now.locked() == loading, "a load's long steps keep the lock, the same in play do not");
+        if (loading) expect(now.budget_ns() == room, "a load's long steps leave the room as it was");
+    }
+}
+
+// Steps that start 0.4 ms before a refresh, each done 0.9 ms after the next step's start (its present returned after that
+// refresh): their 2 ms of work reach the phase a step later, so its budget comes down from a long start's and it locks.
+void test_late_step_work() {
+    constexpr std::int64_t kMs = 1'000'000;
+    const DisplayRefresh display{0, kFrame};
+    for (const bool again : {true, false}) {
+        galaxy::render::StepWork log;
+        galaxy::render::StepWorkReader reader;
+        FramePhase phase;
+        std::int64_t start = kFrame - 400'000;
+        // The start's long steps: the budget past three quarters of a step.
+        for (int i = 0; i < 10; ++i) start = phase.next_start(start, 15 * kMs, kFrame, display, false);
+        std::int64_t before = 0;
+        std::int64_t unrecorded = 0;
+        for (int i = 0; i < 3000; ++i) {
+            // Asked at `start`: the step before is not done yet, the one before that is.
+            if (unrecorded != 0) log.record(unrecorded, unrecorded + 2 * kMs);
+            const std::int64_t work = again ? reader.next(log, before) : log.work(before);
+            unrecorded = before;
+            before = start;
+            start = phase.next_start(start, work, kFrame, display, false);
+        }
+        expect(phase.locked() == again, "a step's work known a step late still locks the phase");
+    }
 }
 
 // The sample rates of the native plan's "Any refresh rate" paragraph (05-NATIVE-LANE-G.md): the named ones and 300
@@ -429,6 +499,8 @@ int main() {
     test_falls_back();
     test_in_step();
     test_step_work();
+    test_late_step_work();
+    test_boot_and_loads();
     test_every_rate();
     test_game_clock();
     test_held_budget();

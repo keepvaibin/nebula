@@ -688,6 +688,8 @@ int main() {
             present_frame_rate(240.0f, 1u, 144.0) != 144.0 || present_frame_rate(240.0f, 0u, 144.0) != 240.0 ||
             present_frame_rate(60.0f, 1u, 50.0) != 50.0 || present_frame_rate(0.0f, 0u, 50.0) != 60.0 ||
             present_frame_rate(0.0f, 1u, 240.0) != 240.0 || present_frame_rate(0.0f, 0u, 165.0) != 165.0 ||
+            // With VSync a cap above the display's own rate is that rate: no in-between picture is made for it.
+            present_frame_rate(62.0f, 1u, 59.99) != 59.99 || galaxy::render::interpolated_frames_per_game_frame(present_frame_rate(75.0f, 1u, 59.99)) != 0u ||
             present_frame_rate(0.0f, 0u, 0.0) != 60.0) {
             std::cerr << "present rate must follow the cap, the display rate and VSync\n";
             passed = false;

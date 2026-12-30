@@ -2279,7 +2279,10 @@ void RendererVk::begin_frame() {
     gpu_drains::note_play_frame(frame_index_);
     host_window::watch_render_config_file();
     if (!streamline_frame_open_) {
-        vk::streamline_vk::open_frame(swapchain_fsr_);
+        {
+            const DisplayWait waits;
+            vk::streamline_vk::open_frame(swapchain_fsr_);
+        }
         streamline_frame_open_ = true;
     }
     follow_window_and_resize();

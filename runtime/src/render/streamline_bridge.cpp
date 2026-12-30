@@ -442,15 +442,18 @@ bool latency_ready() noexcept {
 
 // The frame's start: the player's mode applied when it changed, the sleep under it, the simulation's start.
 void reflex_sleep() noexcept {
-    const std::lock_guard<std::mutex> lock(g_latency_lock);
-    if (!g_latency.bound()) {
-        if (galaxy::render::vendor_latency::sleep(frame_generation_running())) {
-            return;  // AMD's or Intel's low latency slept and marked the start
-        }
-        g_generation.sleep();
+    // Never under the lock: the game's thread takes it to mark its input read.
+    const bool generating = frame_generation_running();
+    const bool may_sleep = galaxy::render::vendor_latency::may_sleep(generating);
+    if (galaxy::math::begin_frame_apart(g_latency_lock, g_latency, chosen_latency_mode(), generating, may_sleep)) {
         return;
     }
-    g_latency.begin_frame(chosen_latency_mode(), frame_generation_running());
+    if (galaxy::render::vendor_latency::sleep(generating)) {
+        return;  // AMD's or Intel's low latency slept and marked the start
+    }
+    if (may_sleep) {
+        g_generation.sleep();
+    }
 }
 
 bool tag_frame_generation(const FrameGenerationInputs& in) noexcept {

@@ -11,6 +11,7 @@
 #include <vector>
 
 using galaxy::render::LateLists;
+using galaxy::render::LockedBacklog;
 using galaxy::render::NewestPictureHold;
 using galaxy::render::present_left_for_newer;
 using galaxy::render::queue_place;
@@ -122,9 +123,75 @@ std::size_t queued_by(std::size_t queued, std::uint64_t started, std::uint64_t n
     return queued;
 }
 
+// LockedBacklog on a 60 Hz display, as Direct3D 12 presents to it: steps start 3.5 ms before each refresh and work 2 ms, and
+// a present is made once a refresh has taken the picture before it, so each is shown one refresh after its step's. At step
+// 300 one works 40 ms. `always`: the display holds each present a millisecond into the next step. Returns the refreshes the
+// last picture came after its step's, and the pictures left.
+struct Locked {
+    std::int64_t late = 0;
+    int left = 0;
+};
+Locked locked_after_hitch(bool leaves, bool always = false) {
+    constexpr std::int64_t kStep = 16'667;
+    LockedBacklog backlog;
+    Locked out;
+    std::int64_t taken = 0;  // the refresh that takes the picture before
+    std::int64_t free = 0;   // the render thread has made its present
+    for (std::int64_t i = 1; i <= 1200; ++i) {
+        const std::int64_t due = i * kStep - 3'500;
+        if (leaves && backlog.may_leave()) {
+            ++out.left;
+            continue;
+        }
+        backlog.presented(std::max<std::int64_t>(0, free - due), kStep);
+        const std::int64_t ready = std::max(due, free) + (i == 300 ? 40'000 : 2'000);
+        const std::int64_t handed = std::max(ready, taken);
+        taken = (handed / kStep + 1) * kStep;
+        free = always ? std::max(handed, due + kStep + 1'000) : handed;
+        out.late = taken / kStep - i;
+    }
+    return out;
+}
+
 }  // namespace
 
 int main() {
+    // A hitch on a locked display: its pictures wait in the queue, and without the rule every one after them does.
+    check(locked_after_hitch(false).late >= 2, "the planted backlog stays without the rule");
+    check(locked_after_hitch(true).late == 1 && locked_after_hitch(true).left >= 1 && locked_after_hitch(true).left <= 3,
+          "a backlog on a locked display is gone after a picture or two left");
+    check(locked_after_hitch(true, true).left <= 4, "a display that holds every present loses four pictures at most");
+    {
+        // Its tries used up by a load's pictures and a phase on its way, then a picture too many at the steps' place for good:
+        // without the renewal it stayed, every picture a refresh late (v2.0.3's first form).
+        LockedBacklog used;
+        int left = 0;
+        for (int i = 0; i < 100; ++i) {
+            used.presented(5'000, 16'667);
+            left += used.may_leave() ? 1 : 0;
+        }
+        check(left == 4, "four tries while the steps stay at their place");
+        for (int i = 0; i < 7; ++i) used.unlocked();
+        for (int i = 0; i < 20; ++i) used.presented(5'000, 16'667);
+        check(!used.may_leave(), "a phase moved a little gives no tries back");
+        for (int i = 0; i < 8; ++i) used.unlocked();
+        for (int i = 0; i < 8; ++i) used.presented(4'130, 16'667);
+        check(used.may_leave(), "a load or a phase found again gives the tries back");
+        for (int i = 0; i < 100; ++i) {
+            used.presented(5'000, 16'667);
+            (void)used.may_leave();
+        }
+        for (int i = 0; i < 128; ++i) used.presented(0, 16'667);
+        for (int i = 0; i < 8; ++i) used.presented(5'000, 16'667);
+        check(used.may_leave(), "steps that waited for nothing give one back");
+        // The least wait of a picture too many is the phase's margin (1.5 ms); a step at its place with none waits less.
+        LockedBacklog edge;
+        for (int i = 0; i < 8; ++i) edge.presented(1'500, 16'667);
+        check(edge.may_leave(), "the phase's margin asleep is a picture too many");
+        LockedBacklog clear;
+        for (int i = 0; i < 100; ++i) clear.presented(1'000, 16'667);
+        check(!clear.may_leave(), "a millisecond asleep is none");
+    }
     // Places under the depth are taken at once, whatever the render thread does.
     check(queue_place(0, kDepth, kStalled, 0, 5, kStall).take, "an empty queue takes a list");
     check(queue_place(1, kDepth, kStalled, 123, 124, kStall).take, "a queue under its depth takes a list");

@@ -1552,7 +1552,34 @@ bool RenderCore::list_may_go_undrawn(const FrameChunk& chunk, const NebulaFrameL
     if (!interp_stopping_ && present_rate_leaves_out()) {
         return !galaxy::extensions::keeps_pictures();  // an extension that keeps pictures names them by their steps
     }
-    return late_for_newer(chunk);
+    return late_for_newer(chunk) || backlog_leaves(chunk);
+}
+
+// LockedBacklog: Windows alone, where the frame phase holds the steps (the other hosts' display clocks place theirs with the
+// presentation times). An extension that keeps pictures names them by their steps, so it loses none.
+bool RenderCore::backlog_leaves([[maybe_unused]] const FrameChunk& chunk) {
+#if defined(_WIN32)
+    step_at_place_ = chunk.list_step_qpc != 0 && g_step_paced.load(std::memory_order_relaxed) &&
+                     !g_step_slewing.load(std::memory_order_relaxed) && !g_step_clock_held.load(std::memory_order_relaxed) &&
+                     get_render_config().vsync_interval != 0u && !interp_on_;
+    if (!step_at_place_) {
+        locked_backlog_.unlocked();
+        return false;
+    }
+    return !galaxy::extensions::keeps_pictures() && locked_backlog_.may_leave();
+#else
+    return false;
+#endif
+}
+
+// A step's work: from its moment to `done_qpc`, less the time this thread slept for the display in it (display_wait.h: the
+// low latency's sleep, the next image, the present), its own picture's and the end of the one before's. With VSync those
+// waits take up to a refresh and more: counted as the step's, the frame phase took a short step for one that missed its
+// refresh.
+void RenderCore::record_step_work(std::int64_t step_qpc, std::int64_t done_qpc) noexcept {
+    if (step_qpc == 0) return;
+    // At least a tick: 0 says that the step is not done.
+    g_step_work.record(step_qpc, std::max(step_qpc + 1, done_qpc - t_display_waits.within(step_qpc, done_qpc)));
 }
 
 // LateLists: a newer list that shows waits behind this one, whose step is past due. A run of fixed steps has no due
@@ -2992,9 +3019,8 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         // With in-between pictures the step's work ends at its list's hand-over, where its sequence starts (I-004): the
         // render thread's take can come a refresh later, after its wait for the display, and that wait is not the
         // step's. Without them the step's own picture is presented from the take, so its refresh is missed by the take.
-        g_step_work.record(chunk.list_step_qpc, schedule_.configured() != 0u && chunk.list_asked_qpc != 0
-                                                    ? chunk.list_asked_qpc
-                                                    : galaxy::qpc_now());
+        record_step_work(chunk.list_step_qpc, schedule_.configured() != 0u && chunk.list_asked_qpc != 0 ? chunk.list_asked_qpc
+                                                                                                       : galaxy::qpc_now());
         advance_interp_sequence(false);
         return;
     }
@@ -3024,7 +3050,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         defer_list_ops(entry);
         // Nothing to present either (a frame's end presents only a picture made in it): the step's work ends here.
         note_list_undrawn();
-        g_step_work.record(chunk.list_step_qpc, galaxy::qpc_now());
+        record_step_work(chunk.list_step_qpc, galaxy::qpc_now());
         release_lists_before(entry);
         return;
     }
@@ -3123,9 +3149,14 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     // The step's list walked and handed to the display: its work ends here for the host's frame phase. A renderer whose
     // present waits for the display's image (Metal: the display link gives a drawable a refresh) ends it where the picture
     // was handed over: that wait is the display's, and counted as the step's it made every step longer than its period,
-    // so the frame phase took none of them and its budget stayed at its first guess.
-    g_step_work.record(chunk.list_step_qpc,
-                       present_waits_for_image(renderer_) && handed_qpc != 0 ? handed_qpc : galaxy::qpc_now());
+    // so the frame phase took none of them and its budget stayed at its first guess. The other renderers' waits are taken
+    // out by their moments (record_step_work).
+    const std::int64_t done_qpc = galaxy::qpc_now();
+    record_step_work(chunk.list_step_qpc, present_waits_for_image(renderer_) && handed_qpc != 0 ? handed_qpc : done_qpc);
+    if (handed_qpc != 0 && step_at_place_) {
+        // Up to its hand-over: the wait after its own present is every step's, for the refresh that takes it.
+        locked_backlog_.presented(t_display_waits.within(chunk.list_step_qpc, handed_qpc), game_step_ticks());
+    }
     // Nonblocking: a later frame writes a finished present snapshot.
     renderer_.debug_log_backbuffer_readback();
     ++frame_index_;

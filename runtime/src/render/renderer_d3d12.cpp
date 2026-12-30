@@ -3712,7 +3712,10 @@ void RendererD3D12::begin_frame() {
         set_frame_generation_running(fsr_swap_chain_ || (streamline::frame_generation_supported() && fg_cfg.frame_generation == 1u &&
                                                          fg_cfg.upscaler == 3u && streamline::dlss_supported()));
         // Reflex low latency runs whenever its plugin loaded (streamline_plugins.h), generating or not.
-        streamline::reflex_sleep();
+        {
+            const DisplayWait waits;
+            streamline::reflex_sleep();
+        }
         streamline::marker(streamline::Marker::kSimulationStart);
         streamline_frame_open_ = true;
     }

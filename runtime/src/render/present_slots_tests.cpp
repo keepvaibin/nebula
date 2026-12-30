@@ -17,7 +17,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace galaxy::render;
@@ -884,6 +886,48 @@ void check_latency_pacer() {
         closed.input_sampled();
         closed.stage(LatencyStage::PresentEnd);
         if (!idle.calls.empty() || closed.frame() != 0u) failed("no frame open: nothing is marked or counted");
+    }
+    // Every vendor's sleep runs with the pacer's lock let go: the game's thread marks its input read meanwhile without a
+    // wait, and that mark is made right after the simulation's start. No sleep where the step clock holds the frame.
+    for (const LatencyVendor vendor : {LatencyVendor::Reflex, LatencyVendor::AntiLag2, LatencyVendor::XeLL}) {
+        struct Apart {
+            std::mutex lock;
+            LatencyPacer pacer;
+            Mock mock;
+            bool free = false;
+        } apart;
+        apart.pacer.bind(vendor, LatencyBackend{&apart, [](void* self, LatencyMode mode) { return Mock::set_mode(&static_cast<Apart*>(self)->mock, mode); },
+                                                [](void* self, std::uint64_t frame) {
+                                                    auto* a = static_cast<Apart*>(self);
+                                                    Mock::sleep(&a->mock, frame);
+                                                    std::thread([a] {
+                                                        a->free = a->lock.try_lock();
+                                                        if (!a->free) return;
+                                                        a->pacer.input_sampled();
+                                                        a->lock.unlock();
+                                                    }).join();
+                                                },
+                                                [](void* self, std::uint64_t frame, LatencyStage stage) { Mock::mark(&static_cast<Apart*>(self)->mock, frame, stage); }});
+        if (!begin_frame_apart(apart.lock, apart.pacer, LatencyMode::On, false, true) || !apart.free) {
+            failed("the vendor's sleep holds the lock the game's thread needs");
+        }
+        apart.pacer.input_sampled();
+        apart.pacer.stage(LatencyStage::PresentEnd);
+        (void)begin_frame_apart(apart.lock, apart.pacer, LatencyMode::On, false, false);
+        if (apart.mock.calls != "M1 S0 K0:0 K6:0 K5:0 K0:1 ") {
+            failed("an input read during the sleep is marked once after the start; a frame the step clock holds has no sleep");
+            std::printf("  got %s\n", apart.mock.calls.c_str());
+        }
+    }
+    {
+        std::mutex lock;
+        LatencyPacer unbound;
+        if (begin_frame_apart(lock, unbound, LatencyMode::On, false, true)) failed("no vendor bound: the caller asks the next");
+    }
+    // The sleep's rule: off only on a fixed display with VSync whose step clock holds the frames, and never under generation.
+    if (latency_sleeps(1u, false, false, true) || latency_sleeps(2u, false, false, true) || !latency_sleeps(0u, false, false, true) ||
+        !latency_sleeps(1u, true, false, true) || !latency_sleeps(1u, false, true, true) || !latency_sleeps(1u, false, false, false)) {
+        failed("the low latency sleeps wherever the step clock does not hold the frames on a fixed display with VSync");
     }
     // An incomplete table or no vendor drives nothing.
     Mock none;

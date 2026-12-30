@@ -2473,6 +2473,18 @@ void test_own_work() {
     const double whole = ms(static_cast<std::uint64_t>(now - from));
     const double own = ms(work.spent(now));
     check(own >= 2.9 && own <= whole - 29.9, "the wait for the display is no work of the thread's");
+    // The same wait by its moments: the part of it inside a step, for a step begun before, in or after it.
+    const std::int64_t held_ms = galaxy::qpc_frequency() * 30 / 1000;
+    check(t_display_waits.within(from, now) >= held_ms && t_display_waits.within(from, now) <= now - from, "a step holds its waits");
+    check(t_display_waits.within(now, now + held_ms) == 0, "a wait before a step is none of its");
+    DisplayWaits kept;
+    kept.add(100, 200);
+    kept.add(300, 350);
+    kept.add(400, 400);
+    check(kept.within(0, 1000) == 150 && kept.within(150, 320) == 70 && kept.within(200, 300) == 0 && kept.within(120, 130) == 10,
+          "a wait counts for the part of it inside the step");
+    for (std::int64_t i = 0; i < 100; ++i) kept.add(1000 + 10 * i, 1005 + 10 * i);
+    check(kept.within(1000 + 10 * 68, 2000) == 32 * 5 && kept.within(0, 1000) == 0, "the last waits are kept, the oldest written over");
 #ifdef GALAXY_RENDER_SOURCES
     // Every renderer holds its waits for the display in one: the pacer's sleep, the next image and the present.
     const auto text_of = [](const char* name) {
@@ -2496,6 +2508,20 @@ void test_own_work() {
         return found == times && waits == times;
     };
     check(held("renderer_common.cpp", "PacingSleep", 1), "the pacer's sleep is a wait for the display");
+    // Reflex, Anti-Lag 2 and XeLL sleep at one place of each renderer that has them.
+    const auto wrapped = [&](const char* name, const char* call) {
+        const std::string text = text_of(name);
+        const std::size_t at = text.find(call);
+        return at != std::string::npos && text.find(call, at + 1u) == std::string::npos &&
+               text.substr(0u, at).ends_with("const DisplayWait waits;\n            ");
+    };
+    check(wrapped("renderer_d3d12.cpp", "streamline::reflex_sleep();"), "Direct3D 12's low latency sleep is a wait for the display");
+    check(wrapped("vk/renderer_vk.cpp", "vk::streamline_vk::open_frame("), "Vulkan's");
+    // A step's work goes to the frame phase by one door, which takes those waits out, on every renderer.
+    const std::string steps = text_of("render_core.cpp");
+    check(steps.find("g_step_work.record(") == steps.rfind("g_step_work.record(") &&
+              steps.find("done_qpc - t_display_waits.within(step_qpc, done_qpc)") != std::string::npos,
+          "a step's work holds no wait for the display");
     check(held("renderer_d3d12.cpp", "Acquire", 1) && held("renderer_d3d12.cpp", "Present", 1), "Direct3D 12's waits for the display");
     check(held("d3d11/renderer_d3d11.cpp", "Acquire", 1) && held("d3d11/renderer_d3d11.cpp", "Present", 1), "Direct3D 11's");
     check(held("vk/renderer_vk.cpp", "Acquire", 1) && held("vk/renderer_vk.cpp", "Present", 1), "Vulkan's");

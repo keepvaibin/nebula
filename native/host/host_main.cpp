@@ -1441,15 +1441,44 @@ std::optional<galaxy::host::DisplayRefresh> display_refresh() {
 
 // The next frame's start after the one due at `start_ns` (the runtime's clock, nanoseconds; frame_phase.h). The work is
 // the step before's own (I-013): from its moment to when the render thread had its list done (present_clock.h
-// StepWork, keyed by the moment set_step_moment gave it), with in-between pictures on or off; 0 while not done yet.
+// StepWork, keyed by the moment set_step_moment gave it) less its waits for the display, with in-between pictures on or
+// off; a step not done yet is read at a later one (StepWorkReader).
 int64_t next_frame_start(int64_t start_ns, std::chrono::nanoseconds period) {
     static galaxy::host::FramePhase phase;
+    static galaxy::render::StepWorkReader steps;
     static int64_t previous_ns = 0;
-    const int64_t work_qpc = previous_ns != 0 ? galaxy::render::g_step_work.work(galaxy::qpc_from_ns(previous_ns)) : 0;
+    // The fast boot's steps of 2 ms: no work of theirs is asked for later either.
+    if (period.count() < galaxy::host::FramePhase::kLeastPlayedNs) {
+        previous_ns = 0;
+        galaxy::render::g_step_paced.store(false, std::memory_order_relaxed);
+        return start_ns + period.count();
+    }
+    const int64_t work_qpc = steps.next(galaxy::render::g_step_work, previous_ns != 0 ? galaxy::qpc_from_ns(previous_ns) : 0);
     const int64_t work_ns = work_qpc > 0 ? galaxy::qpc_to_ns(work_qpc) : 0;
     previous_ns = start_ns;
     const int64_t next_ns = phase.next_start(start_ns, work_ns, period.count(), display_refresh(),
-                                             galaxy::render::g_in_between_on.load(std::memory_order_relaxed));
+                                             galaxy::render::g_in_between_on.load(std::memory_order_relaxed),
+                                             galaxy::render::g_step_clock_held.load(std::memory_order_relaxed));
+    galaxy::render::g_step_slewing.store(phase.slewing(), std::memory_order_relaxed);
+    galaxy::render::g_step_paced.store(phase.locked(), std::memory_order_relaxed);
+    // Each change that lasted a second, the first 40 of a run: what a player's log says of an uneven game.
+    static galaxy::host::FramePhase::State said = galaxy::host::FramePhase::State::Starting;
+    static uint32_t steps_in = 0;
+    static uint32_t lines = 0;
+    steps_in = phase.state() == said ? 0u : steps_in + 1u;
+    if (steps_in == 60u && lines < 40u) {
+        ++lines;
+        steps_in = 0u;
+        said = phase.state();
+        static constexpr const char* kWhy[] = {"follows the display", "keeps its own time: the display's refreshes are not known",
+                                               "keeps its own time: the display's rate is no multiple of 60",
+                                               "keeps its own time for ten seconds: refreshes were missed again and again",
+                                               "keeps its own time: a step takes most of a frame", "is starting"};
+        char text[160];
+        std::snprintf(text, sizeof(text), "the step clock %s (step %.1f ms, room %.1f ms)", kWhy[static_cast<std::size_t>(said)],
+                      static_cast<double>(work_ns) / 1e6, static_cast<double>(phase.budget_ns()) / 1e6);
+        log_line("[pace]", text);
+    }
     return next_ns;
 }
 
@@ -1553,6 +1582,9 @@ void svc_frame_wait(void*) {
 #endif
         const bool in_between_now = galaxy::render::g_in_between_on.load(std::memory_order_relaxed);
         const bool vsync = galaxy::sdl::wait_display_frame(period.count(), vsync_ns, in_between_now);
+#if defined(NEBULA_HOST_RENDERER)
+        galaxy::render::g_step_paced.store(vsync, std::memory_order_relaxed);
+#endif
         if (vsync) {
             due_qpc = vsync_ns;
             // A2.4: the step starts as late in its slot as its work and the compositor's latch allow (SlotPhase), as

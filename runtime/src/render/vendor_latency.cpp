@@ -4,7 +4,9 @@
 // marks the input read: one lock keeps the pacer whole between them.
 #include "galaxy/render/vendor_latency.h"
 
+#include "galaxy/render/present_clock.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/variable_refresh.h"
 
 #include <mutex>
 
@@ -33,10 +35,7 @@ galaxy::math::LatencyVendor vendor() noexcept {
 }
 
 bool begin_frame(galaxy::math::LatencyMode chosen, bool generating) noexcept {
-    const std::lock_guard<std::mutex> lock(g_lock);
-    if (!g_pacer.bound()) return false;
-    g_pacer.begin_frame(chosen, generating);
-    return true;
+    return galaxy::math::begin_frame_apart(g_lock, g_pacer, chosen, generating, may_sleep(generating));
 }
 
 bool stage(galaxy::math::LatencyStage stage) noexcept {
@@ -58,6 +57,11 @@ bool marker(unsigned index) noexcept {
         g_pacer.stage(static_cast<galaxy::math::LatencyStage>(index));  // nothing outside a frame begin_frame opened
     }
     return true;
+}
+
+bool may_sleep(bool generating) noexcept {
+    return galaxy::math::latency_sleeps(get_render_config().vsync_interval, g_variable_refresh.load(std::memory_order_relaxed), generating,
+                                        g_step_paced.load(std::memory_order_relaxed));
 }
 
 bool sleep(bool generating) noexcept { return begin_frame(chosen_mode(), generating); }

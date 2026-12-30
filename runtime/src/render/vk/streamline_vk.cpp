@@ -934,14 +934,13 @@ void open_frame(bool amd_generation) noexcept {
     set_frame_generation_running(amd_generation || (streamline::frame_generation_supported() && cfg.frame_generation == 1u &&
                                                     cfg.upscaler == 3u && streamline::dlss_supported()));
     // The player's Reflex mode, generating or not (A2.1): the pacer sets it, sleeps under it and marks the start.
-    {
-        const std::lock_guard<std::mutex> lock(g_latency_lock);
-        if (g_latency.bound()) {
-            g_latency.begin_frame(chosen_latency_mode(), frame_generation_running());
-            return;
-        }
+    // The sleep is never under the lock: the game's thread takes it to mark its input read.
+    const bool generating = frame_generation_running();
+    if (galaxy::math::begin_frame_apart(g_latency_lock, g_latency, chosen_latency_mode(), generating,
+                                        galaxy::render::vendor_latency::may_sleep(generating))) {
+        return;
     }
-    if (galaxy::render::vendor_latency::sleep(frame_generation_running())) {
+    if (galaxy::render::vendor_latency::sleep(generating)) {
         return;  // AMD's Anti-Lag 2 slept and marked the start
     }
     g_generation.marker(streamline::Marker::kSimulationStart);

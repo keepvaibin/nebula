@@ -48,6 +48,36 @@ private:
     std::uint64_t next_ = 0;  // render thread only
 };
 inline StepWork g_step_work;
+// The step clock's reading of it, once a step. A step is done when its present has returned, and with VSync that is after the
+// refresh which takes the picture before: later than the next step's start where the steps start just before one. Asked for
+// once, such a step's work was never known, and a frame phase whose first budget was too long stayed off the refreshes for
+// good. So a step not done yet is asked for again at the next kLate - 1 steps.
+class StepWorkReader {
+public:
+    static constexpr std::size_t kLate = 4u;
+    // `step_qpc`: the newest step's moment to ask for. Returns the longest work of the steps newly known, 0 for none.
+    [[nodiscard]] std::int64_t next(const StepWork& log, std::int64_t step_qpc) noexcept {
+        waiting_[at_++ % kLate] = step_qpc;
+        std::int64_t longest = 0;
+        for (std::int64_t& step : waiting_) {
+            const std::int64_t work = log.work(step);
+            if (work == 0) continue;
+            step = 0;
+            longest = work > longest ? work : longest;
+        }
+        return longest;
+    }
+
+private:
+    std::array<std::int64_t, kLate> waiting_{};
+    std::size_t at_ = 0u;
+};
+// The game's steps are locked to the refreshes of a display with a fixed one and their work fits (host_main.cpp, each step): the step
+// clock holds each frame's start, so no vendor's low latency sleeps beside it (galaxy/math/latency_policy.h latency_sleeps), and a
+// picture left waiting in the display's queue would stay there for good (render_queue.h LockedBacklog).
+inline std::atomic<bool> g_step_paced{false};
+// Its steps are still on their way to their place before a refresh (FramePhase::slewing).
+inline std::atomic<bool> g_step_slewing{false};
 // In-between pictures on (RenderCore, per list): the game's step keeps exactly 60 (galaxy/step_lock.h).
 inline std::atomic<bool> g_in_between_on{false};
 // A closed wipe covers the screen (the game's NEBULA_CONTEXT_SCREEN_COVERED, each step): 1 covered, 0 in play, -1 not

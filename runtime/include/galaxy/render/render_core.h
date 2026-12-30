@@ -1261,6 +1261,8 @@ private:
     // GPU must see (a frame copy for later lists, a test's picture, the first start's timing) depends on it.
     [[nodiscard]] bool list_may_go_undrawn(const FrameChunk& chunk, const NebulaFrameList& list);
     [[nodiscard]] bool late_for_newer(const FrameChunk& chunk);
+    [[nodiscard]] bool backlog_leaves(const FrameChunk& chunk);
+    static void record_step_work(std::int64_t step_qpc, std::int64_t done_qpc) noexcept;  // less its waits for the display
     // A list left undrawn: its services' operations to deferred_ops_, for the next frame that walks (render_core.cpp).
     // At most kMostDeferredLists lists wait: past them (a run of undrawn lists with no walk) a list is left undrawn the old
     // way, in a frame of its own that applies all of them (deferred_room), so what waits stays bounded.
@@ -1284,6 +1286,8 @@ private:
     std::uint64_t undrawn_lists_ = 0u;  // since the start
     std::uint32_t device_losses_seen_ = 0u;  // since the start (bear_device_loss)
     LateLists late_lists_;              // the render thread's
+    LockedBacklog locked_backlog_;      // the render thread's
+    bool step_at_place_ = false;  // the list in hand is of a step at its place before a refresh (backlog_leaves)
 
     // A temporal scene's texture level shift in 32nds, from its render scale to the output's (0 outside one).
     float scene_mip_bias_ = 0.0f;
