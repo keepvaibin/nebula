@@ -280,7 +280,7 @@ pub(crate) fn check(ctx: &mut Ctx) {
                     continue;
                 }
                 // A video named for one of the game's movies is played in its place, with the disc's sound and subtitles
-                // (from Nebula 2.0.3; .webm and .mp4 on Windows only).
+                // (from Nebula 2.1.0; .webm and .mp4 on Windows only).
                 if plays_as_movie(&lower).is_some_and(|movie| store.path(&movie).is_some()) {
                     continue;
                 }

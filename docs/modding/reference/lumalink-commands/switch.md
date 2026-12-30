@@ -9,7 +9,7 @@ contentType: reference
 
 `lumalink switch` reads an extracted copy of Super Mario Galaxy for Switch and writes one `.luma` file with its HD textures and its nine HD cutscenes. The sound and subtitles of the cutscenes still come from your Wii disc. The command only reads the folder and never changes it.
 
-The mod needs Nebula 2.0.3 or newer.
+The mod needs Nebula 2.1.0 or newer.
 
 > [!IMPORTANT]
 > The finished mod contains files from your own copy of the game. Please keep it for yourself and don't share it.

@@ -9,7 +9,7 @@ contentType: get-started
 
 You need:
 
-* Nebula 2.0.3 or newer, set up with your own Super Mario Galaxy disc.
+* Nebula 2.1.0 or newer, set up with your own Super Mario Galaxy disc.
 * Your own dump of the Switch 1 or Switch 2 version, extracted so you can open its `romfs` folder.
 
 > [!IMPORTANT]
@@ -30,7 +30,7 @@ Both keep the sound and subtitles from your Wii disc, and both leave your dump u
 
 This is the best way for most people, since the HD textures and cutscenes end up in a single file that works on every system.
 
-1. [Install LumaLink](installing-lumalink.md) 1.0.3 or newer.
+1. [Install LumaLink](installing-lumalink.md) 1.1.0 or newer.
 1. Install [FFmpeg](https://ffmpeg.org/download.html), which LumaLink uses to convert the cutscenes. Close and reopen your terminal afterwards.
 
    On Windows:

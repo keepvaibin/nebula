@@ -81,7 +81,7 @@ Binary asset files (models, textures, audio streams, layouts, and movies) replac
 
 Files under `files/` may use original game formats (`.arc`, `.bdl`, `.bti`, `.ast`) or standard source formats at the target path (for example, `files/ObjectData/Mario.arc/Mario.glb`). Accepted source extensions are `.gltf`, `.glb`, `.png`, `.ktx2`, `.dds`, `.wav`, `.ogg`, `.mid`, `.json`, `.ttf`, `.otf`, `.webm`, and `.mp4`.
 
-From Nebula 2.0.3, a video at a game movie's path, such as `files/MovieData/PrologueA.nmov`, replaces the picture of that cutscene and keeps the sound and subtitles from the player's disc. `.nmov` files play on every system. `.webm` and `.mp4` files at these paths only play on Windows, so convert them with `nebula-import movie` for a mod that you share.
+From Nebula 2.1.0, a video at a game movie's path, such as `files/MovieData/PrologueA.nmov`, replaces the picture of that cutscene and keeps the sound and subtitles from the player's disc. `.nmov` files play on every system. `.webm` and `.mp4` files at these paths only play on Windows, so convert them with `nebula-import movie` for a mod that you share.
 
 ### Mod paths
 

@@ -19,7 +19,7 @@ val jniDir = providers.gradleProperty("nebula.jniDir").orNull ?: rootProject.fil
 val assetsDir = providers.gradleProperty("nebula.assetsDir").orNull ?: rootProject.file("build/nebula-assets").path
 // The version's pre-release label and whether mods are supported (build_apk.ps1 passes both from NEBULA_VERSION_SUFFIX and
 // NEBULA_MODS, which every CMake project reads too: cmake/nebula_options.cmake).
-//   nebula.versionSuffix  "" (a release) or "-beta.<n>": versionName is 2.0.3 and it. The versionCode of a release is
+//   nebula.versionSuffix  "" (a release) or "-beta.<n>": versionName is 2.1.0 and it. The versionCode of a release is
 //                         above every beta's (a beta is 26 plus its number), so the release installs over a beta.
 //   nebula.mods           false: an app with no mod support: no mod entry in the manifest (between its mods:begin and
 //                         mods:end), BuildConfig.MODS false (the launcher shows no mod page or text)
@@ -148,7 +148,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = if (betaNumber == null) 129 else 26 + betaNumber
-        versionName = "2.0.3$versionSuffix"
+        versionName = "2.1.0$versionSuffix"
         buildConfigField("boolean", "MODS", modsOn.toString())
         manifestPlaceholders["gameExported"] = "false"
         manifestPlaceholders["appLabel"] = "@string/app_name"

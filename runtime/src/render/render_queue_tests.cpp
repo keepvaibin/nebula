@@ -163,7 +163,7 @@ int main() {
     check(locked_after_hitch(true, true).left <= 4, "a display that holds every present loses four pictures at most");
     {
         // Its tries used up by a load's pictures and a phase on its way, then a picture too many at the steps' place for good:
-        // without the renewal it stayed, every picture a refresh late (v2.0.3's first form).
+        // without the renewal it stayed, every picture a refresh late (v2.1.0's first form).
         LockedBacklog used;
         int left = 0;
         for (int i = 0; i < 100; ++i) {

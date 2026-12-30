@@ -67,7 +67,7 @@ bool MessageData::getMessage(TalkMessageInfo* pMessageInfo, u32 index) const {
     const MessageRecord& rRecord = mFile.getRecord(index);
     pMessageInfo->mText = NebulaTextReplace::shown(mFile.getText(index));
     pMessageInfo->mCameraSetID = rRecord.mCameraSetID;
-    // The disc's talk voice is a number 0 to 254 (-1, its 255, none). Game files cooked before 2.0.3 read it as a signed
+    // The disc's talk voice is a number 0 to 254 (-1, its 255, none). Game files cooked before 2.1.0 read it as a signed
     // byte, which left the 90 messages of the voices from 128 up silent (GitHub 137).
     pMessageInfo->mSoundId = rRecord.mSoundId >= -128 && rRecord.mSoundId <= -2 ? rRecord.mSoundId + 256 : rRecord.mSoundId;
     pMessageInfo->mCameraType = rRecord.mCameraType;

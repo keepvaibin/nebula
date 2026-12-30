@@ -28,7 +28,7 @@ Only to retroachievements.org, and only while RetroAchievements is on and you ar
 - a hash of your game disc, which tells the site which game it is;
 - the achievements you unlock, and for an unlock sent later, how long ago it happened;
 - what rcheevos, the RetroAchievements client library, sends during play, such as that a session is running;
-- the program's name, version and operating system (`Nebula/2.0.3 (Windows)`).
+- the program's name, version and operating system (`Nebula/2.1.0 (Windows)`).
 
 The site shows that you are playing in Nebula. It is not told where you are in the game. Test runs, benchmarks and the check at start never connect.
 

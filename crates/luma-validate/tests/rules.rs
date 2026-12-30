@@ -1247,11 +1247,11 @@ fn a_file_a_model_names_is_the_model_s_and_any_other_source_is_named_with_where_
     }
 }
 
-/// A video named for one of the game's movies is played in its place (Nebula 2.0.3); any other name is no movie.
+/// A video named for one of the game's movies is played in its place (Nebula 2.1.0); any other name is no movie.
 #[test]
 fn a_video_named_for_a_game_movie_replaces_it() {
     let store = FakeStore { case_insensitive: false };
-    let game = Game { nebula: Version::parse("2.0.3").unwrap(), region: Some("RMGE01"), extra_languages: &[], device_features: None, names: None, store: Some(&store) };
+    let game = Game { nebula: Version::parse("2.1.0").unwrap(), region: Some("RMGE01"), extra_languages: &[], device_features: None, names: None, store: Some(&store) };
     let of = |path: &str| {
         let bytes = luma(&[("layers", r#"[{"name": "base"}]"#)], &[file(&format!("layers/base/files/{path}"), b"x")]);
         let report = check(&bytes, &with_game_ref(&game));

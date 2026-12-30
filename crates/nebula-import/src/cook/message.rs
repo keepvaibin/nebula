@@ -60,7 +60,7 @@ pub struct Message {
     pub already_read: i32,
 }
 
-/// A talk voice's number as 32 bits. Files made before 2.0.3 read the disc's byte signed, so they hold the voices 128
+/// A talk voice's number as 32 bits. Files made before 2.1.0 read the disc's byte signed, so they hold the voices 128
 /// to 254 as -128 to -2: those numbers are the voices 256 up from them.
 pub fn voice(sound: i32) -> i32 {
     if (-128..=-2).contains(&sound) {

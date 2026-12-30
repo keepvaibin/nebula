@@ -13,7 +13,7 @@ In this quickstart, you will create a complete Nebula mod from scratch. Your mod
 ## Prerequisites
 
 * **LumaLink** installed on Windows, Linux, or macOS. See [Installing LumaLink](installing-lumalink.md).
-* **Nebula 2.0.3 or newer** installed via Nebula Setup if you want to run tests or play your mod locally. (`new`, `build`, `check`, and `pack` work without Nebula installed.)
+* **Nebula 2.1.0 or newer** installed via Nebula Setup if you want to run tests or play your mod locally. (`new`, `build`, `check`, and `pack` work without Nebula installed.)
 
 ## Creating the mod
 
