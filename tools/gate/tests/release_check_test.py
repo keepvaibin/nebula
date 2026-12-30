@@ -338,6 +338,29 @@ def planted_setup(folder):
     setup_exe(folder / "Nebula-Setup.exe", payload(True))
 
 
+def changed_setup(old, new):
+    """The clean Setup with `old` in its own bytes made `new` (of the same length)."""
+    def build(folder):
+        clean_setup(folder)
+        path = folder / "Nebula-Setup.exe"
+        image = path.read_bytes()
+        assert old in image and len(old) == len(new)
+        path.write_bytes(image.replace(old, new))
+    return build
+
+
+def built_here(folder):
+    """The clean Setup with a source file's whole path at the end of its header page, as an assertion's text holds one."""
+    clean_setup(folder)
+    path = folder / "Nebula-Setup.exe"
+    image = bytearray(path.read_bytes())
+    planted = b"\0E:\\work\\nebula\\setup.cpp\0"
+    at = 1024 - len(planted)
+    assert not any(image[at:1024])
+    image[at:1024] = planted
+    path.write_bytes(bytes(image))
+
+
 PROGRAM = b"\x7fELF" + b"\0" * 64 + TRACER.encode() + b"\0"
 
 
@@ -450,6 +473,15 @@ case("a Setup in the folder: its payload's compressed bytes are not read as text
 case("a Setup in the folder: an e-mail in a payload entry is found", planted_setup, False, ["Nebula-Setup.exe > app/README.md"])
 case("a Setup in the folder and named by -Installer: checked once", planted_setup, False, ["installer Nebula-Setup.exe > app/README.md"],
      installers=["Nebula-Setup.exe"], once="app/README.md: e-mail address")
+
+case("a program of ours with no original file name", changed_setup("OriginalFilename".encode("utf-16-le"), "OriginalFilenamX".encode("utf-16-le")), False,
+     ["Nebula-Setup.exe: its file details lack OriginalFilename"])
+case("a program of ours with no company", changed_setup("CompanyName".encode("utf-16-le"), "CompanyNamX".encode("utf-16-le")), False,
+     ["Nebula-Setup.exe: its file details lack CompanyName"])
+case("a program of ours that asks for more rights than the user's", changed_setup(b"asInvoker", b"asInvokeX"), False,
+     ["Nebula-Setup.exe: no manifest that runs it as the user who started it"])
+case("a program of ours that names the folder it was built in", built_here, False,
+     ["Nebula-Setup.exe: 1 paths of the machine that built it, the first E:"])
 
 # The names no release may hold, the tracer in the programs, and a machine without the private terms. The payload's
 # stand-in programs carry no version information, so a Setup that is refused is judged by the words of its refusal.

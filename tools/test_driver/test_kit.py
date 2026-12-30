@@ -78,6 +78,24 @@ def extension_abi():
     return int(m.group(1))
 
 
+def file_details(name, out):
+    """The library's file details, compiled (Visual Studio's environment brings rc.exe)."""
+    text = (ROOT / "cmake" / "nebula_file_details.rc.in").read_text(encoding="utf-8")
+    major, minor, patch = version().split(".")
+    values = {"MAJOR": major, "MINOR": minor, "PATCH": patch, "FILE": name, "DESCRIPTION": "Nebula test extension", "ICON": ""}
+    for key, value in values.items():
+        text = text.replace("@NEBULA_RC_%s@" % key, value)
+    if "@NEBULA_RC_" in text:
+        sys.exit("test_kit: nebula_file_details.rc.in has a value this script does not fill in")
+    source, compiled = out / "details.rc", out / "details.res"
+    source.write_text(text, encoding="utf-8")
+    result = subprocess.run(["rc.exe", "/nologo", "/fo", str(compiled), str(source)])
+    source.unlink()
+    if result.returncode != 0:
+        sys.exit("test_kit: the file details did not compile (exit %d)" % result.returncode)
+    return compiled
+
+
 def build_extension(cxx, target, out, vulkan):
     # The build machine's folders stay out of the library (assert and panic texts name sources by their place).
     common = ["-std=c++20", "-O2", "-DNDEBUG", "-shared", "-ffile-prefix-map=%s=nebula" % ROOT,
@@ -90,7 +108,7 @@ def build_extension(cxx, target, out, vulkan):
         # runtime on the PC.
         flags = ["--target=x86_64-pc-windows-msvc", "-fms-runtime-lib=static", "-fuse-ld=lld", "-D_CRT_SECURE_NO_WARNINGS",
                  "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN"]
-        libs = ["-lshell32"]
+        libs = ["-lshell32", str(file_details(name, out))]
     else:
         name = "libnebula_test_extension.so"
         flags = ["-fPIC", "-fvisibility=hidden"]
@@ -109,7 +127,8 @@ def build_extension(cxx, target, out, vulkan):
     result = subprocess.run(command)
     if result.returncode != 0:
         sys.exit("test_kit: %s did not build (exit %d)" % (name, result.returncode))
-    for leftover in (out / "nebula_test_extension.lib", out / "nebula_test_extension.exp", out / "nebula_test_extension.pdb"):
+    for leftover in (out / "nebula_test_extension.lib", out / "nebula_test_extension.exp", out / "nebula_test_extension.pdb",
+                     out / "details.res"):
         leftover.unlink(missing_ok=True)
     return name
 

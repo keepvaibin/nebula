@@ -61,6 +61,10 @@ foreach(target nebula_bssl_crypto nebula_bssl_ssl)
             $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>)
         if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
             target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/clang:-ffile-prefix-map=${nebula_bssl_dir}=boringssl>")
+        else()
+            # The same for cl: a file's name in its errors starts at the library's folder.
+            file(TO_NATIVE_PATH "${nebula_bssl_dir}/" nebula_bssl_folder)
+            target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/d1trimfile:${nebula_bssl_folder}>")
         endif()
     else()
         # Its errors name their source file (OPENSSL_PUT_ERROR: __FILE__), so the program held the build folder's path

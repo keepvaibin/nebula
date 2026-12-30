@@ -131,6 +131,9 @@ endif()
 # is a library of its own with both (galaxy_picture_codecs).
 function(galaxy_host_options target)
     if(MSVC)
+        # A source file's name in the program (__FILE__) starts at the repository: no build machine's folders in what players get.
+        file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}/" source_folder)
+        target_compile_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/d1trimfile:${source_folder}>")
         target_compile_options(${target} PRIVATE /GS /guard:cf /GR- /Oi $<$<CXX_COMPILER_ID:MSVC>:/favor:INTEL64>)
     endif()
 endfunction()
