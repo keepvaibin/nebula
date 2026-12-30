@@ -7,7 +7,7 @@ contentType: reference
 
 ## About the mii service
 
-The `mii` service gives a mod the Miis the player imported into Nebula. A mod can list them, find one by its ID, put its head on any actor, change the head's expression or face parts, get its face as a picture, and learn when the library changes.
+The `mii` service gives a mod the Miis the player imported into Nebula. A mod can list them, find one by its ID, put its head on any actor, change the head's expression or face parts, get its face as a picture, learn when the library changes, and read which Mii the player's save file uses.
 
 A head follows the actor's base or one of its joints (moving and turning as the joint does), is lit by the scene's lights as the game's own Mii characters are, and blinks by itself. Without ray tracing it adds no shadow of its own to the actor's. It is shown while its actor is, and ends with its actor, its scene or its mod.
 
@@ -18,9 +18,9 @@ A Mii's ID is 16 lower-case hex digits and stays the same for as long as the Mii
 | | |
 |---|---|
 | Name | `mii` |
-| Version | 1.2 |
+| Version | 1.3 |
 | Permission | None |
-| C import | `LUMA_SERVICE(slot, "mii", "1.2")` |
+| C import | `LUMA_SERVICE(slot, "mii", "1.3")` |
 | Header | `native/include/luma_mii.h` |
 | LumaScript | `use svc.mii` |
 
@@ -136,6 +136,23 @@ fn solid_again(head: mii.Head) {
 A part's opacity is its `tint` opacity times the head's (`set_opacity`). At 0 it is not drawn. A faded part shows what is behind it and nothing of the head's own inside: not the back of the head, and not the hair behind the face.
 
 With the Ray Traced look a tinted or glowing part is tinted and glows in the traced scene too, in shadows, water and mirrors. A glowing part is as bright there as without ray tracing, more or less, and gives almost no light to what is around it. A faded part is drawn over the traced picture: it casts no shadow, and it has no ray traced reflections. Water or glass in front of a faded part does not tint it. A hidden part is gone from all of them.
+
+## The save file's Mii
+
+Since 1.3 a mod can read which Mii the player chose as the icon of their save file, with [`active_save_mii`](#active_save_mii). This lets a character mod use that Mii without an option of its own.
+
+```lumascript
+use svc.mii
+use svc.game
+
+hook before PrologueDirector::init(placement) {
+    guard let id = mii.active_save_mii() else { return }
+    guard let who = mii.find(id) else { return } // no longer in the library
+    game.set_player_name_replacement(who.name)
+}
+```
+
+The ID can be read from the start of the first scene after File Select, before the objects of that scene are made. On a new file this is before the opening, so a name you set there is already in Peach's letter. If the player removed the Mii from the library, you still get its ID, and `find` gives `none`.
 
 ## Expressions
 
@@ -458,6 +475,20 @@ int32_t (*set_opacity)(const LumaMod* mod, LumaMiiHead head, float opacity);
 ```
 
 1.2. The whole head's opacity, 0 to 1, 1 as attached. Outside that range or not a number: `LUMA_E_ARGUMENT`.
+
+### `active_save_mii`
+
+```lumascript
+mii.active_save_mii() -> text?
+```
+
+```c
+int64_t (*active_save_mii)(const LumaMod* mod, char* buf, uint64_t size);
+```
+
+1.3. The ID of the Mii that is the icon of the save file being played. It gives `none` (`LUMA_E_NOT_FOUND`) on the title screen and on File Select, and when the file's icon is Mario, Luigi, Yoshi, Toad, Peach or another character of the game. See [The save file's Mii](#the-save-files-mii).
+
+In C it writes the 16 digits and a NUL into `buf`, so 17 bytes are enough, and returns 16. A null `buf` with `size` 0 only asks the length. A `buf` that is too short: `LUMA_E_TOO_LARGE`, and nothing is written; a null `buf` with a `size` above 0: `LUMA_E_ARGUMENT`.
 
 ## Further reading
 

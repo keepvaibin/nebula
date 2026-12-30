@@ -15,8 +15,10 @@
 #include "Game/System/LumaCore.hpp"
 #include "Game/System/LumaDraw.hpp"
 #include "Game/System/LumaModLog.hpp"
+#include "Game/System/LumaSave.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/NebulaHost.hpp"
+#include "Game/System/UserFile.hpp"
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/JointUtil.hpp"
 #include "Game/Util/LightUtil.hpp"
@@ -195,12 +197,16 @@ namespace luma {
                 return NebulaMiiIcons::place(pId, &place) && ::Mii::character(::Mii::Ref{::Mii::SourceLibrary, place}, pOut);
             }
 
+            // An ID as the service writes it: 16 lower-case hex digits, with no terminator.
+            void writeId(const ::Mii::Id& rId, char* pOut) {
+                for (u32 i = 0; i < 16; i++) {
+                    pOut[i] = "0123456789abcdef"[(rId.data[i / 2] >> (i % 2 == 0 ? 4 : 0)) & 15];
+                }
+            }
+
             void describe(const ::Mii::Character& rMii, LumaMiiInfo* pOut) {
                 NebulaMiiIcons::Entry entry = {};
-                const u8* const pId = ::Mii::idOf(rMii).data;
-                for (u32 i = 0; i < 16; i++) {
-                    pOut->id[i] = "0123456789abcdef"[(pId[i / 2] >> (i % 2 == 0 ? 4 : 0)) & 15];
-                }
+                writeId(::Mii::idOf(rMii), pOut->id);
                 ::Mii::copyName(rMii, entry.name);
                 luma::modlog::toUtf8(pOut->name, sizeof(pOut->name), entry.name);
                 pOut->is_female = rMii.sex != 0;
@@ -871,6 +877,32 @@ namespace luma {
                 return LUMA_OK;
             }
 
+            int64_t svcActiveSaveMii(const LumaMod* pMod, char* pBuf, uint64_t size) {
+                const char* const pWhere = "mii.active_save_mii";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                if (pBuf == nullptr && size != 0) {
+                    return bad(pMod, pWhere, "buf");
+                }
+                const UserFile* const pFile = luma::save::loadedFile();
+                ::Mii::Id id = {};
+                if (pFile == nullptr || !pFile->getMiiId(&id)) {
+                    return LUMA_E_NOT_FOUND;
+                }
+                char text[17] = {};
+                writeId(id, text);
+                if (pBuf != nullptr) {
+                    if (size < sizeof(text)) {
+                        return LUMA_E_TOO_LARGE;
+                    }
+                    if (sKernel->copy_out(pMod, pBuf, text, sizeof(text)) != LUMA_OK) {
+                        return bad(pMod, pWhere, "buf");
+                    }
+                }
+                return sizeof(text) - 1;
+            }
+
             s32 iconOf(const LumaMod* pMod, const char* pWhere, const char* pIdGiven, u32 face, LumaDrawTexture* pOut) {
                 if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
                     return status;
@@ -995,6 +1027,7 @@ namespace luma {
                 svcSetPartVisible,
                 svcSetPartLook,
                 svcSetOpacity,
+                svcActiveSaveMii,
             };
 
             // ---- The provider ----

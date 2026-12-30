@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* The mii service 1.2 (docs/modding/reference/services/mii.md): the player's Miis as a mod reads them, a Mii's head on
-   any actor with its expressions and face parts, and a Mii's face as a picture. Import:
-   LUMA_SERVICE(slot, "mii", "1.1"), or "1.2" for the parts.
+/* The mii service 1.3 (docs/modding/reference/services/mii.md): the player's Miis as a mod reads them, a Mii's head on
+   any actor with its expressions and face parts, a Mii's face as a picture, and the Mii of the save file played. Import:
+   LUMA_SERVICE(slot, "mii", "1.1"), "1.2" for the parts, or "1.3" for the save file's Mii.
 
    A Mii's ID is its create ID as 16 lower-case hex digits; "" is no Mii. The ID of a Mii that was removed stays a good
    text: find answers that there is none, and no other Mii ever takes it.
@@ -27,7 +27,7 @@ extern "C" {
 
 #define LUMA_MII_NAME "mii"
 #define LUMA_MII_MAJOR 1u
-#define LUMA_MII_MINOR 2u
+#define LUMA_MII_MINOR 3u
 
 /* A head on an actor. */
 typedef LumaHandle LumaMiiHead;
@@ -194,6 +194,13 @@ typedef struct LumaMiiService {
     /* 1.2. The whole head's opacity, 1 as attached, 0 to 1, times each part's tint[3]. LUMA_OK; outside 0 to 1 or not a
        number: LUMA_E_ARGUMENT, reported; an ended handle: LUMA_E_HANDLE, reported. */
     int32_t (*set_opacity)(const LumaMod* mod, LumaMiiHead head, float opacity);
+    /* 1.3. The ID of the Mii that is the icon of the loaded save file, into buf with its NUL (17 bytes). It can be read
+       from the start of the first scene after File Select, before that scene's objects are made, for a new file too.
+       Returns its length, 16, without the NUL; a null buf with size 0 asks the length only. No file is loaded (the title,
+       File Select), or the file's icon is a character of the game: LUMA_E_NOT_FOUND (an answer, not reported). A Mii that
+       is no longer in the library still has its ID here, and find answers that there is none. A buf too short:
+       LUMA_E_TOO_LARGE (an answer; nothing written); a null buf with size above 0: LUMA_E_ARGUMENT, reported. */
+    int64_t (*active_save_mii)(const LumaMod* mod, char* buf, uint64_t size);
 } LumaMiiService;
 
 #ifdef __cplusplus

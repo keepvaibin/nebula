@@ -10,6 +10,7 @@
 struct LumaServicesFacts;
 class GameDataHolder;
 class SaveDataHandler;
+class UserFile;
 
 namespace luma {
     namespace save {
@@ -18,6 +19,8 @@ namespace luma {
         void fileLoaded();
         // The save was read again with no file picked (save.session): no file is loaded until the next pick.
         void fileUnloaded();
+        // The loaded file, or null at the title and the file select.
+        const UserFile* loadedFile();
 
         // The service's provider, registered by luma::services::provideOwn.
         const LumaServiceProvider* provider();

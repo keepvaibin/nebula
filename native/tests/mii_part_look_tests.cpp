@@ -9,13 +9,14 @@
 #include <initializer_list>
 #include <limits>
 
-static_assert(LUMA_MII_MINOR == 2u);
+static_assert(LUMA_MII_MINOR == 3u);
 static_assert(sizeof(LumaMiiPartLook) == 40u && offsetof(LumaMiiPartLook, visible) == 4u && offsetof(LumaMiiPartLook, tint) == 8u &&
               offsetof(LumaMiiPartLook, tint_mix) == 24u && offsetof(LumaMiiPartLook, emissive) == 28u);
 static_assert(offsetof(LumaMiiService, set_part_visible) == offsetof(LumaMiiService, icon_bytes) + sizeof(void*));
 static_assert(offsetof(LumaMiiService, set_part_look) == offsetof(LumaMiiService, set_part_visible) + sizeof(void*));
 static_assert(offsetof(LumaMiiService, set_opacity) == offsetof(LumaMiiService, set_part_look) + sizeof(void*));
-static_assert(sizeof(LumaMiiService) == offsetof(LumaMiiService, set_opacity) + sizeof(void*));
+static_assert(offsetof(LumaMiiService, active_save_mii) == offsetof(LumaMiiService, set_opacity) + sizeof(void*));
+static_assert(sizeof(LumaMiiService) == offsetof(LumaMiiService, active_save_mii) + sizeof(void*));
 static_assert(LUMA_MII_PART_ALL == -1 && LUMA_MII_PART_BEARD == 0 && LUMA_MII_PART_GLASSES == 8 && LUMA_MII_PART_COUNT == 9);
 
 static int sFailed = 0;

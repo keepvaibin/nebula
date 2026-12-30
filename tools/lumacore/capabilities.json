@@ -161,6 +161,7 @@
     "xr.stereo": "svc.xr starts the tests' stand-in OpenXR runtime, draws each eye with its own off-centre view, submits them, gives poses and controllers, survives a lost headset and gives the picture back",
     "viewport.split": "svc.viewport draws the whole scene once per view under each view's camera, side by side or in quarters, refuses bad rects and a fifth view, and gives the picture back when the last view ends",
     "mii.head": "svc.mii puts a library Mii's head on any actor, changes its face, and gives its 2D face; a Mii's Wii record given out, and a head and a face made from a record (another player's)",
+    "mii.save": "svc.mii gives the ID of the Mii the loaded save file uses, before the first scene's objects are made, and none on File Select",
     "mii.character": "A LumaKit character shows a Mii's head, the Mii on the life counter and the Luma moved",
     "model.look": "content.model set_place, set_material_visible, set_texture, joint_pose and glTF set_param",
     "model.pose": "content.model 1.3 set_joint_pose holds joints of an attached model at places in the world, the joints below going with them",

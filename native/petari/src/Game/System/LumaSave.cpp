@@ -1614,6 +1614,12 @@ namespace luma {
             sLoaded = false;
         }
 
+        const UserFile* loadedFile() {
+            return loadedHolder() == nullptr
+                       ? nullptr
+                       : SingletonHolder< GameSystem >::get()->mSequenceDirector->mSaveDataHandleSequence->getCurrentUserFile();
+        }
+
         void setFacts(const LumaServicesFacts* pFacts) {
             sFacts = pFacts;
         }

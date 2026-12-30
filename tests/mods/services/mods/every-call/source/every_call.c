@@ -4301,11 +4301,20 @@ static void one_call(unsigned which) {
         break;
     }
     case 246: {
+        void* a1 = (void*)(char*)room(0);
+        const uint64_t n2 = (uint64_t)any_count(0);
+        if (s_luma_mii == 0) { status = -1000; break; }
+        before_call(0, a1);
+        status = (long long)s_luma_mii->active_save_mii(lt_mod, (char*)a1, n2);
+        after_call(0, a1, (uint64_t)1 * (uint64_t)(n2), which);
+        break;
+    }
+    case 247: {
         if (s_luma_mods == 0) { status = -1000; break; }
         status = (long long)s_luma_mods->count(lt_mod);
         break;
     }
-    case 247: {
+    case 248: {
         void* a2 = (void*)(LumaModsInfo*)some_LumaModsInfo(0, 0);
         if (s_luma_mods == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -4313,7 +4322,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)stride(0, sizeof(LumaModsInfo)) * (uint64_t)(1u), which);
         break;
     }
-    case 248: {
+    case 249: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(LumaModsInfo*)some_LumaModsInfo(0, 0);
         if (s_luma_mods == 0) { status = -1000; break; }
@@ -4322,7 +4331,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)stride(0, sizeof(LumaModsInfo)) * (uint64_t)(1u), which);
         break;
     }
-    case 249: {
+    case 250: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(char*)room(0);
         const uint64_t n3 = (uint64_t)any_count(0);
@@ -4332,7 +4341,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
-    case 250: {
+    case 251: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_mods == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -4340,7 +4349,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
-    case 251: {
+    case 252: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_mods == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -4348,7 +4357,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
-    case 252: {
+    case 253: {
         void* a2 = (void*)any_text();
         void* a3 = (void*)(char*)room(0);
         const uint64_t n4 = (uint64_t)any_count(0);
@@ -4361,7 +4370,7 @@ static void one_call(unsigned which) {
         after_call(1, a5, (uint64_t)sizeof(uint64_t) * (uint64_t)(1u), which);
         break;
     }
-    case 253: {
+    case 254: {
         void* a2 = (void*)any_text();
         void* a3 = (void*)any_text();
         void* a4 = (void*)(void*)room(0);
@@ -4375,7 +4384,7 @@ static void one_call(unsigned which) {
         after_call(1, a6, (uint64_t)sizeof(uint64_t) * (uint64_t)(1u), which);
         break;
     }
-    case 254: {
+    case 255: {
         void* a1 = (void*)(void*)room(0);
         const uint32_t n2 = (uint32_t)any_count(0);
         void* a3 = (void*)(void*)room(0);
@@ -4387,7 +4396,7 @@ static void one_call(unsigned which) {
         after_call(1, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
-    case 255: {
+    case 256: {
         void* a2 = (void*)(LumaModsInfo*)some_LumaModsInfo(0, 0);
         if (s_luma_mods == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -4395,7 +4404,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)stride(0, sizeof(LumaModsInfo)) * (uint64_t)(1u), which);
         break;
     }
-    case 256: {
+    case 257: {
         void* a1 = (void*)(LumaModsStats*)some_LumaModsStats(2, 0);
         const uint32_t n2 = (uint32_t)any_count(0);
         void* a3 = (void*)(void*)room(0);
@@ -4407,7 +4416,7 @@ static void one_call(unsigned which) {
         after_call(1, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
-    case 257: {
+    case 258: {
         void* a1 = (void*)(char*)room(0);
         const uint32_t n2 = (uint32_t)any_count(0);
         if (s_luma_mods == 0) { status = -1000; break; }
@@ -4416,7 +4425,7 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)1 * (uint64_t)(n2), which);
         break;
     }
-    case 258: {
+    case 259: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_mods == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -4424,14 +4433,14 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
-    case 259: {
+    case 260: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)any_text();
         if (s_luma_mods == 0) { status = -1000; break; }
         status = (long long)s_luma_mods->set_option(lt_mod, (const char*)a1, (const char*)a2);
         break;
     }
-    case 260: {
+    case 261: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(1);
         const uint64_t n3 = (uint64_t)any_count(1);
@@ -4439,7 +4448,7 @@ static void one_call(unsigned which) {
         status = (long long)s_luma_mods->emit(lt_mod, (const char*)a1, (const void*)a2, n3);
         break;
     }
-    case 261: {
+    case 262: {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         if (s_luma_mods == 0) { status = -1000; break; }
@@ -4448,7 +4457,7 @@ static void one_call(unsigned which) {
         after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
-    case 262: {
+    case 263: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(LumaModsChoice*)some_LumaModsChoice(1, 0);
         const uint32_t n3 = (uint32_t)any_count(1);
@@ -4456,7 +4465,7 @@ static void one_call(unsigned which) {
         status = (long long)s_luma_mods->set_option_choices(lt_mod, (const char*)a1, (const LumaModsChoice*)a2, n3);
         break;
     }
-    case 263: {
+    case 264: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
@@ -4466,7 +4475,7 @@ static void one_call(unsigned which) {
         after_call(0, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
-    case 264: {
+    case 265: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)any_text();
         void* a3 = (void*)any_text();
@@ -4477,7 +4486,7 @@ static void one_call(unsigned which) {
         after_call(0, a4, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
-    case 265: {
+    case 266: {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
@@ -4491,12 +4500,12 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) s_luma_mods_install->cancel(lt_mod, *(uint64_t*)a4);
         break;
     }
-    case 266: {
+    case 267: {
         if (s_luma_mods_install == 0) { status = -1000; break; }
         status = (long long)s_luma_mods_install->cancel(lt_mod, any_LumaHandle());
         break;
     }
-    case 267: {
+    case 268: {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
@@ -4510,7 +4519,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) s_luma_mods_install->cancel(lt_mod, *(uint64_t*)a4);
         break;
     }
-    case 268: {
+    case 269: {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
@@ -4523,12 +4532,12 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaMovie(*(uint64_t*)a4);
         break;
     }
-    case 269: {
+    case 270: {
         if (s_luma_movie == 0) { status = -1000; break; }
         status = (long long)s_luma_movie->stop(lt_mod, any_LumaMovie());
         break;
     }
-    case 270: {
+    case 271: {
         void* a2 = (void*)(void*)room(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_movie == 0) { status = -1000; break; }
@@ -4539,7 +4548,7 @@ static void one_call(unsigned which) {
         after_call(1, a3, (uint64_t)sizeof(int32_t) * (uint64_t)(1u), which);
         break;
     }
-    case 271: {
+    case 272: {
         void* a1 = (void*)any_text();
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
@@ -4552,7 +4561,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
-    case 272: {
+    case 273: {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
@@ -4564,7 +4573,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
-    case 273: {
+    case 274: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -4572,14 +4581,14 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(uint16_t) * (uint64_t)(1u), which);
         break;
     }
-    case 274: {
+    case 275: {
         void* a2 = (void*)(void*)room(1);
         const uint64_t n3 = (uint64_t)any_count(1);
         if (s_luma_net_local == 0) { status = -1000; break; }
         status = (long long)s_luma_net_local->send(lt_mod, any_LumaHandle(), (const void*)a2, n3);
         break;
     }
-    case 275: {
+    case 276: {
         void* a2 = (void*)(void*)room(0);
         const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
@@ -4588,12 +4597,12 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
-    case 276: {
+    case 277: {
         if (s_luma_net_local == 0) { status = -1000; break; }
         status = (long long)s_luma_net_local->close(lt_mod, any_LumaHandle());
         break;
     }
-    case 277: {
+    case 278: {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
@@ -4605,7 +4614,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
-    case 278: {
+    case 279: {
         void* a1 = (void*)any_text();
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
@@ -4618,7 +4627,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
-    case 279: {
+    case 280: {
         void* a2 = (void*)any_text();
         void* a4 = (void*)(void*)room(1);
         const uint64_t n5 = (uint64_t)any_count(1);
@@ -4626,7 +4635,7 @@ static void one_call(unsigned which) {
         status = (long long)s_luma_net_local->send_to(lt_mod, any_LumaHandle(), (const char*)a2, (uint16_t)any_int(), (const void*)a4, n5);
         break;
     }
-    case 280: {
+    case 281: {
         void* a2 = (void*)(void*)room(0);
         const uint64_t n3 = (uint64_t)any_count(0);
         void* a4 = (void*)(LumaNetPeer*)some_LumaNetPeer(0, 0);
@@ -4638,7 +4647,7 @@ static void one_call(unsigned which) {
         after_call(1, a4, (uint64_t)sizeof(LumaNetPeer) * (uint64_t)(1u), which);
         break;
     }
-    case 281: {
+    case 282: {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
@@ -4651,7 +4660,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
-    case 282: {
+    case 283: {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
@@ -4664,7 +4673,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
-    case 283: {
+    case 284: {
         void* a1 = (void*)any_text();
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
@@ -4677,7 +4686,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
-    case 284: {
+    case 285: {
         void* a3 = (void*)any_text();
         void* a4 = (void*)any_text();
         void* a6 = (void*)(void*)room(0);
@@ -4691,7 +4700,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a7 != 0) keep_LumaHandle(*(uint64_t*)a7);
         break;
     }
-    case 285: {
+    case 286: {
         void* a1 = (void*)(LumaNetHttpRequest*)some_LumaNetHttpRequest(1, 0);
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
@@ -4704,7 +4713,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
-    case 286: {
+    case 287: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)any_text();
         void* a4 = (void*)(void*)room(0);
@@ -4718,14 +4727,14 @@ static void one_call(unsigned which) {
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
-    case 287: {
+    case 288: {
         void* a2 = (void*)(void*)room(1);
         const uint64_t n3 = (uint64_t)any_count(1);
         if (s_luma_net_local == 0) { status = -1000; break; }
         status = (long long)s_luma_net_local->ws_send(lt_mod, any_LumaHandle(), (const void*)a2, n3, (uint32_t)any_int());
         break;
     }
-    case 288: {
+    case 289: {
         void* a1 = (void*)(char*)room(0);
         const uint64_t n2 = (uint64_t)any_count(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
@@ -4734,7 +4743,7 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)1 * (uint64_t)(n2), which);
         break;
     }
-    case 289: {
+    case 290: {
         void* a1 = (void*)(LumaNetWsRequest*)some_LumaNetWsRequest(1, 0);
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
@@ -4747,13 +4756,13 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
-    case 290: {
+    case 291: {
         void* a2 = (void*)any_text();
         if (s_luma_net_local == 0) { status = -1000; break; }
         status = (long long)s_luma_net_local->udp_join(lt_mod, any_LumaHandle(), (const char*)a2);
         break;
     }
-    case 291: {
+    case 292: {
         void* a1 = (void*)any_text();
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
@@ -4766,7 +4775,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
-    case 292: {
+    case 293: {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
@@ -4778,7 +4787,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
-    case 293: {
+    case 294: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -4786,14 +4795,14 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(uint16_t) * (uint64_t)(1u), which);
         break;
     }
-    case 294: {
+    case 295: {
         void* a2 = (void*)(void*)room(1);
         const uint64_t n3 = (uint64_t)any_count(1);
         if (s_luma_net_internet == 0) { status = -1000; break; }
         status = (long long)s_luma_net_internet->send(lt_mod, any_LumaHandle(), (const void*)a2, n3);
         break;
     }
-    case 295: {
+    case 296: {
         void* a2 = (void*)(void*)room(0);
         const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
@@ -4802,12 +4811,12 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
-    case 296: {
+    case 297: {
         if (s_luma_net_internet == 0) { status = -1000; break; }
         status = (long long)s_luma_net_internet->close(lt_mod, any_LumaHandle());
         break;
     }
-    case 297: {
+    case 298: {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
@@ -4819,7 +4828,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
-    case 298: {
+    case 299: {
         void* a1 = (void*)any_text();
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
@@ -4832,7 +4841,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
-    case 299: {
+    case 300: {
         void* a2 = (void*)any_text();
         void* a4 = (void*)(void*)room(1);
         const uint64_t n5 = (uint64_t)any_count(1);
@@ -4840,7 +4849,7 @@ static void one_call(unsigned which) {
         status = (long long)s_luma_net_internet->send_to(lt_mod, any_LumaHandle(), (const char*)a2, (uint16_t)any_int(), (const void*)a4, n5);
         break;
     }
-    case 300: {
+    case 301: {
         void* a2 = (void*)(void*)room(0);
         const uint64_t n3 = (uint64_t)any_count(0);
         void* a4 = (void*)(LumaNetPeer*)some_LumaNetPeer(0, 0);
@@ -4852,7 +4861,7 @@ static void one_call(unsigned which) {
         after_call(1, a4, (uint64_t)sizeof(LumaNetPeer) * (uint64_t)(1u), which);
         break;
     }
-    case 301: {
+    case 302: {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
@@ -4865,7 +4874,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
-    case 302: {
+    case 303: {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
@@ -4878,7 +4887,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
-    case 303: {
+    case 304: {
         void* a1 = (void*)any_text();
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
@@ -4891,7 +4900,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
-    case 304: {
+    case 305: {
         void* a3 = (void*)any_text();
         void* a4 = (void*)any_text();
         void* a6 = (void*)(void*)room(0);
@@ -4905,7 +4914,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a7 != 0) keep_LumaHandle(*(uint64_t*)a7);
         break;
     }
-    case 305: {
+    case 306: {
         void* a1 = (void*)(LumaNetHttpRequest*)some_LumaNetHttpRequest(1, 0);
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
@@ -4918,7 +4927,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
-    case 306: {
+    case 307: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)any_text();
         void* a4 = (void*)(void*)room(0);
@@ -4932,14 +4941,14 @@ static void one_call(unsigned which) {
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
-    case 307: {
+    case 308: {
         void* a2 = (void*)(void*)room(1);
         const uint64_t n3 = (uint64_t)any_count(1);
         if (s_luma_net_internet == 0) { status = -1000; break; }
         status = (long long)s_luma_net_internet->ws_send(lt_mod, any_LumaHandle(), (const void*)a2, n3, (uint32_t)any_int());
         break;
     }
-    case 308: {
+    case 309: {
         void* a1 = (void*)(LumaNetWsRequest*)some_LumaNetWsRequest(1, 0);
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
@@ -4952,7 +4961,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
-    case 309: {
+    case 310: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)any_text();
         void* a4 = (void*)(void*)room(0);
@@ -4962,7 +4971,7 @@ static void one_call(unsigned which) {
         after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
-    case 310: {
+    case 311: {
         void* a1 = (void*)(LumaPlayerInit*)some_LumaPlayerInit(1, 0);
         void* a2 = (void*)(void*)room(0);
         if (s_luma_player == 0) { status = -1000; break; }
@@ -4971,51 +4980,51 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(LumaActor) * (uint64_t)(1u), which);
         break;
     }
-    case 311: {
+    case 312: {
         if (s_luma_player == 0) { status = -1000; break; }
         status = (long long)s_luma_player->remove(lt_mod, any_actor());
         break;
     }
-    case 312: {
+    case 313: {
         if (s_luma_player == 0) { status = -1000; break; }
         status = (long long)s_luma_player->set_drawn(lt_mod, any_actor(), (uint32_t)any_int());
         break;
     }
-    case 313: {
+    case 314: {
         void* a2 = (void*)(LumaPlayerInputState*)some_LumaPlayerInputState(1, 0);
         if (s_luma_player == 0) { status = -1000; break; }
         status = (long long)s_luma_player->set_input(lt_mod, any_actor(), (const LumaPlayerInputState*)a2);
         break;
     }
-    case 314: {
+    case 315: {
         void* a2 = (void*)(LumaPlayerRespawn*)some_LumaPlayerRespawn(1, 0);
         if (s_luma_player == 0) { status = -1000; break; }
         status = (long long)s_luma_player->set_respawn(lt_mod, any_actor(), (const LumaPlayerRespawn*)a2);
         break;
     }
-    case 315: {
+    case 316: {
         void* a2 = (void*)(LumaPlayerTuning*)some_LumaPlayerTuning(1, 0);
         if (s_luma_player == 0) { status = -1000; break; }
         status = (long long)s_luma_player->set_tuning(lt_mod, any_actor(), (const LumaPlayerTuning*)a2);
         break;
     }
-    case 316: {
+    case 317: {
         if (s_luma_player == 0) { status = -1000; break; }
         status = (long long)s_luma_player->set_pvp(lt_mod, (uint32_t)any_int());
         break;
     }
-    case 317: {
+    case 318: {
         void* a1 = (void*)(LumaPresenceActivity*)some_LumaPresenceActivity(1, 0);
         if (s_luma_presence == 0) { status = -1000; break; }
         status = (long long)s_luma_presence->set(lt_mod, (const LumaPresenceActivity*)a1);
         break;
     }
-    case 318: {
+    case 319: {
         if (s_luma_presence == 0) { status = -1000; break; }
         status = (long long)s_luma_presence->clear(lt_mod);
         break;
     }
-    case 319: {
+    case 320: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_presence == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -5023,13 +5032,13 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
-    case 320: {
+    case 321: {
         void* a1 = (void*)any_text();
         if (s_luma_presence == 0) { status = -1000; break; }
         status = (long long)s_luma_presence->reply(lt_mod, (const char*)a1, (uint32_t)any_int());
         break;
     }
-    case 321: {
+    case 322: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_presence == 0) { status = -1000; break; }
         before_call(0, a1);
@@ -5037,7 +5046,7 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
-    case 322: {
+    case 323: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(0);
         const uint64_t n3 = (uint64_t)any_count(0);
@@ -5047,7 +5056,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
-    case 323: {
+    case 324: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(1);
         const uint64_t n3 = (uint64_t)any_count(1);
@@ -5055,13 +5064,13 @@ static void one_call(unsigned which) {
         status = (long long)s_luma_save->set(lt_mod, (const char*)a1, (const void*)a2, n3);
         break;
     }
-    case 324: {
+    case 325: {
         void* a1 = (void*)any_text();
         if (s_luma_save == 0) { status = -1000; break; }
         status = (long long)s_luma_save->remove(lt_mod, (const char*)a1);
         break;
     }
-    case 325: {
+    case 326: {
         void* a1 = (void*)(void*)room(0);
         void* a2 = (void*)(void*)room(0);
         if (s_luma_save == 0) { status = -1000; break; }
@@ -5072,7 +5081,7 @@ static void one_call(unsigned which) {
         after_call(1, a2, (uint64_t)sizeof(LumaSaveCharacter) * (uint64_t)(1u), which);
         break;
     }
-    case 326: {
+    case 327: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(0);
         const uint64_t n3 = (uint64_t)any_count(0);
@@ -5082,7 +5091,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
-    case 327: {
+    case 328: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(1);
         const uint64_t n3 = (uint64_t)any_count(1);
@@ -5090,13 +5099,13 @@ static void one_call(unsigned which) {
         status = (long long)s_luma_save_global->set(lt_mod, (const char*)a1, (const void*)a2, n3);
         break;
     }
-    case 328: {
+    case 329: {
         void* a1 = (void*)any_text();
         if (s_luma_save_global == 0) { status = -1000; break; }
         status = (long long)s_luma_save_global->remove(lt_mod, (const char*)a1);
         break;
     }
-    case 329: {
+    case 330: {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_save_game == 0) { status = -1000; break; }
@@ -5108,7 +5117,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
-    case 330: {
+    case 331: {
         void* a2 = (void*)(void*)room(0);
         const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_save_game == 0) { status = -1000; break; }
@@ -5117,7 +5126,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
-    case 331: {
+    case 332: {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
@@ -5130,24 +5139,24 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
-    case 332: {
+    case 333: {
         if (s_luma_save_game == 0) { status = -1000; break; }
         status = (long long)s_luma_save_game->cancel(lt_mod, any_LumaHandle());
         break;
     }
-    case 333: {
+    case 334: {
         if (s_luma_save_session == 0) { status = -1000; break; }
         status = (long long)s_luma_save_session->begin(lt_mod);
         break;
     }
-    case 334: {
+    case 335: {
         void* a1 = (void*)(void*)room(1);
         const uint64_t n2 = (uint64_t)any_count(1);
         if (s_luma_save_session == 0) { status = -1000; break; }
         status = (long long)s_luma_save_session->seed(lt_mod, (const void*)a1, n2);
         break;
     }
-    case 335: {
+    case 336: {
         void* a1 = (void*)(void*)room(0);
         const uint64_t n2 = (uint64_t)any_count(0);
         if (s_luma_save_session == 0) { status = -1000; break; }
@@ -5156,22 +5165,22 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)1 * (uint64_t)(n2), which);
         break;
     }
-    case 336: {
+    case 337: {
         if (s_luma_save_session == 0) { status = -1000; break; }
         status = (long long)s_luma_save_session->clear(lt_mod);
         break;
     }
-    case 337: {
+    case 338: {
         if (s_luma_save_session == 0) { status = -1000; break; }
         status = (long long)s_luma_save_session->end(lt_mod);
         break;
     }
-    case 338: {
+    case 339: {
         if (s_luma_save_session == 0) { status = -1000; break; }
         status = (long long)s_luma_save_session->state(lt_mod);
         break;
     }
-    case 339: {
+    case 340: {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_state == 0) { status = -1000; break; }
@@ -5183,7 +5192,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaState(*(uint64_t*)a4);
         break;
     }
-    case 340: {
+    case 341: {
         void* a3 = (void*)(void*)room(0);
         if (s_luma_state == 0) { status = -1000; break; }
         before_call(0, a3);
@@ -5191,12 +5200,12 @@ static void one_call(unsigned which) {
         after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
-    case 341: {
+    case 342: {
         if (s_luma_state == 0) { status = -1000; break; }
         status = (long long)s_luma_state->release(lt_mod, any_LumaState());
         break;
     }
-    case 342: {
+    case 343: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_state == 0) { status = -1000; break; }
         before_call(0, a1);
@@ -5204,7 +5213,7 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
-    case 343: {
+    case 344: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_state == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -5212,7 +5221,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
-    case 344: {
+    case 345: {
         void* a2 = (void*)(LumaStateInfo*)some_LumaStateInfo(0, 0);
         if (s_luma_state == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -5220,7 +5229,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)stride(0, sizeof(LumaStateInfo)) * (uint64_t)(1u), which);
         break;
     }
-    case 345: {
+    case 346: {
         void* a2 = (void*)(void*)room(0);
         const uint64_t n3 = (uint64_t)any_count(0);
         void* a4 = (void*)(void*)room(0);
@@ -5232,7 +5241,7 @@ static void one_call(unsigned which) {
         after_call(1, a4, (uint64_t)sizeof(uint64_t) * (uint64_t)(1u), which);
         break;
     }
-    case 346: {
+    case 347: {
         void* a2 = (void*)(void*)room(1);
         const uint64_t n3 = (uint64_t)any_count(1);
         void* a4 = (void*)(void*)room(0);
@@ -5243,7 +5252,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaState(*(uint64_t*)a4);
         break;
     }
-    case 347: {
+    case 348: {
         void* a1 = (void*)(LumaSystemFacts*)some_LumaSystemFacts(0, 0);
         if (s_luma_system == 0) { status = -1000; break; }
         before_call(0, a1);
@@ -5251,7 +5260,7 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)stride(0, sizeof(LumaSystemFacts)) * (uint64_t)(1u), which);
         break;
     }
-    case 348: {
+    case 349: {
         void* a1 = (void*)(LumaSystemDisplay*)some_LumaSystemDisplay(0, 0);
         if (s_luma_system == 0) { status = -1000; break; }
         before_call(0, a1);
@@ -5259,12 +5268,12 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)stride(0, sizeof(LumaSystemDisplay)) * (uint64_t)(1u), which);
         break;
     }
-    case 349: {
+    case 350: {
         if (s_luma_system == 0) { status = -1000; break; }
         status = (long long)s_luma_system->set_live_pause(lt_mod, (uint32_t)any_int());
         break;
     }
-    case 350: {
+    case 351: {
         void* a1 = (void*)(LumaSystemSettings*)some_LumaSystemSettings(0, 0);
         if (s_luma_system == 0) { status = -1000; break; }
         before_call(0, a1);
@@ -5272,7 +5281,7 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)stride(0, sizeof(LumaSystemSettings)) * (uint64_t)(1u), which);
         break;
     }
-    case 351: {
+    case 352: {
         void* a2 = (void*)(void*)room(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_system == 0) { status = -1000; break; }
@@ -5284,7 +5293,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a3 != 0) keep_LumaHandle(*(uint64_t*)a3);
         break;
     }
-    case 352: {
+    case 353: {
         void* a1 = (void*)(void*)room(0);
         const uint32_t n2 = (uint32_t)any_count(0);
         if (s_luma_system == 0) { status = -1000; break; }
@@ -5293,7 +5302,7 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)sizeof(uint8_t) * (uint64_t)(n2), which);
         break;
     }
-    case 353: {
+    case 354: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_system == 0) { status = -1000; break; }
         before_call(0, a1);
@@ -5301,7 +5310,7 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)sizeof(uint64_t) * (uint64_t)(1u), which);
         break;
     }
-    case 354: {
+    case 355: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_system == 0) { status = -1000; break; }
         before_call(0, a1);
@@ -5309,13 +5318,13 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
-    case 355: {
+    case 356: {
         void* a1 = (void*)any_text();
         if (s_luma_system == 0) { status = -1000; break; }
         status = (long long)s_luma_system->stats_add(lt_mod, (const char*)a1, (uint32_t)any_int());
         break;
     }
-    case 356: {
+    case 357: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(0);
         if (s_luma_system == 0) { status = -1000; break; }
@@ -5324,7 +5333,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(uint64_t) * (uint64_t)(1u), which);
         break;
     }
-    case 357: {
+    case 358: {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_system == 0) { status = -1000; break; }
@@ -5336,7 +5345,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
-    case 358: {
+    case 359: {
         void* a2 = (void*)(void*)room(0);
         const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_system == 0) { status = -1000; break; }
@@ -5345,12 +5354,12 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(uint8_t) * (uint64_t)(n3), which);
         break;
     }
-    case 359: {
+    case 360: {
         if (s_luma_system == 0) { status = -1000; break; }
         status = (long long)s_luma_system->cancel(lt_mod, any_LumaHandle());
         break;
     }
-    case 360: {
+    case 361: {
         void* a1 = (void*)(char*)room(0);
         const uint64_t n2 = (uint64_t)any_count(0);
         if (s_luma_system == 0) { status = -1000; break; }
@@ -5359,7 +5368,7 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)1 * (uint64_t)(n2), which);
         break;
     }
-    case 361: {
+    case 362: {
         void* a2 = (void*)(void*)room(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_system_clipboard == 0) { status = -1000; break; }
@@ -5371,7 +5380,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a3 != 0) keep_LumaHandle(*(uint64_t*)a3);
         break;
     }
-    case 362: {
+    case 363: {
         void* a2 = (void*)(char*)room(0);
         const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_system_clipboard == 0) { status = -1000; break; }
@@ -5380,7 +5389,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
-    case 363: {
+    case 364: {
         void* a2 = (void*)(void*)room(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_system_clipboard == 0) { status = -1000; break; }
@@ -5392,7 +5401,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a3 != 0) keep_LumaHandle(*(uint64_t*)a3);
         break;
     }
-    case 364: {
+    case 365: {
         void* a2 = (void*)(void*)room(0);
         const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_system_clipboard == 0) { status = -1000; break; }
@@ -5401,7 +5410,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(uint8_t) * (uint64_t)(n3), which);
         break;
     }
-    case 365: {
+    case 366: {
         void* a1 = (void*)any_text();
         const uint64_t n2 = (uint64_t)any_count(1);
         void* a4 = (void*)(void*)room(0);
@@ -5415,7 +5424,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
-    case 366: {
+    case 367: {
         void* a1 = (void*)(void*)room(1);
         const uint64_t n2 = (uint64_t)any_count(1);
         void* a6 = (void*)(void*)room(0);
@@ -5429,12 +5438,12 @@ static void one_call(unsigned which) {
         if (status >= 0 && a7 != 0) keep_LumaHandle(*(uint64_t*)a7);
         break;
     }
-    case 367: {
+    case 368: {
         if (s_luma_system_clipboard == 0) { status = -1000; break; }
         status = (long long)s_luma_system_clipboard->cancel(lt_mod, any_LumaHandle());
         break;
     }
-    case 368: {
+    case 369: {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
@@ -5447,12 +5456,12 @@ static void one_call(unsigned which) {
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
-    case 369: {
+    case 370: {
         if (s_luma_system_links == 0) { status = -1000; break; }
         status = (long long)s_luma_system_links->cancel(lt_mod, any_LumaHandle());
         break;
     }
-    case 370: {
+    case 371: {
         void* a1 = (void*)(LumaTimeNow*)some_LumaTimeNow(0, 0);
         if (s_luma_time == 0) { status = -1000; break; }
         before_call(0, a1);
@@ -5460,12 +5469,12 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)stride(0, sizeof(LumaTimeNow)) * (uint64_t)(1u), which);
         break;
     }
-    case 371: {
+    case 372: {
         if (s_luma_time == 0) { status = -1000; break; }
         status = (long long)s_luma_time->monotonic_ns(lt_mod);
         break;
     }
-    case 372: {
+    case 373: {
         void* a1 = (void*)(LumaTimeWall*)some_LumaTimeWall(0, 0);
         if (s_luma_time == 0) { status = -1000; break; }
         before_call(0, a1);
@@ -5473,29 +5482,29 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)stride(0, sizeof(LumaTimeWall)) * (uint64_t)(1u), which);
         break;
     }
-    case 373: {
+    case 374: {
         if (s_luma_time == 0) { status = -1000; break; }
         status = (long long)s_luma_time->set_rate(lt_mod, (uint32_t)any_int());
         s_luma_time->set_rate(lt_mod, 1000);
         break;
     }
-    case 374: {
+    case 375: {
         if (s_luma_time == 0) { status = -1000; break; }
         status = (long long)s_luma_time->hold(lt_mod);
         s_luma_time->release(lt_mod);
         break;
     }
-    case 375: {
+    case 376: {
         if (s_luma_time == 0) { status = -1000; break; }
         status = (long long)s_luma_time->release(lt_mod);
         break;
     }
-    case 376: {
+    case 377: {
         if (s_luma_time == 0) { status = -1000; break; }
         status = (long long)s_luma_time->step(lt_mod, (uint32_t)any_int());
         break;
     }
-    case 377: {
+    case 378: {
         void* a5 = (void*)(void*)room(0);
         void* a6 = (void*)(void*)room(0);
         if (s_luma_time == 0) { status = -1000; break; }
@@ -5507,12 +5516,12 @@ static void one_call(unsigned which) {
         if (status >= 0 && a6 != 0) keep_LumaTimeTimer(*(uint64_t*)a6);
         break;
     }
-    case 378: {
+    case 379: {
         if (s_luma_time == 0) { status = -1000; break; }
         status = (long long)s_luma_time->cancel(lt_mod, any_LumaTimeTimer());
         break;
     }
-    case 379: {
+    case 380: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_time == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -5521,7 +5530,7 @@ static void one_call(unsigned which) {
         s_luma_time->on_frame(lt_mod, frame, 0);
         break;
     }
-    case 380: {
+    case 381: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_time == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -5529,7 +5538,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
-    case 381: {
+    case 382: {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
@@ -5539,7 +5548,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a3 != 0) keep_LumaUiScreen(*(uint64_t*)a3);
         break;
     }
-    case 382: {
+    case 383: {
         void* a2 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
@@ -5549,28 +5558,28 @@ static void one_call(unsigned which) {
         if (status >= 0 && a3 != 0) keep_LumaUiPane(*(uint64_t*)a3);
         break;
     }
-    case 383: {
+    case 384: {
         void* a2 = (void*)any_text();
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->set_text(lt_mod, any_LumaUiPane(), (const char*)a2);
         break;
     }
-    case 384: {
+    case 385: {
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->set_visible(lt_mod, any_LumaUiPane(), (rnd(2) != 0));
         break;
     }
-    case 385: {
+    case 386: {
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->show(lt_mod, any_LumaUiScreen(), (rnd(2) != 0));
         break;
     }
-    case 386: {
+    case 387: {
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->close(lt_mod, any_LumaUiScreen());
         break;
     }
-    case 387: {
+    case 388: {
         void* a2 = (void*)any_text();
         void* a5 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
@@ -5579,12 +5588,12 @@ static void one_call(unsigned which) {
         after_call(0, a5, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
-    case 388: {
+    case 389: {
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->stop(lt_mod, any_LumaUiScreen());
         break;
     }
-    case 389: {
+    case 390: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -5592,19 +5601,19 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(bool) * (uint64_t)(1u), which);
         break;
     }
-    case 390: {
+    case 391: {
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->set_scale(lt_mod, any_LumaUiPane(), any_float(), any_float());
         break;
     }
-    case 391: {
+    case 392: {
         void* a2 = (void*)(LumaUiMenuRow*)some_LumaUiMenuRow(1, 0);
         const uint32_t n3 = (uint32_t)any_count(1);
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->menu_rows(lt_mod, any_LumaUiScreen(), (const LumaUiMenuRow*)a2, n3);
         break;
     }
-    case 392: {
+    case 393: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -5612,19 +5621,19 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(int32_t) * (uint64_t)(1u), which);
         break;
     }
-    case 393: {
+    case 394: {
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->set_position(lt_mod, any_LumaUiPane(), any_float(), any_float());
         break;
     }
-    case 394: {
+    case 395: {
         void* a1 = (void*)(LumaUiMenuRow*)some_LumaUiMenuRow(1, 0);
         const uint32_t n2 = (uint32_t)any_count(1);
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->share_rows(lt_mod, (const LumaUiMenuRow*)a1, n2);
         break;
     }
-    case 395: {
+    case 396: {
         void* a1 = (void*)(void*)room(0);
         void* a2 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
@@ -5637,7 +5646,7 @@ static void one_call(unsigned which) {
         if (status >= 0 && a2 != 0) keep_LumaUiPane(*(uint64_t*)a2);
         break;
     }
-    case 396: {
+    case 397: {
         void* a3 = (void*)any_text();
         void* a6 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
@@ -5646,7 +5655,7 @@ static void one_call(unsigned which) {
         after_call(0, a6, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
-    case 397: {
+    case 398: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -5655,47 +5664,47 @@ static void one_call(unsigned which) {
         if (status >= 0 && a2 != 0) keep_LumaUiPanel(*(uint64_t*)a2);
         break;
     }
-    case 398: {
+    case 399: {
         void* a2 = (void*)(LumaUiPanelRow*)some_LumaUiPanelRow(1, 0);
         const uint32_t n3 = (uint32_t)any_count(1);
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->panel_rows(lt_mod, any_LumaUiPanel(), (const LumaUiPanelRow*)a2, n3);
         break;
     }
-    case 399: {
+    case 400: {
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->panel_visible(lt_mod, any_LumaUiPanel(), (rnd(2) != 0));
         break;
     }
-    case 400: {
+    case 401: {
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->panel_close(lt_mod, any_LumaUiPanel());
         break;
     }
-    case 401: {
+    case 402: {
         void* a1 = (void*)any_text();
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->set_title_badge(lt_mod, (const char*)a1, (uint32_t)next());
         break;
     }
-    case 402: {
+    case 403: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)any_text();
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->toast(lt_mod, (const char*)a1, (const char*)a2, any_LumaDrawTexture(), any_float());
         break;
     }
-    case 403: {
+    case 404: {
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->set_vanilla_hud_visible(lt_mod, (LumaUiHudPart)any_small(), (rnd(2) != 0));
         break;
     }
-    case 404: {
+    case 405: {
         if (s_luma_ui == 0) { status = -1000; break; }
         status = (long long)s_luma_ui->set_pane_texture(lt_mod, any_LumaUiPane(), any_LumaDrawTexture());
         break;
     }
-    case 405: {
+    case 406: {
         void* a1 = (void*)(LumaViewportRect*)some_LumaViewportRect(1, 0);
         void* a2 = (void*)(void*)room(0);
         if (s_luma_viewport == 0) { status = -1000; break; }
@@ -5705,35 +5714,35 @@ static void one_call(unsigned which) {
         if (status >= 0 && a2 != 0) keep_LumaViewportRegion(*(uint64_t*)a2);
         break;
     }
-    case 406: {
+    case 407: {
         void* a2 = (void*)(LumaViewportRect*)some_LumaViewportRect(1, 0);
         if (s_luma_viewport == 0) { status = -1000; break; }
         status = (long long)s_luma_viewport->set_rect(lt_mod, any_LumaViewportRegion(), (const LumaViewportRect*)a2);
         break;
     }
-    case 407: {
+    case 408: {
         void* a2 = (void*)(LumaDrawViewEye*)some_LumaDrawViewEye(1, 0);
         if (s_luma_viewport == 0) { status = -1000; break; }
         status = (long long)s_luma_viewport->set_eye(lt_mod, any_LumaViewportRegion(), (const LumaDrawViewEye*)a2);
         break;
     }
-    case 408: {
+    case 409: {
         void* a2 = (void*)(LumaDrawViewCamera*)some_LumaDrawViewCamera(1, 0);
         if (s_luma_viewport == 0) { status = -1000; break; }
         status = (long long)s_luma_viewport->set_rig(lt_mod, any_LumaViewportRegion(), (const LumaDrawViewCamera*)a2);
         break;
     }
-    case 409: {
+    case 410: {
         if (s_luma_viewport == 0) { status = -1000; break; }
         status = (long long)s_luma_viewport->game_camera(lt_mod, any_LumaViewportRegion());
         break;
     }
-    case 410: {
+    case 411: {
         if (s_luma_viewport == 0) { status = -1000; break; }
         status = (long long)s_luma_viewport->set_hud(lt_mod, any_LumaViewportRegion(), (int32_t)any_int());
         break;
     }
-    case 411: {
+    case 412: {
         void* a2 = (void*)(LumaViewportArea*)some_LumaViewportArea(0, 0);
         if (s_luma_viewport == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -5741,7 +5750,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(LumaViewportArea) * (uint64_t)(1u), which);
         break;
     }
-    case 412: {
+    case 413: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_viewport == 0) { status = -1000; break; }
         before_call(0, a1);
@@ -5750,80 +5759,80 @@ static void one_call(unsigned which) {
         if (status >= 0 && a1 != 0) keep_LumaViewportRegion(*(uint64_t*)a1);
         break;
     }
-    case 413: {
+    case 414: {
         if (s_luma_viewport == 0) { status = -1000; break; }
         status = (long long)s_luma_viewport->remove(lt_mod, any_LumaViewportRegion());
         break;
     }
-    case 414: {
+    case 415: {
         void* a2 = (void*)(LumaDrawVec2*)some_LumaDrawVec2(1, 0);
         const uint32_t n3 = (uint32_t)any_count(1);
         if (s_luma_viewport == 0) { status = -1000; break; }
         status = (long long)s_luma_viewport->set_clip_polygon(lt_mod, any_LumaViewportRegion(), (const LumaDrawVec2*)a2, n3, any_float());
         break;
     }
-    case 415: {
+    case 416: {
         if (s_luma_viewport == 0) { status = -1000; break; }
         status = (long long)s_luma_viewport->set_clip_rounded(lt_mod, any_LumaViewportRegion(), any_float(), any_float());
         break;
     }
-    case 416: {
+    case 417: {
         if (s_luma_viewport == 0) { status = -1000; break; }
         status = (long long)s_luma_viewport->set_clip_mask(lt_mod, any_LumaViewportRegion(), any_LumaDrawTexture());
         break;
     }
-    case 417: {
+    case 418: {
         void* a2 = (void*)(LumaViewportStyle*)some_LumaViewportStyle(1, 0);
         if (s_luma_viewport == 0) { status = -1000; break; }
         status = (long long)s_luma_viewport->set_style(lt_mod, any_LumaViewportRegion(), (const LumaViewportStyle*)a2);
         break;
     }
-    case 418: {
+    case 419: {
         if (s_luma_viewport == 0) { status = -1000; break; }
         status = (long long)s_luma_viewport->set_lens_shift(lt_mod, any_LumaViewportRegion(), any_float(), any_float());
         break;
     }
-    case 419: {
+    case 420: {
         if (s_luma_xr == 0) { status = -1000; break; }
         status = (long long)s_luma_xr->available(lt_mod);
         break;
     }
-    case 420: {
+    case 421: {
         if (s_luma_xr == 0) { status = -1000; break; }
         status = (long long)s_luma_xr->start(lt_mod);
         break;
     }
-    case 421: {
+    case 422: {
         if (s_luma_xr == 0) { status = -1000; break; }
         status = (long long)s_luma_xr->stop(lt_mod);
         break;
     }
-    case 422: {
+    case 423: {
         if (s_luma_xr == 0) { status = -1000; break; }
         status = (long long)s_luma_xr->running(lt_mod);
         break;
     }
-    case 423: {
+    case 424: {
         if (s_luma_xr == 0) { status = -1000; break; }
         status = (long long)s_luma_xr->recenter(lt_mod);
         break;
     }
-    case 424: {
+    case 425: {
         if (s_luma_xr == 0) { status = -1000; break; }
         status = (long long)s_luma_xr->set_world_scale(lt_mod, any_float());
         break;
     }
-    case 425: {
+    case 426: {
         if (s_luma_xr == 0) { status = -1000; break; }
         status = (long long)s_luma_xr->set_vignette(lt_mod, any_float());
         break;
     }
-    case 426: {
+    case 427: {
         if (s_luma_xr == 0) { status = -1000; break; }
         status = (long long)s_luma_xr->set_hud(lt_mod, any_float(), any_float(), any_float(), (uint32_t)any_int(), any_float());
         break;
     }
-    case 427: {
+    case 428: {
         void* a1 = (void*)(LumaXrPose*)some_LumaXrPose(0, 0);
         if (s_luma_xr == 0) { status = -1000; break; }
         before_call(0, a1);
@@ -5831,7 +5840,7 @@ static void one_call(unsigned which) {
         after_call(0, a1, (uint64_t)sizeof(LumaXrPose) * (uint64_t)(1u), which);
         break;
     }
-    case 428: {
+    case 429: {
         void* a2 = (void*)(LumaXrHand*)some_LumaXrHand(0, 0);
         if (s_luma_xr == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -5839,7 +5848,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(LumaXrHand) * (uint64_t)(1u), which);
         break;
     }
-    case 429: {
+    case 430: {
         void* a2 = (void*)(LumaXrEye*)some_LumaXrEye(0, 0);
         if (s_luma_xr == 0) { status = -1000; break; }
         before_call(0, a2);
@@ -5847,7 +5856,7 @@ static void one_call(unsigned which) {
         after_call(0, a2, (uint64_t)sizeof(LumaXrEye) * (uint64_t)(1u), which);
         break;
     }
-    case 430: {
+    case 431: {
         if (s_luma_xr == 0) { status = -1000; break; }
         status = (long long)s_luma_xr->haptic(lt_mod, (uint32_t)any_int(), any_float(), any_float());
         break;
@@ -5856,11 +5865,11 @@ static void one_call(unsigned which) {
     }
     note(which, status);
 }
-#define CALLS 431u
-static const char* const label[CALLS] = {"achievements.add", "achievements.unlock", "achievements.unlocked", "achievements.unlocked_date", "achievements.count", "achievements.at", "achievements.hold_vanilla", "anim.play", "anim.play_on_model", "anim.stop", "anim.frame", "anim.set_rate", "anim.set_frame", "assets.find", "assets.bytes", "assets.entry", "assets.provide", "assets.withdraw", "assets.cook", "audio.play", "audio.voice_set", "audio.voice_stop", "audio.bus_volume", "audio.stream_open", "audio.stream_push", "audio.stream_close", "audio.music", "audio.music_restore", "audio.tap_open", "audio.tap_close", "audio.play_at", "audio.voice_place", "audio.game_play", "audio.game_place", "audio.game_stop", "audio.stream_channels", "audio.stream_place", "audio.stream_set", "audio.replace_sound", "audio.music_layer", "audio.microphone.open", "audio.microphone.close", "audio.microphone.devices", "audio.microphone.open_device", "capture.camera.open", "capture.camera.close", "content.fx.start", "content.fx.start_on_model", "content.fx.stop", "content.fx.tint", "content.model.attach", "content.model.detach", "content.model.show", "content.model.player_parts", "content.model.set_param", "content.model.set_place", "content.model.set_material_visible", "content.model.set_texture", "content.model.joint_pose", "content.model.share", "content.model.set_joint_pose", "draw.at", "draw.screen", "draw.rect", "draw.rect_outline", "draw.line", "draw.tri", "draw.image", "draw.text", "draw.text_measure", "draw.clip_push", "draw.clip_pop", "draw.transform_push", "draw.transform_pop", "draw.font", "draw.texture", "draw.texture_from_pixels", "draw.texture_update", "draw.texture_size", "draw.texture_free", "draw.line3", "draw.tri3", "draw.mesh", "draw.billboard", "draw.set_life_icon", "draw.clear_life_icon", "draw.world_to_screen", "draw.screen_to_ray", "draw.inst.of", "draw.inst.set_colour", "draw.inst.set_material_param", "draw.inst.set_texture", "draw.inst.set_visible", "draw.inst.set_scale", "draw.inst.release", "draw.light.add", "draw.light.move", "draw.light.set", "draw.light.remove", "draw.light.set_sun", "draw.light.set_fog", "draw.native.at", "draw.native.backend", "draw.native.trace", "draw.native.trace_place", "draw.native.trace_end", "draw.post.program", "draw.post.set", "draw.post.params", "draw.post.program_free", "draw.post.set_pass", "draw.post.params_pass", "draw.post.set_texture", "draw.view.create", "draw.view.camera", "draw.view.follow", "draw.view.texture", "draw.view.set_on", "draw.view.release", "draw.view.rig", "draw.view.eye_of", "draw.view.main_eye", "draw.view.main_rig", "draw.view.main_cut", "draw.view.stage", "events.watch", "events.watch_kinds", "fs.read", "fs.read_package", "fs.take_read", "fs.write", "fs.remove", "fs.move", "fs.list", "fs.list_package", "fs.take_list", "fs.cancel", "fs.exchange.read", "fs.exchange.take_read", "fs.exchange.write", "fs.exchange.remove", "fs.exchange.move", "fs.exchange.list", "fs.exchange.take_list", "fs.exchange.cancel", "game.add_galaxy", "game.set_event_flag", "game.set_object_change", "game.set_comet_schedule", "game.set_comet_time_limit", "game.set_player_constant", "game.player_constant", "game.add_text_replacement", "game.remove_text_replacement", "game.set_player_name_replacement", "game.change_object", "game.object_change", "game.change_event_flag", "game.event_flag", "game.change_comet_schedule", "game.comet_schedule", "game.progress", "game.power_star", "game.set_power_star", "game.set_grand_star", "game.set_green_star", "game.set_open_domes", "game.story_flag", "game.set_story_flag", "game.set_luigi_unlocked", "game.warp", "game.seed_random", "game.random_state", "game.add_collider", "game.move_collider", "game.remove_collider", "input.action", "input.read", "input.game", "input.game_raw", "input.device", "input.watch_device", "input.text_request", "input.text_peek", "input.text_cancel", "input.rumble", "input.pointer_source", "input.user_action", "input.look_mode", "input.look", "input.mouse_wheel", "input.mouse_state", "input.capture_game_input", "input.seats", "input.set_light", "input.light_off", "input.rumble_ex", "input.motion", "input.touch", "input.controller_info", "input.key_state", "input.inject.begin", "input.inject.set", "input.inject.end", "input.dev.list", "input.dev.open", "input.dev.write", "input.dev.close", "inspect.stage_list", "inspect.stage_current", "inspect.stage_reload", "inspect.grand_stars", "inspect.set_grand_stars", "inspect.scene_actors", "inspect.pick_actor", "inspect.collision_near", "inspect.gravity_fields", "inspect.areas", "inspect.hit_sensors", "inspect.rail", "inspect.rail_points", "inspect.rail_position", "inspect.switch_on", "inspect.switches", "inspect.actor_from_handle", "inspect.actor", "mii.count", "mii.at", "mii.find", "mii.attach_head", "mii.set_expression", "mii.set_face_override", "mii.set_auto_blink", "mii.show", "mii.set_place", "mii.set_scale", "mii.detach_head", "mii.icon", "mii.icon_of", "mii.watch", "mii.export_bytes", "mii.attach_head_bytes", "mii.icon_bytes", "mii.set_part_visible", "mii.set_part_look", "mii.set_opacity", "mods.count", "mods.at", "mods.find", "mods.option", "mods.watch_options", "mods.watch_mods", "mods.kit_names", "mods.kit_read", "mods.needing", "mods.of_mod", "mods.stats", "mods.session_hash", "mods.watch_reload", "mods.set_option", "mods.emit", "mods.watch_topic", "mods.set_option_choices", "mods.ids.get", "mods.ids.of", "mods.install.request", "mods.install.cancel", "mods.install.propose_stack", "movie.play", "movie.stop", "movie.position", "net.local.tcp_connect", "net.local.tcp_listen", "net.local.port", "net.local.send", "net.local.take", "net.local.close", "net.local.udp_open", "net.local.udp_connect", "net.local.send_to", "net.local.take_datagram", "net.local.ipc_connect", "net.local.ipc_listen", "net.local.tls_connect", "net.local.tls_listen", "net.local.http", "net.local.ws_connect", "net.local.ws_send", "net.local.address", "net.local.ws_connect_with", "net.local.udp_join", "net.internet.tcp_connect", "net.internet.tcp_listen", "net.internet.port", "net.internet.send", "net.internet.take", "net.internet.close", "net.internet.udp_open", "net.internet.udp_connect", "net.internet.send_to", "net.internet.take_datagram", "net.internet.ipc_connect", "net.internet.ipc_listen", "net.internet.tls_connect", "net.internet.tls_listen", "net.internet.http", "net.internet.ws_connect", "net.internet.ws_send", "net.internet.ws_connect_with", "net.internet.request_host", "player.make", "player.remove", "player.set_drawn", "player.set_input", "player.set_respawn", "player.set_tuning", "player.set_pvp", "presence.set", "presence.clear", "presence.watch", "presence.reply", "presence.status", "save.get", "save.set", "save.remove", "save.file", "save.global.get", "save.global.set", "save.global.remove", "save.game.export_file", "save.game.take", "save.game.offer", "save.game.cancel", "save.session.begin", "save.session.seed", "save.session.export_save", "save.session.clear", "save.session.end", "save.session.state", "state.capture", "state.restore", "state.release", "state.check_capture", "state.check_restore", "state.info", "state.export_bytes", "state.import_bytes", "system.facts", "system.display", "system.set_live_pause", "system.settings", "system.watch_settings", "system.random_bytes", "system.random", "system.online", "system.stats_add", "system.stats_get", "system.screenshot", "system.take_screenshot", "system.cancel", "system.take_launch_payload", "system.clipboard.get_text", "system.clipboard.take_text", "system.clipboard.get_image", "system.clipboard.take_image", "system.clipboard.set_text", "system.clipboard.set_image", "system.clipboard.cancel", "system.links.open", "system.links.cancel", "time.now", "time.monotonic_ns", "time.wall", "time.set_rate", "time.hold", "time.release", "time.step", "time.timer", "time.cancel", "time.on_frame", "time.on_step", "ui.open", "ui.pane", "ui.set_text", "ui.set_visible", "ui.show", "ui.close", "ui.play", "ui.stop", "ui.alive", "ui.set_scale", "ui.menu_rows", "ui.menu_chosen", "ui.set_position", "ui.share_rows", "ui.shared_focus", "ui.play_pane", "ui.panel_open", "ui.panel_rows", "ui.panel_visible", "ui.panel_close", "ui.set_title_badge", "ui.toast", "ui.set_vanilla_hud_visible", "ui.set_pane_texture", "viewport.add", "viewport.set_rect", "viewport.set_eye", "viewport.set_rig", "viewport.game_camera", "viewport.set_hud", "viewport.area", "viewport.current", "viewport.remove", "viewport.set_clip_polygon", "viewport.set_clip_rounded", "viewport.set_clip_mask", "viewport.set_style", "viewport.set_lens_shift", "xr.available", "xr.start", "xr.stop", "xr.running", "xr.recenter", "xr.set_world_scale", "xr.set_vignette", "xr.set_hud", "xr.head", "xr.hand", "xr.eye", "xr.haptic"};
-static const unsigned char owner[CALLS] = {1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 10, 10, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11, 12, 12, 12, 12, 12, 13, 13, 13, 13, 13, 13, 13, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 15, 15, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 17, 17, 17, 17, 17, 17, 17, 17, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 20, 20, 20, 21, 21, 21, 21, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 25, 25, 26, 26, 26, 27, 27, 27, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 30, 30, 30, 30, 30, 30, 30, 31, 31, 31, 31, 31, 32, 32, 32, 32, 33, 33, 33, 34, 34, 34, 34, 35, 35, 35, 35, 35, 35, 36, 36, 36, 36, 36, 36, 36, 36, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 38, 38, 38, 38, 38, 38, 38, 39, 39, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 43, 43, 43, 43, 43, 43, 43, 43, 43, 43, 43, 43}; /* its service: 1 achievements, 2 anim, 3 assets, 4 audio, 5 audio.microphone, 6 capture.camera, 7 content.fx, 8 content.model, 9 draw, 10 draw.inst, 11 draw.light, 12 draw.native, 13 draw.post, 14 draw.view, 15 events, 16 fs, 17 fs.exchange, 18 game, 19 input, 20 input.inject, 21 input.dev, 22 inspect, 23 mii, 24 mods, 25 mods.ids, 26 mods.install, 27 movie, 28 net.local, 29 net.internet, 30 player, 31 presence, 32 save, 33 save.global, 34 save.game, 35 save.session, 36 state, 37 system, 38 system.clipboard, 39 system.links, 40 time, 41 ui, 42 viewport, 43 xr */
+#define CALLS 432u
+static const char* const label[CALLS] = {"achievements.add", "achievements.unlock", "achievements.unlocked", "achievements.unlocked_date", "achievements.count", "achievements.at", "achievements.hold_vanilla", "anim.play", "anim.play_on_model", "anim.stop", "anim.frame", "anim.set_rate", "anim.set_frame", "assets.find", "assets.bytes", "assets.entry", "assets.provide", "assets.withdraw", "assets.cook", "audio.play", "audio.voice_set", "audio.voice_stop", "audio.bus_volume", "audio.stream_open", "audio.stream_push", "audio.stream_close", "audio.music", "audio.music_restore", "audio.tap_open", "audio.tap_close", "audio.play_at", "audio.voice_place", "audio.game_play", "audio.game_place", "audio.game_stop", "audio.stream_channels", "audio.stream_place", "audio.stream_set", "audio.replace_sound", "audio.music_layer", "audio.microphone.open", "audio.microphone.close", "audio.microphone.devices", "audio.microphone.open_device", "capture.camera.open", "capture.camera.close", "content.fx.start", "content.fx.start_on_model", "content.fx.stop", "content.fx.tint", "content.model.attach", "content.model.detach", "content.model.show", "content.model.player_parts", "content.model.set_param", "content.model.set_place", "content.model.set_material_visible", "content.model.set_texture", "content.model.joint_pose", "content.model.share", "content.model.set_joint_pose", "draw.at", "draw.screen", "draw.rect", "draw.rect_outline", "draw.line", "draw.tri", "draw.image", "draw.text", "draw.text_measure", "draw.clip_push", "draw.clip_pop", "draw.transform_push", "draw.transform_pop", "draw.font", "draw.texture", "draw.texture_from_pixels", "draw.texture_update", "draw.texture_size", "draw.texture_free", "draw.line3", "draw.tri3", "draw.mesh", "draw.billboard", "draw.set_life_icon", "draw.clear_life_icon", "draw.world_to_screen", "draw.screen_to_ray", "draw.inst.of", "draw.inst.set_colour", "draw.inst.set_material_param", "draw.inst.set_texture", "draw.inst.set_visible", "draw.inst.set_scale", "draw.inst.release", "draw.light.add", "draw.light.move", "draw.light.set", "draw.light.remove", "draw.light.set_sun", "draw.light.set_fog", "draw.native.at", "draw.native.backend", "draw.native.trace", "draw.native.trace_place", "draw.native.trace_end", "draw.post.program", "draw.post.set", "draw.post.params", "draw.post.program_free", "draw.post.set_pass", "draw.post.params_pass", "draw.post.set_texture", "draw.view.create", "draw.view.camera", "draw.view.follow", "draw.view.texture", "draw.view.set_on", "draw.view.release", "draw.view.rig", "draw.view.eye_of", "draw.view.main_eye", "draw.view.main_rig", "draw.view.main_cut", "draw.view.stage", "events.watch", "events.watch_kinds", "fs.read", "fs.read_package", "fs.take_read", "fs.write", "fs.remove", "fs.move", "fs.list", "fs.list_package", "fs.take_list", "fs.cancel", "fs.exchange.read", "fs.exchange.take_read", "fs.exchange.write", "fs.exchange.remove", "fs.exchange.move", "fs.exchange.list", "fs.exchange.take_list", "fs.exchange.cancel", "game.add_galaxy", "game.set_event_flag", "game.set_object_change", "game.set_comet_schedule", "game.set_comet_time_limit", "game.set_player_constant", "game.player_constant", "game.add_text_replacement", "game.remove_text_replacement", "game.set_player_name_replacement", "game.change_object", "game.object_change", "game.change_event_flag", "game.event_flag", "game.change_comet_schedule", "game.comet_schedule", "game.progress", "game.power_star", "game.set_power_star", "game.set_grand_star", "game.set_green_star", "game.set_open_domes", "game.story_flag", "game.set_story_flag", "game.set_luigi_unlocked", "game.warp", "game.seed_random", "game.random_state", "game.add_collider", "game.move_collider", "game.remove_collider", "input.action", "input.read", "input.game", "input.game_raw", "input.device", "input.watch_device", "input.text_request", "input.text_peek", "input.text_cancel", "input.rumble", "input.pointer_source", "input.user_action", "input.look_mode", "input.look", "input.mouse_wheel", "input.mouse_state", "input.capture_game_input", "input.seats", "input.set_light", "input.light_off", "input.rumble_ex", "input.motion", "input.touch", "input.controller_info", "input.key_state", "input.inject.begin", "input.inject.set", "input.inject.end", "input.dev.list", "input.dev.open", "input.dev.write", "input.dev.close", "inspect.stage_list", "inspect.stage_current", "inspect.stage_reload", "inspect.grand_stars", "inspect.set_grand_stars", "inspect.scene_actors", "inspect.pick_actor", "inspect.collision_near", "inspect.gravity_fields", "inspect.areas", "inspect.hit_sensors", "inspect.rail", "inspect.rail_points", "inspect.rail_position", "inspect.switch_on", "inspect.switches", "inspect.actor_from_handle", "inspect.actor", "mii.count", "mii.at", "mii.find", "mii.attach_head", "mii.set_expression", "mii.set_face_override", "mii.set_auto_blink", "mii.show", "mii.set_place", "mii.set_scale", "mii.detach_head", "mii.icon", "mii.icon_of", "mii.watch", "mii.export_bytes", "mii.attach_head_bytes", "mii.icon_bytes", "mii.set_part_visible", "mii.set_part_look", "mii.set_opacity", "mii.active_save_mii", "mods.count", "mods.at", "mods.find", "mods.option", "mods.watch_options", "mods.watch_mods", "mods.kit_names", "mods.kit_read", "mods.needing", "mods.of_mod", "mods.stats", "mods.session_hash", "mods.watch_reload", "mods.set_option", "mods.emit", "mods.watch_topic", "mods.set_option_choices", "mods.ids.get", "mods.ids.of", "mods.install.request", "mods.install.cancel", "mods.install.propose_stack", "movie.play", "movie.stop", "movie.position", "net.local.tcp_connect", "net.local.tcp_listen", "net.local.port", "net.local.send", "net.local.take", "net.local.close", "net.local.udp_open", "net.local.udp_connect", "net.local.send_to", "net.local.take_datagram", "net.local.ipc_connect", "net.local.ipc_listen", "net.local.tls_connect", "net.local.tls_listen", "net.local.http", "net.local.ws_connect", "net.local.ws_send", "net.local.address", "net.local.ws_connect_with", "net.local.udp_join", "net.internet.tcp_connect", "net.internet.tcp_listen", "net.internet.port", "net.internet.send", "net.internet.take", "net.internet.close", "net.internet.udp_open", "net.internet.udp_connect", "net.internet.send_to", "net.internet.take_datagram", "net.internet.ipc_connect", "net.internet.ipc_listen", "net.internet.tls_connect", "net.internet.tls_listen", "net.internet.http", "net.internet.ws_connect", "net.internet.ws_send", "net.internet.ws_connect_with", "net.internet.request_host", "player.make", "player.remove", "player.set_drawn", "player.set_input", "player.set_respawn", "player.set_tuning", "player.set_pvp", "presence.set", "presence.clear", "presence.watch", "presence.reply", "presence.status", "save.get", "save.set", "save.remove", "save.file", "save.global.get", "save.global.set", "save.global.remove", "save.game.export_file", "save.game.take", "save.game.offer", "save.game.cancel", "save.session.begin", "save.session.seed", "save.session.export_save", "save.session.clear", "save.session.end", "save.session.state", "state.capture", "state.restore", "state.release", "state.check_capture", "state.check_restore", "state.info", "state.export_bytes", "state.import_bytes", "system.facts", "system.display", "system.set_live_pause", "system.settings", "system.watch_settings", "system.random_bytes", "system.random", "system.online", "system.stats_add", "system.stats_get", "system.screenshot", "system.take_screenshot", "system.cancel", "system.take_launch_payload", "system.clipboard.get_text", "system.clipboard.take_text", "system.clipboard.get_image", "system.clipboard.take_image", "system.clipboard.set_text", "system.clipboard.set_image", "system.clipboard.cancel", "system.links.open", "system.links.cancel", "time.now", "time.monotonic_ns", "time.wall", "time.set_rate", "time.hold", "time.release", "time.step", "time.timer", "time.cancel", "time.on_frame", "time.on_step", "ui.open", "ui.pane", "ui.set_text", "ui.set_visible", "ui.show", "ui.close", "ui.play", "ui.stop", "ui.alive", "ui.set_scale", "ui.menu_rows", "ui.menu_chosen", "ui.set_position", "ui.share_rows", "ui.shared_focus", "ui.play_pane", "ui.panel_open", "ui.panel_rows", "ui.panel_visible", "ui.panel_close", "ui.set_title_badge", "ui.toast", "ui.set_vanilla_hud_visible", "ui.set_pane_texture", "viewport.add", "viewport.set_rect", "viewport.set_eye", "viewport.set_rig", "viewport.game_camera", "viewport.set_hud", "viewport.area", "viewport.current", "viewport.remove", "viewport.set_clip_polygon", "viewport.set_clip_rounded", "viewport.set_clip_mask", "viewport.set_style", "viewport.set_lens_shift", "xr.available", "xr.start", "xr.stop", "xr.running", "xr.recenter", "xr.set_world_scale", "xr.set_vignette", "xr.set_hud", "xr.head", "xr.hand", "xr.eye", "xr.haptic"};
+static const unsigned char owner[CALLS] = {1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 10, 10, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11, 12, 12, 12, 12, 12, 13, 13, 13, 13, 13, 13, 13, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 15, 15, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 17, 17, 17, 17, 17, 17, 17, 17, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 20, 20, 20, 21, 21, 21, 21, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 25, 25, 26, 26, 26, 27, 27, 27, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 30, 30, 30, 30, 30, 30, 30, 31, 31, 31, 31, 31, 32, 32, 32, 32, 33, 33, 33, 34, 34, 34, 34, 35, 35, 35, 35, 35, 35, 36, 36, 36, 36, 36, 36, 36, 36, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 37, 38, 38, 38, 38, 38, 38, 38, 39, 39, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 43, 43, 43, 43, 43, 43, 43, 43, 43, 43, 43, 43}; /* its service: 1 achievements, 2 anim, 3 assets, 4 audio, 5 audio.microphone, 6 capture.camera, 7 content.fx, 8 content.model, 9 draw, 10 draw.inst, 11 draw.light, 12 draw.native, 13 draw.post, 14 draw.view, 15 events, 16 fs, 17 fs.exchange, 18 game, 19 input, 20 input.inject, 21 input.dev, 22 inspect, 23 mii, 24 mods, 25 mods.ids, 26 mods.install, 27 movie, 28 net.local, 29 net.internet, 30 player, 31 presence, 32 save, 33 save.global, 34 save.game, 35 save.session, 36 state, 37 system, 38 system.clipboard, 39 system.links, 40 time, 41 ui, 42 viewport, 43 xr */
 static const unsigned big[] = {170u, 210u};
-static const unsigned asks[] = {265u, 267u};
+static const unsigned asks[] = {266u, 268u};
 static const unsigned drawing[] = {61u, 62u, 63u, 64u, 65u, 66u, 67u, 68u, 69u, 70u, 71u, 72u, 73u, 74u, 75u, 76u, 77u, 78u, 79u, 80u, 81u, 82u, 83u, 84u, 85u, 86u, 87u, 88u, 89u, 90u, 91u, 92u, 93u, 94u, 95u, 96u, 97u, 98u, 99u, 100u, 101u, 102u, 103u, 104u, 105u, 106u, 107u, 108u, 109u, 110u, 111u, 112u, 113u, 114u, 115u, 116u, 117u, 118u, 119u, 120u, 121u, 122u, 123u, 124u};
 
 #define CALLS_A_FRAME 8u
