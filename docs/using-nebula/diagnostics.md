@@ -40,7 +40,7 @@ Recorded files are written to the `diagnostics` directory inside Nebula's data d
 | `present-records` | On Vulkan with display timing (Android): writes per-present scheduling, presentation timestamps, and GPU/acquire/wait timings to `present-records-<process ID>.txt`. |
 | `present-stats` | Logs presented frames, new game frames, and GPU/CPU times once per second. |
 | `frame-plans` | Captures every 60th frame list's structure (pass types, targets, read/write keys, and pipeline state runs) into `frame-plans-<process>.txt`, reporting any mismatch between declared and host-derived keys on stderr. Contains no game assets; used as fixtures for `runtime/src/render/core/testdata/frame-plans`. |
-| `programs-drawn` | Logs each unique shader program pair requested by a draw call once. |
+| `programs-drawn` | Logs each unique shader program pair requested by a draw call once, with the number of textures the draw sets. |
 | `profile` | Samples call stacks on the game and render threads every millisecond (up to 10 minutes) using the timeline clock, writing `game-profile-PROCESS-ID.txt` and `render-profile-PROCESS-ID.txt`. Symbolize with `tools/perf/game_profile.py` (use `--ranges` to filter by timeline interval). |
 | `queue-past` | Android pacing test flag: applies `queue-two` throttling but treats frames as in-flight until delayed OS presentation reports arrive (5+ frames late), verifying tablet checks reject stalled queues. Logs `[platform] queue-bound` every 10 seconds. |
 | `queue-two` | Android pacing test flag: holds submission while two earlier frames remain queued for presentation, logging `[platform] queue-bound` wait counts every 10 seconds for latency comparisons. |

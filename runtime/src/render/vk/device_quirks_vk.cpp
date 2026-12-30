@@ -130,6 +130,8 @@ DeviceQuirks quirks_for(const DeviceIdentity& id, bool windows) {
     // ARM's Mali best practices: D24S8 over D32F with stencil, which takes eight bytes a sample.
     quirks.depth_d24_untraced = arm;
     quirks.no_secondary_passes = arm;
+    quirks.robust_buffers = arm;
+    quirks.robust_images = arm;
     // MoltenVK 1.4.2 reads a pipeline cache by compiling each of its shaders with Metal, one after another, inside
     // vkCreatePipelineCache: measured on a Radeon Pro 560, a cache of 6358 pipelines (12.6 MB) kept the first draw
     // waiting for over a minute, where the same pipelines built by the workers hold nothing up. Metal keeps the shaders
@@ -202,6 +204,8 @@ std::string describe(const DeviceQuirks& quirks) {
     add(quirks.no_present_wait, "no-present-wait");
     add(quirks.bound_tables, "bound-tables");
     add(quirks.no_secondary_passes, "no-secondary-passes");
+    add(quirks.robust_buffers, "robust-buffers");
+    add(quirks.robust_images, "robust-images");
     return text.empty() ? "none" : text;
 }
 

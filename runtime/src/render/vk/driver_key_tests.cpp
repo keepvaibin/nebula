@@ -246,6 +246,26 @@ bool arm_records_no_secondary_passes() {
     return ok;
 }
 
+// ARM's driver alone gets robust buffer and image reads.
+bool arm_reads_robustly() {
+    const auto quirks = [](DriverKind kind) {
+        DeviceIdentity id;
+        id.driver = kind;
+        id.driver_version = {49u, 1u, 0u};
+        return quirks_for(id);
+    };
+    bool ok = expect(quirks(DriverKind::ArmProprietary).robust_buffers, "ARM: robust buffer reads");
+    ok &= expect(quirks(DriverKind::ArmProprietary).robust_images, "ARM: robust image reads");
+    ok &= expect(galaxy::render::vk::describe(quirks(DriverKind::ArmProprietary)).find("robust-buffers robust-images") != std::string::npos,
+                 "the log names them");
+    for (const DriverKind other : {DriverKind::NvidiaProprietary, DriverKind::AmdProprietary, DriverKind::IntelProprietary,
+                                   DriverKind::QualcommProprietary, DriverKind::MesaTurnip, DriverKind::MesaPanVK,
+                                   DriverKind::SamsungProprietary, DriverKind::MoltenVK}) {
+        ok &= expect(!quirks(other).robust_buffers && !quirks(other).robust_images, "every other driver as it was");
+    }
+    return ok;
+}
+
 // The silent GPU fault: one line an incident, after failed reads in a row that follow a good one.
 bool a_silent_gpu_fault_is_told_once() {
     using galaxy::render::vk::GpuFaultWatch;
@@ -294,6 +314,7 @@ bool a_silent_gpu_fault_is_told_once() {
 int main() {
     bool ok = true;
     ok &= arm_records_no_secondary_passes();
+    ok &= arm_reads_robustly();
     ok &= a_silent_gpu_fault_is_told_once();
     ok &= the_copy_uses_cover_a_blit();
     ok &= the_depth_format_follows_the_driver_and_tracing();

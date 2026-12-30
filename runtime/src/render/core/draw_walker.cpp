@@ -42,19 +42,20 @@
 #include <mutex>
 #include <stdexcept>
 #include <set>
+#include <tuple>
 #include <utility>
 
 namespace {
 
-// --diagnostics programs-drawn: the program pairs draws asked for, each logged once.
+// --diagnostics programs-drawn: the program pairs draws asked for with how many maps they set, each logged once.
 std::mutex g_drawn_lock;
-std::set<std::pair<std::uint64_t, std::uint64_t>> g_drawn;
+std::set<std::tuple<std::uint64_t, std::uint64_t, std::uint32_t>> g_drawn;
 
-void note_program_drawn(std::uint64_t vertex, std::uint64_t pixel) {
+void note_program_drawn(std::uint64_t vertex, std::uint64_t pixel, std::uint32_t maps) {
     const std::lock_guard guard(g_drawn_lock);
-    if (g_drawn.emplace(vertex, pixel).second) {
-        std::fprintf(stderr, "[programs-drawn] %llx %llx\n", static_cast<unsigned long long>(vertex),
-                     static_cast<unsigned long long>(pixel));
+    if (g_drawn.emplace(vertex, pixel, maps).second) {
+        std::fprintf(stderr, "[programs-drawn] %llx %llx maps %u\n", static_cast<unsigned long long>(vertex),
+                     static_cast<unsigned long long>(pixel), maps);
     }
 }
 
@@ -1301,8 +1302,12 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
         core::TextureLists::Chunk make(std::uint32_t pairs) {
             core::TextureLists::Chunk chunk;
             chunk.pairs = pairs;
-            if (!core.renderer_.make_texture_list_chunk(pairs, chunk.mapped, chunk.address)) {
+            const std::uint32_t made = pairs + core::TextureLists::kReadBehind;
+            if (!core.renderer_.make_texture_list_chunk(made, chunk.mapped, chunk.address)) {
                 chunk.mapped = nullptr;
+            } else if (::galaxy::launch_args().gpu_validation != 0u) {
+                // No slot at all wherever no list is written: the validation layer names a program that reads there.
+                std::memset(chunk.mapped, 0x5A, std::size_t{made} * 8u);
             }
             return chunk;
         }
@@ -2270,7 +2275,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 aux = static_cast<std::uint8_t>(kAuxFirstInterface);  // the word alone, over the first interface's depth
             }
             if (::galaxy::diagnosing(::galaxy::kDiagnoseProgramsDrawn)) [[unlikely]] {
-                note_program_drawn(entry.desc.vertex, entry.desc.pixel);
+                note_program_drawn(entry.desc.vertex, entry.desc.pixel, registries_.table(item.textures).count);
             }
             // A blended code-drawn surface the tracer shades (a flag, a vine, a normal-mapped object) is drawn as a solid,
             // its visibility word with it; as the game draws it until that form is made.

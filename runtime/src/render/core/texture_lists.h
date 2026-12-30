@@ -37,6 +37,14 @@ public:
         [[nodiscard]] bool valid() const noexcept { return chunk != kNone; }
     };
     static constexpr std::uint32_t kChunkPairs = 1u << 16;  // 512 KiB a chunk
+    // The renderer makes a chunk with this many pairs more behind its last list. program.hlsli map_slot works out both
+    // sides of its ?:, so a map that names no target reads the slots at its own texture slot too and drops the answer:
+    // that read has to stay in the buffer.
+    static constexpr std::uint32_t kReadBehind = 1u << 16;
+    // The fewest pairs a list holds: as many maps as a program can name (program.hlsli nebula_map0 to nebula_map15).
+    // A program may read a map its draw did not set, behind a ?: whose both sides are worked out. A shorter list gave it
+    // the memory behind the list for a texture slot, and a phone's GPU reads at a wild address with that.
+    static constexpr std::uint32_t kLeastPairs = 16u;
 
     // Writes count pairs (count >= 1) into a free place and returns it. completed_fence: the renderer's completed
     // fence value, under which places given up are free again. make(pairs) makes a chunk of at least that many pairs.
@@ -271,6 +279,7 @@ template <class Table, class Host>
 bool walk_list(Table& table, Host& host, TextureLists& lists, TargetSlots& targets,
                std::vector<typename Host::Handle>& handles, std::vector<std::uint32_t>& pairs, std::uint32_t& slots_first) {
     using Handle = typename Host::Handle;
+    using Entry = typename decltype(table.list)::value_type;
     const auto generation = host.generation();
     const std::uint64_t free_at = host.submitted() + 1u;
     const auto make = [&](std::uint32_t want) { return host.make(want); };
@@ -300,16 +309,25 @@ bool walk_list(Table& table, Host& host, TextureLists& lists, TargetSlots& targe
             table.textures_revision = host.revision();
             table.samplers_generation = generation;
         }
-        pairs.resize(std::size_t{count} * 2u);
+        const std::uint32_t named = std::max(count, TextureLists::kLeastPairs);
+        pairs.resize(std::size_t{named} * 2u);
         for (std::uint32_t i = 0; i < count; ++i) {
             const std::uint32_t texture = table.list[i].texture;
             pairs[2u * i] = texture != 0u && host.is_target(texture) ? (kTargetMap | targets.number(texture))
                                                                      : host.texture_slot(handles[i]);
             pairs[2u * i + 1u] = table.sampler_slots[i];
         }
+        // The maps the draw does not set read the null view.
+        if (count < named) {
+            const std::uint32_t sampler = count != 0u ? table.sampler_slots[0] : host.sampler_slot(Entry{}, Handle{});
+            for (std::uint32_t i = count; i < named; ++i) {
+                pairs[2u * i] = host.texture_slot(Handle{});
+                pairs[2u * i + 1u] = sampler;
+            }
+        }
         if (!table.list_place.valid() || table.list_pairs != pairs) {
             lists.release(table.list_place, free_at);
-            table.list_place = lists.write(pairs.data(), count, host.completed(), make);
+            table.list_place = lists.write(pairs.data(), named, host.completed(), make);
             if (!table.list_place.valid()) {
                 return false;
             }
@@ -328,7 +346,7 @@ bool walk_list(Table& table, Host& host, TextureLists& lists, TargetSlots& targe
         if (!slots.valid()) {
             // The list's chunk has no room for the slots: the list moves to a new chunk, beside them.
             lists.release(table.list_place, free_at);
-            table.list_place = lists.write_fresh(table.list_pairs.data(), table.count, targets.count(), make);
+            table.list_place = lists.write_fresh(table.list_pairs.data(), static_cast<std::uint32_t>(table.list_pairs.size() / 2u), targets.count(), make);
             if (!table.list_place.valid()) {
                 return false;
             }

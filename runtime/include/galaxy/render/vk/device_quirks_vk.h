@@ -90,6 +90,13 @@ struct DeviceQuirks {
     // against the black 3D scene some Mali phones showed (r49p1); not shown to be its cause. A scene pass's depth, and with
     // MSAA its samples, are then stored where a later pass of the list would have let them be dropped.
     bool no_secondary_passes = false;
+    // ARM's driver: robustBufferAccess. A buffer read past its end there stops the GPU with a memory fault, and the picture
+    // with it; with the feature the read gives a value instead. A net only: no read of ours is known to need it. It does
+    // not cover a texture's place in the image array (texture_lists.h kLeastPairs does).
+    bool robust_buffers = false;
+    // ARM's driver: robustImageAccess, for the same reason. A program that reads a picture's small level by hand
+    // (particle.hlsl particle_mist) on a picture without that level is past its end.
+    bool robust_images = false;
 };
 
 [[nodiscard]] DeviceIdentity identify(VkPhysicalDevice physical, bool has_driver_properties);

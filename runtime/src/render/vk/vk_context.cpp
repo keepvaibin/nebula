@@ -901,6 +901,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     pipeline_statistics_ = available.pipelineStatisticsQuery == VK_TRUE;
     // A secondary command buffer run while the frame's statistics query is open (RendererVk's held scene pass).
     enabled.inheritedQueries = available.inheritedQueries;
+    enabled.robustBufferAccess = quirks_.robust_buffers ? available.robustBufferAccess : VK_FALSE;
     inherited_queries_ = available.inheritedQueries == VK_TRUE;
 
     const float priority = 1.0f;
@@ -1368,6 +1369,24 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         }
         sync2.pNext = nullptr;
     }
+    // Image reads past a level or its edge give 0 (device_quirks_vk.h robust_images): core in the 1.3 features chain, else
+    // VK_EXT_image_robustness.
+    VkPhysicalDeviceImageRobustnessFeaturesEXT image_robustness{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_ROBUSTNESS_FEATURES_EXT};
+    if (quirks_.robust_images && sync2_core) {
+        VkPhysicalDeviceVulkan13Features have13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        features.pNext = &have13;
+        vkGetPhysicalDeviceFeatures2(physical_, &features);
+        features13.robustImageAccess = have13.robustImageAccess;
+    } else if (quirks_.robust_images && has_device_extension(physical_, VK_EXT_IMAGE_ROBUSTNESS_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        features.pNext = &image_robustness;
+        vkGetPhysicalDeviceFeatures2(physical_, &features);
+        image_robustness.pNext = nullptr;
+        if (image_robustness.robustImageAccess == VK_TRUE) {
+            device_extensions.push_back(VK_EXT_IMAGE_ROBUSTNESS_EXTENSION_NAME);
+        }
+    }
     // FSR 3 (temporal_upscaler_vk.cpp): half floats, 16-bit storage and its compute shaders' subgroup sizes, and a depth
     // aspect read while the stencil aspect stays an attachment (its barriers name the depth alone).
     VkPhysicalDeviceShaderFloat16Int8Features float16{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES};
@@ -1518,6 +1537,10 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     if (rt_enable && rt_caps_.micromaps) {
         micromaps_on.pNext = const_cast<void*>(device_info.pNext);
         device_info.pNext = &micromaps_on;
+    }
+    if (image_robustness.robustImageAccess == VK_TRUE) {
+        image_robustness.pNext = const_cast<void*>(device_info.pNext);
+        device_info.pNext = &image_robustness;
     }
     if (sync2_extension) {
         sync2.pNext = const_cast<void*>(device_info.pNext);
@@ -1848,7 +1871,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
                  rt_caps_.bindless ? 1 : 0, rt_caps_.empty_slots ? 1 : 0, rt_caps_.micromaps ? 1 : 0, rt_caps_.triangle_ids ? 1 : 0,
                  rt_caps_.shaders ? 1 : 0);
     // The memory BufferPlace chooses from: each heap's size (L: device-local), each type's heap and flags (L device
-    // local, V host visible, C coherent, $ cached).
+    // local, V host visible, C coherent, $ cached, Z lazily allocated, P protected).
     {
         VkPhysicalDeviceMemoryProperties memory{};
         vkGetPhysicalDeviceMemoryProperties(physical_, &memory);
@@ -1876,7 +1899,9 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
                     ((flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0u ? "L" : "") +
                     ((flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0u ? "V" : "") +
                     ((flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0u ? "C" : "") +
-                    ((flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0u ? "$" : "");
+                    ((flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0u ? "$" : "") +
+                    ((flags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT) != 0u ? "Z" : "") +
+                    ((flags & VK_MEMORY_PROPERTY_PROTECTED_BIT) != 0u ? "P" : "");
         }
         std::fprintf(stderr, "[vulkan] memory:%s; video memory the CPU maps: %s\n", text.c_str(),
                      device_mapped_memory_ ? "yes" : "no");

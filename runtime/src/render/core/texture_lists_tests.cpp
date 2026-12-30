@@ -6,6 +6,7 @@
 
 #include "render/core/texture_lists.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -25,11 +26,15 @@ void check(bool condition, const char* what) {
     }
 }
 
+constexpr std::uint32_t kNeverWritten = 0x5A5A5A5Au;
+
 // Chunks of CPU memory standing in for the renderer's buffers; each chunk's address is its index times 2^32.
 struct Maker {
     std::vector<std::unique_ptr<std::uint32_t[]>> memory;
     TextureLists::Chunk operator()(std::uint32_t pairs) {
         memory.push_back(std::make_unique<std::uint32_t[]>(std::size_t{pairs} * 2u));
+        // Memory another buffer had before: what no list wrote is no texture's slot.
+        std::fill_n(memory.back().get(), std::size_t{pairs} * 2u, kNeverWritten);
         TextureLists::Chunk chunk;
         chunk.mapped = memory.back().get();
         chunk.address = std::uint64_t{memory.size()} << 32;
@@ -186,6 +191,34 @@ struct CountingHost {
 // The pair `index` of a place as the program reads it.
 std::uint32_t texture_at(const Maker& make, const TextureLists::Place& place, std::uint32_t index) {
     return make.memory[place.chunk][(std::size_t{place.first} + index) * 2u];
+}
+
+// A program may read a map its draw did not set (flare_blend.hlsl without a sight, a particle of one texture): every map
+// a program can name is in the list, the ones not set as the null view with a sampler that is one.
+void test_every_map_is_in_the_list() {
+    using galaxy::render::core::walk_list;
+    TextureLists lists;
+    galaxy::render::core::TargetSlots targets;
+    Maker make;
+    CountingHost host{make};
+    std::vector<Picture> handles;
+    std::vector<std::uint32_t> pairs;
+    std::uint32_t slots = 0u;
+    for (const std::uint32_t count : {0u, 1u, 2u, 3u, 15u, 16u, 17u}) {
+        std::vector<std::uint32_t> textures;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            textures.push_back(i + 1u);
+        }
+        Table table = table_of(textures);
+        check(walk_list(table, host, lists, targets, handles, pairs, slots), "a list walks");
+        const std::uint32_t* const at = make.memory[table.list_place.chunk].get() + std::size_t{table.list_first} * 2u;
+        bool ok = table.list_place.room >= TextureLists::kLeastPairs;
+        for (std::uint32_t i = 0; i < std::max(count, TextureLists::kLeastPairs); ++i) {
+            const bool set = i < count;
+            ok = ok && at[2u * i] == (set ? i + 101u : kNullSlot) && (at[2u * i + 1u] == 5u || (count == 0u && at[2u * i + 1u] == 6u));
+        }
+        check(ok, "every map a program can name reads a slot: the draw's own, then the null view");
+    }
 }
 
 void test_walk_counts() {
@@ -412,6 +445,7 @@ int main() {
     test_chunks();
     test_write_in();
     test_target_numbers();
+    test_every_map_is_in_the_list();
     test_walk_counts();
     test_walk_slots_beside_the_list();
     test_bound_tables_after_the_lists_walk();
