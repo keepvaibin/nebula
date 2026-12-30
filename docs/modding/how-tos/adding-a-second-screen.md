@@ -1,7 +1,7 @@
 ---
 title: Adding a second screen or window
 shortTitle: Add a second screen or window
-intro: Show a map, a second camera, your own menus or touch controls on a second screen or in a window of their own.
+intro: Show a map, a second camera, your own menus or touch controls on a second screen or in a separate window.
 contentType: how-tos
 ---
 
@@ -13,7 +13,7 @@ With the [display](../reference/services/display.md) service, a mod can open up 
 |---|---|---|
 | What the player sees | Your picture fills the whole screen. | A normal window they can move, and resize if you allow it. |
 | Works on | Windows, Linux, macOS, Android, iPhone and iPad | Windows, Linux and macOS |
-| Needs | A second monitor, a TV, or a dual-screen handheld | Nothing else, one monitor is enough |
+| Needs | A second monitor, a TV, or a dual-screen handheld | Only one monitor |
 
 Each one can show the full 3D scene from its own camera, 2D drawing, your own screens, or any mix of them.
 
@@ -66,7 +66,7 @@ on start {
 
 ## Showing the 3D scene
 
-A display has no 3D scene until you give it a camera. This one stays high above the player:
+A display has no 3D scene until you give it a camera. This one follows the player from high above:
 
 ```lumascript
 hook after MarioActor::init2(pos, rot, anim) {
@@ -78,11 +78,11 @@ hook after MarioActor::init2(pos, rot, anim) {
 }
 ```
 
-The hook runs each time the player is made, so the camera also follows them in the next galaxy.
+The hook runs each time the player is created, so the camera keeps working in the next galaxy.
 
 | To show | Call |
 |---|---|
-| The same view as the main screen, in the display's own shape | `display.game_camera(d)` |
+| The same view as the main screen, fitted to the display's shape | `display.game_camera(d)` |
 | A camera you place yourself | `display.set_eye(d, eye)` |
 | A camera that follows an actor | `display.set_rig(d, camera)` |
 | A camera from your own matrix | `display.set_camera(d, view, fov_y, near_z)` |
@@ -141,7 +141,7 @@ display.watch(fn(e: display.Event) {
 
 ## Keeping it fast
 
-A second 3D scene is real work for the graphics card, and phones notice it the most.
+Drawing a second 3D scene is demanding for the graphics card, especially on phones.
 
 * Use `display.Update.OnDemand` for anything that doesn't move all the time, and call `display.invalidate(d)` when it changes.
 * Use `display.Update.HalfRate` for a map or a minimap. It's hard to see the difference there.

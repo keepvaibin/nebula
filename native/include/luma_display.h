@@ -67,7 +67,7 @@ typedef enum LumaDisplayUpdate {
 
 /* Where the game's HUD shows (set_game_hud). */
 typedef enum LumaDisplayHud {
-    LUMA_DISPLAY_HUD_MAIN = 0, /* on the main screen alone, as at start */
+    LUMA_DISPLAY_HUD_MAIN = 0, /* only on the main screen (the default) */
     LUMA_DISPLAY_HUD_BOTH = 1, /* on both */
     LUMA_DISPLAY_HUD_HERE = 2  /* on this display alone */
 } LumaDisplayHud;
@@ -80,14 +80,14 @@ typedef enum LumaDisplayLayer {
 
 /* How set_texture fits its picture. */
 typedef enum LumaDisplayFit {
-    LUMA_DISPLAY_FIT_WHOLE = 0,  /* all of it, the display's colour beside it */
-    LUMA_DISPLAY_FIT_FILL = 1,   /* the whole display, what is too much cut off */
-    LUMA_DISPLAY_FIT_STRETCH = 2 /* the whole display, its shape lost */
+    LUMA_DISPLAY_FIT_WHOLE = 0,  /* all of it, with the display's colour around it */
+    LUMA_DISPLAY_FIT_FILL = 1,   /* fills the display, cropping what does not fit */
+    LUMA_DISPLAY_FIT_STRETCH = 2 /* fills the display, stretched to its shape */
 } LumaDisplayFit;
 
 /* A screen's orientation, as the system turns it. */
 typedef enum LumaDisplayOrientation {
-    LUMA_DISPLAY_LANDSCAPE = 0, /* as most monitors stand */
+    LUMA_DISPLAY_LANDSCAPE = 0, /* the usual way round */
     LUMA_DISPLAY_PORTRAIT = 1, /* turned a quarter clockwise */
     LUMA_DISPLAY_LANDSCAPE_FLIPPED = 2, /* upside down */
     LUMA_DISPLAY_PORTRAIT_FLIPPED = 3 /* turned a quarter the other way */
@@ -138,17 +138,17 @@ typedef struct LumaDisplayInfo {
     char name[LUMA_DISPLAY_TITLE_MOST]; /* UTF-8; may be empty */
 } LumaDisplayInfo;
 
-/* What open opens. Zeros are the plain choice in every field. */
+/* What open opens. Every field left at zero uses its default. */
 typedef struct LumaDisplayDesc {
     uint32_t size;       /* sizeof(LumaDisplayDesc) as the mod was built */
     LumaDisplayKind kind;     /* a second screen or a window */
     uint64_t screen;     /* LumaDisplayInfo.id; 0: SECONDARY the first that is not the game's own, WINDOW the game's */
     uint32_t w, h;       /* WINDOW: the picture's pixels, LUMA_DISPLAY_SIDE_LEAST to _MOST, made smaller where the
-                            screen has not the room; 0, 0: half the screen's width and height */
+                            screen is too small; 0, 0: half the screen's width and height */
     uint32_t flags;      /* WINDOW: LUMA_DISPLAY_RESIZABLE, _BORDERLESS, _ON_TOP */
     LumaDisplayUpdate update; /* when it draws */
     float resolution_scale; /* LUMA_DISPLAY_SCALE_LEAST to _MOST; 0: 1 */
-    LumaColor clear;     /* 0xRRGGBBAA, the alpha not read */
+    LumaColor clear;     /* 0xRRGGBBAA; the alpha is ignored */
     const char* title;   /* WINDOW: UTF-8, NUL-terminated, LUMA_DISPLAY_TITLE_MOST with it; null: the mod's name */
 } LumaDisplayDesc;
 
@@ -172,7 +172,7 @@ typedef struct LumaDisplayState {
 
 /* A finger on a display. */
 typedef struct LumaDisplayTouch {
-    uint32_t finger;     /* the same from down to up, unlike any other finger down */
+    uint32_t finger;     /* stays the same from down to up, unique among the fingers down */
     float x, y;          /* 0 to 1 across and down the picture */
     float px, py;        /* the same in pixels */
     float pressure;      /* 0 to 1; 1 where the screen does not measure it */
@@ -227,7 +227,7 @@ typedef struct LumaDisplayService {
        MOUSE_DOWN(socket, value, data), MOUSE_UP(socket, value, data), MOUSE_WHEEL(socket, data),
        PEN_DOWN(socket, data), PEN_MOVE(socket, data), PEN_UP(socket, data) */
     int32_t (*open)(const LumaMod* mod, const LumaDisplayDesc* desc, LumaEventFn fn, void* user, LumaDisplay* out);
-    /* 1.0. Closes it: its window or its picture on the second screen goes, its memory with it. LUMA_OK. */
+    /* 1.0. Closes it and frees its memory: the window, or its picture on the second screen, disappears. LUMA_OK. */
     int32_t (*close)(const LumaMod* mod, LumaDisplay display);
     /* 1.0. LUMA_OK and *out; a null out or a struct too small: LUMA_E_ARGUMENT, reported. */
     int32_t (*state)(const LumaMod* mod, LumaDisplay display, LumaDisplayState* out);

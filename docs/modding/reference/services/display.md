@@ -21,16 +21,16 @@ For a guide that builds a map step by step, see [Adding a second screen or windo
 A display is drawn in its own size and shape. These are its parts, from back to front, and you can use any of them alone or together:
 
 1. The background color (`set_clear`).
-1. The game's 3D scene from a camera of yours or the game's own (`set_eye`, `set_rig`, `set_camera`, `game_camera`).
+1. The game's 3D scene, from your own camera or the game's (`set_eye`, `set_rig`, `set_camera`, `game_camera`).
 1. A texture, such as one from [draw.view](draw-view.md) (`set_texture`).
 1. What you draw under everything else (`draw_at` with `display.Layer.Under`).
 1. The game's HUD (`set_game_hud`).
 1. Your [ui](ui.md) screens (`attach_ui`).
 1. What you draw on top (`draw_at` with `display.Layer.Over`).
 
-The 3D scene is the whole scene, drawn again for that camera with shadows, particles, mirrors, screen effects, your own world drawing and the lens flare. Nothing is left out because only the second camera can see it. It uses the game's normal lighting. Ray tracing, DLSS, FSR and frame generation stay on the main screen. A mod's [draw.post](draw.md) program over the world is part of it; one over the whole frame stays on the main screen.
+The full 3D scene is drawn again for that camera, with shadows, particles, mirrors, screen effects, lens flare and anything your mod draws in the world. Objects that only the second camera can see are drawn too. It uses the game's normal lighting. Ray tracing, DLSS, FSR and frame generation stay on the main screen. A mod's [draw.post](draw.md) program over the world is included, and one over the whole frame stays on the main screen.
 
-The 2D units are the same as on the main screen: every display is 456 units high, and as wide as its shape makes it. `state` and the function you give to `draw_at` have the size in `units_w` and `units_h`.
+The 2D units are the same as on the main screen: every display is 456 units high, and its width depends on its shape. `state` and the function you give to `draw_at` have the size in `units_w` and `units_h`.
 
 ### Speed
 
@@ -44,7 +44,7 @@ A display never waits for its own screen, so the main screen keeps its frame rat
 
 ### Input
 
-Touches, the mouse and pens on a display only go to the mod that opened it. They don't move the player, the camera or the Star Pointer. The keyboard and controllers keep working for the game while a window of yours is in front.
+Touches, the mouse and pens on a display only go to the mod that opened it. They don't move the player, the camera or the Star Pointer. The keyboard and controllers keep working for the game while your window is in front.
 
 ### When a display ends
 
@@ -213,7 +213,7 @@ Where the game's HUD shows (set_game_hud).
 
 | Name | Description |
 |---|---|
-| `LUMA_DISPLAY_HUD_MAIN = 0` | On the main screen alone, as at start. |
+| `LUMA_DISPLAY_HUD_MAIN = 0` | Only on the main screen (the default). |
 | `LUMA_DISPLAY_HUD_BOTH = 1` | On both. |
 | `LUMA_DISPLAY_HUD_HERE = 2` | On this display alone. |
 
@@ -232,9 +232,9 @@ How set_texture fits its picture.
 
 | Name | Description |
 |---|---|
-| `LUMA_DISPLAY_FIT_WHOLE = 0` | All of it, the display's color beside it. |
-| `LUMA_DISPLAY_FIT_FILL = 1` | The whole display, what is too much cut off. |
-| `LUMA_DISPLAY_FIT_STRETCH = 2` | The whole display, its shape lost. |
+| `LUMA_DISPLAY_FIT_WHOLE = 0` | All of it, with the display's color around it. |
+| `LUMA_DISPLAY_FIT_FILL = 1` | Fills the display, cropping what does not fit. |
+| `LUMA_DISPLAY_FIT_STRETCH = 2` | Fills the display, stretched to its shape. |
 
 ### `LumaDisplayOrientation`
 
@@ -242,7 +242,7 @@ A screen's orientation, as the system turns it.
 
 | Name | Description |
 |---|---|
-| `LUMA_DISPLAY_LANDSCAPE = 0` | As most monitors stand. |
+| `LUMA_DISPLAY_LANDSCAPE = 0` | The usual way round. |
 | `LUMA_DISPLAY_PORTRAIT = 1` | Turned a quarter clockwise. |
 | `LUMA_DISPLAY_LANDSCAPE_FLIPPED = 2` | Upside down. |
 | `LUMA_DISPLAY_PORTRAIT_FLIPPED = 3` | Turned a quarter the other way. |
@@ -291,18 +291,18 @@ A screen of the system (info).
 
 ### `LumaDisplayDesc`
 
-What open opens. Zeros are the plain choice in every field.
+What open opens. Every field left at zero uses its default.
 
 | Name | Description |
 |---|---|
 | `uint32_t size` | `sizeof(LumaDisplayDesc)` as the mod was built. |
 | `LumaDisplayKind kind` | A second screen or a window. |
 | `uint64_t screen` | `LumaDisplayInfo`.id; 0: SECONDARY the first that is not the game's own, WINDOW the game's. |
-| `uint32_t w, h` | WINDOW: the picture's pixels, `LUMA_DISPLAY_SIDE_LEAST` to _MOST, made smaller where the screen has not the room; 0, 0: half the screen's width and height. |
+| `uint32_t w, h` | WINDOW: the picture's pixels, `LUMA_DISPLAY_SIDE_LEAST` to _MOST, made smaller where the screen is too small; 0, 0: half the screen's width and height. |
 | `uint32_t flags` | WINDOW: `LUMA_DISPLAY_RESIZABLE`, _BORDERLESS, _ON_TOP. |
 | `LumaDisplayUpdate update` | When it draws. |
 | `float resolution_scale` | `LUMA_DISPLAY_SCALE_LEAST` to _MOST; 0: 1. |
-| `LumaColor clear` | 0xRRGGBBAA, the alpha not read. |
+| `LumaColor clear` | 0xRRGGBBAA; the alpha is ignored. |
 | `const char* title` | WINDOW: UTF-8, NUL-terminated, `LUMA_DISPLAY_TITLE_MOST` with it; null: the mod's name. |
 
 ### `LumaDisplayState`
@@ -332,7 +332,7 @@ A finger on a display.
 
 | Name | Description |
 |---|---|
-| `uint32_t finger` | The same from down to up, unlike any other finger down. |
+| `uint32_t finger` | Stays the same from down to up, unique among the fingers down. |
 | `float x, y` | 0 to 1 across and down the picture. |
 | `float px, py` | The same in pixels. |
 | `float pressure` | 0 to 1; 1 where the screen does not measure it. |
@@ -430,7 +430,7 @@ display.close(display: display.Display)
 int32_t close(const LumaMod* mod, LumaDisplay display);
 ```
 
-Closes it: its window or its picture on the second screen goes, its memory with it. `LUMA_OK`.
+Closes it and frees its memory: the window, or its picture on the second screen, disappears. `LUMA_OK`.
 
 ### `state`
 

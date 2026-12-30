@@ -87,7 +87,7 @@ On Windows, the import includes the nine HD cutscenes. On macOS, Linux, and Andr
 
 ## What you get
 
-The Switch version has 1,974 HD pictures, and Nebula uses the 1,226 that certainly belong to a texture in the Wii game. It leaves out the others, so you never see a wrong picture. Textures with text on them match the language you play in wherever the Switch version has a picture for that language.
+The Switch version has 1,974 HD pictures, and Nebula uses the 1,226 that match the Wii textures. It skips the others, so you never see a wrong picture. Textures with text on them match the language you play in wherever the Switch version has a picture for that language.
 
 The nine cutscenes play in 1080p at 60 FPS:
 
@@ -102,7 +102,7 @@ The nine cutscenes play in 1080p at 60 FPS:
 
 If you use another texture pack at the same time, the mod higher in your list is used wherever both have the same texture.
 
-## Adding single cutscenes by hand
+## Adding individual cutscenes yourself
 
 If you only want some of the cutscenes, or made your own, you can put the videos in Nebula's Movies folder. In a Switch dump, the cutscenes are in this folder:
 

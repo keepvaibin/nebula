@@ -284,7 +284,7 @@ Generic HID controllers map inputs by button index. Because layouts vary across 
 
 ## Changing controls
 
-Open the in-game Settings menu by pressing <kbd>F1</kbd>, **View+Menu** (Xbox/Steam), **Share+Options** (PlayStation), or **Minus+Plus** (Switch), then go to **CONTROLS**. The external **Nebula Settings** app offers the same options on its **Controls** tab.
+Open the in-game Settings menu by pressing <kbd>F1</kbd>, **View+Menu** (Xbox/Steam), **Share+Options** (PlayStation), or **Minus+Plus** (Switch), then go to **CONTROLS**. You can also pause the game and select **SETTINGS**. All of Nebula's settings are in this menu, and there is no separate settings app.
 
 | Row / action | Keyboard | Controller |
 |---|---|---|
@@ -448,7 +448,7 @@ To enable, disable, or reorder a mod:
 * **Pointer:** Hold **A** or the left mouse button on a mod, drag it to the insertion line, and release.
 * **Keyboard or controller:** Press **A** (or <kbd>Space</kbd>) to pick up the mod, move it with the D-pad or stick (left disables, right enables, up/down reorders), and press **A** again to drop it.
 
-Action buttons below the lists let you import a file or folder, open the selected mod's options, open the `mods` folder, and rescan the folder. Selecting **Apply** prompts you to restart Nebula so the updated mod load order takes effect. To uninstall a mod permanently, use the external **Nebula Settings** application.
+Action buttons below the lists let you import a file or folder, open the selected mod's options, open the `mods` folder, and rescan the folder. Selecting **Apply** prompts you to restart Nebula so the updated mod load order takes effect. To uninstall a mod, select it on the **MODS** page and choose **REMOVE**. You can also close Nebula and delete the mod from the `mods` folder yourself. Nebula keeps which mods are on, their order and their options in `mods.ini`, next to `config.ini`.
 
 A mod's **Details** page shows what the mod is, and its **Settings** page holds its options, keys and texture categories. A change on the Settings page takes effect when you select **Apply** (<kbd>Enter</kbd>, or the confirm button shown at the bottom). **Back** asks whether to apply or discard changes that were not applied.
 
