@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "internal-resolution-low-memory",
-  "about": "An internal resolution the card's memory cannot hold (a budget of 1200 MB, GALAXY_TEST_VRAM_BUDGET_MB): 4320 lines chosen by the player are refused with one line in the log, the picture stays whole at the sizes it had, the settings still answer, and 480 lines, which need less, are taken at once. No device is lost.",
+  "about": "An internal resolution the card's memory cannot hold (a budget of 1000 MB, GALAXY_TEST_VRAM_BUDGET_MB): 4320 lines chosen by the player are refused with one line in the log, the picture stays whole at the sizes it had, the settings still answer, and 480 lines, which need less, are taken at once. No device is lost.",
   "renderers": [
     "d3d12",
     "vulkan",
@@ -31,7 +31,7 @@
     "GALAXY_INTERNAL_RESOLUTION=0",
     "GALAXY_RENDER_SCALE=100",
     "GALAXY_DYNAMIC_RESOLUTION=0",
-    "GALAXY_TEST_VRAM_BUDGET_MB=1200"
+    "GALAXY_TEST_VRAM_BUDGET_MB=1000"
   ],
   "steps": [
     {
