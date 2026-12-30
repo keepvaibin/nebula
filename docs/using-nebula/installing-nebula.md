@@ -1,7 +1,7 @@
 ---
 title: Installing Nebula
 shortTitle: Install Nebula
-intro: Install Nebula 2.0.2 on Windows, Linux, macOS, or Android using your Super Mario Galaxy disc image.
+intro: Install Nebula 2.1.0 on Windows, Linux, macOS, or Android using your Super Mario Galaxy disc image.
 contentType: how-tos
 ---
 

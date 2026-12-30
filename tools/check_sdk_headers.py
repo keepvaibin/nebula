@@ -22,6 +22,7 @@ Three rules, each a line of output:
 Exit 0 when every rule holds, 1 when one does not, 2 when the check cannot run (no compiler).
 """
 import argparse
+import functools
 import pathlib
 import re
 import shutil
@@ -91,10 +92,19 @@ def contained(folder: pathlib.Path):
     return failures
 
 
+@functools.lru_cache(maxsize=None)
+def system_headers():
+    """On a Mac, the C library's headers are in Xcode's SDK, and a clang that is not Apple's own does not look there (the builds
+    name it too: platform/apple/toolchain.cmake). Elsewhere the compiler finds them itself."""
+    if sys.platform != "darwin":
+        return ()
+    return ("-isysroot", subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture_output=True, text=True, check=True).stdout.strip())
+
+
 def compile_one(cc: str, source: pathlib.Path, include: pathlib.Path, cxx: bool):
     """Compiles one file for syntax with every warning an error; the compiler's output where it failed, else None."""
     language = ["-x", "c++", "-std=c++20"] if cxx else ["-x", "c", "-std=c11"]
-    command = [cc, *language, "-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-I", str(include), str(source)]
+    command = [cc, *system_headers(), *language, "-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-I", str(include), str(source)]
     run = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if run.returncode == 0:
         return None

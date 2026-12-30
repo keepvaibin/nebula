@@ -2,7 +2,9 @@ name: Website
 
 # Builds nebula.keepvaibin.com from website/ and docs/modding/, and publishes it to GitHub Pages. It runs only when
 # those folders (or this file) change, separately from the game's builds. Pull requests get the tests and a build,
-# with nothing published.
+# with nothing published. A push that names a Nebula version (website/content/site.json) whose release is not published yet
+# is tested and built, and not published either: the site never announces a release that is still a draft. Once the release
+# is out, run this workflow by hand on main (Actions > Website > Run workflow).
 #
 # One-time setup:
 #   1. Settings > Pages > Build and deployment > Source: "GitHub Actions".
@@ -31,6 +33,8 @@ jobs:
   build:
     name: Test and build
     runs-on: ubuntu-24.04
+    outputs:
+      released: ${{ steps.release.outputs.released }}
     defaults:
       run:
         working-directory: website
@@ -47,6 +51,18 @@ jobs:
       - run: npm run build
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      # A release that is a draft, or is not there, is no published one. An answer that does not come stops the run.
+      - name: Is the version it names released
+        id: release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -re .version content/site.json)
+          published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name')
+          if grep -qxF "v$version" <<< "$published"; then released=true; else released=false; fi
+          echo "released=$released" >> "$GITHUB_OUTPUT"
+          [ "$released" = true ] || echo "::notice::Nebula $version is not published yet: the site is built, and not published."
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa  # v3
         if: github.event_name != 'pull_request'
         with:
@@ -54,7 +70,7 @@ jobs:
 
   deploy:
     name: Publish to GitHub Pages
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.WEBSITE_BRANCH == ''
+    if: needs.build.outputs.released == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.WEBSITE_BRANCH == ''
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -69,7 +85,7 @@ jobs:
 
   branch:
     name: Publish to the ${{ vars.WEBSITE_BRANCH }} branch
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.WEBSITE_BRANCH != ''
+    if: needs.build.outputs.released == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.WEBSITE_BRANCH != ''
     needs: build
     runs-on: ubuntu-24.04
     permissions:

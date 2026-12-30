@@ -42,7 +42,7 @@
       "label_1": "New guide",
       "subheading_1": "HD cutscenes & Switch (Hagi) assets",
       "label_2": "→",
-      "paragraph_4": "How to use the HD cutscenes from your own Switch copy or Wii cutscenes you upscaled yourself.",
+      "paragraph_4": "How to use the HD textures and cutscenes from your own Switch copy, and how to add cutscenes you upscaled yourself.",
       "heading_1": "Supported mods",
       "paragraph_1": "Nebula supports .luma mods, Riivolution packs, disc file replacements, Dolphin texture packs and replacement movies.",
       "paragraph_2": "Wii code patches cannot run in a native game, and Nebula lists them at import.",
@@ -58,13 +58,13 @@
       "paragraph_1": "Open Settings, then the MODS page.",
       "label_2": "02",
       "subheading_2": "Import",
-      "paragraph_2": "Choose Import file or Import folder, or drop the mod on the game window. Archives can be .zip, .7z, .rar or .tar, without a password.",
+      "paragraph_2": "Choose Import file or Import folder, or drop the mod on the game window. The romfs folder of your own Switch copy can be imported as a folder too. Archives can be .zip, .7z, .rar or .tar, without a password.",
       "label_3": "03",
       "subheading_3": "Load order",
       "paragraph_3": "Move the mod to the list on the right. When two mods change the same file, the higher one wins.",
       "label_4": "04",
       "subheading_4": "Apply",
-      "paragraph_4": "Choose Apply and restart Nebula. A mod with options has its own Settings button, and many options can also be changed while you play."
+      "paragraph_4": "Choose Apply, and restart Nebula if it asks you to. Every mod has a Details page that shows what it is. If a mod has options, its Settings page is where you change them. Your changes take effect when you press Apply, and many of them work while you play."
     },
     "packs": {
       "div_1": "TEXTURES & MOVIES",

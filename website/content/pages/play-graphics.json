@@ -63,7 +63,7 @@
       "cell_3_1": "Resolution of text, menus and the HUD.",
       "cell_3_2": "Choose Display for sharp text.",
       "row_4": "Upscaling",
-      "cell_4_1": "DLSS, FSR 3, XeSS, SGSR 2 and MetalFX render fewer pixels and rebuild the image, while FSR 1 scales the finished image.",
+      "cell_4_1": "DLSS, FSR 3, XeSS, SGSR 2 and MetalFX render fewer pixels and rebuild the image, while FSR 1 scales the finished image. DLAA, under DLSS mode, draws every pixel and uses DLSS only to smooth the edges.",
       "cell_4_2": "Start at a render scale of 67%, and lower it to 58% if you need a higher frame rate.",
       "row_5": "Anti-aliasing",
       "cell_5_1": "SMAA, or MSAA in the Original look.",

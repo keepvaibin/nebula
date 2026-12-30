@@ -60,7 +60,7 @@ test('the home and download pages describe the site and Nebula, crediting keepva
       'SMG PC Port',
     ]);
     assert.equal(app.applicationCategory, 'GameApplication');
-    assert.equal(app.softwareVersion, '2.0.2');
+    assert.equal(app.softwareVersion, '2.1.0');
     assert.equal(app.license, 'https://www.gnu.org/licenses/gpl-3.0.html');
     assert.equal(app.isAccessibleForFree, true);
     assert.deepEqual(app.offers, { '@type': 'Offer', price: '0', priceCurrency: 'USD' });
@@ -208,11 +208,11 @@ test('every page credits laihco for the website and artwork, and keepvaibin with
   assert.equal(credits.text.contents.link_4, 'ART & WEBSITE');
 });
 
-test('llms.txt and llms-full.txt name Nebula 2.0.2, keepvaibin, laihco and every page', () => {
+test('llms.txt and llms-full.txt name Nebula 2.1.0, keepvaibin, laihco and every page', () => {
   const { short, full } = llmsFiles(routes, copies);
   for (const text of [short, full]) {
     assert.match(text, /^# Nebula\n/);
-    assert.match(text, /Nebula 2\.0\.2 is made by keepvaibin \(https:\/\/keepvaibin\.com\/\)/);
+    assert.match(text, /Nebula 2\.1\.0 is made by keepvaibin \(https:\/\/keepvaibin\.com\/\)/);
     assert.match(text, /website and artwork are by laihco \(https:\/\/github\.com\/laihco\)/);
     assert.match(text, /static recompilation/);
     assert.match(text, /Petari/);
