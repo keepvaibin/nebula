@@ -29,6 +29,7 @@ ten_bit_output	config	render.ten_bit_output	bool	0|1	0	Display	TenBitOutput	now	
 look	config	render.chosen.look	enum	original|enhanced|ray_traced	original	Graphics	Look	now	-	y	y	enhanced with Direct3D 12, Vulkan and Metal; ray_traced where the device can trace (Direct3D 12 and Vulkan)	Look
 internal_resolution	config	render.internal_height	set	0|144|240|360|480|720|1080|1440|2160|4320	0	Graphics	InternalResolution	now	-	y	y	the lines the scene is enlarged to, 0 the output's own; the row steps 0, 480 to 4320, and a file's 144, 240 and 360 stand	Internal resolution
 render_scale	config	render.chosen.render_scale	int	25..200	100	Graphics	RenderScale	now	-	y	y	above 100 without an upscaler only	Render scale
+dlaa	config	render.chosen.dlaa	bool	0|1	0	Graphics	RenderScale	now	-	y	-	DLSS at a render scale of 100; the DLSS mode row's first choice	DLAA
 upscaler	config	render.chosen.upscaler	enum	auto|off|dlss|fsr3|xess|metalfx|sgsr2|fsr	off	Graphics	Upscaler	now	-	y	y	what the renderer and the device run; DLSS on NVIDIA RTX, MetalFX on Apple's systems, SGSR 2 with Vulkan and Metal and never ray traced	Upscaling
 sharpness	config	render.sharpness	int	0..100/10	0	Graphics	Sharpness	now	-	y	y	-	Sharpening (0-100)
 dynamic_resolution	config	render.dynamic_resolution	bool	0|1	0	Graphics	DynamicResolution	now	-	y	-	the renderer offers it (dynamic_resolution_offered), upscaling off; the render scale is its upper limit	Dynamic resolution
