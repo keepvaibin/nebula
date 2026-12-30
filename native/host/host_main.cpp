@@ -5711,8 +5711,15 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
         // The remote's samples read no controls: player 2 would stay as the last of those left it, a held button held.
         galaxy::host::rest_native_game_co_star();
         galaxy::input::wiimote::MotionFrame frame;
-        const galaxy::input::PlayerInput input =
-            gRemoteMotion.read(galaxy::input::tilt::section_of(gTiltSection.load(std::memory_order_relaxed)), frame);
+        // In a menu (the pause menu, the HOME menu, the settings, any pointer mode that is not play) the pointer holds still
+        // through an A press (GitHub 148), and the motor stays off (CT1, below).
+        const int32_t pointer_mode = gStarPointerMode.load(std::memory_order_relaxed);
+        const bool in_menu = galaxy::render::home_menu_visible() || gSettingsViewOpen.load(std::memory_order_relaxed) ||
+                             (pointer_mode >= 0 && static_cast<uint32_t>(pointer_mode) < galaxy::input::kStarPointerModeCount &&
+                              galaxy::input::play_context_from_star_pointer_mode(static_cast<uint32_t>(pointer_mode)) !=
+                                  galaxy::input::PlayContext::Play);
+        const galaxy::input::PlayerInput input = gRemoteMotion.read(
+            galaxy::input::tilt::section_of(gTiltSection.load(std::memory_order_relaxed)), frame, in_menu);
         *sample = input_sample(input);
         for (int i = 0; i < 3; ++i) {
             sample->lean[i] = frame.lean[i];
@@ -5731,12 +5738,6 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
             motor_share -= 255u;
         }
         galaxy::host::real_wiimote_set_rumble(motor_on);
-        // CT1: in a menu (the pause menu, the HOME menu, any pointer mode that is not play) the motor stays off.
-        const int32_t pointer_mode = gStarPointerMode.load(std::memory_order_relaxed);
-        const bool in_menu = galaxy::render::home_menu_visible() ||
-                             (pointer_mode >= 0 && static_cast<uint32_t>(pointer_mode) < galaxy::input::kStarPointerModeCount &&
-                              galaxy::input::play_context_from_star_pointer_mode(static_cast<uint32_t>(pointer_mode)) !=
-                                  galaxy::input::PlayContext::Play);
         galaxy::host::real_wiimote_set_paused(in_menu);
 #endif
     }

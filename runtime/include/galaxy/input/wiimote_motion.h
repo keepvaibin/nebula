@@ -32,8 +32,9 @@ public:
     // A report, read (wiimote_input.h Reader).
     void add(const PlayerInput& report);
     // This frame, in the game's tilt section `section`: the newest report, with the pointer as it should be used, and
-    // `frame`.
-    [[nodiscard]] PlayerInput read(tilt::Section section, MotionFrame& frame);
+    // `frame`. `steady_click` (in menus): the pointer holds where A went down, through the shake that pressing and letting
+    // go give the remote, until it moves far enough to be a drag (GitHub 148).
+    [[nodiscard]] PlayerInput read(tilt::Section section, MotionFrame& frame, bool steady_click = false);
 
 private:
     struct Hand {
@@ -63,6 +64,12 @@ private:
     bool in_screen_ = false;
     bool pointer_passed_ = false;
     bool have_report_ = false;  // a report since the last reset: the tilt eases toward it
+    bool reported_ = false;     // a report since the last read
+    int silent_reads_ = 0;      // reads in a row with none
+    bool click_held_ = false;   // A down under a steady click
+    bool click_dragged_ = false;
+    float click_x_ = 0.0f;
+    float click_y_ = 0.0f;
     int valid_samples_ = 0;
     int invalid_samples_ = 0;
     float pointer_x_ = 0.0f;

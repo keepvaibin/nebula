@@ -138,6 +138,57 @@ int main() {
     buttons.add(pressed);
     expect(buttons.read(Section::None, frame).buttons.a, "and stays down while held");
 
+    // GitHub 148: a game step between two reports (Bluetooth bunches them, a catch-up step follows another at once) does
+    // not take the pointer off the screen, which would drop a menu press; a remote silent for longer does.
+    Motion gaps;
+    auto pointing = at_rest();
+    pointing.pointer_on = true;
+    pointing.pointer_x = 0.3f;
+    for (int i = 0; i < 8; ++i) {
+        gaps.add(pointing);
+        (void)gaps.read(Section::None, frame);
+    }
+    expect(gaps.read(Section::None, frame).pointer_on, "a read with no new report keeps the pointer");
+    bool still_on = true;
+    for (int i = 0; i < 30; ++i) {
+        still_on = gaps.read(Section::None, frame).pointer_on;
+    }
+    expect(!still_on, "a remote that stays silent loses the pointer");
+
+    // GitHub 148: in a menu the pointer holds still through an A press, though pressing moves the remote.
+    Motion click;
+    const auto at = [&](float x, bool a) {
+        auto input = at_rest();
+        input.pointer_on = true;
+        input.pointer_x = x;
+        input.buttons.a = a;
+        click.add(input);
+        return click.read(Section::None, frame, true);
+    };
+    for (int i = 0; i < 8; ++i) {
+        (void)at(0.2f, false);
+    }
+    expect(at(0.2f, true).pointer_x == 0.2f, "the press is where the pointer was");
+    expect(at(0.23f, true).pointer_x == 0.2f, "a shake with A down does not move it");
+    const auto released = at(0.17f, false);
+    expect(released.pointer_x == 0.2f && !released.buttons.a, "nor the shake of letting go");
+    expect(at(0.17f, false).pointer_x == 0.17f, "after the press the pointer is free");
+    (void)at(0.2f, true);
+    expect(at(0.4f, true).pointer_x == 0.4f, "a drag is a drag");
+    expect(at(0.41f, true).pointer_x == 0.41f, "and follows from then on");
+    (void)at(0.41f, false);
+    // Outside menus nothing is held.
+    Motion play;
+    auto down = pointing;
+    down.buttons.a = true;
+    for (int i = 0; i < 8; ++i) {
+        play.add(down);
+        (void)play.read(Section::None, frame);
+    }
+    down.pointer_x = 0.31f;
+    play.add(down);
+    expect(play.read(Section::None, frame).pointer_x == 0.31f, "in play the pointer follows with A down");
+
     if (failures != 0) {
         return 1;
     }
