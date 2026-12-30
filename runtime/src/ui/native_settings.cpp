@@ -4227,6 +4227,7 @@ ImportOutcome import_one(const std::filesystem::path& source, const std::filesys
     } else {
         // An exception out of this thread ends the process: a failed import is a result.
         try {
+            galaxy::mods::g_switch_converter = &galaxy::mods::switch_converter;
             // A .lumas is a modpack: checked whole, placed in the packs folder (CONTRACT-M1-M2 6).
             result = galaxy::mods::is_pack_file(source)
                          ? galaxy::mods::import_pack(source, folder, galaxy::modlog::check_pack_import(), progress)
@@ -4271,6 +4272,18 @@ ImportOutcome import_one(const std::filesystem::path& source, const std::filesys
         std::string text = galaxy::modlog::row_words("Mods.ProgramsLeftOut", one.title, {{"names", names}});
         if (text.empty()) text = "Programs in this archive were left out: " + names;
         one.findings.push_back({false, 0u, one.source, std::move(text), 0u, 0u});
+    }
+    // What came of the Switch version's files, with how many of its pictures have a texture in this game.
+    if (result.ok && result.switch_pictures != 0u) {
+        const std::string matched = std::to_string(result.switch_matched);
+        const std::string pictures = std::to_string(result.switch_pictures);
+        const std::string movies = std::to_string(result.switch_movies_in);
+        const auto note = [&one](std::string text) {
+            if (!text.empty()) one.findings.push_back({false, 0u, one.source, std::move(text), 0u, 0u});
+        };
+        note(galaxy::modlog::row_words("Mods.SwitchImported", one.title,
+                                       {{"matched", matched}, {"pictures", pictures}, {"movies", movies}}));
+        if (result.switch_movies_in < result.switch_movies) note(galaxy::modlog::row_words("Mods.SwitchMovies", one.title, {}));
     }
     if (result.older) one.older = source;
     if (result.ok && !result.already && !result.id.empty()) {

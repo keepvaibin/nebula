@@ -8275,6 +8275,7 @@ int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
         }
         return !found.refused;
     };
+    galaxy::mods::g_switch_converter = &galaxy::mods::switch_converter;
     for (std::size_t i = 0; i < sources.size(); ++i) {
         const galaxy::mods::ImportResult result =
             galaxy::mods::is_pack_file(sources[i])
@@ -8290,6 +8291,11 @@ int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
                ",\"replaced\":" + (result.replaced ? "true" : "false") +
                ",\"already\":" + (result.already ? "true" : "false") + ",\"title\":" + json_text(result.title) + ",\"files\":" + std::to_string(result.files) +
                ",\"bytes\":" + std::to_string(result.bytes) + ",\"kinds\":" + json_text(result.kinds) +
+               (result.switch_pictures != 0u
+                    ? ",\"switch\":{\"pictures\":" + std::to_string(result.switch_pictures) + ",\"matched\":" +
+                          std::to_string(result.switch_matched) + ",\"movies\":" + std::to_string(result.switch_movies) +
+                          ",\"movies_in\":" + std::to_string(result.switch_movies_in) + "}"
+                    : "") +
                ",\"message\":" + json_text(result.message) + ",\"checked\":" + (result.checked ? "true" : "false") +
                ",\"refused\":" + (result.refused ? "true" : "false") + ",\"findings\":[" + findings + "]}";
     }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/mod_plugins.h"
 #include "galaxy/dev_session.h"
+#include "galaxy/mod_import.h"
 #include "galaxy/mod_load_sentence.h"
 #include "galaxy/path_text.h"
 #include "galaxy/mods.h"
@@ -15,6 +16,7 @@
 #include "galaxy/mod_log.h"
 #include "galaxy/mod_reload_rules.h"
 #include "galaxy/mod_worker.h"
+#include "../../crates/nebula-import/include/nebula_switch.h"
 #include <luma_host.h>
 
 #include <algorithm>
@@ -343,27 +345,43 @@ using ValidateMessage = const char* (*)(std::uint16_t code, const char* const* n
 #if defined(__APPLE__)
 extern "C" const char* luma_validate_message(std::uint16_t code, const char* const* names, const char* const* values,
                                              std::uint32_t count, const char* language);
+#else
+// The importer's library, loaded once, whichever thread asks first; one that asks meanwhile waits for it (M-19). `why`
+// says what kept it from loading.
+struct ImporterLibrary {
+    void* module = nullptr;
+    std::string why;
+};
+
+const ImporterLibrary& importer_library() {
+    static const ImporterLibrary found = [] {
+        ImporterLibrary library;
+#if defined(_WIN32)
+        library.module = ::galaxy::win::load_beside_program(L"nebula_import.dll");
+        if (library.module == nullptr) library.why = "nebula_import.dll did not load (" + load_error() + ")";
+#else
+        library.module = dlopen("libnebula_import.so", RTLD_NOW | RTLD_LOCAL);
+        if (library.module == nullptr) library.why = "libnebula_import.so did not load (" + load_error() + ")";
+#endif
+        return library;
+    }();
+    return found;
+}
 #endif
 
 ValidateMessage validate_message() {
-    // Once, whichever thread asks first; one that asks meanwhile waits for it (M-19).
     static const ValidateMessage found = [] {
         ValidateMessage message = nullptr;
+        std::string why;
 #if defined(__APPLE__)
         message = &luma_validate_message;
-        void* const importer = nullptr;
-        const std::string why;
-#elif defined(_WIN32)
-        void* const importer =
-            ::galaxy::win::load_beside_program(L"nebula_import.dll");
-        const std::string why = importer == nullptr ? "nebula_import.dll did not load (" + load_error() + ")" : "";
 #else
-        void* const importer = dlopen("libnebula_import.so", RTLD_NOW | RTLD_LOCAL);
-        const std::string why = importer == nullptr ? "libnebula_import.so did not load (" + load_error() + ")" : "";
-#endif
-        if (importer != nullptr) {
-            message = reinterpret_cast<ValidateMessage>(symbol_in(importer, "luma_validate_message"));
+        const ImporterLibrary& importer = importer_library();
+        why = importer.why;
+        if (importer.module != nullptr) {
+            message = reinterpret_cast<ValidateMessage>(symbol_in(importer.module, "luma_validate_message"));
         }
+#endif
         if (message == nullptr) {
             say("refusals are given as codes: " + (why.empty() ? std::string("the importer has no luma_validate_message") : why));
         }
@@ -1992,6 +2010,21 @@ const char* plugin_at(const void* address) noexcept {
 
 void set_message_language(std::string folder) {
     message_language() = std::move(folder);
+}
+
+// The importer's converter of the Switch version's files (mod_import.h g_switch_converter).
+SwitchConverter switch_converter() {
+#if defined(__APPLE__)
+    return {&nebula_switch_find, &nebula_switch_convert};
+#else
+    const ImporterLibrary& importer = importer_library();
+    SwitchConverter found;
+    if (importer.module != nullptr) {
+        found.find = reinterpret_cast<decltype(found.find)>(symbol_in(importer.module, "nebula_switch_find"));
+        found.convert = reinterpret_cast<decltype(found.convert)>(symbol_in(importer.module, "nebula_switch_convert"));
+    }
+    return found;
+#endif
 }
 
 }  // namespace galaxy::mods

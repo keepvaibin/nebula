@@ -17,6 +17,8 @@
 #include "galaxy/dolphin_pack.h"
 #include "galaxy/texture_categories.h"
 
+#include "../../crates/nebula-import/include/nebula_switch.h"
+
 #include <archive.h>
 #include <archive_entry.h>
 
@@ -768,6 +770,55 @@ bool copy_folder(const fs::path& source, Writer& writer, ImportResult& result) {
     return true;
 }
 
+// Nebula's own video player reads the Switch version's cutscenes (VP9) through Windows' decoders; on the other systems a
+// movie is a .nmov (movie_playback.h), which LumaLink makes from them.
+#if defined(_WIN32)
+constexpr bool kPlaysSwitchMovies = true;
+#else
+constexpr bool kPlaysSwitchMovies = false;
+#endif
+
+// The Switch version's files as a mod's textures/ and movies/ in the staging folder.
+bool convert_switch(const SwitchConverter& converter, const fs::path& source, Writer& writer, ImportResult& result) {
+    NebulaSwitchReport report{};
+    report.size = sizeof(report);
+    char why[512]{};
+    const auto tell = [](void* context, std::uint64_t done, std::uint64_t total) -> std::int32_t {
+        Writer& to = *static_cast<Writer*>(context);
+        to.state.done = done;
+        to.state.total = total;
+        to.report();
+        return to.cancelled() ? 0 : 1;
+    };
+    const bool made = converter.convert(utf8(source).c_str(), utf8(writer.staging).c_str(), kPlaysSwitchMovies ? 1 : 0,
+                                        import_room(writer.staging), tell, &writer, &report, why, sizeof(why)) != 0;
+    if (!made) {
+        const std::string_view said = why;
+        result.message = said == "CANCELLED" ? "CANCELLED"
+                         : said == "NO ROOM" ? "THERE IS NOT ENOUGH FREE SPACE FOR THIS MOD"
+                                             : "CANNOT READ THE FOLDER: " + std::string(said);
+        return false;
+    }
+    if (report.matched == 0u && report.movies_written == 0u) {
+        result.message = "THE FOLDER HOLDS NO FILES";
+        return false;
+    }
+    result.files = report.files;
+    result.bytes = report.bytes;
+    result.switch_pictures = report.pictures;
+    result.switch_matched = report.matched;
+    result.switch_movies = report.movies;
+    result.switch_movies_in = report.movies_written;
+    constexpr std::string_view manifest =
+        "{\n  \"name\": \"Switch HD\",\n  \"description\": \"HD textures and cutscenes from your own copy of the Switch version. "
+        "This mod is only for you, so please don't share it.\"\n}\n";
+    if (!io::write_file_atomically(writer.staging / "manifest.json", manifest)) {
+        result.message = "CANNOT WRITE: manifest.json. IS THE DISK FULL?";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 bool is_pack_file(const fs::path& path) {
@@ -965,8 +1016,10 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
             return result;
         }
     }
+    const SwitchConverter converter = folder && g_switch_converter != nullptr ? g_switch_converter() : SwitchConverter{};
+    const bool from_switch = converter.find != nullptr && converter.convert != nullptr && converter.find(utf8(source).c_str()) != 0;
     fs::create_directories(mods_folder, error);
-    result.id = folder_name(utf8(folder ? source.filename() : source.stem()));
+    result.id = from_switch ? std::string(kSwitchModId) : folder_name(utf8(folder ? source.filename() : source.stem()));
     // A .luma is checked as the player gave it, before anything of it is unpacked: the rules on its names, links, sizes and
     // checksums are about the zip, which the folder it unpacks to no longer shows (M-7).
     if (luma_file && check) {
@@ -990,7 +1043,9 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
         result.message = "CANNOT WRITE TO THE MODS FOLDER: " + error.message();
         return result;
     }
-    const bool copied = folder ? copy_folder(source, writer, result) : extract_archive(source, writer, result);
+    const bool copied = from_switch ? convert_switch(converter, source, writer, result)
+                        : folder    ? copy_folder(source, writer, result)
+                                    : extract_archive(source, writer, result);
     if (luma_file && copied && (result.files == 0u || !fs::is_regular_file(writer.staging / "luma.json", error))) {
         // Its luma.json at the top (a .luma has no folder above it to lift).
         fs::remove_all(writer.staging, error);

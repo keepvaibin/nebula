@@ -11,6 +11,7 @@
 #include "galaxy/dolphin_pack.h"
 #include "galaxy/texture_categories.h"
 #include "galaxy/mod_consent.h"
+#include "../../crates/nebula-import/include/nebula_switch.h"
 #include "galaxy/mod_import.h"
 #include "galaxy/luma.h"
 #include "galaxy/test_files.h"
@@ -132,6 +133,73 @@ bool xml() {
     return ok;
 }
 
+// The Switch version's folder, with a converter in the place of the importer's (its own tests: switch_assets.rs).
+std::string g_switch_picture = "HD";
+std::uint64_t g_switch_needs = 1u;
+
+std::int32_t find_switch(const char* path) {
+    return fs::exists(galaxy::text_path(path) / "data" / "texture_replace" / "MarioGalaxy.hix") ? 1 : 0;
+}
+
+std::int32_t convert_switch(const char*, const char* folder, std::int32_t with_movies, std::uint64_t room,
+                            std::int32_t (*progress)(void*, std::uint64_t, std::uint64_t), void* context, NebulaSwitchReport* report,
+                            char* why, std::uint32_t why_size) {
+    const auto refuse = [&](const char* words) {
+        std::snprintf(why, why_size, "%s", words);
+        return 0;
+    };
+    if (g_switch_needs > room) return refuse("NO ROOM");
+    write(galaxy::text_path(folder) / "textures" / "tex1_8x8_0123456789abcdef_1.png", g_switch_picture);
+    if (progress(context, 1u, 2u) == 0) return refuse("CANCELLED");
+    if (with_movies != 0) write(galaxy::text_path(folder) / "movies" / "PrologueA.webm", "video");
+    report->movies = 1u;
+    report->movies_written = with_movies != 0 ? 1u : 0u;
+    report->pictures = 3u;
+    report->matched = 1u;
+    report->files = 1u + report->movies_written;
+    return report->size == sizeof(NebulaSwitchReport) ? 1 : refuse("the report is another release's");
+}
+
+bool switch_folder(const fs::path& root) {
+    using galaxy::mods::import_mod;
+    bool ok = true;
+    const fs::path mods = root / "mods";
+    const fs::path romfs = root / "romfs";
+    write(romfs / "data" / "texture_replace" / "MarioGalaxy.hix", "HIDX");
+#if defined(_WIN32)
+    constexpr std::uint32_t kMovies = 1u;
+#else
+    constexpr std::uint32_t kMovies = 0u;
+#endif
+    galaxy::mods::g_switch_converter = [] { return galaxy::mods::SwitchConverter{&find_switch, &convert_switch}; };
+    std::atomic<bool> stop{true};
+    ok &= expect(import_mod(romfs, mods, {}, &stop).message == "CANCELLED", "a stopped Switch import");
+    g_switch_needs = ~std::uint64_t{0};
+    ok &= expect(import_mod(romfs, mods).message == "THERE IS NOT ENOUGH FREE SPACE FOR THIS MOD", "a Switch import with no room");
+    g_switch_needs = 1u;
+    const fs::path placed = mods / galaxy::mods::kSwitchModId;
+    ok &= expect(!fs::exists(placed), "neither places anything");
+    const galaxy::mods::ImportResult first = import_mod(romfs, mods);
+    ok &= expect(first.ok && first.id == galaxy::mods::kSwitchModId && first.title == "Switch HD" && first.switch_pictures == 3u &&
+                     first.switch_matched == 1u && first.switch_movies == 1u && first.switch_movies_in == kMovies &&
+                     first.dolphin_textures == 1u,
+                 "the Switch version's folder becomes one mod");
+    ok &= expect(!fs::exists(placed / "data") && fs::exists(placed / "movies" / "PrologueA.webm") == (kMovies == 1u) &&
+                     fs::exists(placed / "textures" / ".dolphin" / "tex1_8x8_0123456789abcdef_1.png"),
+                 "of what the converter wrote, its pictures under the game's names");
+    const galaxy::mods::ImportResult again = import_mod(romfs, mods);
+    ok &= expect(again.ok && again.already, "the same folder again: nothing added");
+    g_switch_picture = "new";
+    const galaxy::mods::ImportResult update = import_mod(romfs, mods);
+    ok &= expect(update.ok && update.replaced && update.id == galaxy::mods::kSwitchModId, "a newer conversion replaces it");
+    galaxy::mods::g_switch_converter = [] { return galaxy::mods::SwitchConverter{}; };
+    const galaxy::mods::ImportResult plain = import_mod(romfs, mods);
+    ok &= expect(plain.id != galaxy::mods::kSwitchModId && plain.switch_pictures == 0u, "without the importer's library: a folder as any other");
+    galaxy::mods::g_switch_converter = nullptr;
+    for (const std::string& id : {std::string(galaxy::mods::kSwitchModId), plain.id}) (void)galaxy::mods::remove_mod(mods, id, nullptr);
+    return ok;
+}
+
 // Importing: zip and 7z made with libarchive's writer, a top folder lifted, a path that would leave refused, an
 // update in place, a file that is no archive.
 bool importing() {
@@ -227,6 +295,7 @@ bool importing() {
     const galaxy::mods::ImportResult more = galaxy::mods::import_mod(root / "Pack copy", root / "mods");
     ok &= expect(more.ok && !more.already && more.id == "Pack copy", "a pack with one more file: its own mod");
     ok &= expect(galaxy::mods::remove_mod(root / "mods", "Pack copy", nullptr), "the second pack removed");
+    ok &= switch_folder(root);
     const galaxy::mods::ImportResult fake = galaxy::mods::import_mod(root / "fake.zip", root / "mods");
     ok &= expect(!fake.ok && !fake.message.empty(), "a file that is no archive is refused with a reason");
     // A .luma is a package by its name (MODQA-005): one holding no luma.json, or one that is no zip, is refused and nothing

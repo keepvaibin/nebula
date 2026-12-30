@@ -15,6 +15,8 @@
 // - A .luma is checked as the player gave it, before anything of it is unpacked, and again as it is placed.
 // - Each file is compared with what was written to it and is on the disk before the mod takes its place, so a full disk
 //   never leaves a short file that counts as imported.
+// - The extracted game folder of the player's own copy of the Switch version (its romfs, or a folder at, around or in it)
+//   becomes a mod of its HD pictures and, on Windows, its cutscenes (g_switch_converter).
 // - A package (a luma.json) passes the caller's check before it is placed (the validator, as at each start);
 //   refused, nothing is added and the findings say why.
 #pragma once
@@ -27,6 +29,8 @@
 #include <string_view>
 #include <system_error>
 #include <vector>
+
+struct NebulaSwitchReport;  // nebula_switch.h
 
 namespace galaxy::mods {
 
@@ -55,6 +59,12 @@ struct ImportResult {
     std::uint64_t dolphin_files = 0;
     std::uint64_t dolphin_textures = 0;
     std::uint64_t dolphin_unmatched = 0;
+    // For the Switch version's folder: its HD pictures, those with a texture in this game (imported), its cutscenes, and
+    // those imported (0 where Nebula cannot play their format).
+    std::uint64_t switch_pictures = 0;
+    std::uint64_t switch_matched = 0;
+    std::uint32_t switch_movies = 0;
+    std::uint32_t switch_movies_in = 0;
     // Entries of an archive left out because their name would leave the mod's folder, names a device, or is a link: how
     // many, and the first kSkippedNamed of them, fit to show.
     std::uint64_t skipped = 0;
@@ -83,6 +93,20 @@ inline constexpr std::size_t kSkippedNamed = 20u;
 // player gave it, then the package staged (a folder laid out as a placed mod). Sets result.checked, refused and findings;
 // true lets the import go on.
 using ImportCheck = std::function<bool(const std::filesystem::path& staged, const std::string& id, ImportResult& result)>;
+
+// The importer library's converter of the Switch version's files (crates/nebula-import/include/nebula_switch.h), given by
+// the program that has the library; asked for when a folder is imported. Without it, or when it answers
+// null functions, such a folder is imported as any other.
+struct SwitchConverter {
+    std::int32_t (*find)(const char* path) = nullptr;
+    std::int32_t (*convert)(const char* path, const char* folder, std::int32_t with_movies, std::uint64_t room,
+                            std::int32_t (*progress)(void* context, std::uint64_t done, std::uint64_t total), void* context,
+                            NebulaSwitchReport* report, char* why, std::uint32_t why_size) = nullptr;
+};
+inline SwitchConverter (*g_switch_converter)() = nullptr;
+[[nodiscard]] SwitchConverter switch_converter();  // mod_plugins.cpp: the importer's, for g_switch_converter
+// The mod's folder name, so the same folder imported again is an update.
+inline constexpr const char* kSwitchModId = "switch-hd";
 
 namespace detail {
 
