@@ -609,6 +609,10 @@ bool patches_by_key_in_the_plan() {
     write(root / "mods" / "low" / "layers" / "one" / "patches" / "ObjectData" / "Notes.txt", "not a patch");
     write(root / "mods" / "low" / "layers" / "two" / "patches" / "ObjectData" / "Things.bcsv.json", R"({"patch":1,"key":["name"]})");
     write(root / "mods" / "low" / "layers" / "two" / "patches" / "Effect" / "Particles.json", R"({"patch":1,"key":["name"]})");
+    // A video named for a game movie is played from the mod's folder; another file there is the game's to read.
+    write(root / "mods" / "low" / "layers" / "two" / "files" / "MovieData" / "PrologueA.nmov", "video");
+    write(root / "mods" / "low" / "layers" / "two" / "files" / "MovieData" / "PrologueB.webm", "video");
+    write(root / "mods" / "low" / "layers" / "two" / "files" / "MovieData" / "EndingA.thp", "movie");
 #if !defined(_WIN32)
     // A name with a tab would be other fields of the cooker's line (Windows has no such names).
     write(root / "mods" / "low" / "layers" / "two" / "patches" / "ObjectData" / "Tab\tName.bcsv.json", R"({"patch":1,"key":["name"]})");
@@ -633,6 +637,9 @@ bool patches_by_key_in_the_plan() {
                             "StageData/AstroGalaxy/jmp/Placement/Common/ObjInfo"},
                  "the patches, bottom of the list first, then layer and file order");
     ok &= expect(plan.used == std::vector<std::string>{"low", "top"}, "the mod order, bottom of the list first");
+    ok &= expect(plan.files.size() == 1u && plan.files[0].disc == "/MovieData/EndingA.thp",
+                 "a package's videos stay out of the cook, which would hold them twice");
+    ok &= expect(galaxy::mods::movie_folders(mods).size() == 1u, "and are played from its folder");
     ok &= expect(std::any_of(plan.notes.begin(), plan.notes.end(),
                              [](const std::string& n) { return n.find("layers/one/patches/ObjectData/Notes.txt") != std::string::npos; }),
                  "a file that is not a patch is named");

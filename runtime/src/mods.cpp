@@ -467,6 +467,15 @@ std::string language_of(std::string_view disc_path) {
     return {};
 }
 
+// A video the movie player opens for one of the game's movies (movie_playback.cpp find), not the game's own .thp.
+bool plays_as_movie(const std::string& path) {
+    const std::string name = lower(path);
+    for (const char* ending : {".nmov", ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv"}) {
+        if (name.ends_with(ending)) return true;
+    }
+    return false;
+}
+
 // Notes beside a mod's files: never placed on the disc.
 bool mod_note(const fs::path& file) {
     const std::string extension = lower(galaxy::path_text(file.extension()));
@@ -3806,6 +3815,9 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
         for (const Placed& p : placed) {
             // The game's own tables, but for the one that says where each galaxy is and what opens it.
             if (lower(p.disc).starts_with("/nebuladata/") && lower(p.disc) != "/nebuladata/galaxyinfotable.bcsv") continue;
+            // A package's video at a movie's path is played from the mod's folder (movie_folders), never cooked: the
+            // overlay would hold a second copy of it.
+            if (mod.package && lower(p.disc).starts_with("/moviedata/") && plays_as_movie(p.disc)) continue;
             // A save's shape follows the galaxy list: a mod that adds a galaxy never plays on normal saves.
             if (!own_saves && (plan.save_folder.empty() || saves_for_galaxy) && lower(p.disc).starts_with("/stagedata/") && lower(p.disc).ends_with("scenario.arc") && !store.find(galaxy::assets::store_path(p.disc))) {
                 plan.save_folder = saves_of(mod.luma ? mod.luma->save_tag : mod.id);

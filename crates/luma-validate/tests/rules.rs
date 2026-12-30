@@ -27,7 +27,7 @@ const HUD: &str = "LayoutData/Hud.arc/blyt/Hud.brlyt";
 
 impl Store for FakeStore {
     fn path(&self, lower: &str) -> Option<String> {
-        [TABLE, "ObjectData/Kuribo.arc", COMMON, LAYER_A, HUD].iter().find(|p| p.to_lowercase() == lower).map(|p| p.to_string())
+        [TABLE, "ObjectData/Kuribo.arc", COMMON, LAYER_A, HUD, "MovieData/PrologueA.thp"].iter().find(|p| p.to_lowercase() == lower).map(|p| p.to_string())
     }
     fn table(&self, path: &str) -> Option<Table> {
         if path == COMMON || path == LAYER_A {
@@ -1244,6 +1244,24 @@ fn a_file_a_model_names_is_the_model_s_and_any_other_source_is_named_with_where_
     assert_eq!(files, vec!["layers/base/files/MovieData/Intro.webm", "layers/base/files/ObjectData/Stray.bin", "layers/base/files/SystemData/Notes.json"], "{named:?}");
     for f in report.findings.iter().filter(|f| f.code == 304) {
         assert!(unfilled(f).is_none(), "{:?}", unfilled(f));
+    }
+}
+
+/// A video named for one of the game's movies is played in its place (Nebula 2.0.3); any other name is no movie.
+#[test]
+fn a_video_named_for_a_game_movie_replaces_it() {
+    let store = FakeStore { case_insensitive: false };
+    let game = Game { nebula: Version::parse("2.0.3").unwrap(), region: Some("RMGE01"), extra_languages: &[], device_features: None, names: None, store: Some(&store) };
+    let of = |path: &str| {
+        let bytes = luma(&[("layers", r#"[{"name": "base"}]"#)], &[file(&format!("layers/base/files/{path}"), b"x")]);
+        let report = check(&bytes, &with_game_ref(&game));
+        report.findings.iter().map(|f| f.code).collect::<Vec<_>>()
+    };
+    for video in ["MovieData/PrologueA.nmov", "MovieData/PrologueA.webm", "moviedata/prologuea.mp4"] {
+        assert!(of(video).is_empty(), "{video}: {:?}", of(video));
+    }
+    for other in ["MovieData/PrologueC.webm", "MovieData/Old/PrologueA.webm", "ObjectData/PrologueA.webm"] {
+        assert_eq!(of(other), [304], "{other}");
     }
 }
 

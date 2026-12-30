@@ -125,11 +125,21 @@ pub fn cooked_source(lower: &str) -> bool {
         || (lower.ends_with(".json") && lower.contains(".arc/jmp/"))
 }
 
+/// The game's movie a video under `files/` (its path in lowercase) is played for: `moviedata/<name>.thp`.
+fn plays_as_movie(lower: &str) -> Option<String> {
+    let name = lower.strip_prefix("moviedata/")?;
+    let stem = [".nmov", ".webm", ".mp4"].iter().find_map(|e| name.strip_suffix(e))?;
+    (!stem.contains('/')).then(|| format!("moviedata/{stem}.thp"))
+}
+
 /// The game path a file at `layers/<l>/files/<path>` stands at, as kept for L305: lowercase, and a source form with
 /// `.json` added to a file name that has its own ending (`scenariodata.bcsv.json`) is that file, so two mods bringing
 /// one file in either form are named.
 fn replaced(path: &str) -> String {
     let lower = path.to_lowercase();
+    if let Some(movie) = plays_as_movie(&lower) {
+        return movie;
+    }
     // A hidden model replaces the model it names.
     if let Some(model) = lower.strip_suffix(".model.json") {
         return model.to_string();
@@ -267,6 +277,11 @@ pub(crate) fn check(ctx: &mut Ctx) {
                     if !model {
                         ctx.add(308, &item.name, None, None, vec![("found", t(hidden.to_string()))]);
                     }
+                    continue;
+                }
+                // A video named for one of the game's movies is played in its place, with the disc's sound and subtitles
+                // (from Nebula 2.0.3; .webm and .mp4 on Windows only).
+                if plays_as_movie(&lower).is_some_and(|movie| store.path(&movie).is_some()) {
                     continue;
                 }
                 let source = SOURCE_ENDINGS.iter().find(|e| lower.ends_with(**e));
