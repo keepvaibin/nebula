@@ -1,0 +1,44 @@
+{
+  "format": "1.1",
+  "id": "cheat-menu",
+  "version": "1.0.0",
+  "name": "Cheat Menu",
+  "summary": "Adds a Cheats entry to the pause menu, and a button that collects nearby Star Bits.",
+  "authors": [
+    "sofakng"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01",
+      "RMGK01"
+    ]
+  },
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": "^1.0.0"
+    }
+  ],
+  "options": [
+    {
+      "default": "minus+a",
+      "key": "collect",
+      "kind": "key",
+      "name": "Collect nearby Star Bits"
+    }
+  ],
+  "code": {
+    "platforms": [
+      "windows-x64",
+      "linux-x64",
+      "linux-arm64",
+      "macos-arm64",
+      "macos-x64",
+      "android-arm64",
+      "android-x64"
+    ]
+  }
+}

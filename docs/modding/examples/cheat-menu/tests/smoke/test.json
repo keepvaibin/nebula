@@ -1,0 +1,23 @@
+{
+  "harness": 1,
+  "name": "cheat-menu-smoke",
+  "about": "The game starts with the mod on and reaches Good Egg Galaxy",
+  "mods": [
+    "../.."
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 90,
+      "picture": "after"
+    },
+    {
+      "at": 100,
+      "end": true
+    }
+  ],
+  "expect": []
+}
