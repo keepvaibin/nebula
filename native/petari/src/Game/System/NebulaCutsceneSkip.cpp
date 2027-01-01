@@ -1,6 +1,7 @@
 #include "Game/System/NebulaCutsceneSkip.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/System/NebulaCutsceneSkipBound.hpp"
+#include "Game/System/NebulaCutsceneSkipHold.hpp"
 #include "Game/System/Arenas.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include <nebula_module.h>
@@ -21,6 +22,7 @@
 #include "Game/System/NebulaText.hpp"
 #include "Game/Util/Array.hpp"
 #include "Game/Util/DemoUtil.hpp"
+#include "Game/Util/DirectDraw.hpp"
 #include "Game/Util/PlayerInputUtil.hpp"
 #include "Game/Util/PlacementId.hpp"
 #include "Game/Util/LayoutUtil.hpp"
@@ -79,10 +81,13 @@ namespace {
     bool sNeedRelease = false;  // + was held when the last prompt or skip ended
     bool sGuidanceWasActive = false;  // the pointer guidance, off while the question is up (it draws over it)
     bool sSkipDemo = false;     // the skip runs a demo on (else it stops a movie)
+    bool sSkipAnyDemoOrTalk = false;  // Hold-A skip: runs any in-engine demo or NPC dialogue, not just the + allowlist
     bool sMovieSkip = false;
     bool sEndRequested = false;
     s32 sQuietFrames = 0;
     NebulaCutsceneSkipBound sBound;  // a skip that has not ended by then shows the game as it is
+    NebulaCutsceneSkipHold sHold;    // Hold-A skip state machine (any cutscene, fly-in, or dialogue)
+    bool sRealAHeld = false;         // physical PLAYER_1 A state before masking/injection
     s32 sFadeFrames = 0;
     s32 sFrameSteps = 0;
     s64 sFrameStart = 0;  // NebulaClock
@@ -96,6 +101,14 @@ namespace {
         GameSystemSceneController* pController = pSystem->mSceneController;
         return pController->isExistSceneObjHolder() && pController->isSceneInitializeState(SceneInitializeState_End) &&
                pController->mCurrSceneControlInfo.mScene == SceneKind_Game;
+    }
+
+    bool isSceneChanging() {
+        GameSystem* pSystem = SingletonHolder< GameSystem >::get();
+        if (pSystem == nullptr || pSystem->mSceneController == nullptr) {
+            return false;
+        }
+        return !pSystem->mSceneController->isNerveNormal();
     }
 
     const DemoDirector* getActiveDemo() {
@@ -169,6 +182,35 @@ namespace {
         return pDirector != nullptr && isSkippableDemo(pDirector);
     }
 
+    // What Hold-A skips now (ported from GalaxyQuest): any movie, opening camera, galaxy fly-in, in-engine demo, or
+    // NPC dialogue.
+    NebulaCutsceneSkipHold::Kind currentHoldKind() {
+        if (!isGameSceneRunning() || isSceneChanging() || GameSequenceFunction::isActiveSaveDataHandleSequence()) {
+            return NebulaCutsceneSkipHold::Kind_None;
+        }
+        if (MR::isActiveMoviePlayer()) {
+            return luma::movie::isSkippable() ? NebulaCutsceneSkipHold::Kind_Movie : NebulaCutsceneSkipHold::Kind_None;
+        }
+        if (GameSceneFunction::isExecScenarioOpeningCamera() && !GameSceneFunction::isDirectArrival()) {
+            return NebulaCutsceneSkipHold::Kind_Opening;
+        }
+        if (GameSceneFunction::isExecScenarioStarter()) {
+            return NebulaCutsceneSkipHold::Kind_Starter;
+        }
+        if (MR::isDemoActive()) {
+            return NebulaCutsceneSkipHold::Kind_Demo;
+        }
+        if (MR::isSystemTalking()) {
+            return NebulaCutsceneSkipHold::Kind_Talk;
+        }
+        return NebulaCutsceneSkipHold::Kind_None;
+    }
+
+    bool isHoldDemoOrTalkActive() {
+        const NebulaCutsceneSkipHold::Kind kind = currentHoldKind();
+        return NebulaCutsceneSkipHold::isFastForwardKind(kind);
+    }
+
     // The log's name for what runs: a time sheet, or the starter's name.
     void report(const char* pWhat) {
         const bool isScene = isGameSceneRunning();
@@ -232,15 +274,48 @@ namespace {
     }
 
     // The picture and sound fade back in as the game's own fades do.
-    void finishSkip(const char* pWhy) {
+    void finishSkip(const char* pWhy, bool completedNaturally) {
+        const bool wasHoldForward = sSkipAnyDemoOrTalk;
         sState = State_Idle;
+        sSkipDemo = false;
+        sSkipAnyDemoOrTalk = false;
         sMovieSkip = false;
         sEndRequested = false;
         sNeedRelease = true;
+        if (wasHoldForward) {
+            sHold.onFastForwardEnded(NebulaClock::nowNs(), completedNaturally);
+        }
         MR::openSystemWipeFade();
         mute(false);
         silenceSe(false);
         nebula_log("cutscene skip: done after %d steps, %.1f s (%s)\n", sBound.steps(), (double)sBound.wallSeconds(), pWhy);
+    }
+
+    void drawHoldRing(f32 progress) {
+        const f32 screenW = static_cast< f32 >(MR::getScreenWidth());
+        const f32 screenH = static_cast< f32 >(MR::getScreenHeight());
+        if (screenW <= 0.0f || screenH <= 0.0f) {
+            return;
+        }
+        const f32 margin = screenH * 0.075f;
+        const f32 outerR = screenH * 0.030f;
+        const f32 innerR = screenH * 0.019f;
+        const Vec3f center(screenW - margin, screenH - margin, 0.0f);
+
+        SiteMaterial material;
+        TDDraw::setupNative(&material, 0, 1, 2);
+        TypedDraw site = TDDraw::site(material, 2);
+
+        // Dark translucent backing ring.
+        TDDraw::drawFillCircle(site, center, outerR + 3.0f, 0x000000A8u, 0x000000A8u, 32);
+
+        // White progress arc sweeping clockwise from 12 o'clock.
+        const u32 segments = static_cast< u32 >(progress * 32.0f) + 2u;
+        const f32 endAngle = progress * 6.2831855f;
+        TDDraw::drawFillFan(site, center, Vec3f(0.0f, 0.0f, 1.0f), Vec3f(0.0f, -outerR, 0.0f), 0xFFFFFFFFu, 0.0f, endAngle, segments);
+
+        // Inner cutout to form a ring.
+        TDDraw::drawFillCircle(site, center, innerR, 0x10141CE8u, 0x10141CE8u, 32);
     }
 };  // namespace
 
@@ -274,22 +349,45 @@ namespace NebulaCutsceneSkip {
             if (!MR::isHeldPause(PLAYER_1)) {
                 sNeedRelease = false;
             }
-            if (sNeedRelease || !MR::isPressedPause(PLAYER_1)) {
-                break;
-            }
-            sNeedRelease = true;
-            if (!isSkippableNow()) {
-                if (isGameSceneRunning()) {
-                    report("not offered");
+            if (!sNeedRelease && MR::isPressedPause(PLAYER_1)) {
+                sNeedRelease = true;
+                if (!isSkippableNow()) {
+                    if (isGameSceneRunning()) {
+                        report("not offered");
+                    }
+                } else {
+                    sState = State_Prompt;
+                    mute(true);
+                    sGuidanceWasActive = MR::isActiveStarPointerGuidance();
+                    MR::deactiveStarPointerGuidance();
+                    sWindow->appearYesNoWithText(promptText());
+                    report("asked");
+                    break;
                 }
-                break;
             }
-            sState = State_Prompt;
-            mute(true);
-            sGuidanceWasActive = MR::isActiveStarPointerGuidance();
-            MR::deactiveStarPointerGuidance();
-            sWindow->appearYesNoWithText(promptText());
-            report("asked");
+
+            // Hold A to skip any cutscene, fly-in, opening camera, movie, or dialogue (GalaxyQuest).
+            const s64 nowNs = NebulaClock::nowNs();
+            const NebulaCutsceneSkipHold::Kind holdKind = currentHoldKind();
+            const NebulaCutsceneSkipHold::Action action = sHold.update(holdKind, sRealAHeld, false, nowNs);
+            if (action == NebulaCutsceneSkipHold::Action_StartForward) {
+                sState = State_Skipping;
+                sQuietFrames = 0;
+                sFrameSteps = 0;
+                sEndRequested = false;
+                sStallExecutor = nullptr;
+                sStallSteps = 0;
+                sMovieSkip = false;
+                sSkipDemo = true;
+                sSkipAnyDemoOrTalk = true;
+                sBound.begin(nowNs);
+                MR::closeSystemWipeFade();
+                mute(true);
+                silenceSe(true);
+                report("hold-A skipping");
+            } else if (action == NebulaCutsceneSkipHold::Action_PendingReady) {
+                report("hold-A skip triggered");
+            }
             break;
         }
         case State_Prompt:
@@ -334,6 +432,7 @@ namespace NebulaCutsceneSkip {
             sStallSteps = 0;
             sMovieSkip = MR::isActiveMoviePlayer();
             sSkipDemo = !sMovieSkip;
+            sSkipAnyDemoOrTalk = false;
             sBound.begin(NebulaClock::nowNs());
             silenceSe(true);
             report("skipping");
@@ -344,6 +443,8 @@ namespace NebulaCutsceneSkip {
                 pEnd = "a question";
             } else if (!isGameSceneRunning()) {
                 pEnd = "the scene ended";
+            } else if (isSceneChanging()) {
+                pEnd = "a scene change begins";
             } else if (GameSequenceFunction::isActiveSaveDataHandleSequence()) {
                 pEnd = "a save";
             } else {
@@ -358,14 +459,16 @@ namespace NebulaCutsceneSkip {
             }
             if (pEnd != nullptr) {
                 report("ends");
-                finishSkip(pEnd);
+                finishSkip(pEnd, false);
                 break;
             }
-            if (sSkipDemo ? isSkippableNow() : (sMovieSkip || MR::isActiveMoviePlayer())) {
+            const bool stillActive = sSkipDemo ? (sSkipAnyDemoOrTalk ? isHoldDemoOrTalkActive() : isSkippableNow())
+                                               : (sMovieSkip || MR::isActiveMoviePlayer());
+            if (stillActive) {
                 sQuietFrames = 0;
             } else if (++sQuietFrames >= cEndQuietFrames) {
                 report("ends");
-                finishSkip("the cutscene ended");
+                finishSkip("the cutscene ended", true);
             }
             break;
         }
@@ -375,6 +478,12 @@ namespace NebulaCutsceneSkip {
     void draw() {
         if (sWindow != nullptr && !MR::isDead(sWindow)) {
             sWindow->draw();
+        }
+        if (sState == State_Idle) {
+            const f32 progress = sHold.visibleProgress();
+            if (progress > 0.0f) {
+                drawHoldRing(progress);
+            }
         }
     }
 
@@ -404,16 +513,38 @@ namespace NebulaCutsceneSkip {
     }
 
     bool takeMovieSkip() {
-        if (sState != State_Skipping || !sMovieSkip) {
-            return false;
+        if (sState == State_Skipping && sMovieSkip) {
+            sMovieSkip = false;
+            return true;
         }
-        sMovieSkip = false;
-        return true;
+        return sHold.takePending(NebulaCutsceneSkipHold::Kind_Movie);
+    }
+
+    bool takeOpeningSkip() {
+        return sHold.takePending(NebulaCutsceneSkipHold::Kind_Opening);
+    }
+
+    bool takeStarterSkip() {
+        return sHold.takePending(NebulaCutsceneSkipHold::Kind_Starter);
     }
 
     void endForQuestion() {
         if (sState == State_Skipping) {
             sEndRequested = true;
         }
+    }
+
+    bool interruptForChoice() {
+        sHold.blockForChoice(NebulaClock::nowNs());
+        if (sState != State_Skipping) {
+            return false;
+        }
+        sEndRequested = true;
+        return true;
+    }
+
+    bool filterButtonA(bool realAHeld) {
+        sRealAHeld = realAHeld;
+        return sHold.filterButtonA(realAHeld, sState == State_Skipping && sSkipAnyDemoOrTalk);
     }
 };  // namespace NebulaCutsceneSkip

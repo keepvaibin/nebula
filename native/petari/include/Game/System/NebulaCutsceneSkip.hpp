@@ -22,5 +22,9 @@ namespace NebulaCutsceneSkip {
     bool tryExtraStep();        // during a skip: true while another step fits this frame (GameSystem::frameLoop)
     bool isSkipping();          // a cutscene runs unseen: its pages turn at once, its rumble stays off
     bool takeMovieSkip();       // a movie to stop now (MoviePlayingSequence::trySkip)
+    bool takeOpeningSkip();     // a galaxy opening camera tour to skip now (GameSceneScenarioOpeningCameraState::trySkipTrigger)
+    bool takeStarterSkip();     // a galaxy fly-in to skip now (ScenarioStarter::trySkipTrigger)
     void endForQuestion();      // the cutscene asks the player something: the skip ends there (TalkStateEvent::talk)
+    bool interruptForChoice();  // a Yes/No choice is active: blocks Hold-A and stops any active skip (YesNoController::exeSelecting)
+    bool filterButtonA(bool realAHeld);  // filters PLAYER_1 A input for Hold-A skip masking and fast-forward (PlayerInputReader::read)
 };  // namespace NebulaCutsceneSkip
