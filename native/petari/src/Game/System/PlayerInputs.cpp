@@ -3,6 +3,7 @@
 #include "Game/Player/MarioActor.hpp"
 #include "Game/System/GameSystem.hpp"
 #include "Game/System/GameSystemObjHolder.hpp"
+#include "Game/System/NebulaCutsceneSkip.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/System/LumaPlayer.hpp"
 #include "Game/System/PlayerInput.hpp"
@@ -103,7 +104,15 @@ void PlayerInputReader::read(s32 chan) {
     const bool subPad = device.nunchuk != 0;
     const u32 buttonMask = subPad ? 0xFFFFFFFFu : ~(NEBULA_BUTTON_C | NEBULA_BUTTON_Z);
     const u32 previous = mState.mHold;
-    const u32 hold = sample.buttons & buttonMask;
+    u32 hold = sample.buttons & buttonMask;
+    if (chan == PLAYER_1) {
+        const bool filteredA = NebulaCutsceneSkip::filterButtonA((hold & NEBULA_BUTTON_A) != 0);
+        if (filteredA) {
+            hold |= NEBULA_BUTTON_A;
+        } else {
+            hold &= ~NEBULA_BUTTON_A;
+        }
+    }
     const u32 change = hold ^ previous;
     mState.mHold = hold;
     mState.mTrigger = change & hold;

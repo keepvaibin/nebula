@@ -1,4 +1,5 @@
 #include "Game/Demo/ScenarioStarter.hpp"
+#include "Game/System/NebulaCutsceneSkip.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/MapObj/SpinDriverCamera.hpp"
@@ -335,6 +336,10 @@ bool ScenarioStarter::receiveOtherMsg(u32 msg, HitSensor* pSender, HitSensor* /*
 }
 
 bool ScenarioStarter::trySkipTrigger() const {
+    if (MR::isGreaterStep(this, 10) && MR::isLessStep(this, mFlyEndStep) && NebulaCutsceneSkip::takeStarterSkip()) {
+        return true;
+    }
+
     return MR::isAlreadyVisitedCurrentStageAndScenario() && MR::isGreaterStep(this, 10) && MR::isLessStep(this, mFlyEndStep) &&
            MR::testSystemPadTriggerDecide();
 }

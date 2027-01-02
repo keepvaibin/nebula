@@ -251,6 +251,7 @@ native_test(native_frame_chunks_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/frame_c
 target_compile_definitions(native_frame_chunks_tests PRIVATE NEBULA_PLAIN_MODULE=1)
 # The cutscene skip's bound, in steps of play (header only).
 native_test(native_cutscene_skip_bound_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/cutscene_skip_bound_tests.cpp")
+native_test(native_cutscene_skip_hold_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/cutscene_skip_hold_tests.cpp")
 # The load's slices by a fixed count of work (P-260, header only).
 native_test(native_load_slice_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/load_slice_tests.cpp")
 # The scene query's ray: the direction through a screen point and the sphere it meets first (P-294, header only).
