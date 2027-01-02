@@ -984,9 +984,11 @@ bool FileSelector::isUserFileCorrupted(s32 id) const {
 }
 
 bool FileSelector::isUserFileAppearLuigi(s32 id) const {
-    id--;
-
-    return !mUserFile[id].mIsPlayerMario || mUserFile[id].isViewCompleteEnding();
+    // Luigi can be chosen for every file, new ones included, without first
+    // finishing the game with Mario: the Mario/Luigi switch shows on each
+    // file's start screen, and the Luigi icon in the icon choice.
+    (void)id;
+    return true;
 }
 
 bool FileSelector::isUserFileLuigi(s32 id) const {
