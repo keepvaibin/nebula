@@ -19,6 +19,7 @@ const TABLE: &str = include_str!("../data/switch_textures.tsv");
 const SETS: [&str; 5] = ["MarioGalaxy", "MarioGalaxy_Sub", "MarioGalaxy_en-US", "MarioGalaxy_es-419", "MarioGalaxy_es"];
 const ONDEMAND: &str = "ondemand_texture_replace/MarioGalaxy";
 const MOVIES: &str = "video_replace/MarioGalaxy/MovieData";
+const EXTRA_LANGUAGES: [&str; 3] = ["AsTradChinese", "CnSimpChinese", "UsPortuguese"];
 /// Larger than any picture or index of the dump; a file past it is not one.
 const PICTURE_LIMIT: u32 = 128 << 20;
 const INDEX_LIMIT: u64 = 16 << 20;
@@ -93,6 +94,10 @@ pub struct Dump {
     pictures: BTreeMap<u64, BTreeMap<u8, Place>>,
     /// The cutscenes, by name.
     pub movies: Vec<PathBuf>,
+    /// Official 2-disc soundtrack `.ast` files from `romfs/OST/` (2025 Switch release).
+    pub ost_tracks: Vec<PathBuf>,
+    /// Switch-exclusive language archives (`(relative_path_under_romfs, source_path)`).
+    pub extra_language_files: Vec<(PathBuf, PathBuf)>,
 }
 
 /// What a conversion made.
@@ -192,7 +197,34 @@ impl Dump {
             p.is_file() && p.extension().is_some_and(|e| e == "webm") && p.file_stem().and_then(|s| s.to_str()).is_some_and(plain)
         });
         movies.sort();
-        Ok(Dump { data, pictures, movies })
+        let mut ost_tracks = Vec::new();
+        let mut extra_language_files = Vec::new();
+        if let Some(romfs) = data.parent() {
+            for entry in fs::read_dir(romfs.join("OST")).into_iter().flatten().flatten() {
+                let p = entry.path();
+                let plain = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
+                if p.is_file() && p.extension().is_some_and(|e| e == "ast") && p.file_stem().and_then(|s| s.to_str()).is_some_and(plain) {
+                    ost_tracks.push(p);
+                }
+            }
+            ost_tracks.sort();
+
+            for lang in EXTRA_LANGUAGES {
+                for sub in ["LayoutData", "MessageData"] {
+                    let dir = romfs.join(lang).join(sub);
+                    for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                        let p = entry.path();
+                        if p.is_file() && p.extension().is_some_and(|e| e == "arc") {
+                            if let Some(name) = p.file_name() {
+                                extra_language_files.push((PathBuf::from(lang).join(sub).join(name), p));
+                            }
+                        }
+                    }
+                }
+            }
+            extra_language_files.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+        Ok(Dump { data, pictures, movies, ost_tracks, extra_language_files })
     }
 
     /// The `data` folder it was read from.
@@ -209,6 +241,14 @@ impl Dump {
 
     pub fn movie_bytes(&self) -> u64 {
         self.movies.iter().filter_map(|p| fs::metadata(p).ok()).map(|m| m.len()).sum()
+    }
+
+    pub fn ost_bytes(&self) -> u64 {
+        self.ost_tracks.iter().filter_map(|p| fs::metadata(p).ok()).map(|m| m.len()).sum()
+    }
+
+    pub fn extra_language_bytes(&self) -> u64 {
+        self.extra_language_files.iter().filter_map(|(_, p)| fs::metadata(p).ok()).map(|m| m.len()).sum()
     }
 
     /// Writes the matched pictures into `folder` (made when it is not there). `progress` is given the bytes read so far
@@ -440,5 +480,29 @@ mod tests {
             fs::write(&index, bad).unwrap();
             assert!(Dump::open(root.path()).unwrap_err().to_string().contains("damaged"));
         }
+    }
+
+    #[test]
+    fn ost_tracks_and_extra_languages_are_discovered() {
+        let root = tempfile::tempdir().unwrap();
+        let data = dump(root.path());
+        let romfs = data.parent().unwrap();
+        fs::create_dir_all(romfs.join("OST")).unwrap();
+        fs::write(romfs.join("OST/01_SMG_CD1_l.ast"), b"ast-left").unwrap();
+        fs::write(romfs.join("OST/01_SMG_CD1_r.ast"), b"ast-right").unwrap();
+        fs::write(romfs.join("OST/bad name.ast"), b"ignored").unwrap();
+        fs::create_dir_all(romfs.join("UsPortuguese/MessageData")).unwrap();
+        fs::write(romfs.join("UsPortuguese/MessageData/Message.arc"), b"arc-pt").unwrap();
+        fs::create_dir_all(romfs.join("CnSimpChinese/LayoutData")).unwrap();
+        fs::write(romfs.join("CnSimpChinese/LayoutData/Font.arc"), b"arc-zh").unwrap();
+
+        let opened = Dump::open(root.path()).unwrap();
+        assert_eq!(
+            opened.ost_tracks.iter().map(|p| p.file_name().unwrap().to_str().unwrap()).collect::<Vec<_>>(),
+            ["01_SMG_CD1_l.ast", "01_SMG_CD1_r.ast"]
+        );
+        assert_eq!(opened.ost_bytes(), 17);
+        assert_eq!(opened.extra_language_files.len(), 2);
+        assert_eq!(opened.extra_language_bytes(), 12);
     }
 }

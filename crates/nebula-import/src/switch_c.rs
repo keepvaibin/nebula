@@ -75,7 +75,10 @@ fn copy(from: &Path, to: &Path, moved: &mut dyn FnMut(u64) -> bool) -> anyhow::R
 fn convert(path: &Path, folder: &Path, with_movies: bool, room: u64, report: &mut NebulaSwitchReport, progress: &mut dyn FnMut(u64, u64) -> bool) -> anyhow::Result<()> {
     let dump = Dump::open(path)?;
     let textures = dump.texture_bytes();
-    let total = textures + if with_movies { dump.movie_bytes() } else { 0 };
+    let movies_bytes = if with_movies { dump.movie_bytes() } else { 0 };
+    let ost_bytes = dump.ost_bytes();
+    let lang_bytes = dump.extra_language_bytes();
+    let total = textures + movies_bytes + ost_bytes + lang_bytes;
     if total > room {
         anyhow::bail!("NO ROOM");
     }
@@ -83,15 +86,39 @@ fn convert(path: &Path, folder: &Path, with_movies: bool, room: u64, report: &mu
     (report.pictures, report.matched, report.damaged) = (made.pictures, made.matched, made.damaged);
     (report.files, report.bytes) = (made.files, made.bytes);
     report.movies = dump.movies.len() as u32;
+    let mut before = textures;
     if with_movies && !dump.movies.is_empty() {
         let movies = folder.join("movies");
         fs::create_dir_all(&movies)?;
-        let mut before = textures;
         for movie in &dump.movies {
             let Some(name) = movie.file_name() else { continue };
             let size = copy(movie, &movies.join(name), &mut |done| progress(before + done, total))?;
             before += size;
             report.movies_written += 1;
+            report.files += 1;
+            report.bytes += size;
+        }
+    }
+    if !dump.ost_tracks.is_empty() {
+        let ost = folder.join("ost");
+        fs::create_dir_all(&ost)?;
+        for track in &dump.ost_tracks {
+            let Some(name) = track.file_name() else { continue };
+            let size = copy(track, &ost.join(name), &mut |done| progress(before + done, total))?;
+            before += size;
+            report.files += 1;
+            report.bytes += size;
+        }
+    }
+    if !dump.extra_language_files.is_empty() {
+        let langs = folder.join("languages");
+        for (rel, src) in &dump.extra_language_files {
+            let dst = langs.join(rel);
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let size = copy(src, &dst, &mut |done| progress(before + done, total))?;
+            before += size;
             report.files += 1;
             report.bytes += size;
         }
