@@ -2,7 +2,11 @@
 
 #include "Game/Util/NameIndex.hpp"
 #include "Game/Util/TextRuns.hpp"
+#ifdef NEBULA_GAME_MODULE
+#include <nebula_format.h>
+#else
 #include <cstdio>
+#endif
 #include <cstring>
 
 class Table;
@@ -448,7 +452,11 @@ namespace SwitchMessages {
         if (std::strncmp(pKey, "ZZZ_", 4) == 0) {
             return nullptr;
         }
+#ifdef NEBULA_GAME_MODULE
+        nebula_snprintf(pBuf, bufSize, "ZZZ_%s", pKey);
+#else
         std::snprintf(pBuf, bufSize, "ZZZ_%s", pKey);
+#endif
         return pBuf;
     }
 

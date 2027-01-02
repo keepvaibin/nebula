@@ -7,7 +7,7 @@
 #include "Game/Util/PlayerInputUtil.hpp"
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
-#include <cstdio>
+#include <nebula_format.h>
 
 namespace {
     const s32 cHoldRepeatDelay = 12;
@@ -97,7 +97,7 @@ void ActionGuideLayout::syncToHelp(LayoutActor* pHelpLayout) {
     bool updatedAnySlot = false;
     for (s32 i = 0; i < cVisibleRowCount; ++i) {
         char paneName[32];
-        std::snprintf(paneName, sizeof(paneName), "ActionGuideIte%02d", i);
+        nebula_snprintf(paneName, sizeof(paneName), "ActionGuideIte%02d", i);
         Ui::Pane* const pSlot = MR::getPane(pHelpLayout, paneName);
         if (pSlot != nullptr) {
             pSlot->mTranslate.x = 0.0f;
@@ -116,7 +116,7 @@ void ActionGuideLayout::syncToHelp(LayoutActor* pHelpLayout) {
             continue;
         }
         char paneName[32];
-        std::snprintf(paneName, sizeof(paneName), "ActionGuideIte%02d", i);
+        nebula_snprintf(paneName, sizeof(paneName), "ActionGuideIte%02d", i);
         if (MR::getPane(pHelpLayout, paneName) != nullptr) {
             MR::setLayoutPosAtPaneTrans(mItems[i], pHelpLayout, paneName);
         } else if (pContainer != nullptr) {

@@ -1,7 +1,11 @@
 #pragma once
 
 #include "Game/Screen/LayoutActor.hpp"
+#ifdef NEBULA_GAME_MODULE
+#include <nebula_format.h>
+#else
 #include <cstdio>
+#endif
 #include <cstring>
 
 // One row inside the Help -> Action Guide tab (ActionGuideItem.arc).
@@ -90,7 +94,11 @@ inline const char* ActionGuideLayout::formatActionKey(char* pDst, u32 dstSize, s
     if (pDst == nullptr || dstSize == 0) {
         return "";
     }
+#ifdef NEBULA_GAME_MODULE
+    nebula_snprintf(pDst, dstSize, "ZZZ_Layout_ActionGuideItem_Action_%02d", clampEntryIndex(entryIndex));
+#else
     std::snprintf(pDst, dstSize, "ZZZ_Layout_ActionGuideItem_Action_%02d", clampEntryIndex(entryIndex));
+#endif
     return pDst;
 }
 
@@ -98,7 +106,11 @@ inline const char* ActionGuideLayout::formatInstructionKey(char* pDst, u32 dstSi
     if (pDst == nullptr || dstSize == 0) {
         return "";
     }
+#ifdef NEBULA_GAME_MODULE
+    nebula_snprintf(pDst, dstSize, "ZZZ_Layout_ActionGuideItem_Instruction_%02d", clampEntryIndex(entryIndex));
+#else
     std::snprintf(pDst, dstSize, "ZZZ_Layout_ActionGuideItem_Instruction_%02d", clampEntryIndex(entryIndex));
+#endif
     return pDst;
 }
 

@@ -1,5 +1,9 @@
 #include "Game/Screen/SoundtrackTable.hpp"
+#ifdef NEBULA_GAME_MODULE
+#include <nebula_format.h>
+#else
 #include <cstdio>
+#endif
 
 namespace {
     const char* const sTrackStems[SoundtrackTable::cTrackCount] = {
@@ -100,7 +104,11 @@ namespace SoundtrackTable {
         if (pOut == nullptr || capacity == 0 || index < 0 || index >= cTrackCount) {
             return false;
         }
+#ifdef NEBULA_GAME_MODULE
+        const s32 written = nebula_snprintf(pOut, capacity, "ZZZ_Layout_Soundtrack_%02d", index + 1);
+#else
         const s32 written = std::snprintf(pOut, capacity, "ZZZ_Layout_Soundtrack_%02d", index + 1);
+#endif
         return written > 0 && static_cast< u32 >(written) < capacity;
     }
 
@@ -109,7 +117,11 @@ namespace SoundtrackTable {
         if (pStem == nullptr || pOut == nullptr || capacity == 0) {
             return false;
         }
+#ifdef NEBULA_GAME_MODULE
+        const s32 written = nebula_snprintf(pOut, capacity, "/OST/%s.ast", pStem);
+#else
         const s32 written = std::snprintf(pOut, capacity, "/OST/%s.ast", pStem);
+#endif
         return written > 0 && static_cast< u32 >(written) < capacity;
     }
 
