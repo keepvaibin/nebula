@@ -19,7 +19,11 @@ const TABLE: &str = include_str!("../data/switch_textures.tsv");
 const SETS: [&str; 5] = ["MarioGalaxy", "MarioGalaxy_Sub", "MarioGalaxy_en-US", "MarioGalaxy_es-419", "MarioGalaxy_es"];
 const ONDEMAND: &str = "ondemand_texture_replace/MarioGalaxy";
 const MOVIES: &str = "video_replace/MarioGalaxy/MovieData";
-const EXTRA_LANGUAGES: [&str; 3] = ["AsTradChinese", "CnSimpChinese", "UsPortuguese"];
+const EXTRA_LANGUAGES: [(&str, &str); 3] = [
+    ("AsTradChinese", "TwTradChinese"),
+    ("CnSimpChinese", "CnSimpChinese"),
+    ("UsPortuguese", "UsPortuguese"),
+];
 /// Larger than any picture or index of the dump; a file past it is not one.
 const PICTURE_LIMIT: u32 = 128 << 20;
 const INDEX_LIMIT: u64 = 16 << 20;
@@ -209,14 +213,14 @@ impl Dump {
             }
             ost_tracks.sort();
 
-            for lang in EXTRA_LANGUAGES {
+            for (src_lang, dst_lang) in EXTRA_LANGUAGES {
                 for sub in ["LayoutData", "MessageData"] {
-                    let dir = romfs.join(lang).join(sub);
+                    let dir = romfs.join(src_lang).join(sub);
                     for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
                         let p = entry.path();
                         if p.is_file() && p.extension().is_some_and(|e| e == "arc") {
                             if let Some(name) = p.file_name() {
-                                extra_language_files.push((PathBuf::from(lang).join(sub).join(name), p));
+                                extra_language_files.push((PathBuf::from(dst_lang).join(sub).join(name), p));
                             }
                         }
                     }
