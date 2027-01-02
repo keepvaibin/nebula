@@ -2,6 +2,7 @@
 #include "Game/Player/MarioActor.hpp"
 #include "Game/System/GameRules.hpp"
 #include "Game/System/NebulaMods.hpp"
+#include "Game/System/PlayOptions.hpp"
 #include "Game/Player/MarioAnimator.hpp"
 #include "Game/Player/MarioFpView.hpp"
 #include "Game/Player/MarioState.hpp"
@@ -79,6 +80,44 @@ void MarioActor::endExtra() {
     mHidden = true;
 }
 
+bool MarioActor::tryAssistFallRecover() {
+    if (!PlayOptionsOf::now().mAssistMode || mExtra || !mAssistSafeValid || mHealth <= 1 ||
+        MR::isGalaxyDarkCometAppearInCurrentStage()) {
+        return false;
+    }
+
+    if (mInRush) {
+        if (mRushSensor != nullptr && !tellRide(mRushSensor, ACTMES_RUSH_CANCEL)) {
+            tellRide(mRushSensor, ACTMES_RUSH_FORCE_CANCEL);
+        }
+        if (mInRush) {
+            RushEndInfo endInfo(nullptr, RushEndInfo::Mode_Release, Vec3f(0.0f, 0.0f, 0.0f), false, 0);
+            endRush(&endInfo);
+        }
+        mInRush = false;
+    }
+
+    decLife(0);
+    mMario->closeStatus(nullptr);
+    mMario->stopJump();
+    mVelocity.zero();
+    mLastMove.zero();
+    mControlVelocity.zero();
+
+    const Vec3f safePos = mAssistSafePos + mMario->mHeadVec * 80.0f;
+    mPosition.set(safePos);
+    mMario->mPosition = safePos;
+    mPrevControlPos = safePos;
+    mBaseMtxSet = true;
+    mCameraTrans = safePos;
+    mDamageFlashTimer = 120;
+    mMario->playSound("ライフ回復");
+    MotionSignal::newLife(this);
+    MR::updateHitSensorsAll(this);
+    setNerve(GET_NERVE(MarioActor, MarioActorNrvWait));
+    return true;
+}
+
 void MarioActor::forceKill(u32 type) {
     if (mMario->getMovementStates().invincible) {
         return;
@@ -90,6 +129,11 @@ void MarioActor::forceKill(u32 type) {
 
     // An extra player's death ends nothing: it stands again at its home.
     if (respawnExtra()) {
+        return;
+    }
+
+    // Switch Assist Mode: falling into an abyss recovers Mario back to his last safe spot for 1 HP.
+    if (type == 0 && tryAssistFallRecover()) {
         return;
     }
 

@@ -71,6 +71,8 @@ MarioActor::MarioActor(const char* pName, bool extra) : LiveActor(pName), mFlash
     mInputChannel = extra ? -1 : PLAYER_1;
     mExtraHome.zero();
     mExtraHomeRotate.zero();
+    mAssistSafePos.zero();
+    mAssistSafeValid = false;
     mMario = new Mario(this);
     mRushSensorCount = 0;
     mTakeCount = 0;
@@ -1497,6 +1499,10 @@ void MarioActor::resetWaterLife() {
 
 void MarioActor::updateLife() {
     if (PlayOptionsOf::now().mAssistMode && !mExtra && !(MR::isGalaxyDarkCometAppearInCurrentStage() && ::cDarkCometOneHealth)) {
+        if (!getMovementStates().jumping && !mMario->isDamaging() && !mInRush && mHealth > 0) {
+            mAssistSafePos = mPosition;
+            mAssistSafeValid = true;
+        }
         const u32 assistMax = static_cast< u32 >(GameRules::playerHealth());
         if (mMaxHealth < assistMax) {
             if (mHealth == mMaxHealth) {
