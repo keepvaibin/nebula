@@ -1,4 +1,5 @@
 #include "Game/System/GameRules.hpp"
+#include "Game/System/PlayOptions.hpp"
 
 namespace {
     const s32 cPlayerHealth = 3;
@@ -11,7 +12,7 @@ namespace {
 
 namespace GameRules {
     s32 playerHealth() {
-        return ::cPlayerHealth;
+        return PlayOptionsOf::now().mAssistMode ? ::cLifeUpHealth : ::cPlayerHealth;
     }
 
     s32 lifeUpHealth() {

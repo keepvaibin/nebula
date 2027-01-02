@@ -8,6 +8,7 @@ public:
 
     virtual void init(const TableIter& rIter) override;
     virtual void appear() override;
+    virtual void draw() const override;
 
     void tryScreenToFrame();
     void tryFrameToBlank();

@@ -8,6 +8,7 @@
 #include "Game/Screen/BombTimerLayout.hpp"
 #include "Game/Util.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/PlayOptions.hpp"
 
 namespace {
     static const s32 sTidyTimeLimit = NebulaFrameClock::stepsOfSeconds(30);
@@ -112,6 +113,12 @@ void Caretaker::init(const TableIter& rIter) {
             MR::getPlacementArg2NoInit(rIter, &mTidyTimeLimit);
         } else {
             MR::getPlacementArg1NoInit(rIter, &mTidyTimeLimit);
+        }
+
+        if (PlayOptionsOf::now().mAssistMode &&
+            ((MR::isEqualStageName("BattleShipGalaxy") && MR::getCurrentScenarioNo() == 2) ||
+             (MR::isEqualStageName("CannonFleetGalaxy") && MR::getCurrentScenarioNo() == 3))) {
+            mTidyTimeLimit += 10;
         }
 
         mBombTimerLayout = new BombTimerLayout(true);

@@ -417,18 +417,38 @@ fn disc_widths(w: &[u8]) -> GlyphWidths {
     GlyphWidths { left: i16::from(w[0] as i8), glyph: u16::from(w[1]), advance: i16::from(w[2] as i8) }
 }
 
-/// A BRFNT (its sheets records, cook::formats::font) as the font it holds.
+fn le16(bytes: &[u8], at: usize) -> Result<u16> {
+    Ok(u16::from_le_bytes(bytes.get(at..at + 2).context("a field past the file's end")?.try_into().unwrap()))
+}
+
+fn le32(bytes: &[u8], at: usize) -> Result<u32> {
+    Ok(u32::from_le_bytes(bytes.get(at..at + 4).context("a field past the file's end")?.try_into().unwrap()))
+}
+
+fn u16_at(bytes: &[u8], at: usize, le: bool) -> Result<u16> {
+    if le { le16(bytes, at) } else { be16(bytes, at) }
+}
+
+fn u32_at(bytes: &[u8], at: usize, le: bool) -> Result<u32> {
+    if le { le32(bytes, at) } else { be32(bytes, at) }
+}
+
+/// A BRFNT (or Switch LE TNFR, its sheets records) as the font it holds.
 fn font_of_brfnt(bytes: &[u8]) -> Result<FontModel> {
-    if bytes.len() < 0x10 || &bytes[0..4] != b"RFNT" {
+    let le = bytes.len() >= 0x10 && &bytes[0..4] == b"TNFR";
+    if bytes.len() < 0x10 || (!le && &bytes[0..4] != b"RFNT") {
         bail!("not a font");
     }
-    let header = be16(bytes, 0xC)? as usize;
-    let blocks = be16(bytes, 0xE)? as usize;
+    let header = u16_at(bytes, 0xC, le)? as usize;
+    let blocks = u16_at(bytes, 0xE, le)? as usize;
     let (mut finf, mut tglp) = (None, None);
     let mut at = header;
     for _ in 0..blocks {
-        let kind: [u8; 4] = part(bytes, at, at + 4)?.try_into().unwrap();
-        let size = be32(bytes, at + 4)? as usize;
+        let mut kind: [u8; 4] = part(bytes, at, at + 4)?.try_into().unwrap();
+        if le {
+            kind.reverse();
+        }
+        let size = u32_at(bytes, at + 4, le)? as usize;
         if size < 8 || at + size > bytes.len() {
             bail!("block {} at {at:#x}: size {size:#x}", String::from_utf8_lossy(&kind));
         }
@@ -444,12 +464,12 @@ fn font_of_brfnt(bytes: &[u8]) -> Result<FontModel> {
     let g = tglp.context("a font without TGLP")?;
     part(bytes, f, f + 0x18)?;
     part(bytes, g, g + 0x18)?;
-    let sheet_size = be32(bytes, g + 4)? as usize;
-    let sheet_count = be16(bytes, g + 8)?;
-    let format = be16(bytes, g + 10)?;
-    let across = be16(bytes, g + 12)?;
-    let down = be16(bytes, g + 14)?;
-    let image = be32(bytes, g + 20)? as usize;
+    let sheet_size = u32_at(bytes, g + 4, le)? as usize;
+    let sheet_count = u16_at(bytes, g + 8, le)?;
+    let format = u16_at(bytes, g + 10, le)?;
+    let across = u16_at(bytes, g + 12, le)?;
+    let down = u16_at(bytes, g + 14, le)?;
+    let image = u32_at(bytes, g + 20, le)? as usize;
     let cells = across as usize * down as usize;
     let glyph_count = sheet_count as usize * cells;
     if cells == 0 || glyph_count >= NO_GLYPH as usize {
@@ -458,14 +478,14 @@ fn font_of_brfnt(bytes: &[u8]) -> Result<FontModel> {
     // Widths: the first table holding a glyph decides.
     let default = disc_widths(part(bytes, f + 4, f + 7)?);
     let mut widths = vec![None::<GlyphWidths>; glyph_count];
-    let mut next = be32(bytes, f + 0xC)? as usize;
+    let mut next = u32_at(bytes, f + 0xC, le)? as usize;
     let mut walked = 0;
     while next != 0 {
         walked += 1;
         if walked > blocks {
             bail!("a font's width tables loop");
         }
-        let (first, last) = (be16(bytes, next)? as usize, be16(bytes, next + 2)? as usize);
+        let (first, last) = (u16_at(bytes, next, le)? as usize, u16_at(bytes, next + 2, le)? as usize);
         for index in first..=last {
             let w = disc_widths(part(bytes, next + 8 + 3 * (index - first), next + 11 + 3 * (index - first))?);
             if let Some(slot) = widths.get_mut(index) {
@@ -474,19 +494,19 @@ fn font_of_brfnt(bytes: &[u8]) -> Result<FontModel> {
                 }
             }
         }
-        next = be32(bytes, next + 4)? as usize;
+        next = u32_at(bytes, next + 4, le)? as usize;
     }
     // Codes: the first map whose range holds a code decides it (`owner`: that map's place in the chain).
     const DISC_NONE: u16 = 0xFFFF;
     let mut owner = vec![u32::MAX; 0x10000];
     let mut glyph_of = vec![DISC_NONE; 0x10000];
-    let mut next = be32(bytes, f + 0x10)? as usize;
+    let mut next = u32_at(bytes, f + 0x10, le)? as usize;
     let mut map = 0u32;
     while next != 0 {
         if map as usize >= blocks {
             bail!("a font's code maps loop");
         }
-        let (first, last, method) = (be16(bytes, next)?, be16(bytes, next + 2)?, be16(bytes, next + 4)?);
+        let (first, last, method) = (u16_at(bytes, next, le)?, u16_at(bytes, next + 2, le)?, u16_at(bytes, next + 4, le)?);
         let info = next + 0xC;
         if method > 2 {
             bail!("code map method {method}");
@@ -497,20 +517,20 @@ fn font_of_brfnt(bytes: &[u8]) -> Result<FontModel> {
             }
             owner[code as usize] = map;
             glyph_of[code as usize] = match method {
-                0 => be16(bytes, info)?.wrapping_add(code - first),
-                1 => be16(bytes, info + 2 * (code - first) as usize)?,
+                0 => u16_at(bytes, info, le)?.wrapping_add(code - first),
+                1 => u16_at(bytes, info + 2 * (code - first) as usize, le)?,
                 _ => DISC_NONE, // a scan names its codes below
             };
         }
         if method == 2 {
-            for k in 0..be16(bytes, info)? as usize {
-                let (code, glyph) = (be16(bytes, info + 2 + 4 * k)?, be16(bytes, info + 4 + 4 * k)?);
+            for k in 0..u16_at(bytes, info, le)? as usize {
+                let (code, glyph) = (u16_at(bytes, info + 2 + 4 * k, le)?, u16_at(bytes, info + 4 + 4 * k, le)?);
                 if owner[code as usize] == map && (first..=last).contains(&code) {
                     glyph_of[code as usize] = glyph;
                 }
             }
         }
-        next = be32(bytes, next + 8)? as usize;
+        next = u32_at(bytes, next + 8, le)? as usize;
         map += 1;
     }
     let codes = (0..0x10000u32)
@@ -533,10 +553,10 @@ fn font_of_brfnt(bytes: &[u8]) -> Result<FontModel> {
         baseline: i16::from(bytes[g + 2] as i8),
         widest: u16::from(bytes[g + 3]),
         default_widths: default,
-        alternate: u32::from(be16(bytes, f + 2)?),
+        alternate: u32::from(u16_at(bytes, f + 2, le)?),
         sheet_kind: sheet_kind(format),
-        sheet_width: be16(bytes, g + 16)?,
-        sheet_height: be16(bytes, g + 18)?,
+        sheet_width: u16_at(bytes, g + 16, le)?,
+        sheet_height: u16_at(bytes, g + 18, le)?,
         across,
         down,
         sheet_count,
@@ -878,6 +898,57 @@ mod font_tests {
         assert!(font_write(&FontModel { codes: vec![(0x42, 0), (0x41, 0)], ..font.clone() }).is_err());
         assert!(font_write(&FontModel { codes: vec![(0x42, 3)], ..font.clone() }).is_err());
         assert!(font_write(&FontModel { sheets: vec![0; 64], ..font }).is_err());
+    }
+
+    #[test]
+    fn switch_tnfr_font_cooks_to_nfnt() {
+        let mut v = b"TNFR\xFF\xFE\x04\x01".to_vec();
+        v.extend_from_slice(&0u32.to_le_bytes());
+        v.extend_from_slice(&0x10u16.to_le_bytes());
+        v.extend_from_slice(&4u16.to_le_bytes());
+        let finf = v.len() + 8;
+        let tglp = finf + 0x18 + 8;
+        let cwdh = tglp + 0x18 + 8;
+        let cmap = cwdh + 8 + 6 + 8;
+        let sheet = cmap + 0xC + 2 + 8;
+        let blk = |v: &mut Vec<u8>, tag: &[u8; 4], body: &[u8]| {
+            v.extend_from_slice(tag);
+            v.extend_from_slice(&((8 + body.len()) as u32).to_le_bytes());
+            v.extend_from_slice(body);
+        };
+        let mut f = vec![1, 20];
+        f.extend_from_slice(&1u16.to_le_bytes());
+        f.extend_from_slice(&[0, 4, 5, 1]);
+        f.extend_from_slice(&(tglp as u32).to_le_bytes());
+        f.extend_from_slice(&(cwdh as u32).to_le_bytes());
+        f.extend_from_slice(&(cmap as u32).to_le_bytes());
+        f.extend_from_slice(&[16, 15, 12, 0]);
+        blk(&mut v, b"FNIF", &f);
+        let mut g = vec![4, 4, 3, 5];
+        g.extend_from_slice(&32u32.to_le_bytes());
+        for x in [1u16, 5, 2, 2, 10, 10] {
+            g.extend_from_slice(&x.to_le_bytes());
+        }
+        g.extend_from_slice(&(sheet as u32).to_le_bytes());
+        blk(&mut v, b"PLGT", &g);
+        let mut w = vec![0, 0, 1, 0, 0, 0, 0, 0];
+        w[2..4].copy_from_slice(&1u16.to_le_bytes());
+        w.extend_from_slice(&[1, 2, 3, 4, 5, 6]);
+        blk(&mut v, b"HDWC", &w);
+        let mut m = Vec::new();
+        for x in [0x41u16, 0x42, 0, 0] {
+            m.extend_from_slice(&x.to_le_bytes());
+        }
+        m.extend_from_slice(&0u32.to_le_bytes());
+        m.extend_from_slice(&0u16.to_le_bytes());
+        blk(&mut v, b"PAMC", &m);
+        v.resize(sheet, 0);
+        v.extend((0..32u8).map(|i| i ^ 0x33));
+        let len = v.len() as u32;
+        v[8..12].copy_from_slice(&len.to_le_bytes());
+        let n = font_native(&v).unwrap();
+        assert_eq!(&n[0..4], b"NFNT");
+        assert_eq!([glyph_of(&n, 0x41), glyph_of(&n, 0x42), glyph_of(&n, 0x43)], [0, 1, NO_GLYPH]);
     }
 }
 

@@ -16,7 +16,7 @@
 #include "Game/Util/StringUtil.hpp"
 
 namespace {
-    const char cPictureBookChapterSuffix[] = "ABCDEFGHI";
+    const char cPictureBookChapterSuffix[] = "ABCDEFGHIJ";
 };  // namespace
 
 GameDataHolder::GameDataHolder(const UserFile* pUserFile)

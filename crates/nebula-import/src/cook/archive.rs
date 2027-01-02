@@ -6,8 +6,9 @@ use anyhow::{bail, Context, Result};
 /// "Yaz0" and "Yay0", as the file's first word.
 const YAZ0: u32 = 0x5961_7A30;
 const YAY0: u32 = 0x5961_7930;
-/// "RARC".
+/// "RARC" (big-endian) and "CRAR" (little-endian Switch).
 const RARC: u32 = 0x5241_5243;
+const CRAR: u32 = 0x4352_4152;
 
 fn be32(bytes: &[u8], at: usize) -> Result<u32> {
     Ok(u32::from_be_bytes(bytes.get(at..at + 4).context("a field past the data's end")?.try_into().unwrap()))
@@ -15,6 +16,16 @@ fn be32(bytes: &[u8], at: usize) -> Result<u32> {
 
 fn be16(bytes: &[u8], at: usize) -> Result<u16> {
     Ok(u16::from_be_bytes(bytes.get(at..at + 2).context("a field past the data's end")?.try_into().unwrap()))
+}
+
+fn u32_at(bytes: &[u8], at: usize, le: bool) -> Result<u32> {
+    let raw: [u8; 4] = bytes.get(at..at + 4).context("a field past the data's end")?.try_into().unwrap();
+    Ok(if le { u32::from_le_bytes(raw) } else { u32::from_be_bytes(raw) })
+}
+
+fn u16_at(bytes: &[u8], at: usize, le: bool) -> Result<u16> {
+    let raw: [u8; 2] = bytes.get(at..at + 2).context("a field past the data's end")?.try_into().unwrap();
+    Ok(if le { u16::from_le_bytes(raw) } else { u16::from_be_bytes(raw) })
 }
 
 pub fn is_compressed(bytes: &[u8]) -> bool {
@@ -107,7 +118,7 @@ fn copy_back(out: &mut Vec<u8>, distance: usize, length: usize, size: usize) -> 
 }
 
 pub fn is_archive(bytes: &[u8]) -> bool {
-    bytes.len() >= 0x40 && be32(bytes, 0).ok() == Some(RARC)
+    bytes.len() >= 0x40 && matches!(be32(bytes, 0), Ok(RARC) | Ok(CRAR))
 }
 
 const FLAG_FOLDER: u8 = 0x02;
@@ -122,18 +133,26 @@ pub struct Member {
 
 /// An archive's files, folder by folder as its directory lists them (a sub-folder's files where the folder is listed).
 pub fn members(bytes: &[u8]) -> Result<Vec<Member>> {
-    let data_start = be32(bytes, 0x0C)? as usize + 0x20;
-    let folders_at = be32(bytes, 0x24)? as usize + 0x20;
-    let folder_count = be32(bytes, 0x20)? as usize;
-    let entry_at = be32(bytes, 0x2C)? as usize + 0x20;
-    let entry_count = be32(bytes, 0x28)? as usize;
-    let strings_at = be32(bytes, 0x34)? as usize + 0x20;
-    if data_start > bytes.len() || entry_at + entry_count * 0x14 > data_start || folders_at + folder_count * 0x10 > data_start {
+    if !is_archive(bytes) {
+        bail!("not an archive");
+    }
+    let le = be32(bytes, 0)? == CRAR;
+    let base = if le { u32_at(bytes, 0x08, true)? as usize } else { 0x20 };
+    let data_start = u32_at(bytes, 0x0C, le)? as usize + base;
+    let folders_at = u32_at(bytes, 0x24, le)? as usize + base;
+    let folder_count = u32_at(bytes, 0x20, le)? as usize;
+    let entry_at = u32_at(bytes, 0x2C, le)? as usize + base;
+    let entry_count = u32_at(bytes, 0x28, le)? as usize;
+    let strings_at = u32_at(bytes, 0x34, le)? as usize + base;
+    if data_start > bytes.len()
+        || entry_at.checked_add(entry_count.saturating_mul(0x14)).is_none_or(|end| end > data_start)
+        || folders_at.checked_add(folder_count.saturating_mul(0x10)).is_none_or(|end| end > data_start)
+    {
         bail!("an archive whose tables overlap its data");
     }
     let mut out = Vec::new();
     if folder_count != 0 {
-        let layout = Layout { data_start, folders_at, folder_count, entry_at, entry_count, strings_at };
+        let layout = Layout { le, data_start, folders_at, folder_count, entry_at, entry_count, strings_at };
         let mut walked = Walked { folders: vec![false; folder_count], bytes: 0 };
         walk(bytes, &layout, 0, "", 0, &mut walked, &mut out)?;
     }
@@ -150,6 +169,7 @@ struct Walked {
 }
 
 struct Layout {
+    le: bool,
     data_start: usize,
     folders_at: usize,
     folder_count: usize,
@@ -163,27 +183,28 @@ fn walk(bytes: &[u8], layout: &Layout, folder: usize, prefix: &str, depth: usize
         bail!("an archive's folders do not form a tree");
     }
     let at = layout.folders_at + folder * 0x10;
-    let count = u16::from_be_bytes(bytes[at + 0x0A..at + 0x0C].try_into().unwrap()) as usize;
-    let first = be32(bytes, at + 0x0C)? as usize;
+    let count = u16_at(bytes, at + 0x0A, layout.le)? as usize;
+    let first = u32_at(bytes, at + 0x0C, layout.le)? as usize;
     if first + count > layout.entry_count {
         bail!("an archive folder lists past the file table");
     }
     for e in first..first + count {
         let at = layout.entry_at + e * 0x14;
-        let flags = bytes[at + 4];
-        let name_at = layout.strings_at + (be32(bytes, at + 4)? & 0x00FF_FFFF) as usize;
+        let w1 = u32_at(bytes, at + 4, layout.le)?;
+        let flags = (w1 >> 24) as u8;
+        let name_at = layout.strings_at + (w1 & 0x00FF_FFFF) as usize;
         let name_end = bytes.get(name_at..).and_then(|s| s.iter().position(|b| *b == 0)).context("an archive name without its end")?;
         let name = String::from_utf8_lossy(&bytes[name_at..name_at + name_end]).into_owned();
         if name == "." || name == ".." {
             continue;
         }
         let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
-        let offset = be32(bytes, at + 8)? as usize;
+        let offset = u32_at(bytes, at + 8, layout.le)? as usize;
         if flags & FLAG_FOLDER != 0 {
             walk(bytes, layout, offset, &path, depth + 1, walked, out)?;
             continue;
         }
-        let size = be32(bytes, at + 12)? as usize;
+        let size = u32_at(bytes, at + 12, layout.le)? as usize;
         let start = layout.data_start + offset;
         // Entries may share bytes: each copy is charged (M-158).
         super::budget::items(1)?;
@@ -289,5 +310,56 @@ pub(crate) mod tests {
         data.extend_from_slice(b"abc");
         data.extend_from_slice(&[(6 - 2) << 4, 2]);
         assert_eq!(expand(&data).unwrap(), b"abcabcabc");
+    }
+
+    fn small_crar_archive() -> Vec<u8> {
+        let names = b".\0..\0a.bin\0sub\0b.bin\0";
+        let (folders_at, entries_at, strings_at, data_at) = (0x40usize, 0x60usize, 0xECusize, 0x120usize);
+        let mut out = vec![0u8; data_at];
+        out[..4].copy_from_slice(b"CRAR");
+        let put_le = |buf: &mut [u8], at: usize, v: u32| buf[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        put_le(&mut out, 0x08, 0x20);
+        for (at, value) in [(0x0C, data_at - 0x20), (0x20, 2), (0x24, folders_at - 0x20), (0x28, 7), (0x2C, entries_at - 0x20), (0x34, strings_at - 0x20)] {
+            put_le(&mut out, at, value as u32);
+        }
+        out[folders_at + 0x0A..folders_at + 0x0C].copy_from_slice(&4u16.to_le_bytes());
+        out[folders_at + 0x10 + 0x0A..folders_at + 0x10 + 0x0C].copy_from_slice(&3u16.to_le_bytes());
+        put_le(&mut out, folders_at + 0x10 + 0x0C, 4);
+        let entries: [(u32, u32, u32, u32); 7] = [(0x01, 5, 16, 2), (0x02, 11, 1, 0), (0x02, 0, 0, 0), (0x02, 2, 0, 0), (0x01, 15, 0, 3), (0x02, 0, 1, 0), (0x02, 2, 0, 0)];
+        for (i, (flags, name, offset, size)) in entries.into_iter().enumerate() {
+            let at = entries_at + i * 0x14;
+            put_le(&mut out, at + 4, flags << 24 | name);
+            put_le(&mut out, at + 8, offset);
+            put_le(&mut out, at + 12, size);
+        }
+        out[strings_at..strings_at + names.len()].copy_from_slice(names);
+        out.extend_from_slice(b"bbb");
+        out.resize(data_at + 16, 0);
+        out.extend_from_slice(b"aa");
+        out
+    }
+
+    #[test]
+    fn crar_members_match_rarc_layout() {
+        let raw = small_crar_archive();
+        assert!(is_archive(&raw));
+        let found = members(&raw).unwrap();
+        let listed: Vec<(&str, usize, &[u8])> = found.iter().map(|m| (m.path.as_str(), m.offset, m.bytes.as_slice())).collect();
+        assert_eq!(listed, [("a.bin", 16, &b"aa"[..]), ("sub/b.bin", 0, &b"bbb"[..])]);
+    }
+
+    #[test]
+    fn switch_romfs_crar_archives_expand_when_present() {
+        let romfs = std::path::Path::new(r"C:\Users\User\Downloads\Super Mario Galaxy (XCI)\romfs");
+        if !romfs.exists() {
+            return;
+        }
+        for rel in ["LayoutData/PictureBookChapter10.arc", "LayoutData/PictureBook.arc", "LayoutData/PictureBookButtons.arc"] {
+            let compressed = std::fs::read(romfs.join(rel)).unwrap();
+            let expanded = expand(&compressed).unwrap();
+            assert!(is_archive(&expanded), "{rel}");
+            let m = members(&expanded).unwrap();
+            assert!(!m.is_empty(), "{rel}");
+        }
     }
 }

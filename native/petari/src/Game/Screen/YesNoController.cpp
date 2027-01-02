@@ -1,4 +1,5 @@
 #include "Game/Screen/YesNoController.hpp"
+#include "Game/System/NebulaCutsceneSkip.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Screen/ButtonPaneController.hpp"
 #include "Game/Util/EffectUtil.hpp"
@@ -138,6 +139,11 @@ void YesNoController::exeSelecting() {
 
     if (!mButtonNoPaneCtrl->isPointing()) {
         deleteEffectIfExist("LeftText");
+    }
+
+    // The answer is the player's: a cutscene fast-forward stops here, and the A it pressed does not choose.
+    if (NebulaCutsceneSkip::interruptForChoice()) {
+        return;
     }
 
     if (trySelect()) {

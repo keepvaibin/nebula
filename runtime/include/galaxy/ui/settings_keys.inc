@@ -183,6 +183,7 @@ SETTING_RUNTIME(HudShape, hud.shape, "hud_shape", Named(kHudShapeNames), Display
 SETTING_RUNTIME(HudScale, hud.scale, "hud_scale", Whole(70u, 160u, 10u), Display, HudScale, Now, "-yy", "HUD size", "")
 SETTING_RUNTIME(HudMargin, hud.margin, "hud_margin", Whole(0u, 15u, 1u), Display, HudMargin, Now, "-yy", "HUD margin", "")
 SETTING_RUNTIME(BatterySign, hud.battery, "battery_sign", Named(kBatterySignNames), Display, BatterySign, Now, "-yy", "Controller battery", "a controller that reports its battery")
+SETTING_RUNTIME(NoCutsceneLetterbox, access.no_cutscene_letterbox, "no_cutscene_letterbox", Bool(), Display, NoCutsceneLetterbox, Now, "-yy", "Cutscene letterbox", "")
 SETTING_RUNTIME(ColourFilter, access.colour_filter, "colour_filter", Named(kColourFilterNames), Accessibility, ColourFilter, Now, "-yy", "Colour filter", "")
 SETTING_RUNTIME(ColourStrength, access.colour_strength, "colour_strength", Whole(0u, 100u, 10u), Accessibility, ColourStrength, Now, "-yy", "Filter strength", "a colour filter on")
 SETTING_RUNTIME(CometBadges, access.comet_badges, "comet_badges", Bool(), Accessibility, CometBadges, Now, "-yy", "Comet shapes", "")
@@ -196,6 +197,7 @@ SETTING_RUNTIME(SpeakerNames, access.speaker_names, "speaker_names", Bool(), Acc
 SETTING_RUNTIME(ToggleCrouch, access.toggle_crouch, "toggle_crouch", Bool(), Accessibility, ToggleCrouch, Now, "-yy", "Crouch", "")
 SETTING_RUNTIME(HoldToSpin, access.hold_to_spin, "hold_to_spin", Bool(), Accessibility, HoldToSpin, Now, "-yy", "Spin while held", "")
 SETTING_RUNTIME(EarlySpin, access.early_spin, "early_spin", Bool(), Accessibility, EarlySpin, Now, "-yy", "Spin help", "")
+SETTING_RUNTIME(AssistMode, access.assist_mode, "assist_mode", Bool(), Accessibility, AssistMode, Now, "-yy", "Assist mode", "")
 SETTING_RUNTIME(MonoAudio, access.mono_audio, "mono_audio", Bool(), Accessibility, MonoAudio, Now, "-yy", "Mono sound", "")
 
 // Written by the game for itself: which defaults the bindings below were saved over.

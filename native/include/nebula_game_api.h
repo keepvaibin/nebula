@@ -535,6 +535,9 @@ enum {
     /* 1: draw no further than the console did (the DRAW DISTANCE setting's Original, without ray tracing): an actor past
        its distance is not kept drawn, nothing is flagged NEBULA_ITEM_FAR. Read once a step (ClippingJudge::movement). */
     NEBULA_OPTION_CONSOLE_DISTANCE,
+    /* A replacement movie's picture size when one is playing (high 16 bits width, low 16 bits height), or 0 when
+       playing the disc's own cooked THP (MoviePlayerSimple::draw). */
+    NEBULA_OPTION_MOVIE_ASPECT,
 };
 
 /* NEBULA_OPTION_HUD's shapes: the corner displays at the picture's edges, or as far apart as on a 16:9 or 21:9 picture. */
@@ -551,6 +554,8 @@ enum {
     NEBULA_AID_CLEAR_POINTER = 1u << 6, /* the star pointer in two plain colours with a thick edge */
     NEBULA_AID_REDUCE_MOTION = 1u << 7, /* Nebula's menus fade in and out and turn pages at once: nothing slides or drops */
     NEBULA_AID_HIGH_CONTRAST = 1u << 8, /* Nebula's menus in darker inks: every text at least 7:1 (WCAG AAA) */
+    NEBULA_AID_NO_CUTSCENE_LETTERBOX = 1u << 9, /* hides the top and bottom black bars during in-engine cutscenes (CinemaFrame) */
+    NEBULA_AID_ASSIST_MODE = 1u << 10,          /* Switch-style Assist Mode: 6 max health and standing health regeneration */
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */

@@ -32,6 +32,8 @@ struct PlayOptions {
     bool mClearPointer = false;
     bool mReduceMotion = false;
     bool mHighContrast = false;
+    bool mNoCutsceneLetterbox = false;
+    bool mAssistMode = false;
 };
 
 namespace PlayOptionsOf {
@@ -83,5 +85,7 @@ namespace PlayOptionsOf {
         pOut->mClearPointer = (bits & NEBULA_AID_CLEAR_POINTER) != 0u;
         pOut->mReduceMotion = (bits & NEBULA_AID_REDUCE_MOTION) != 0u;
         pOut->mHighContrast = (bits & NEBULA_AID_HIGH_CONTRAST) != 0u;
+        pOut->mNoCutsceneLetterbox = (bits & NEBULA_AID_NO_CUTSCENE_LETTERBOX) != 0u;
+        pOut->mAssistMode = (bits & NEBULA_AID_ASSIST_MODE) != 0u;
     }
 }  // namespace PlayOptionsOf

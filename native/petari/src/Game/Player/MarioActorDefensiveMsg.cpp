@@ -15,6 +15,9 @@
 #include "Game/Util/StringUtil.hpp"
 
 bool MarioActor::receiveMsgEnemyAttack(u32 msg, HitSensor* pSender, HitSensor* pReceiver) {
+    if (mAssistBubbleTimer > 0) {
+        return false;
+    }
     bool carrying = getCarrySensor() != nullptr;
     if (mPlayerMode == PlayerMode_Teresa) {
         if (msg == ACTMES_ENEMY_ATTACK_HEATBEAM) {
@@ -252,6 +255,9 @@ bool MarioActor::tryVectorAttackMsg(u32 msg, const Vec3f& rVec) {
 }
 
 bool MarioActor::receiveMsgPush(HitSensor* pSender, HitSensor* pReceiver) {
+    if (mAssistBubbleTimer > 0) {
+        return false;
+    }
     mMario->resetSleepTimer();
     if (pSender == mTakenSensor) {
         return false;
@@ -532,6 +538,9 @@ bool MarioActor::receiveOtherMsg(u32 msg, HitSensor* pSender, HitSensor* pReceiv
 }
 
 bool MarioActor::receiveMsgTaken(HitSensor* pSender, HitSensor* pReceiver) {
+    if (mAssistBubbleTimer > 0) {
+        return false;
+    }
     if (mInRush) {
         return false;
     }

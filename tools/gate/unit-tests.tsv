@@ -333,8 +333,10 @@ unit/windows	galaxy_work_cpu_tests
 unit/windows	galaxy_worker_pool_tests
 unit/windows	galaxy_world_lights_tests
 unit/windows	galaxy_xr_bridge_tests
+unit/game	native_action_guide_tests
 unit/game	native_alias_names_tests
 unit/game	native_arena_tests
+unit/game	native_assist_mode_tests
 unit/game	native_benchmark_summary_tests
 unit/game	native_binder_plain_tests
 unit/game	native_binder_tests
@@ -349,6 +351,7 @@ unit/game	native_come_back_rules_self_test
 unit/game	native_cpu_level_tests
 unit/game	native_cut_hold_tests
 unit/game	native_cutscene_skip_bound_tests
+unit/game	native_cutscene_skip_hold_tests
 unit/game	native_display_shape_tests
 unit/game	native_drawn_parts_tests
 unit/game	native_view_clipping_tests
@@ -394,12 +397,14 @@ unit/game	native_name_match_tests
 unit/game	native_name_text_tests
 unit/game	native_oblique_clip_tests
 unit/game	native_once_tests
+unit/game	native_ost_table_tests
 unit/game	native_outline_font_tests
 unit/game	native_panel_fit_tests
 unit/game	native_panel_keys_tests
 unit/game	native_particle_motion_tests
 unit/game	native_particle_shape_tests
 unit/game	native_particle_substance_tests
+unit/game	native_picture_book_ch10_tests
 unit/game	native_picture_choice_tests
 unit/game	native_play_aids_tests
 unit/game	native_pointer_trail_tests

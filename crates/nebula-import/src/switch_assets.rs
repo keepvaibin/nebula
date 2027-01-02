@@ -19,6 +19,42 @@ const TABLE: &str = include_str!("../data/switch_textures.tsv");
 const SETS: [&str; 5] = ["MarioGalaxy", "MarioGalaxy_Sub", "MarioGalaxy_en-US", "MarioGalaxy_es-419", "MarioGalaxy_es"];
 const ONDEMAND: &str = "ondemand_texture_replace/MarioGalaxy";
 const MOVIES: &str = "video_replace/MarioGalaxy/MovieData";
+const BASE_LANGUAGES: [&str; 11] = [
+    "EuDutch",
+    "EuEnglish",
+    "EuFrench",
+    "EuGerman",
+    "EuItalian",
+    "EuSpanish",
+    "JpJapanese",
+    "KrKorean",
+    "UsEnglish",
+    "UsFrench",
+    "UsSpanish",
+];
+const EXTRA_LANGUAGES: [(&str, &str); 3] = [
+    ("AsTradChinese", "TwTradChinese"),
+    ("CnSimpChinese", "CnSimpChinese"),
+    ("UsPortuguese", "UsPortuguese"),
+];
+/// Switch-exclusive UI & Storybook layout archives under `romfs/LayoutData/`.
+const SWITCH_LAYOUTS: [&str; 15] = [
+    "ActionGuide.arc",
+    "ActionGuideItem.arc",
+    "AssistNotification.arc",
+    "ButtonStorybook.arc",
+    "Help.arc",
+    "HelpActionGuide.arc",
+    "HelpActionGuideList.arc",
+    "OpenSoundtrack.arc",
+    "PictureBook.arc",
+    "PictureBookButton.arc",
+    "PictureBookButtons.arc",
+    "PictureBookChapter10.arc",
+    "Soundtrack.arc",
+    "SoundtrackItem.arc",
+    "SoundtrackMenu.arc",
+];
 /// Larger than any picture or index of the dump; a file past it is not one.
 const PICTURE_LIMIT: u32 = 128 << 20;
 const INDEX_LIMIT: u64 = 16 << 20;
@@ -93,6 +129,14 @@ pub struct Dump {
     pictures: BTreeMap<u64, BTreeMap<u8, Place>>,
     /// The cutscenes, by name.
     pub movies: Vec<PathBuf>,
+    /// Official 2-disc soundtrack `.ast` files from `romfs/OST/` (2025 Switch release).
+    pub ost_tracks: Vec<PathBuf>,
+    /// Switch-exclusive language archives (`(relative_path_under_romfs, source_path)`).
+    pub extra_language_files: Vec<(PathBuf, PathBuf)>,
+    /// Base/Wii Switch language `MessageData/Message.arc` overlays (`(<lang>/Message.arc, source_path)`).
+    pub switch_message_files: Vec<(PathBuf, PathBuf)>,
+    /// Switch-exclusive layout archives (`PictureBookChapter10.arc`, Soundtrack, Assist, Action Guide).
+    pub switch_layouts: Vec<PathBuf>,
 }
 
 /// What a conversion made.
@@ -192,7 +236,53 @@ impl Dump {
             p.is_file() && p.extension().is_some_and(|e| e == "webm") && p.file_stem().and_then(|s| s.to_str()).is_some_and(plain)
         });
         movies.sort();
-        Ok(Dump { data, pictures, movies })
+        let mut ost_tracks = Vec::new();
+        let mut extra_language_files = Vec::new();
+        let mut switch_message_files = Vec::new();
+        let mut switch_layouts = Vec::new();
+        if let Some(romfs) = data.parent() {
+            for entry in fs::read_dir(romfs.join("OST")).into_iter().flatten().flatten() {
+                let p = entry.path();
+                let plain = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
+                if p.is_file() && p.extension().is_some_and(|e| e == "ast") && p.file_stem().and_then(|s| s.to_str()).is_some_and(plain) {
+                    ost_tracks.push(p);
+                }
+            }
+            ost_tracks.sort();
+
+            for lang_pair in EXTRA_LANGUAGES {
+                let (src_lang, dst_lang) = lang_pair;
+                for sub in ["LayoutData", "MessageData"] {
+                    let dir = romfs.join(src_lang).join(sub);
+                    for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                        let p = entry.path();
+                        if p.is_file() && p.extension().is_some_and(|e| e == "arc") {
+                            if let Some(name) = p.file_name() {
+                                extra_language_files.push((PathBuf::from(dst_lang).join(sub).join(name), p));
+                            }
+                        }
+                    }
+                }
+            }
+            extra_language_files.sort_by(|a, b| a.0.cmp(&b.0));
+
+            for lang in BASE_LANGUAGES {
+                let msg = romfs.join(lang).join("MessageData").join("Message.arc");
+                if msg.is_file() {
+                    switch_message_files.push((PathBuf::from(lang).join("Message.arc"), msg));
+                }
+            }
+            switch_message_files.sort_by(|a, b| a.0.cmp(&b.0));
+
+            let layout_dir = romfs.join("LayoutData");
+            for name in SWITCH_LAYOUTS {
+                let p = layout_dir.join(name);
+                if p.is_file() {
+                    switch_layouts.push(p);
+                }
+            }
+        }
+        Ok(Dump { data, pictures, movies, ost_tracks, extra_language_files, switch_message_files, switch_layouts })
     }
 
     /// The `data` folder it was read from.
@@ -209,6 +299,22 @@ impl Dump {
 
     pub fn movie_bytes(&self) -> u64 {
         self.movies.iter().filter_map(|p| fs::metadata(p).ok()).map(|m| m.len()).sum()
+    }
+
+    pub fn ost_bytes(&self) -> u64 {
+        self.ost_tracks.iter().filter_map(|p| fs::metadata(p).ok()).map(|m| m.len()).sum()
+    }
+
+    pub fn extra_language_bytes(&self) -> u64 {
+        self.extra_language_files.iter().filter_map(|(_, p)| fs::metadata(p).ok()).map(|m| m.len()).sum()
+    }
+
+    pub fn switch_message_bytes(&self) -> u64 {
+        self.switch_message_files.iter().filter_map(|(_, p)| fs::metadata(p).ok()).map(|m| m.len()).sum()
+    }
+
+    pub fn switch_layout_bytes(&self) -> u64 {
+        self.switch_layouts.iter().filter_map(|p| fs::metadata(p).ok()).map(|m| m.len()).sum()
     }
 
     /// Writes the matched pictures into `folder` (made when it is not there). `progress` is given the bytes read so far
@@ -440,5 +546,54 @@ mod tests {
             fs::write(&index, bad).unwrap();
             assert!(Dump::open(root.path()).unwrap_err().to_string().contains("damaged"));
         }
+    }
+
+    #[test]
+    fn ost_tracks_and_extra_languages_are_discovered() {
+        let root = tempfile::tempdir().unwrap();
+        let data = dump(root.path());
+        let romfs = data.parent().unwrap();
+        fs::create_dir_all(romfs.join("OST")).unwrap();
+        fs::write(romfs.join("OST/01_SMG_CD1_l.ast"), b"ast-left").unwrap();
+        fs::write(romfs.join("OST/01_SMG_CD1_r.ast"), b"ast-right").unwrap();
+        fs::write(romfs.join("OST/bad name.ast"), b"ignored").unwrap();
+        fs::create_dir_all(romfs.join("UsPortuguese/MessageData")).unwrap();
+        fs::write(romfs.join("UsPortuguese/MessageData/Message.arc"), b"arc-pt").unwrap();
+        fs::create_dir_all(romfs.join("CnSimpChinese/LayoutData")).unwrap();
+        fs::write(romfs.join("CnSimpChinese/LayoutData/Font.arc"), b"arc-zh").unwrap();
+
+        let opened = Dump::open(root.path()).unwrap();
+        assert_eq!(
+            opened.ost_tracks.iter().map(|p| p.file_name().unwrap().to_str().unwrap()).collect::<Vec<_>>(),
+            ["01_SMG_CD1_l.ast", "01_SMG_CD1_r.ast"]
+        );
+        assert_eq!(opened.ost_bytes(), 17);
+        assert_eq!(opened.extra_language_files.len(), 2);
+        assert_eq!(opened.extra_language_bytes(), 12);
+    }
+
+    #[test]
+    fn switch_layouts_and_base_switch_messages_are_discovered() {
+        assert_eq!(SWITCH_LAYOUTS.len(), 15);
+        let root = tempfile::tempdir().unwrap();
+        let data = dump(root.path());
+        let romfs = data.parent().unwrap();
+        fs::create_dir_all(romfs.join("LayoutData")).unwrap();
+        for name in SWITCH_LAYOUTS {
+            fs::write(romfs.join("LayoutData").join(name), b"arc").unwrap();
+        }
+        for lang in BASE_LANGUAGES {
+            fs::create_dir_all(romfs.join(lang).join("MessageData")).unwrap();
+            fs::write(romfs.join(lang).join("MessageData/Message.arc"), b"msg").unwrap();
+        }
+        fs::create_dir_all(romfs.join("UsPortuguese/MessageData")).unwrap();
+        fs::write(romfs.join("UsPortuguese/MessageData/Message.arc"), b"pt-msg").unwrap();
+
+        let opened = Dump::open(root.path()).unwrap();
+        assert_eq!(opened.switch_layouts.len(), 15);
+        assert_eq!(opened.switch_layout_bytes(), 45);
+        assert_eq!(opened.switch_message_files.len(), 11);
+        assert_eq!(opened.switch_message_bytes(), 33);
+        assert_eq!(opened.extra_language_files.len(), 1);
     }
 }

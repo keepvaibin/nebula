@@ -103,6 +103,7 @@ void MarioAnimator::stopWaitAnimation() {
 
 bool MarioWait::checkStart() {
     if (mActor->mInDemo) {
+        mActor->resetAssistRegen();
         mTimer = 0;
         return false;
     }
@@ -113,6 +114,7 @@ bool MarioWait::checkStart() {
 
     bool damaged = mActor->isHidden();
     if (damaged) {
+        mActor->resetAssistRegen();
         mTimer = 0;
         return false;
     }
@@ -178,9 +180,14 @@ bool MarioWait::checkStart() {
     }
 
     if (cancel) {
+        if (!getPlayer()->isStatusActive(MarioStatus_Swim)) {
+            mActor->resetAssistRegen();
+        }
         mTimer = 0;
         return false;
     }
+
+    mActor->updateAssistRegen(true);
 
     if (mTimer == 1800) {
         if (MR::getAreaObj("NonSleepCube", getTrans()) != nullptr) {
@@ -212,6 +219,7 @@ bool MarioWait::start() {
 
 bool MarioWait::update() {
     if (getStickP() != 0.0f || checkLvlA() || checkLvlZ() || mActor->isRequestJump2P()) {
+        mActor->resetAssistRegen();
         stopAnimation(nullptr);
         getPlayer()->mainMove();
         return false;
@@ -239,9 +247,12 @@ bool MarioWait::update() {
     }
 
     if (cancel) {
+        mActor->resetAssistRegen();
         stopAnimation(nullptr);
         return false;
     }
+
+    mActor->updateAssistRegen(!getPlayer()->isDamaging());
 
     mTimer++;
     switch (mKind) {
@@ -276,6 +287,7 @@ bool MarioWait::update() {
 }
 
 bool MarioWait::close() {
+    mActor->resetAssistRegen();
     stopSound("声あくび", 0);
     stopSound("声いびき１", 0);
     stopSound("声いびき２", 0);

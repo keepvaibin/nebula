@@ -143,12 +143,14 @@ struct AccessSettings {
     unsigned screen_shake = 100u;      // percent of the game's own; 0 none
     bool reduce_motion = false;        // Nebula's menus fade in and out and turn pages at once, nothing slides
     bool high_contrast = false;        // Nebula's menus in darker inks, every text at least 7:1
+    bool no_cutscene_letterbox = false; // hides the top and bottom black bars during in-engine cutscenes
     unsigned subtitle_scale = 100u;    // the dialogue's and captions' letters, percent (80 to 180)
     unsigned subtitle_backing = 0u;    // a dark plate behind them, percent
     bool speaker_names = false;        // who speaks, above what they say
     bool toggle_crouch = false;        // a press crouches, the next one stands up
     bool hold_to_spin = false;         // the spin goes on as long as its button is held
     bool early_spin = false;           // a spin asked for a moment too early is kept until it can start
+    bool assist_mode = false;          // Switch-style Assist Mode: 6 max health and standing health regeneration
     bool mono_audio = false;           // both sides play the same sum
 
     friend bool operator==(const AccessSettings&, const AccessSettings&) = default;

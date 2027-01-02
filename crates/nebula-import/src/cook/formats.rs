@@ -23,6 +23,14 @@ fn be16(bytes: &[u8], at: usize) -> Result<u16> {
     Ok(u16::from_be_bytes(bytes.get(at..at + 2).context("a field past the file's end")?.try_into().unwrap()))
 }
 
+fn le32(bytes: &[u8], at: usize) -> Result<u32> {
+    Ok(u32::from_le_bytes(bytes.get(at..at + 4).context("a field past the file's end")?.try_into().unwrap()))
+}
+
+fn le16(bytes: &[u8], at: usize) -> Result<u16> {
+    Ok(u16::from_le_bytes(bytes.get(at..at + 2).context("a field past the file's end")?.try_into().unwrap()))
+}
+
 fn put32(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_be_bytes());
 }
@@ -260,11 +268,18 @@ const TEXTURE_INFO_MAGIC: u32 = 0x4954_424E; // NBTI
 /// them; `image_at` from the info to its record), then the records. Its images are named `name` (its file's stem), or
 /// `<name>/<i>` when it holds several. Every offset the source holds is checked.
 pub fn tpl(bytes: &[u8], name: &str, stats: &mut Stats) -> Result<Vec<u8>> {
-    if be32(bytes, 0)? != 2_142_000 {
+    let magic = be32(bytes, 0)?;
+    let le = if magic == 2_142_000 {
+        false
+    } else if magic == 2_142_000u32.swap_bytes() {
+        true
+    } else {
         bail!("not a texture palette file");
-    }
-    let count = be32(bytes, 4)? as usize;
-    let table = be32(bytes, 8)? as usize;
+    };
+    let r32 = |b: &[u8], at: usize| if le { le32(b, at) } else { be32(b, at) };
+    let r16 = |b: &[u8], at: usize| if le { le16(b, at) } else { be16(b, at) };
+    let count = r32(bytes, 4)? as usize;
+    let table = r32(bytes, 8)? as usize;
     if count == 0 || count > 1024 {
         bail!("a texture palette file of {count} images");
     }
@@ -274,14 +289,14 @@ pub fn tpl(bytes: &[u8], name: &str, stats: &mut Stats) -> Result<Vec<u8>> {
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
     pad32(&mut out);
     for i in 0..count {
-        let header = be32(bytes, table + i * 8)? as usize;
-        let palette_header = be32(bytes, table + i * 8 + 4)? as usize;
+        let header = r32(bytes, table + i * 8)? as usize;
+        let palette_header = r32(bytes, table + i * 8 + 4)? as usize;
         let h = bytes.get(header..header + TPL_IMAGE).context("a TPL image header past the file's end")?;
-        let height = be16(h, 0)? as u32;
-        let width = be16(h, 2)? as u32;
-        let code = be32(h, 4)?;
+        let height = r16(h, 0)? as u32;
+        let width = r16(h, 2)? as u32;
+        let code = r32(h, 4)?;
         let format = Format::from_code(code).with_context(|| format!("texture format {code:#x}"))?;
-        let data_at = be32(h, 8)? as usize;
+        let data_at = r32(h, 8)? as usize;
         let levels = u32::from(h[34]) + 1;
         if width == 0 || height == 0 {
             bail!("a TPL image of {width} x {height}");
@@ -290,13 +305,16 @@ pub fn tpl(bytes: &[u8], name: &str, stats: &mut Stats) -> Result<Vec<u8>> {
             if palette_header == 0 {
                 bail!("a colour-indexed TPL image without a palette");
             }
-            let entries = be16(bytes, palette_header)? as usize;
-            let palette_format = PaletteFormat::from_code(be32(bytes, palette_header + 4)?).context("a palette format")?;
-            let at = be32(bytes, palette_header + 8)? as usize;
-            Some((bytes.get(at..at + entries * 2).context("a TPL palette")?, palette_format))
+            let entries = r16(bytes, palette_header)? as usize;
+            let palette_format = PaletteFormat::from_code(r32(bytes, palette_header + 4)?).context("a palette format")?;
+            let at = r32(bytes, palette_header + 8)? as usize;
+            let pal_end = at.checked_add(entries * 2).context("a TPL palette")?;
+            let raw = bytes.get(at..pal_end).context("a TPL palette")?;
+            Some((raw, palette_format))
         } else {
             None
         };
+        // Switch LE TPL only byte-swaps the TPL headers; GX tile texel and palette payloads remain big-endian.
         let data = bytes.get(data_at..).context("a TPL image past the file's end")?;
         let image = Image { format, width, height, levels, data, palette };
         stats.note(&image);
@@ -310,11 +328,11 @@ pub fn tpl(bytes: &[u8], name: &str, stats: &mut Stats) -> Result<Vec<u8>> {
             words.extend_from_slice(&w.to_le_bytes());
         }
         // LOD range and bias: the source's levels as floats, its bias a float already.
-        for v in [f32::from(h[33]), f32::from(h[34]), f32::from_bits(be32(h, 0x1C)?)] {
+        for v in [f32::from(h[33]), f32::from(h[34]), f32::from_bits(r32(h, 0x1C)?)] {
             words.extend_from_slice(&v.to_le_bytes());
         }
         let shown = if format.indexed() { RGBA8 } else { code as u8 };
-        words.extend_from_slice(&[shown, 0, be32(h, 0x0C)? as u8, be32(h, 0x10)? as u8, u8::from(levels > 1), 1, be32(h, 0x14)? as u8, be32(h, 0x18)? as u8]);
+        words.extend_from_slice(&[shown, 0, r32(h, 0x0C)? as u8, r32(h, 0x10)? as u8, u8::from(levels > 1), 1, r32(h, 0x14)? as u8, r32(h, 0x18)? as u8]);
         words.resize(TEXTURE_INFO, 0);
         out[info..info + TEXTURE_INFO].copy_from_slice(&words);
         out.extend_from_slice(&record);
@@ -445,9 +463,139 @@ fn characters_on(bytes: &[u8], glyphs: std::ops::Range<usize>) -> Result<usize> 
     Ok(count)
 }
 
-/// A BRFNT font: the file as it is, with the TGLP block's sheets as records after its last block (font_sheets). A sheet
-/// kept as an image is named `<name>/<sheet>` (`name`: the file's stem); one made into distance fields has no name.
+/// Normalizes a Switch little-endian `TNFR\xff\xfe` font into big-endian `RFNT\xfe\xff` so the shared BRFNT sheet cooker
+/// and `native_data::font_native` consume both identically.
+fn tnfr_to_rfnt(bytes: &[u8]) -> Result<Vec<u8>> {
+    if bytes.len() < 0x10 || bytes.get(0..6) != Some(b"TNFR\xff\xfe") {
+        bail!("not a Switch TNFR font");
+    }
+    let header_size = le16(bytes, 0x0C)? as usize;
+    let blocks = le16(bytes, 0x0E)? as usize;
+    if header_size < 0x10 || header_size > bytes.len() {
+        bail!("{DAMAGED_FONT}");
+    }
+    let mut out = bytes.to_vec();
+    out[0..4].copy_from_slice(b"RFNT");
+    out[4..6].copy_from_slice(&[0xFE, 0xFF]);
+    put16(&mut out, 0x06, le16(bytes, 0x06)?);
+    put32(&mut out, 0x08, le32(bytes, 0x08)?);
+    put16(&mut out, 0x0C, header_size as u16);
+    put16(&mut out, 0x0E, blocks as u16);
+    let mut at = header_size;
+    for n in 0..blocks {
+        let tag: [u8; 4] = bytes.get(at..at + 4).context("a font block past the file's end")?.try_into().unwrap();
+        let size = le32(bytes, at + 4)? as usize;
+        let next = next_block(at, size, n + 1 < blocks).context(DAMAGED_FONT)?;
+        let block_end = at.saturating_add(size).min(bytes.len());
+        out[at..at + 4].copy_from_slice(&[tag[3], tag[2], tag[1], tag[0]]);
+        put32(&mut out, at + 4, size as u32);
+        let info = at + 8;
+        match &tag {
+            b"FNIF" => {
+                if info + 0x18 > block_end {
+                    bail!("a TNFR FINF block past its end");
+                }
+                put16(&mut out, info + 2, le16(bytes, info + 2)?);
+                put32(&mut out, info + 8, le32(bytes, info + 8)?);
+                put32(&mut out, info + 12, le32(bytes, info + 12)?);
+                put32(&mut out, info + 16, le32(bytes, info + 16)?);
+            }
+            b"PLGT" => {
+                if info + 0x18 > block_end {
+                    bail!("a TNFR TGLP block past its end");
+                }
+                let sheet_size = le32(bytes, info + 4)?;
+                let sheets = le16(bytes, info + 8)?;
+                let code = le16(bytes, info + 10)?;
+                let image_at = le32(bytes, info + 20)?;
+                put32(&mut out, info + 4, sheet_size);
+                put16(&mut out, info + 8, sheets);
+                put16(&mut out, info + 10, code);
+                put16(&mut out, info + 12, le16(bytes, info + 12)?);
+                put16(&mut out, info + 14, le16(bytes, info + 14)?);
+                put16(&mut out, info + 16, le16(bytes, info + 16)?);
+                put16(&mut out, info + 18, le16(bytes, info + 18)?);
+                put32(&mut out, info + 20, image_at);
+                if matches!(Format::from_code(u32::from(code)), Some(Format::Ia8 | Format::Rgb565 | Format::Rgb5a3 | Format::C14x2)) {
+                    let start = image_at as usize;
+                    if let Some(slice) = out.get_mut(start..) {
+                        let span = usize::from(sheets).saturating_mul(sheet_size as usize).min(slice.len());
+                        for word in slice[..span].chunks_exact_mut(2) {
+                            word.swap(0, 1);
+                        }
+                    }
+                }
+            }
+            b"HDWC" => {
+                if info + 8 > block_end {
+                    bail!("a TNFR CWDH block past its end");
+                }
+                put16(&mut out, info, le16(bytes, info)?);
+                put16(&mut out, info + 2, le16(bytes, info + 2)?);
+                put32(&mut out, info + 4, le32(bytes, info + 4)?);
+            }
+            b"PAMC" => {
+                if info + 0x0C > block_end {
+                    bail!("a TNFR CMAP block past its end");
+                }
+                let first = le16(bytes, info)?;
+                let last = le16(bytes, info + 2)?;
+                let method = le16(bytes, info + 4)?;
+                let reserved = le16(bytes, info + 6)?;
+                let next_map = le32(bytes, info + 8)?;
+                put16(&mut out, info, first);
+                put16(&mut out, info + 2, last);
+                put16(&mut out, info + 4, method);
+                put16(&mut out, info + 6, reserved);
+                put32(&mut out, info + 8, next_map);
+                let entries = info + 0x0C;
+                match method {
+                    0 => {
+                        if entries + 2 > block_end {
+                            bail!("a TNFR CMAP method 0 entry past its block");
+                        }
+                        put16(&mut out, entries, le16(bytes, entries)?);
+                    }
+                    1 => {
+                        let span = last.checked_sub(first).context("a TNFR CMAP with inverted range")?;
+                        let count = usize::from(span) + 1;
+                        let end = entries.checked_add(count * 2).filter(|&e| e <= block_end).context("a TNFR CMAP method 1 table past its block")?;
+                        for p in (entries..end).step_by(2) {
+                            put16(&mut out, p, le16(bytes, p)?);
+                        }
+                    }
+                    _ => {
+                        if entries + 2 > block_end {
+                            bail!("a TNFR CMAP method 2 count past its block");
+                        }
+                        let count = le16(bytes, entries)? as usize;
+                        put16(&mut out, entries, count as u16);
+                        let end = entries
+                            .checked_add(2 + count.saturating_mul(4))
+                            .filter(|&e| e <= block_end)
+                            .context("a TNFR CMAP method 2 table past its block")?;
+                        for p in (entries + 2..end).step_by(4) {
+                            put16(&mut out, p, le16(bytes, p)?);
+                            put16(&mut out, p + 2, le16(bytes, p + 2)?);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        at = next;
+    }
+    Ok(out)
+}
+
+/// A BRFNT or Switch TNFR font: the file as it is (TNFR normalized to BE RFNT), with the TGLP block's sheets as records
+/// after its last block (font_sheets). A sheet kept as an image is named `<name>/<sheet>` (`name`: the file's stem);
+/// one made into distance fields has no name.
 pub fn font(bytes: &[u8], name: &str, stats: &mut Stats) -> Result<Vec<u8>> {
+    if bytes.starts_with(b"TNFR") {
+        let normalized = tnfr_to_rfnt(bytes)?;
+        return font(&normalized, name, stats);
+    }
     let header_size = be16(bytes, 0x0C)? as usize;
     let blocks = be16(bytes, 0x0E)? as usize;
     let mut out = bytes.to_vec();
@@ -665,6 +813,146 @@ mod tests {
         h
     }
 
+    /// A Switch little-endian TPL of one 8 x 8 image in `format`.
+    fn switch_tpl(format: Format, bias: f32) -> Vec<u8> {
+        let mut b = Vec::new();
+        for w in [2_142_000u32, 1, 12, 0x20, 0] {
+            b.extend_from_slice(&w.to_le_bytes());
+        }
+        b.resize(0x20, 0);
+        b.extend_from_slice(&8u16.to_le_bytes());
+        b.extend_from_slice(&8u16.to_le_bytes());
+        for w in [format as u32, 0x60, 1, 2, 1, 1, bias.to_bits()] {
+            b.extend_from_slice(&w.to_le_bytes());
+        }
+        b.extend_from_slice(&[0, 0, 0, 0]);
+        b.resize(0x60, 0);
+        let len = format.level_bytes(8, 8);
+        match format {
+            Format::Rgb565 | Format::Rgb5a3 | Format::Ia8 => {
+                for i in 0..(len / 2) {
+                    let word = ((i as u16) * 257).wrapping_add(0x1234);
+                    b.extend_from_slice(&word.to_le_bytes());
+                }
+            }
+            _ => b.extend((0..len).map(|i| i as u8)),
+        }
+        b
+    }
+
+    /// A Switch little-endian TNFR font matching `font_file` plus CMAP methods 1 and 2.
+    fn switch_tnfr(format: Format, size: u32, characters: u16) -> Vec<u8> {
+        let mut b = b"TNFR\xff\xfe\x04\x01\0\0\0\0\x10\0\x05\0".to_vec();
+        let mut block = |tag: &[u8; 4], fields: &[u16], raw: &[u8]| {
+            let sz = 8 + fields.len() * 2 + raw.len();
+            b.extend_from_slice(tag);
+            b.extend_from_slice(&(sz as u32).to_le_bytes());
+            for &h in fields {
+                b.extend_from_slice(&h.to_le_bytes());
+            }
+            b.extend_from_slice(raw);
+        };
+        // FNIF (0x20): type=1, lf=20, alt=6, def=(0,7,1), tglp=0x38, cwdh=0x58, cmap=0x74, hw=(16,15,12,0)
+        block(b"FNIF", &[0x1401, 6, 0x0700, 0x0107, 0x38, 0, 0x58, 0, 0x74, 0, 0x0F10, 0x000C], &[]);
+        // PLGT (0x20)
+        block(b"PLGT", &[0x0707, 0x0706, size as u16, 0, 3, format as u16, 2, 2, 16, 16, 0xC0, 0], &[]);
+        // HDWC (0x1C)
+        block(b"HDWC", &[0, 3, 0, 0], &[0, 6, 7, 1, 5, 7, 0, 4, 6, 0, 3, 5]);
+        // PAMC method 0 -> next PAMC method 2 body at 0x8A -> images at 0xC0
+        block(b"PAMC", &[0x41, 0x40 + characters, 0, 0, 0x8A, 0, 0], &[]);
+        // PAMC method 2 at offset 0x82 (body at 0x8A): maps 'a' -> 0, 'b' -> 1
+        block(b"PAMC", &[0x61, 0x62, 2, 0, 0, 0, 2, 0x61, 0, 0x62, 1], &[]);
+        assert_eq!(b.len(), 0xA0);
+        b.resize(0xC0, 0);
+        let picture = format.level_bytes(16, 16) as u32;
+        for sheet in 0..3 {
+            b.extend((0..size).map(|i| if i < picture { (i * 37 + sheet * 91) as u8 | 1 } else { 0 }));
+        }
+        let total = b.len() as u32;
+        b[8..12].copy_from_slice(&total.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn switch_le_tpl_swaps_16bpp_and_keeps_byte_formats() {
+        let mut be = Vec::new();
+        for w in [2_142_000u32, 1, 12, 0x20, 0] {
+            be.extend_from_slice(&w.to_be_bytes());
+        }
+        be.resize(0x20, 0);
+        be.extend_from_slice(&8u16.to_be_bytes());
+        be.extend_from_slice(&8u16.to_be_bytes());
+        for w in [Format::Rgb565 as u32, 0x60, 1, 2, 1, 1, (-0.5f32).to_bits()] {
+            be.extend_from_slice(&w.to_be_bytes());
+        }
+        be.extend_from_slice(&[0, 0, 0, 0]);
+        be.resize(0x60, 0);
+        for i in 0..(Format::Rgb565.level_bytes(8, 8) / 2) {
+            let word = ((i as u16) * 257).wrapping_add(0x1234);
+            be.extend_from_slice(&word.to_be_bytes());
+        }
+        let cooked_be = tpl(&be, "x", &mut Stats::default()).unwrap();
+        let cooked_le = tpl(&switch_tpl(Format::Rgb565, -0.5), "x", &mut Stats::default()).unwrap();
+        assert_eq!(cooked_be, cooked_le, "LE RGB565 TPL must match BE RGB565 TPL identically");
+
+        // Byte/BE-block formats like RGBA8 should cook cleanly without 16-bit swapping.
+        let le_rgba8 = tpl(&switch_tpl(Format::Rgba8, 0.0), "rgba", &mut Stats::default()).unwrap();
+        assert_eq!(&le_rgba8[0..4], TPL_MAGIC);
+    }
+
+    #[test]
+    fn switch_le_tnfr_cooks_to_rfnt_and_nfnt() {
+        let tnfr = switch_tnfr(Format::I4, Format::I4.level_bytes(16, 16) as u32, 8);
+        let rfnt = font(&tnfr, "x", &mut Stats::default()).unwrap();
+        assert_eq!(&rfnt[0..6], b"RFNT\xFE\xFF");
+        let nfnt = crate::cook::native_data::font_native(&rfnt).unwrap();
+        assert_eq!(&nfnt[0..4], b"NFNT");
+        let le32 = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+        assert_eq!(le32(&nfnt, 0x3C), 12); // 3 sheets * 4 cells
+    }
+
+    #[test]
+    fn switch_romfs_tpl_and_tnfr_cook_when_present() {
+        let romfs = std::path::Path::new(r"C:\Users\User\Downloads\Super Mario Galaxy (XCI)\romfs");
+        let ch10 = romfs.join(r"LayoutData\PictureBookChapter10.arc");
+        if ch10.exists() {
+            let expanded = crate::cook::archive::expand(&std::fs::read(&ch10).unwrap()).unwrap();
+            let tpls: Vec<_> = crate::cook::archive::members(&expanded)
+                .unwrap()
+                .into_iter()
+                .filter(|m| m.path.ends_with(".tpl"))
+                .collect();
+            assert_eq!(tpls.len(), 9);
+            for member in &tpls {
+                let stem = member.path.rsplit('/').next().unwrap().split('.').next().unwrap();
+                let cooked = tpl(&member.bytes, stem, &mut Stats::default()).unwrap();
+                assert_eq!(&cooked[0..4], TPL_MAGIC);
+                let width = u32::from_le_bytes(cooked[TPL_HEADER + 8..TPL_HEADER + 12].try_into().unwrap());
+                let height = u32::from_le_bytes(cooked[TPL_HEADER + 12..TPL_HEADER + 16].try_into().unwrap());
+                assert_eq!((width, height), (1024, 512), "{}", member.path);
+                let rec_at = TPL_HEADER + u32::from_le_bytes(cooked[TPL_HEADER + 20..TPL_HEADER + 24].try_into().unwrap()) as usize;
+                crate::cook::texture::verify_record(&cooked[rec_at..]).unwrap();
+            }
+        }
+        let font_arc = romfs.join(r"UsPortuguese\LayoutData\Font.arc");
+        if font_arc.exists() {
+            let expanded = crate::cook::archive::expand(&std::fs::read(&font_arc).unwrap()).unwrap();
+            let fonts: Vec<_> = crate::cook::archive::members(&expanded)
+                .unwrap()
+                .into_iter()
+                .filter(|m| m.path.ends_with(".brfnt"))
+                .collect();
+            assert!(fonts.len() >= 5);
+            for member in &fonts {
+                let stem = member.path.rsplit('/').next().unwrap().split('.').next().unwrap();
+                let rfnt = font(&member.bytes, stem, &mut Stats::default()).unwrap();
+                assert_eq!(&rfnt[0..4], b"RFNT", "{}", member.path);
+                let nfnt = crate::cook::native_data::font_native(&rfnt).unwrap();
+                assert_eq!(&nfnt[0..4], b"NFNT", "{}", member.path);
+            }
+        }
+    }
+
     type Reader = fn(&[u8]);
 
     /// Every function of this file that is given a file's bytes, with whole files it reads and the bytes of them to
@@ -677,7 +965,11 @@ mod tests {
         particles.extend_from_slice(&texture);
         particles.resize(0xB0, 0);
         // Distance fields take their time in a test build: only what says how the sheets lie is damaged there.
-        let fonts = [(Format::Rgb5a3, 0..0xA0), (Format::I4, 0x38..0x50)].map(|(f, fields)| (font_file(f, f.level_bytes(16, 16) as u32, 12), fields));
+        let fonts = [
+            (font_file(Format::Rgb5a3, Format::Rgb5a3.level_bytes(16, 16) as u32, 12), 0..0xA0),
+            (font_file(Format::I4, Format::I4.level_bytes(16, 16) as u32, 12), 0x38..0x50),
+            (switch_tnfr(Format::I4, Format::I4.level_bytes(16, 16) as u32, 8), 0..0x98),
+        ];
         vec![
             ("timg_record", |b| drop(timg_record(b, 0, &mut Stats::default())), headers(texture.clone())),
             ("timg_palette_hash", |b| drop(timg_palette_hash(b, 0)), headers(texture.clone())),
@@ -686,7 +978,7 @@ mod tests {
             ("j3d_model", |b| drop(j3d_model(b, &mut Stats::default())), headers(model_file())),
             ("jpc", |b| drop(jpc(b, &mut Stats::default())), headers(particles.clone())),
             ("jpc_palettes", |b| drop(jpc_palettes(b)), headers(particles)),
-            ("tpl", |b| drop(tpl(b, "x", &mut Stats::default())), headers(disc_tpl(1, 0.0))),
+            ("tpl", |b| drop(tpl(b, "x", &mut Stats::default())), vec![(disc_tpl(1, 0.0), 0..0x60), (switch_tpl(Format::Rgb565, 0.0), 0..0x60)]),
             ("font", |b| drop(font(b, "x", &mut Stats::default())), fonts.to_vec()),
         ]
     }

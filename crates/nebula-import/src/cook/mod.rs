@@ -408,12 +408,12 @@ fn cook_bytes(name: &str, bytes: &[u8], stats: &mut Stats) -> Result<Option<Vec<
         particles::name_textures(&mut ir, stem);
         stats.pipelines.add_particles(&ir);
         Some(particles::write(&ir))
-    } else if bytes.starts_with(&[0x00, 0x20, 0xAF, 0x30]) {
+    } else if bytes.starts_with(&[0x00, 0x20, 0xAF, 0x30]) || bytes.starts_with(&[0x30, 0xAF, 0x20, 0x00]) {
         Some(formats::tpl(bytes, stem, stats).with_context(|| format!("{name}: layout textures"))?)
-    } else if bytes.starts_with(b"RLYT") {
+    } else if bytes.starts_with(b"RLYT") || bytes.starts_with(b"TYLR") {
         let ir = ui_layout::read_layout(bytes).with_context(|| format!("{name}: layout"))?;
         Some(ui_layout::write_layout(&ir).with_context(|| format!("{name}: cooked layout"))?)
-    } else if bytes.starts_with(b"RLAN") {
+    } else if bytes.starts_with(b"RLAN") || bytes.starts_with(b"NALR") {
         let ir = ui_layout::read_animation(bytes).with_context(|| format!("{name}: layout animation"))?;
         Some(ui_layout::write_animation(&ir).with_context(|| format!("{name}: cooked layout animation"))?)
     } else if bytes.starts_with(b"STRM") && extension(name) == "ast" {
@@ -426,7 +426,7 @@ fn cook_bytes(name: &str, bytes: &[u8], stats: &mut Stats) -> Result<Option<Vec<
         Some(sound::sequence(bytes).with_context(|| format!("{name}: sequence"))?)
     } else if extension(name) == "bme" {
         Some(sound::me_program(bytes).with_context(|| format!("{name}: ME program"))?)
-    } else if bytes.starts_with(b"MESGbmg1") {
+    } else if bytes.starts_with(b"MESGbmg1") || bytes.starts_with(b"GSEM1gmb") {
         Some(message::cook(bytes).with_context(|| format!("{name}: messages"))?)
     } else if matches!(extension(name).as_str(), "bcsv" | "tbl" | "pa" | "bcam" | "banmt") {
         table::cook(bytes, true).with_context(|| format!("{name}: table"))?
@@ -448,7 +448,7 @@ fn cook_bytes(name: &str, bytes: &[u8], stats: &mut Stats) -> Result<Option<Vec<
         Some(kcl::cook(bytes, stats).with_context(|| format!("{name}: collision"))?)
     } else if fur::is_fur_text(name) {
         Some(fur::cook(bytes).with_context(|| format!("{name}: fur"))?)
-    } else if bytes.starts_with(b"RFNT") {
+    } else if bytes.starts_with(b"RFNT") || bytes.starts_with(b"TNFR") {
         // Its sheets are drawn anew, larger.
         let _work = memory::borrow(bytes.len() as u64 * 48);
         let textured = formats::font(bytes, stem, stats).with_context(|| format!("{name}: font"))?;
@@ -1150,5 +1150,26 @@ mod disc_record_tests {
         assert_eq!(read.len(), 2);
         assert_eq!(read["stagedata/a.arc"], (12, 0x0123_4567_89ab_cdef));
         assert_eq!(read["sys/main.dol"], (4, 7));
+    }
+
+    #[test]
+    fn switch_romfs_picture_book_archives_cook_end_to_end() {
+        let romfs = std::path::Path::new(r"C:\Users\User\Downloads\Super Mario Galaxy (XCI)\romfs\LayoutData");
+        if !romfs.exists() {
+            return;
+        }
+        for name in ["PictureBook.arc", "PictureBookButtons.arc", "PictureBookButton.arc", "PictureBookChapter10.arc"] {
+            let path = romfs.join(name);
+            let bytes = std::fs::read(&path).unwrap();
+            let mut stats = super::Stats::default();
+            let items = super::cook_entry(&format!("LayoutData/{name}"), bytes, &mut stats).unwrap();
+            assert!(!items.is_empty(), "{name} cooked to empty");
+            let nlyt_count = items.iter().filter(|i| i.bytes.as_deref().is_some_and(|b| b.starts_with(b"NLYT"))).count();
+            assert!(nlyt_count >= 1, "{name} missing NLYT output");
+            if name == "PictureBookChapter10.arc" {
+                let ntpl_count = items.iter().filter(|i| i.bytes.as_deref().is_some_and(|b| b.starts_with(b"NTPL"))).count();
+                assert_eq!(ntpl_count, 9, "PictureBookChapter10.arc should yield 9 NTPL textures");
+            }
+        }
     }
 }

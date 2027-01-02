@@ -2,6 +2,7 @@
 #include "Game/Player/MarioActor.hpp"
 #include "Game/System/GameRules.hpp"
 #include "Game/System/NebulaMods.hpp"
+#include "Game/System/PlayOptions.hpp"
 #include "Game/Player/MarioAnimator.hpp"
 #include "Game/Player/MarioFpView.hpp"
 #include "Game/Player/MarioState.hpp"
@@ -14,6 +15,7 @@
 #include "Game/Util/PlayerUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/SoundUtil.hpp"
+#include "Game/AreaObj/AssistAreaCube.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
 
 bool MarioActor::respawnExtra() {
@@ -79,6 +81,63 @@ void MarioActor::endExtra() {
     mHidden = true;
 }
 
+bool MarioActor::tryAssistFallRecover() {
+    if (mAssistBubbleTimer > 0) {
+        return true;
+    }
+    if (!PlayOptionsOf::now().mAssistMode || mExtra || !mAssistSafeValid || !mAssistBubbleAllowed || mHealth <= 1 ||
+        MR::isGalaxyDarkCometAppearInCurrentStage()) {
+        return false;
+    }
+
+    if (mInRush) {
+        if (mRushSensor != nullptr && !tellRide(mRushSensor, ACTMES_RUSH_CANCEL)) {
+            tellRide(mRushSensor, ACTMES_RUSH_FORCE_CANCEL);
+        }
+        if (mInRush) {
+            RushEndInfo endInfo(nullptr, RushEndInfo::Mode_Release, Vec3f(0.0f, 0.0f, 0.0f), false, 0);
+            endRush(&endInfo);
+        }
+        mInRush = false;
+    }
+
+    decLife(0);
+    mAssistRegenTimer = 0;
+    mMario->startPadVib(2);
+    mMario->playSound("ダメージ");
+    mMario->closeStatus(nullptr);
+    mMario->stopJump();
+    mVelocity.zero();
+    mLastMove.zero();
+    mControlVelocity.zero();
+
+    mAssistBubbleStartPos = mPosition;
+    Vec3f up = mAssistSafeUp;
+    if (!AssistModeUtil::shouldUpdateAssistSafeUp(up)) {
+        up = mMario->mHeadVec;
+    }
+    if (AssistModeUtil::shouldUpdateAssistSafeUp(up)) {
+        up.normalize();
+    } else {
+        up.set(0.0f, 1.0f, 0.0f);
+    }
+    mAssistBubbleUp = up;
+    mAssistBubbleTargetPos = mAssistSafePos + mAssistBubbleUp * 160.0f;
+
+    const f32 dist = (mAssistBubbleTargetPos - mAssistBubbleStartPos).length();
+    mAssistBubbleDuration = AssistModeUtil::calcAssistBubbleFlightFrames(dist);
+    mAssistBubblePeakLift = AssistModeUtil::calcAssistBubblePeakLift(dist);
+    mAssistBubbleNeedsWipe = dist > 2500.0f;
+    mAssistBubbleWiped = false;
+    mAssistBubblePhase = 1;
+    mAssistBubbleTimer = 40;
+    mBindOn = false;
+    MR::offBind(this);
+    mMario->playSound("引き戻し泡");
+    setNerve(GET_NERVE(MarioActor, MarioActorNrvWait));
+    return true;
+}
+
 void MarioActor::forceKill(u32 type) {
     if (mMario->getMovementStates().invincible) {
         return;
@@ -90,6 +149,11 @@ void MarioActor::forceKill(u32 type) {
 
     // An extra player's death ends nothing: it stands again at its home.
     if (respawnExtra()) {
+        return;
+    }
+
+    // Switch Assist Mode: abyss (0), death floor (3), or dark matter (4) recovers Mario back to his last safe spot.
+    if ((type == 0 || type == 3 || type == 4) && tryAssistFallRecover()) {
         return;
     }
 

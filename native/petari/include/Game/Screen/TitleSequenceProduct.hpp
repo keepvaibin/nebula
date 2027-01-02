@@ -4,6 +4,8 @@
 #include "Game/System/NerveExecutor.hpp"
 
 class NebulaPaneKit;
+class OpenSoundtrack;
+class SoundtrackMenu;
 class TextRunBuffer;
 class TriggerChecker;
 struct TextRuns;
@@ -33,6 +35,7 @@ public:
     void exeLogoFadein();
     void exeLogoWait();
     void exeLogoDisplay();
+    void exeSoundtrack();
     void exeUpdateNotice();
     void exeDecide();
     void exeDead();
@@ -54,6 +57,8 @@ private:
     Ui::TextBox* mVersionText;
     f32 mVersionAlpha;
     u32 mVersionBadge;  // the mods' title badge (ui 1.4) the line shows: luma::ui::panels::badgeRevision()
+    OpenSoundtrack* mOpenSoundtrack;
+    SoundtrackMenu* mSoundtrackMenu;
 };
 
 namespace TitleSequenceProductSub {

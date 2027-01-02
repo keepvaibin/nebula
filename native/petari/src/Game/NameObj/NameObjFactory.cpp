@@ -1,5 +1,6 @@
 #include <nebula_module.h>
 #include "Game/NameObj/NameObjFactory.hpp"
+#include "Game/AreaObj/AssistAreaCube.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "Game/AreaObj.hpp"
 #include "Game/Boss.hpp"
@@ -104,6 +105,10 @@ namespace {
         },
         {
             "RestartCube",
+            createBaseOriginCube< RestartCube >,
+        },
+        {
+            "AssistRestartCube",
             createBaseOriginCube< RestartCube >,
         },
         {
@@ -449,6 +454,18 @@ namespace {
         {
             "DarkMatterCylinder",
             createBaseOriginCylinder< AreaObj >,
+        },
+        {
+            "AssistAntiBubbleAreaCube",
+            createBaseOriginCube< AssistAreaCube >,
+        },
+        {
+            "AssistBubbleNoReturnAreaCube",
+            createBaseOriginCube< AssistAreaCube >,
+        },
+        {
+            "AssistTreatSafeAreaCube",
+            createBaseOriginCube< AssistAreaCube >,
         },
         {
             "Mario",

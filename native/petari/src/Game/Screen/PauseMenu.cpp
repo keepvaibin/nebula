@@ -17,6 +17,7 @@
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/Screen/NebulaPauseSettingsButton.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
+#include "Game/Screen/HelpLayout.hpp"
 #include "Game/System/LumaCore.hpp"
 
 namespace {
@@ -38,6 +39,7 @@ namespace NrvPauseMenu {
     NEW_NERVE(PauseMenuNrvConfirm, PauseMenu, Confirm);
     NEW_NERVE(PauseMenuNrvGameDataSave, PauseMenu, GameDataSave);
     NEW_NERVE(PauseMenuNrvLuigiLetter, PauseMenu, LuigiLetter);
+    NEW_NERVE(PauseMenuNrvHelp, PauseMenu, Help);
 };  // namespace NrvPauseMenu
 
 PauseMenu::PauseMenu()
@@ -45,6 +47,7 @@ PauseMenu::PauseMenu()
       mCoinNumPos(0.0f, 0.0f), mStarPieceNumPos(0.0f, 0.0f), mWasDefaultLayoutActive(true) {
     lumacore::setClass(this, lumacore::kClassId< PauseMenu >);
     mSettingsButton = nullptr;
+    mHelpLayout = nullptr;
 }
 
 void PauseMenu::init(const TableIter& /*rIter*/) {
@@ -110,6 +113,11 @@ void PauseMenu::init(const TableIter& /*rIter*/) {
     NebulaPauseSettingsButton::makeRoom(this);
     mSettingsButton = new NebulaPauseSettingsButton();
     mSettingsButton->initWithoutIter();
+
+    if (HelpLayout::isAvailable()) {
+        mHelpLayout = new HelpLayout();
+        mHelpLayout->initWithoutIter();
+    }
 
     initNerve(GET_NERVE(PauseMenu, PauseMenuNrvSelecting));
 }
@@ -187,6 +195,9 @@ void PauseMenu::draw() const {
 void PauseMenu::kill() {
     LayoutActor::kill();
     mSettingsButton->kill();
+    if (mHelpLayout != nullptr && !MR::isDead(mHelpLayout)) {
+        mHelpLayout->kill();
+    }
 
     if (mWasDefaultLayoutActive) {
         MR::activateDefaultGameLayout();
@@ -283,12 +294,16 @@ void PauseMenu::forceToWaitAllButton() {
     }
 
     mSettingsButton->getButton()->forceToWait();
+    if (mSettingsButton->getHelpButton() != nullptr) {
+        mSettingsButton->getHelpButton()->forceToWait();
+    }
 }
 
 void PauseMenu::exeSelecting() {
     bool isPointingTrigger = mUpperButton->isPointingTrigger() || (mLowerButton != nullptr && mLowerButton->isPointingTrigger()) ||
                              (!(mLetterButton == nullptr || mLetterButton->isHidden()) && mLetterButton->isPointingTrigger());
-    isPointingTrigger = isPointingTrigger || mSettingsButton->getButton()->isPointingTrigger();
+    isPointingTrigger = isPointingTrigger || mSettingsButton->getButton()->isPointingTrigger() ||
+                        (mSettingsButton->getHelpButton() != nullptr && mSettingsButton->getHelpButton()->isPointingTrigger());
 
     if (isPointingTrigger) {
         MR::startSystemSE("SE_SY_SELECT_PAUSE_ITEM");
@@ -301,7 +316,8 @@ void PauseMenu::exeSelecting() {
         return;
     }
 
-    if (mSettingsButton->getButton()->trySelect()) {
+    if (mSettingsButton->getButton()->trySelect() ||
+        (mSettingsButton->getHelpButton() != nullptr && mSettingsButton->getHelpButton()->trySelect())) {
         setNerve(GET_NERVE(PauseMenu, PauseMenuNrvDecided));
         return;
     }
@@ -346,6 +362,10 @@ void PauseMenu::exeDecided() {
             NebulaSettingsMenu::requestOpen();
             forceToWaitAllButton();
             setNerve(GET_NERVE(PauseMenu, PauseMenuNrvSelecting));
+        }
+    } else if (mSettingsButton->getHelpButton() != nullptr && mSettingsButton->getHelpButton()->mIsSelected) {
+        if (mSettingsButton->getHelpButton()->isDecidedWait()) {
+            setNerve(GET_NERVE(PauseMenu, PauseMenuNrvHelp));
         }
     }
     else {
@@ -441,6 +461,19 @@ void PauseMenu::exeLuigiLetter() {
     }
 
     if (MR::isDead(mLuigiLetter)) {
+        forceToWaitAllButton();
+        setNerve(GET_NERVE(PauseMenu, PauseMenuNrvSelecting));
+    }
+}
+
+void PauseMenu::exeHelp() {
+    if (MR::isFirstStep(this)) {
+        if (mHelpLayout != nullptr) {
+            mHelpLayout->appear();
+        }
+    }
+
+    if (mHelpLayout == nullptr || MR::isDead(mHelpLayout)) {
         forceToWaitAllButton();
         setNerve(GET_NERVE(PauseMenu, PauseMenuNrvSelecting));
     }

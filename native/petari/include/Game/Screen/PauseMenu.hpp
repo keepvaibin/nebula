@@ -3,6 +3,7 @@
 #include "Game/Screen/LayoutActor.hpp"
 
 class ButtonPaneController;
+class HelpLayout;
 class LuigiLetter;
 class SysInfoWindow;
 class NebulaPauseSettingsButton;
@@ -33,6 +34,7 @@ public:
     void exeConfirm();
     void exeGameDataSave();
     void exeLuigiLetter();
+    void exeHelp();
 
     ButtonPaneController* mUpperButton;  // pane NBackUp
     ButtonPaneController* mLowerButton;  // pane NBackDown
@@ -44,4 +46,5 @@ public:
     Vec2f mStarPieceNumPos;
     bool mWasDefaultLayoutActive;  // restored on kill
     NebulaPauseSettingsButton* mSettingsButton;  // Nebula's settings menu, from the lower band
+    HelpLayout* mHelpLayout;  // Switch Help / Action Guide overlay when available
 };

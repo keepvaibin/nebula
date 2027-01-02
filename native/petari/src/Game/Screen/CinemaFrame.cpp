@@ -5,6 +5,7 @@
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Render/Clip.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/PlayOptions.hpp"
 
 namespace NrvCinemaFrame {
     NEW_NERVE(CinemaFrameNrvScreen, CinemaFrame, Screen);
@@ -33,6 +34,18 @@ void CinemaFrame::appear() {
     LayoutActor::appear();
     mStartAt = 0.0f;
     setNerve(GET_NERVE(CinemaFrame, CinemaFrameNrvScreenToFrame));
+}
+
+void CinemaFrame::draw() const {
+    if (PlayOptionsOf::now().mNoCutsceneLetterbox) {
+        const bool isBlankTransition = isNerve(GET_NERVE(CinemaFrame, CinemaFrameNrvBlank)) ||
+                                       isNerve(GET_NERVE(CinemaFrame, CinemaFrameNrvFrameToBlank)) ||
+                                       isNerve(GET_NERVE(CinemaFrame, CinemaFrameNrvBlankToFrame));
+        if (!isBlankTransition) {
+            return;
+        }
+    }
+    LayoutActor::draw();
 }
 
 // How far the running transition's animation has gone, 0 to 1; 0 before its first step has started it.

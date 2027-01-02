@@ -438,8 +438,9 @@ std::vector<Patch> generate_patches(const RiivDisc& d, const std::string& game_i
 // The disc's top-level folders of every release: a mod folder holding one of them is files in the disc's layout.
 constexpr const char* kDiscFolders[] = {"AudioRes", "LayoutData", "MapPartsData", "MovieData", "ObjectData",
                                          "ParticleData", "StageData", "SystemData", "UsEnglish", "UsFrench",
-                                         "UsSpanish", "EuEnglish", "EuFrench", "EuGerman", "EuItalian", "EuSpanish",
-                                         "JpJapanese", "KrKorean", "CnSimpChinese", "TwTradChinese", "HomeButton2"};
+                                         "UsSpanish", "UsPortuguese", "EuEnglish", "EuFrench", "EuGerman",
+                                         "EuItalian", "EuSpanish", "EuDutch", "JpJapanese", "KrKorean",
+                                         "CnSimpChinese", "TwTradChinese", "HomeButton2"};
 
 struct ModLayout {
     fs::path package;  // luma.json of a converted mod
@@ -449,13 +450,87 @@ struct ModLayout {
     fs::path files_root;        // the disc's layout
     fs::path textures;
     fs::path movies;
+    fs::path switch_layouts;
+    fs::path switch_messages;
+    fs::path ost;
+    fs::path languages_dir;
     std::vector<fs::path> loose;  // files placed by their names
     bool unreadable = false;      // a folder of the mod ended its listing on an error
 };
 
-constexpr const char* kLanguageFolders[] = {"UsEnglish", "UsFrench", "UsSpanish", "EuEnglish", "EuFrench", "EuGerman",
-                                            "EuItalian", "EuSpanish", "EuDutch", "JpJapanese", "KrKorean",
+constexpr const char* kLanguageFolders[] = {"UsEnglish", "UsFrench", "UsSpanish", "UsPortuguese",
+                                            "EuEnglish", "EuFrench", "EuGerman", "EuItalian",
+                                            "EuSpanish", "EuDutch", "JpJapanese", "KrKorean",
                                             "CnSimpChinese", "TwTradChinese"};
+
+std::optional<std::string> canonical_language(std::string_view name) {
+    for (const char* folder : kLanguageFolders) {
+        if (same_name(name, folder)) return std::string(folder);
+    }
+    return std::nullopt;
+}
+
+std::vector<std::pair<std::string, fs::path>> switch_extra_files(const ModLayout& layout, std::set<std::string>* languages,
+                                                                 bool* unreadable) {
+    std::vector<std::pair<std::string, fs::path>> out;
+    std::error_code ec;
+    if (!layout.switch_layouts.empty()) {
+        for (const auto& entry : entries_of(layout.switch_layouts, unreadable)) {
+            if (!entry.is_regular_file(ec)) continue;
+            const std::string name = utf8_name(entry.path());
+            if (lower(galaxy::path_text(entry.path().extension())) != ".arc") continue;
+            out.emplace_back("/LayoutData/" + name, entry.path());
+        }
+    }
+    if (!layout.switch_messages.empty()) {
+        for (const auto& entry : entries_of(layout.switch_messages, unreadable)) {
+            if (!entry.is_directory(ec)) continue;
+            const std::optional<std::string> lang = canonical_language(utf8_name(entry.path()));
+            if (!lang) continue;
+            if (const std::optional<fs::path> msg = child_any_case(entry.path(), "Message.arc", false)) {
+                out.emplace_back("/" + *lang + "/MessageData/SwitchMessage.arc", *msg);
+            }
+        }
+    }
+    if (!layout.languages_dir.empty()) {
+        for (const auto& entry : entries_of(layout.languages_dir, unreadable)) {
+            if (!entry.is_directory(ec)) continue;
+            const std::optional<std::string> lang = canonical_language(utf8_name(entry.path()));
+            if (!lang) continue;
+            if (languages != nullptr) languages->insert(*lang);
+            std::error_code walk_error;
+            for (auto it = fs::recursive_directory_iterator(entry.path(), fs::directory_options::skip_permission_denied, walk_error);
+                 !walk_error && it != fs::recursive_directory_iterator(); it.increment(walk_error)) {
+                if (!it->is_regular_file(ec)) continue;
+                const std::string rel = galaxy::generic_path_text(it->path().lexically_relative(entry.path()));
+                out.emplace_back("/" + *lang + "/" + rel, it->path());
+            }
+            if (walk_error && unreadable != nullptr) *unreadable = true;
+        }
+    }
+    if (!layout.ost.empty()) {
+        std::map<std::string, fs::path> left;
+        std::set<std::string> right;
+        for (const auto& entry : entries_of(layout.ost, unreadable)) {
+            if (!entry.is_regular_file(ec)) continue;
+            const std::string name = utf8_name(entry.path());
+            const std::string low = lower(name);
+            if (low.size() > 6 && low.ends_with("_l.ast")) {
+                left.emplace(low.substr(0, low.size() - 6u), entry.path());
+            } else if (low.size() > 6 && low.ends_with("_r.ast")) {
+                right.insert(low.substr(0, low.size() - 6u));
+            }
+        }
+        for (const auto& [stem_low, l_path] : left) {
+            if (!right.contains(stem_low)) continue;
+            const std::string l_name = utf8_name(l_path);
+            const std::string stem = l_name.substr(0, l_name.size() - 6u);
+            out.emplace_back("/OST/" + stem + ".ast", l_path);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    return out;
+}
 
 // The language folder a disc path is in ("/UsEnglish/MessageData/Message.arc" -> UsEnglish), else empty.
 std::string language_of(std::string_view disc_path) {
@@ -832,15 +907,24 @@ ModLayout layout_of(const fs::path& mod) {
         layout.files_root = mod;
     } else if (layout.xmls.empty()) {
         // The disc's folders one folder down (an archive's own top folder): that folder, when only one has them. Never a
-        // converted Dolphin pack's own files (.dolphin/), whatever its folders are called.
+        // converted Dolphin pack's own files (.dolphin/) or Switch extra staging folders, whatever their subfolders are.
         std::vector<fs::path> with;
         for (const auto& entry : entries_of(mod, &layout.unreadable)) {
-            if (entry.is_directory(error) && utf8_name(entry.path()) != ".dolphin" && holds_disc_files(entry.path())) with.push_back(entry.path());
+            if (!entry.is_directory(error)) continue;
+            const std::string low_dir = lower(utf8_name(entry.path()));
+            if (low_dir != ".dolphin" && low_dir != "switch_layouts" && low_dir != "switch_messages" &&
+                low_dir != "ost" && low_dir != "languages" && holds_disc_files(entry.path())) {
+                with.push_back(entry.path());
+            }
         }
         if (with.size() == 1u) layout.files_root = with.front();
     }
     if (std::optional<fs::path> textures = child_any_case(mod, "textures", true)) layout.textures = *textures;
     if (std::optional<fs::path> movies = child_any_case(mod, "movies", true)) layout.movies = *movies;
+    if (std::optional<fs::path> sw_layouts = child_any_case(mod, "switch_layouts", true)) layout.switch_layouts = *sw_layouts;
+    if (std::optional<fs::path> sw_messages = child_any_case(mod, "switch_messages", true)) layout.switch_messages = *sw_messages;
+    if (std::optional<fs::path> ost = child_any_case(mod, "ost", true)) layout.ost = *ost;
+    if (std::optional<fs::path> languages_dir = child_any_case(mod, "languages", true)) layout.languages_dir = *languages_dir;
     if (layout.xmls.empty() && layout.files_root.empty()) {
         // Loose files beside nothing else: each goes where the disc has a file of its name.
         for (const auto& entry : entries_of(mod, &layout.unreadable)) {
@@ -2310,6 +2394,11 @@ std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles
                 mod.luma = std::make_shared<const luma::Manifest>(std::move(*manifest));
             }
         }
+        const std::vector<std::pair<std::string, fs::path>> extras = switch_extra_files(layout, nullptr, &mod.unreadable);
+        mod.switch_extras = !extras.empty();
+        for (const auto& [disc_path, _host_path] : extras) {
+            changed_paths[mod.id].insert(lower(disc_path));
+        }
         mod.languages.assign(languages.begin(), languages.end());
         if (!layout.files_root.empty()) list_files(layout.files_root, std::string(), changed_paths[mod.id]);
         for (const fs::path& loose_file : layout.loose) changed_paths[mod.id].insert("name:" + lower(utf8_name(loose_file)));
@@ -2321,13 +2410,13 @@ std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles
             // the known ones into tunables when it converts the mod.
             mod.problem = "MOST OF THIS MOD WORKS. " + std::to_string(mod.code_patches) + " CODE CHANGES NEED A NEBULA UPDATE OR A PLUGIN";
         }
-        mod.unreadable = layout.unreadable;
-        if (!mod.package && !mod.riivolution && !mod.files && !mod.textures && !mod.movies && !mod.loose) {
+        mod.unreadable = mod.unreadable || layout.unreadable;
+        if (!mod.package && !mod.riivolution && !mod.files && !mod.textures && !mod.movies && !mod.loose && !mod.switch_extras) {
             mod.problem = mod.unreadable ? kUnreadableMod : "THIS DOESN'T LOOK LIKE A MOD";
         } else if (mod.unreadable && mod.problem.empty()) {
             mod.problem = kUnreadableMod;
         }
-        if (!plays_unconverted_mods() && !mod.package && (mod.riivolution || mod.files || mod.loose)) {
+        if (!plays_unconverted_mods() && !mod.package && (mod.riivolution || mod.files || mod.loose || mod.switch_extras)) {
             mod.problem = "CONVERT THIS MOD WITH LUMALINK ON A COMPUTER, THEN OPEN THE FILE HERE";
         }
         // A description that could not be read gave no options and no code: what the player chose for them is kept.
@@ -3176,7 +3265,7 @@ void write_choices(std::ostream& out, const ModInfo& mod) {
 }  // namespace
 
 bool changes_game_files(const ModInfo& mod) noexcept {
-    return mod.riivolution || mod.files || mod.loose || mod.luma_changes_game;
+    return mod.riivolution || mod.files || mod.loose || mod.luma_changes_game || mod.switch_extras;
 }
 
 std::vector<std::filesystem::path> texture_folders(std::span<const ModInfo> mods) {
@@ -3812,6 +3901,7 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
                 }
             }
         }
+        std::set<std::string> mod_overridden;
         for (const Placed& p : placed) {
             // The game's own tables, but for the one that says where each galaxy is and what opens it.
             if (lower(p.disc).starts_with("/nebuladata/") && lower(p.disc) != "/nebuladata/galaxyinfotable.bcsv") continue;
@@ -3827,7 +3917,40 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
                 saves_for_galaxy = true;
                 note("it adds a galaxy, so it keeps its own saves");
             }
-            chosen[lower(galaxy::assets::store_path(p.disc))] = {p.disc, p.host, mod.id};
+            const std::string key = lower(galaxy::assets::store_path(p.disc));
+            mod_overridden.insert(key);
+            chosen[key] = {p.disc, p.host, mod.id};
+        }
+        if (mod.switch_extras) {
+            bool extras_unreadable = false;
+            std::vector<std::pair<std::string, fs::path>> pending_switch_messages;
+            for (const auto& [disc, host] : switch_extra_files(layout, nullptr, &extras_unreadable)) {
+                const std::string low_disc = lower(disc);
+                if (low_disc.ends_with("/messagedata/switchmessage.arc")) {
+                    pending_switch_messages.emplace_back(disc, host);
+                    continue;
+                }
+                const std::string key = lower(galaxy::assets::store_path(disc));
+                if (!mod_overridden.contains(key)) {
+                    chosen[key] = {disc, host, mod.id};
+                }
+            }
+            for (const auto& [disc, host] : pending_switch_messages) {
+                const std::string lang = language_of(disc);
+                if (lang.empty()) {
+                    continue;
+                }
+                const std::string base_disc = "/" + lang + "/MessageData/Message.arc";
+                const std::string base_key = lower(galaxy::assets::store_path(base_disc));
+                if (!store.find(galaxy::assets::store_path(base_disc)) && !chosen.contains(base_key)) {
+                    continue;
+                }
+                const std::string key = lower(galaxy::assets::store_path(disc));
+                if (!mod_overridden.contains(key)) {
+                    chosen[key] = {disc, host, mod.id};
+                }
+            }
+            if (extras_unreadable) note("a Switch asset folder could not be read in full");
         }
     }
     for (auto& [key, file] : chosen) plan.files.push_back(std::move(file));
@@ -3987,7 +4110,9 @@ bool plays_unconverted_mods() {
 
 bool unconverted_mod(const fs::path& folder) {
     const ModLayout layout = layout_of(folder);
-    return layout.package.empty() && (!layout.xmls.empty() || !layout.files_root.empty() || !layout.loose.empty());
+    return layout.package.empty() && (!layout.xmls.empty() || !layout.files_root.empty() || !layout.loose.empty() ||
+                                      !layout.switch_layouts.empty() || !layout.switch_messages.empty() ||
+                                      !layout.ost.empty() || !layout.languages_dir.empty());
 }
 
 SessionMods session_mods() {

@@ -1,4 +1,5 @@
 #include "Game/Screen/GameSceneLayoutHolder.hpp"
+#include "Game/Screen/AssistNotification.hpp"
 #include "Game/MapObj/ChipHolder.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Screen/CameraInfo.hpp"
@@ -65,6 +66,8 @@ GameSceneLayoutHolder::GameSceneLayoutHolder()
     NebulaModLogNotice::make();
     NebulaModPanels::make();
     NebulaModToast::make();
+    AssistNotification* pAssistNotification = new AssistNotification();
+    pAssistNotification->initWithoutIter();
     mAchievementBoard = nullptr;
     if (NebulaAchievementLuma::isHere()) {
         mAchievementBoard = new NebulaAchievementBoard();

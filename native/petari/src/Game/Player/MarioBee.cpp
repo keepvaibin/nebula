@@ -1,4 +1,5 @@
 #include "Game/Player/Mario.hpp"
+#include "Game/System/PlayOptions.hpp"
 #include "Game/Player/MarioActor.hpp"
 #include "Game/Player/MarioAnimator.hpp"
 #include "Game/Player/MarioConst.hpp"
@@ -112,7 +113,9 @@ bool Mario::beeMarioOnAir() {
                         mAirWalkTimer = mActor->getConst().getTable()->mAirWalkTime;
                     }
 
-                    mAirWalkTimer--;
+                    if (!PlayOptionsOf::now().mAssistMode) {
+                        mAirWalkTimer--;
+                    }
                 }
 
                 if (!mAirWalkTimer) {

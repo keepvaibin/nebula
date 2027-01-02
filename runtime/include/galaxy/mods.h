@@ -113,6 +113,7 @@ struct ModInfo {
     bool movies = false;
     bool loose = false;
     bool package = false;  // a .luma: luma.json plus layers of files
+    bool switch_extras = false;  // switch_layouts/, switch_messages/, ost/, or languages/
     // Official Dev Mode (set_mandatory_mods): a mandatory mod, first in the list and kept on for the session; or the
     // player's mod of the same id, off for the session with its own choice (`saved_enabled`) kept.
     bool mandatory = false;

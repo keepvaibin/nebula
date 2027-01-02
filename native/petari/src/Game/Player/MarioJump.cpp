@@ -18,6 +18,7 @@
 #include "Game/Util/MtxUtil.hpp"
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/System/NebulaAchievements.hpp"
+#include "Game/System/PlayOptions.hpp"
 
 namespace {
     f32 cDropFrontSpeed = 2.0f;
@@ -1279,7 +1280,7 @@ void Mario::procJump(bool atStart) {
         }
 
         if (mInvincibleJump != 0) {
-            if (mAirWalkTimer != 0) {
+            if (mAirWalkTimer != 0 && !PlayOptionsOf::now().mAssistMode) {
                 mAirWalkTimer--;
             }
 

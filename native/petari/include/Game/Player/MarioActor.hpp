@@ -142,6 +142,9 @@ public:
     // An extra player's death or fall: it stands again at its home with its life full (true). The scene's player:
     // false, nothing done.
     bool respawnExtra();
+    bool tryAssistFallRecover();
+    void updateAssistRegen(bool isIdle);
+    void resetAssistRegen();
     // The player service's remove: what it holds is let go, its states end, and it is killed.
     void endExtra();
     void declarePlayerCameras();
@@ -961,6 +964,20 @@ public:
     s32 mInputChannel;  // the controller its own reads take: PLAYER_1; an extra PLAYER_2, or -1 nothing
     Vec3f mExtraHome;  // an extra's place: where it stands again after a fall or a death
     Vec3f mExtraHomeRotate;  // and its turn there
+    Vec3f mAssistSafePos;    // last safe grounded position for Switch Assist Mode fall recovery
+    bool mAssistSafeValid;
+    Vec3f mAssistSafeUp;
+    bool mAssistBubbleAllowed;
+    Vec3f mAssistBubbleStartPos;
+    Vec3f mAssistBubbleTargetPos;
+    Vec3f mAssistBubbleUp;
+    s32 mAssistBubbleTimer;
+    s32 mAssistBubbleDuration;
+    f32 mAssistBubblePeakLift;
+    u8 mAssistBubblePhase;
+    bool mAssistBubbleNeedsWipe;
+    bool mAssistBubbleWiped;
+    u32 mAssistRegenTimer;
 };
 
 // header defined since these actually get defined in CamHeliEffector
