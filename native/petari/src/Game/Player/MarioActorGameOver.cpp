@@ -81,6 +81,9 @@ void MarioActor::endExtra() {
 }
 
 bool MarioActor::tryAssistFallRecover() {
+    if (mAssistBubbleTimer > 0) {
+        return true;
+    }
     if (!PlayOptionsOf::now().mAssistMode || mExtra || !mAssistSafeValid || mHealth <= 1 ||
         MR::isGalaxyDarkCometAppearInCurrentStage()) {
         return false;
@@ -104,16 +107,12 @@ bool MarioActor::tryAssistFallRecover() {
     mLastMove.zero();
     mControlVelocity.zero();
 
-    const Vec3f safePos = mAssistSafePos + mMario->mHeadVec * 80.0f;
-    mPosition.set(safePos);
-    mMario->mPosition = safePos;
-    mPrevControlPos = safePos;
-    mBaseMtxSet = true;
-    mCameraTrans = safePos;
+    mAssistBubbleStartPos = mPosition;
+    mAssistBubbleUp = mMario->mHeadVec;
+    mAssistBubbleTargetPos = mAssistSafePos + mAssistBubbleUp * 80.0f;
+    mAssistBubbleTimer = 60;
     mDamageFlashTimer = 120;
     mMario->playSound("ライフ回復");
-    MotionSignal::newLife(this);
-    MR::updateHitSensorsAll(this);
     setNerve(GET_NERVE(MarioActor, MarioActorNrvWait));
     return true;
 }

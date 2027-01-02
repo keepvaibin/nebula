@@ -1,3 +1,4 @@
+#include "Game/Util/DirectDraw.hpp"
 #include "Game/Util/DrawUtil.hpp"
 #include "Game/Animation/XanimeCore.hpp"
 #include "Game/Screen/ScreenLens.hpp"
@@ -782,6 +783,15 @@ void MarioActor::draw() const {
 
         drawMarioModel();
         mMario->draw();
+
+        if (mAssistBubbleTimer > 0) {
+            SiteMaterial bubbleMat;
+            TDDraw::setupNative(&bubbleMat, 0, 1, 0);
+            TypedDraw bubbleSite = TDDraw::site(bubbleMat, 0);
+            const Vec3f bubbleCenter = mPosition + mAssistBubbleUp * 70.0f;
+            TDDraw::drawSphere3D(bubbleSite, bubbleCenter, 115.0f, 0x70E8FF66u, 20);
+            TDDraw::drawSphere3D(bubbleSite, bubbleCenter, 121.0f, 0xFFFFFF2Eu, 20);
+        }
     }
 }
 

@@ -73,6 +73,10 @@ MarioActor::MarioActor(const char* pName, bool extra) : LiveActor(pName), mFlash
     mExtraHomeRotate.zero();
     mAssistSafePos.zero();
     mAssistSafeValid = false;
+    mAssistBubbleStartPos.zero();
+    mAssistBubbleTargetPos.zero();
+    mAssistBubbleUp.set(0.0f, 1.0f, 0.0f);
+    mAssistBubbleTimer = 0;
     mMario = new Mario(this);
     mRushSensorCount = 0;
     mTakeCount = 0;
@@ -1498,6 +1502,25 @@ void MarioActor::resetWaterLife() {
 }
 
 void MarioActor::updateLife() {
+    if (mAssistBubbleTimer > 0) {
+        mAssistBubbleTimer--;
+        const f32 t = 1.0f - static_cast< f32 >(mAssistBubbleTimer) / 60.0f;
+        const f32 s = t * t * (3.0f - 2.0f * t);
+        const f32 lift = sinf(t * 3.14159265f) * 180.0f;
+        const Vec3f pos = mAssistBubbleStartPos * (1.0f - s) + mAssistBubbleTargetPos * s + mAssistBubbleUp * lift;
+        mVelocity.zero();
+        mLastMove.zero();
+        mControlVelocity.zero();
+        mPosition.set(pos);
+        mMario->mPosition = pos;
+        mPrevControlPos = pos;
+        mBaseMtxSet = true;
+        mCameraTrans = pos;
+        mDamageFlashTimer = 120;
+        MR::updateHitSensorsAll(this);
+        return;
+    }
+
     if (PlayOptionsOf::now().mAssistMode && !mExtra && !(MR::isGalaxyDarkCometAppearInCurrentStage() && ::cDarkCometOneHealth)) {
         if (!getMovementStates().jumping && !mMario->isDamaging() && !mInRush && mHealth > 0) {
             mAssistSafePos = mPosition;

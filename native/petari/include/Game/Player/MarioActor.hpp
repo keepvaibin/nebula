@@ -964,6 +964,10 @@ public:
     Vec3f mExtraHomeRotate;  // and its turn there
     Vec3f mAssistSafePos;    // last safe grounded position for Switch Assist Mode fall recovery
     bool mAssistSafeValid;
+    Vec3f mAssistBubbleStartPos;
+    Vec3f mAssistBubbleTargetPos;
+    Vec3f mAssistBubbleUp;
+    s32 mAssistBubbleTimer;
 };
 
 // header defined since these actually get defined in CamHeliEffector
