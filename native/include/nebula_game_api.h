@@ -551,6 +551,7 @@ enum {
     NEBULA_AID_CLEAR_POINTER = 1u << 6, /* the star pointer in two plain colours with a thick edge */
     NEBULA_AID_REDUCE_MOTION = 1u << 7, /* Nebula's menus fade in and out and turn pages at once: nothing slides or drops */
     NEBULA_AID_HIGH_CONTRAST = 1u << 8, /* Nebula's menus in darker inks: every text at least 7:1 (WCAG AAA) */
+    NEBULA_AID_NO_CUTSCENE_LETTERBOX = 1u << 9, /* hides the top and bottom black bars during in-engine cutscenes (CinemaFrame) */
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */

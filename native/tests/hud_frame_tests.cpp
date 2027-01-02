@@ -214,7 +214,9 @@ namespace {
         PlayOptionsOf::aids(&o, NEBULA_AID_GIVEN | NEBULA_AID_REDUCE_MOTION);
         expect(o.mReduceMotion && !o.mClearPointer && !o.mHoldToSpin && !o.mHighContrast, "reduced motion by its own bit");
         PlayOptionsOf::aids(&o, NEBULA_AID_GIVEN | NEBULA_AID_HIGH_CONTRAST);
-        expect(o.mHighContrast && !o.mReduceMotion && !o.mClearPointer, "high contrast by its own bit");
+        expect(o.mHighContrast && !o.mReduceMotion && !o.mClearPointer && !o.mNoCutsceneLetterbox, "high contrast by its own bit");
+        PlayOptionsOf::aids(&o, NEBULA_AID_GIVEN | NEBULA_AID_NO_CUTSCENE_LETTERBOX);
+        expect(o.mNoCutsceneLetterbox && !o.mHighContrast && !o.mReduceMotion, "cutscene letterbox off by its own bit");
     }
 
     // The controller battery's sign: nothing without a battery, its middle and size where they are asked for, the charge

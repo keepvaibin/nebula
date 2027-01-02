@@ -121,6 +121,7 @@ hud_shape	runtime	hud.shape	enum	match|16:9|21:9	match	Display	HudShape	now	-	y	
 hud_scale	runtime	hud.scale	int	70..160/10	100	Display	HudScale	now	-	y	y	-	HUD size
 hud_margin	runtime	hud.margin	int	0..15	0	Display	HudMargin	now	-	y	y	-	HUD margin
 battery_sign	runtime	hud.battery	enum	off|low|always	low	Display	BatterySign	now	-	y	y	a controller that reports its battery	Controller battery
+no_cutscene_letterbox	runtime	access.no_cutscene_letterbox	bool	0|1	0	Display	NoCutsceneLetterbox	now	-	y	y	-	Cutscene letterbox
 colour_filter	runtime	access.colour_filter	enum	off|protanopia|deuteranopia|tritanopia	off	Accessibility	ColourFilter	now	-	y	y	-	Colour filter
 colour_strength	runtime	access.colour_strength	int	0..100/10	100	Accessibility	ColourStrength	now	-	y	y	a colour filter on	Filter strength
 comet_badges	runtime	access.comet_badges	bool	0|1	0	Accessibility	CometBadges	now	-	y	y	-	Comet shapes

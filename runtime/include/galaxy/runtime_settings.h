@@ -143,6 +143,7 @@ struct AccessSettings {
     unsigned screen_shake = 100u;      // percent of the game's own; 0 none
     bool reduce_motion = false;        // Nebula's menus fade in and out and turn pages at once, nothing slides
     bool high_contrast = false;        // Nebula's menus in darker inks, every text at least 7:1
+    bool no_cutscene_letterbox = false; // hides the top and bottom black bars during in-engine cutscenes
     unsigned subtitle_scale = 100u;    // the dialogue's and captions' letters, percent (80 to 180)
     unsigned subtitle_backing = 0u;    // a dark plate behind them, percent
     bool speaker_names = false;        // who speaks, above what they say
