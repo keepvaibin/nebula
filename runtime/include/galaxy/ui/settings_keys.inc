@@ -197,6 +197,7 @@ SETTING_RUNTIME(SpeakerNames, access.speaker_names, "speaker_names", Bool(), Acc
 SETTING_RUNTIME(ToggleCrouch, access.toggle_crouch, "toggle_crouch", Bool(), Accessibility, ToggleCrouch, Now, "-yy", "Crouch", "")
 SETTING_RUNTIME(HoldToSpin, access.hold_to_spin, "hold_to_spin", Bool(), Accessibility, HoldToSpin, Now, "-yy", "Spin while held", "")
 SETTING_RUNTIME(EarlySpin, access.early_spin, "early_spin", Bool(), Accessibility, EarlySpin, Now, "-yy", "Spin help", "")
+SETTING_RUNTIME(AssistMode, access.assist_mode, "assist_mode", Bool(), Accessibility, AssistMode, Now, "-yy", "Assist mode", "")
 SETTING_RUNTIME(MonoAudio, access.mono_audio, "mono_audio", Bool(), Accessibility, MonoAudio, Now, "-yy", "Mono sound", "")
 
 // Written by the game for itself: which defaults the bindings below were saved over.

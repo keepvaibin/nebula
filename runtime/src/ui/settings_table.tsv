@@ -135,6 +135,7 @@ speaker_names	runtime	access.speaker_names	bool	0|1	0	Accessibility	SpeakerNames
 toggle_crouch	runtime	access.toggle_crouch	bool	0|1	0	Accessibility	ToggleCrouch	now	-	y	y	-	Crouch
 hold_to_spin	runtime	access.hold_to_spin	bool	0|1	0	Accessibility	HoldToSpin	now	-	y	y	-	Spin while held
 early_spin	runtime	access.early_spin	bool	0|1	0	Accessibility	EarlySpin	now	-	y	y	-	Spin help
+assist_mode	runtime	access.assist_mode	bool	0|1	0	Accessibility	AssistMode	now	-	y	y	-	Assist mode
 mono_audio	runtime	access.mono_audio	bool	0|1	0	Accessibility	MonoAudio	now	-	y	y	-	Mono sound
 controls_version	runtime	-	state	-	-	-	-	-	-	-	-	the layout of the default bindings when the file was saved	-
 tune.*.stick_deadzone	runtime	stick_deadzone	float	0..0.5/0.0199999996	scheme	Controls	StickDeadzone	now	-	y	y	a controller	Stick deadzone %

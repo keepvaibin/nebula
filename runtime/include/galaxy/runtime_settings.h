@@ -150,6 +150,7 @@ struct AccessSettings {
     bool toggle_crouch = false;        // a press crouches, the next one stands up
     bool hold_to_spin = false;         // the spin goes on as long as its button is held
     bool early_spin = false;           // a spin asked for a moment too early is kept until it can start
+    bool assist_mode = false;          // Switch-style Assist Mode: 6 max health and standing health regeneration
     bool mono_audio = false;           // both sides play the same sum
 
     friend bool operator==(const AccessSettings&, const AccessSettings&) = default;

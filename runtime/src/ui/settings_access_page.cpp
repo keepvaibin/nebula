@@ -93,6 +93,9 @@ std::vector<SettingsRow> access_page(const RuntimeSettings& runtime, RuntimeSett
     rows.push_back(switch_row("SPIN HELP", "OFF", "ON", runtime, draft,
                               [](auto& s) -> auto& { return s.access.early_spin; },
                               "A SPIN PRESSED SLIGHTLY TOO EARLY STILL HAPPENS"));
+    rows.push_back(switch_row("ASSIST MODE", "OFF", "ON", runtime, draft,
+                              [](auto& s) -> auto& { return s.access.assist_mode; },
+                              "SIX MAX HEALTH AND AUTOMATIC HEALTH RECOVERY WHILE STANDING STILL"));
     rows.push_back({"HEARING", {}, nullptr, {}, true});
     rows.push_back(switch_row("MONO SOUND", "OFF", "ON", runtime, draft,
                               [](auto& s) -> auto& { return s.access.mono_audio; },

@@ -49,6 +49,7 @@
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/NebulaAchievements.hpp"
 #include "Game/System/GameRules.hpp"
+#include "Game/System/PlayOptions.hpp"
 #include "Game/System/LumaCore.hpp"
 #include "Game/System/LumaDrawView.hpp"
 
@@ -1495,6 +1496,27 @@ void MarioActor::resetWaterLife() {
 }
 
 void MarioActor::updateLife() {
+    if (PlayOptionsOf::now().mAssistMode && !mExtra && !(MR::isGalaxyDarkCometAppearInCurrentStage() && ::cDarkCometOneHealth)) {
+        const u32 assistMax = static_cast< u32 >(GameRules::playerHealth());
+        if (mMaxHealth < assistMax) {
+            if (mHealth == mMaxHealth) {
+                mHealth = assistMax;
+            }
+            mMaxHealth = assistMax;
+        }
+        static u32 sAssistIdleSteps = 0;
+        const bool isStillOnGround = !getMovementStates().jumping && !mMario->isDamaging() && mHealth > 0 && mHealth < mMaxHealth &&
+                                     mVelocity.squared() < 1.0f;
+        if (isStillOnGround) {
+            if (++sAssistIdleSteps >= 180u) {
+                incLife(1);
+                sAssistIdleSteps = 90u;
+            }
+        } else {
+            sAssistIdleSteps = 0u;
+        }
+    }
+
     if (!mLifeDamageQueue) {
         return;
     }

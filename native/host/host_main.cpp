@@ -5134,7 +5134,8 @@ uint32_t svc_option(void*, uint32_t what) {
                (access.early_spin ? NEBULA_AID_EARLY_SPIN : 0u) | (access.comet_badges ? NEBULA_AID_COMET_BADGES : 0u) |
                (access.clear_pointer ? NEBULA_AID_CLEAR_POINTER : 0u) | (access.reduce_motion ? NEBULA_AID_REDUCE_MOTION : 0u) |
                (access.high_contrast ? NEBULA_AID_HIGH_CONTRAST : 0u) |
-               (access.no_cutscene_letterbox ? NEBULA_AID_NO_CUTSCENE_LETTERBOX : 0u);
+               (access.no_cutscene_letterbox ? NEBULA_AID_NO_CUTSCENE_LETTERBOX : 0u) |
+               (access.assist_mode ? NEBULA_AID_ASSIST_MODE : 0u);
     }
 #else
         return 0u;
