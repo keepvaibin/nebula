@@ -1,4 +1,5 @@
 #include "Game/Scene/GameSceneScenarioOpeningCameraState.hpp"
+#include "Game/System/NebulaCutsceneSkip.hpp"
 #include "Game/AudioLib/AudSystem.hpp"
 #include "Game/AudioLib/AudWrap.hpp"
 #include "Game/LiveActor/Nerve.hpp"
@@ -96,6 +97,10 @@ void GameSceneScenarioOpeningCameraState::exePlay() {
 bool GameSceneScenarioOpeningCameraState::trySkipTrigger() const {
     if (MR::isFirstStep(this)) {
         return false;
+    }
+
+    if (NebulaCutsceneSkip::takeOpeningSkip()) {
+        return true;
     }
 
     return MR::isAlreadyVisitedCurrentStageAndScenario() && MR::testSystemPadTriggerDecide();
