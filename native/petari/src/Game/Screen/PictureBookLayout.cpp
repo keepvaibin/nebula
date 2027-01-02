@@ -378,7 +378,8 @@ bool PictureBookLayout::isBookEndCurrentText() const {
     bool r31 = false;
     bool r30 = false;
 
-    if (mChapterNo == 9) {
+    const s32 lastChapter = MR::isExistGameMessage("PictureBookChapter10_Title") ? 10 : 9;
+    if (mChapterNo == lastChapter) {
         if (mPageNo == ::getPageNum(mChapterNo)) {
             r30 = true;
         }

@@ -24,6 +24,20 @@ const EXTRA_LANGUAGES: [(&str, &str); 3] = [
     ("CnSimpChinese", "CnSimpChinese"),
     ("UsPortuguese", "UsPortuguese"),
 ];
+/// Switch-exclusive UI & Storybook layout archives under `romfs/LayoutData/`.
+const SWITCH_LAYOUTS: [&str; 11] = [
+    "AssistNotification.arc",
+    "ButtonStorybook.arc",
+    "HelpActionGuide.arc",
+    "HelpActionGuideList.arc",
+    "OpenSoundtrack.arc",
+    "PictureBookButton.arc",
+    "PictureBookButtons.arc",
+    "PictureBookChapter10.arc",
+    "Soundtrack.arc",
+    "SoundtrackItem.arc",
+    "SoundtrackMenu.arc",
+];
 /// Larger than any picture or index of the dump; a file past it is not one.
 const PICTURE_LIMIT: u32 = 128 << 20;
 const INDEX_LIMIT: u64 = 16 << 20;
@@ -102,6 +116,8 @@ pub struct Dump {
     pub ost_tracks: Vec<PathBuf>,
     /// Switch-exclusive language archives (`(relative_path_under_romfs, source_path)`).
     pub extra_language_files: Vec<(PathBuf, PathBuf)>,
+    /// Switch-exclusive layout archives (`PictureBookChapter10.arc`, Soundtrack, Assist, Action Guide).
+    pub switch_layouts: Vec<PathBuf>,
 }
 
 /// What a conversion made.
@@ -203,6 +219,7 @@ impl Dump {
         movies.sort();
         let mut ost_tracks = Vec::new();
         let mut extra_language_files = Vec::new();
+        let mut switch_layouts = Vec::new();
         if let Some(romfs) = data.parent() {
             for entry in fs::read_dir(romfs.join("OST")).into_iter().flatten().flatten() {
                 let p = entry.path();
@@ -213,7 +230,8 @@ impl Dump {
             }
             ost_tracks.sort();
 
-            for (src_lang, dst_lang) in EXTRA_LANGUAGES {
+            for lang_pair in EXTRA_LANGUAGES {
+                let (src_lang, dst_lang) = lang_pair;
                 for sub in ["LayoutData", "MessageData"] {
                     let dir = romfs.join(src_lang).join(sub);
                     for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -227,8 +245,16 @@ impl Dump {
                 }
             }
             extra_language_files.sort_by(|a, b| a.0.cmp(&b.0));
+
+            let layout_dir = romfs.join("LayoutData");
+            for name in SWITCH_LAYOUTS {
+                let p = layout_dir.join(name);
+                if p.is_file() {
+                    switch_layouts.push(p);
+                }
+            }
         }
-        Ok(Dump { data, pictures, movies, ost_tracks, extra_language_files })
+        Ok(Dump { data, pictures, movies, ost_tracks, extra_language_files, switch_layouts })
     }
 
     /// The `data` folder it was read from.
@@ -253,6 +279,10 @@ impl Dump {
 
     pub fn extra_language_bytes(&self) -> u64 {
         self.extra_language_files.iter().filter_map(|(_, p)| fs::metadata(p).ok()).map(|m| m.len()).sum()
+    }
+
+    pub fn switch_layout_bytes(&self) -> u64 {
+        self.switch_layouts.iter().filter_map(|p| fs::metadata(p).ok()).map(|m| m.len()).sum()
     }
 
     /// Writes the matched pictures into `folder` (made when it is not there). `progress` is given the bytes read so far
