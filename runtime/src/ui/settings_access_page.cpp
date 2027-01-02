@@ -124,6 +124,9 @@ std::vector<SettingsRow> hud_rows(const RuntimeSettings& runtime, RuntimeSetting
                         },
                         "SHOWS A WIRELESS CONTROLLER'S BATTERY LEVEL IN THE CORNER"});
     }
+    rows.push_back(switch_row("CUTSCENE LETTERBOX", "ON", "OFF", runtime, draft,
+                              [](auto& s) -> auto& { return s.access.no_cutscene_letterbox; },
+                              "HIDES THE TOP AND BOTTOM BLACK BARS DURING IN-ENGINE CUTSCENES"));
     return rows;
 }
 

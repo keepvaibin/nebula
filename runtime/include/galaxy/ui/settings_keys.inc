@@ -183,6 +183,7 @@ SETTING_RUNTIME(HudShape, hud.shape, "hud_shape", Named(kHudShapeNames), Display
 SETTING_RUNTIME(HudScale, hud.scale, "hud_scale", Whole(70u, 160u, 10u), Display, HudScale, Now, "-yy", "HUD size", "")
 SETTING_RUNTIME(HudMargin, hud.margin, "hud_margin", Whole(0u, 15u, 1u), Display, HudMargin, Now, "-yy", "HUD margin", "")
 SETTING_RUNTIME(BatterySign, hud.battery, "battery_sign", Named(kBatterySignNames), Display, BatterySign, Now, "-yy", "Controller battery", "a controller that reports its battery")
+SETTING_RUNTIME(NoCutsceneLetterbox, access.no_cutscene_letterbox, "no_cutscene_letterbox", Bool(), Display, NoCutsceneLetterbox, Now, "-yy", "Cutscene letterbox", "")
 SETTING_RUNTIME(ColourFilter, access.colour_filter, "colour_filter", Named(kColourFilterNames), Accessibility, ColourFilter, Now, "-yy", "Colour filter", "")
 SETTING_RUNTIME(ColourStrength, access.colour_strength, "colour_strength", Whole(0u, 100u, 10u), Accessibility, ColourStrength, Now, "-yy", "Filter strength", "a colour filter on")
 SETTING_RUNTIME(CometBadges, access.comet_badges, "comet_badges", Bool(), Accessibility, CometBadges, Now, "-yy", "Comet shapes", "")
