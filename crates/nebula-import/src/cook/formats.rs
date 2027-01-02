@@ -301,7 +301,6 @@ pub fn tpl(bytes: &[u8], name: &str, stats: &mut Stats) -> Result<Vec<u8>> {
         if width == 0 || height == 0 {
             bail!("a TPL image of {width} x {height}");
         }
-        let swapped_palette: Vec<u8>;
         let palette = if format.indexed() {
             if palette_header == 0 {
                 bail!("a colour-indexed TPL image without a palette");
@@ -311,37 +310,12 @@ pub fn tpl(bytes: &[u8], name: &str, stats: &mut Stats) -> Result<Vec<u8>> {
             let at = r32(bytes, palette_header + 8)? as usize;
             let pal_end = at.checked_add(entries * 2).context("a TPL palette")?;
             let raw = bytes.get(at..pal_end).context("a TPL palette")?;
-            if le {
-                let mut pal = raw.to_vec();
-                for word in pal.chunks_exact_mut(2) {
-                    word.swap(0, 1);
-                }
-                swapped_palette = pal;
-                Some((swapped_palette.as_slice(), palette_format))
-            } else {
-                Some((raw, palette_format))
-            }
+            Some((raw, palette_format))
         } else {
             None
         };
-        let raw_data = bytes.get(data_at..).context("a TPL image past the file's end")?;
-        let swapped_data: Vec<u8>;
-        let data = if le && matches!(format, Format::Ia8 | Format::Rgb565 | Format::Rgb5a3 | Format::C14x2) {
-            let mut need = 0usize;
-            for l in 0..levels {
-                let lw = width.checked_shr(l).unwrap_or(0).max(1);
-                let lh = height.checked_shr(l).unwrap_or(0).max(1);
-                need = need.saturating_add(format.level_bytes(lw, lh));
-            }
-            let mut buf = raw_data[..need.min(raw_data.len())].to_vec();
-            for word in buf.chunks_exact_mut(2) {
-                word.swap(0, 1);
-            }
-            swapped_data = buf;
-            swapped_data.as_slice()
-        } else {
-            raw_data
-        };
+        // Switch LE TPL only byte-swaps the TPL headers; GX tile texel and palette payloads remain big-endian.
+        let data = bytes.get(data_at..).context("a TPL image past the file's end")?;
         let image = Image { format, width, height, levels, data, palette };
         stats.note(&image);
         let mut record = texture::cook(&image)?;
