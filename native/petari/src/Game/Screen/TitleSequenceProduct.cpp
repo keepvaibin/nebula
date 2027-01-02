@@ -66,10 +66,11 @@ namespace {
         }
         if (pLogoLayout != nullptr && MR::getPane(pLogoLayout, "OpenSoundtrack") != nullptr) {
             MR::setLayoutPosAtPaneTrans(pOpenSoundtrack, pLogoLayout, "OpenSoundtrack");
-        } else {
-            Vec2f screenPos;
-            MR::convertLayoutPosToScreenPos(&screenPos, Vec2f(-336.0f * Ui::cAuthoredToSquare, 165.0f));
-            pOpenSoundtrack->setTrans(screenPos);
+        } else if (Ui::Pane* pRoot = MR::getRootPane(pOpenSoundtrack)) {
+            // In 608x456 authored units (scaled by 4/3 horizontally on 16:9), x=-240 maps to -320
+            // (inside the [-405, +405] 16:9 frame) and y=+165 sits cleanly in the upper-left corner.
+            pRoot->mTranslate.x = -240.0f;
+            pRoot->mTranslate.y = 165.0f;
         }
     }
 };  // namespace

@@ -92,8 +92,8 @@ HelpLayout::HelpLayout()
       mWasPointingNext(false) {}
 
 bool HelpLayout::isAvailable() {
-    return MR::isFileExist("/LayoutData/Help.arc", false) && MR::isFileExist("/LayoutData/ActionGuide.arc", false) &&
-           MR::isFileExist("/LayoutData/ActionGuideItem.arc", false);
+    return MR::isExistLayoutArchive("Help") && MR::isExistLayoutArchive("ActionGuide") &&
+           MR::isExistLayoutArchive("ActionGuideItem");
 }
 
 void HelpLayout::init(const TableIter& /*rIter*/) {

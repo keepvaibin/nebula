@@ -18,7 +18,7 @@ namespace {
 
 OpenSoundtrack::OpenSoundtrack(const char* pName)
     : LayoutActor(pName, true), mButtonPane(nullptr), mIsPointing(false), mIsSelected(false) {
-    MR::connectToSceneLayoutDecoration(this);
+    MR::connectToSceneLayout(this);
 }
 
 void OpenSoundtrack::init(const TableIter& /*rIter*/) {

@@ -30,7 +30,7 @@ namespace SoundtrackMenuSub {
     public:
         explicit ItemActor(const char* pName)
             : LayoutActor(pName, true), mButtonCtrl(nullptr), mDisplayedTrack(-1), mIsPlayingVisual(false) {
-            MR::connectToSceneLayoutDecoration(this);
+            MR::connectToSceneLayout(this);
         }
 
         virtual void init(const TableIter& /*rIter*/) override {
@@ -127,7 +127,7 @@ namespace SoundtrackMenuSub {
 SoundtrackMenu::SoundtrackMenu(const char* pName)
     : LayoutActor(pName, true), mBackButton(nullptr), mItems{}, mTopIndex(0), mCursorIndex(0), mPlayingIndex(-1),
       mUsePointer(false), mFocusRepeat{} {
-    MR::connectToSceneLayoutDecoration(this);
+    MR::connectToSceneLayout(this);
 }
 
 void SoundtrackMenu::init(const TableIter& /*rIter*/) {
