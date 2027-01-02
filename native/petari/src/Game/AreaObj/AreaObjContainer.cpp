@@ -1,5 +1,6 @@
 #include "Game/AreaObj/AreaObjContainer.hpp"
 #include "Game/AreaObj/AreaObj.hpp"
+#include "Game/AreaObj/AssistAreaCube.hpp"
 #include "Game/AreaObj/CubeCamera.hpp"
 #include "Game/AreaObj/GlaringLightArea.hpp"
 #include "Game/AreaObj/ImageEffectArea.hpp"
@@ -117,6 +118,11 @@ namespace {
         {
             "RestartCube",
             0x40,
+            createManager< AreaObjMgr >,
+        },
+        {
+            "AssistRestartCube",
+            0x20,
             createManager< AreaObjMgr >,
         },
         {
@@ -356,6 +362,21 @@ namespace {
         },
         {
             "DarkMatterCylinder",
+            0x20,
+            createManager< AreaObjMgr >,
+        },
+        {
+            "AssistAntiBubbleAreaCube",
+            0x10,
+            createManager< AreaObjMgr >,
+        },
+        {
+            "AssistBubbleNoReturnAreaCube",
+            0x40,
+            createManager< AreaObjMgr >,
+        },
+        {
+            "AssistTreatSafeAreaCube",
             0x20,
             createManager< AreaObjMgr >,
         },

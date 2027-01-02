@@ -1,3 +1,4 @@
+#include "Game/System/PlayOptions.hpp"
 #include "Game/Util/AreaObjUtil.hpp"
 #include "Game/AreaObj/AreaForm.hpp"
 #include "Game/AreaObj/AreaObj.hpp"
@@ -240,6 +241,13 @@ namespace MR {
 
         if (pCube != nullptr) {
             pCube->updatePlayerRestartIdInfo();
+        }
+
+        if (PlayOptionsOf::now().mAssistMode) {
+            RestartCube* pAssistCube = MR::getAreaObj< RestartCube >("AssistRestartCube", rVec);
+            if (pAssistCube != nullptr) {
+                pAssistCube->updatePlayerRestartIdInfo();
+            }
         }
     }
 

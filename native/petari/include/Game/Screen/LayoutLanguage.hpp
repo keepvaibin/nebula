@@ -24,6 +24,17 @@ namespace LayoutLanguage {
         return true;
     }
 
+    // Whether a pane suffix matches the shown language prefix (mapping TwTradChinese's "TwTr" to Switch's "AsTr").
+    inline bool matchesCurrent(const char* pSuffix, const char* pCurrent) {
+        if (pCurrent == nullptr) {
+            return false;
+        }
+        if (isSameFirstFour(pSuffix, pCurrent)) {
+            return true;
+        }
+        return isSameFirstFour(pCurrent, "TwTr") && isSameFirstFour(pSuffix, "AsTr");
+    }
+
     // The mark of a child named `pName`, among `prefixCount` languages' prefixes, `pCurrent` the shown one's.
     inline Mark markOf(const char* pName, const char* const* pPrefixes, u32 prefixCount, const char* pCurrent) {
         u32 length = 0;
@@ -36,7 +47,13 @@ namespace LayoutLanguage {
         const char* const pSuffix = pName + (length - 4);
         for (u32 i = 0; i < prefixCount; i++) {
             if (isSameFirstFour(pSuffix, pPrefixes[i])) {
-                return isSameFirstFour(pSuffix, pCurrent) ? MARK_CURRENT : MARK_OTHER;
+                return matchesCurrent(pSuffix, pCurrent) ? MARK_CURRENT : MARK_OTHER;
+            }
+        }
+        static const char* const cSwitchSuffixes[] = {"KrKo", "CnSi", "AsTr", "UsPo"};
+        for (u32 i = 0; i < sizeof(cSwitchSuffixes) / sizeof(cSwitchSuffixes[0]); i++) {
+            if (isSameFirstFour(pSuffix, cSwitchSuffixes[i])) {
+                return matchesCurrent(pSuffix, pCurrent) ? MARK_CURRENT : MARK_OTHER;
             }
         }
         return MARK_NONE;

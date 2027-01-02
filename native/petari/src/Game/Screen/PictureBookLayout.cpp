@@ -5,9 +5,13 @@
 #include "Game/Screen/ButtonPaneController.hpp"
 #include "Game/Screen/IconAButton.hpp"
 #include "Game/Screen/PictureBookCloseButton.hpp"
+#include "Game/Sound/OstStreamPlayer.hpp"
+#include "Game/System/LayoutHolder.hpp"
+#include "Game/Ui/TexMap.hpp"
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/DrawUtil.hpp"
 #include "Game/Util/EventUtil.hpp"
+#include "Game/Util/FileUtil.hpp"
 #include "Game/Util/PlayerInputUtil.hpp"
 #include "Game/Util/LayoutUtil.hpp"
 #include "Game/Util/MessageUtil.hpp"
@@ -17,6 +21,7 @@
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include <cstdio>
 #include "Game/System/LumaCore.hpp"
 
@@ -40,7 +45,48 @@ namespace {
         "BoxButton1", "BoxButton2", "BoxButton3", "BoxButton4", "BoxButton5", "BoxButton6", "BoxButton7", "BoxButton8", "BoxButton9",
     };
 
+    void formatChapterTitleId(MR::FormattedName& rDst, s32 chapterNo) {
+        if (chapterNo >= 10) {
+            rDst.format("ZZZ_PictureBookChapter%d_Title", chapterNo);
+            if (MR::isExistGameMessage(rDst.c_str())) {
+                return;
+            }
+        }
+        rDst.format("PictureBookChapter%d_Title", chapterNo);
+    }
+
+    bool formatPageMessageId(MR::FormattedName& rDst, s32 chapterNo, s32 pageNo, s32 textIndex) {
+        if (chapterNo >= 10) {
+            rDst.format("ZZZ_PictureBookChapter%d_Page%d_%03d", chapterNo, pageNo, textIndex);
+            if (MR::isExistGameMessage(rDst.c_str())) {
+                return true;
+            }
+        }
+        rDst.format("PictureBookChapter%d_Page%d_%03d", chapterNo, pageNo, textIndex);
+        return MR::isExistGameMessage(rDst.c_str());
+    }
+
     s32 getTextureNum(s32 chapterNo) {
+        if (chapterNo >= 10) {
+            if (!MR::isExistLayoutArchive("PictureBookChapter10")) {
+                return 0;
+            }
+
+            LayoutHolder* const pHolder = MR::createAndAddLayoutHolder("PictureBookChapter10");
+            s32 textureNo = 0;
+
+            for (;;) {
+                const MR::FormattedName pageTexName("chapter%dpage%d.tpl", chapterNo, textureNo + 1);
+                u32 bytes = 0;
+                if (pHolder->GetResource(0x74696D67, pageTexName.c_str(), &bytes) == nullptr) {
+                    break;
+                }
+                textureNo++;
+            }
+
+            return textureNo;
+        }
+
         s32 textureNo = 0;
 
         const MR::FormattedName chapterArcName("PictureBookChapter%d", chapterNo);
@@ -61,17 +107,176 @@ namespace {
     // The chapter's pages: up to the first with no first line (P-208).
     s32 getPageNum(s32 chapterNo) {
         s32 pageNo = 0;
+        MR::FormattedName messageId;
         for (;; pageNo++) {
-            const MR::FormattedName messageId("PictureBookChapter%d_Page%d_%03d", chapterNo, pageNo + 1, 0);
-
-            if (!MR::isExistGameMessage(messageId.c_str())) {
+            if (!formatPageMessageId(messageId, chapterNo, pageNo + 1, 0)) {
                 break;
             }
         }
 
         return pageNo;
     }
+
+    class PictureBookButtonLayout : public LayoutActor {
+    public:
+        explicit PictureBookButtonLayout(s32 chapterNo)
+            : LayoutActor("絵本ボタン", true), mChapterNo(chapterNo), mButtonCtrl(nullptr) {
+        }
+
+        virtual void init(const TableIter& /*rIter*/) override {
+            initLayoutManagerWithTextBoxBufferLength("PictureBookButton", 512, 1);
+            MR::connectToSceneLayout(this);
+            MR::setInfluencedAlphaToChild(this);
+            mButtonCtrl = new ButtonPaneController(this, "PictureBookButto", "BoxButton", 0, false);
+            mButtonCtrl->invalidateAppearance();
+            setupChapterText();
+        }
+
+        virtual void appear() override {
+            LayoutActor::appear();
+            mButtonCtrl->appear();
+            MR::requestMovementOn(this);
+        }
+
+        virtual void control() override {
+            if (mButtonCtrl != nullptr) {
+                mButtonCtrl->update();
+            }
+        }
+
+        void forceToHide() {
+            if (mButtonCtrl != nullptr) {
+                mButtonCtrl->forceToHide();
+            }
+            kill();
+        }
+
+        ButtonPaneController* getButtonCtrl() const {
+            return mButtonCtrl;
+        }
+
+    private:
+        void setupChapterText() {
+            MR::FormattedName messageId;
+            ::formatChapterTitleId(messageId, mChapterNo);
+            const TextRuns runs = MR::getGameMessageDirect(messageId.c_str());
+            if (runs.isNone()) {
+                MR::setTextBoxGameMessageRecursive(this, "Text", messageId.c_str());
+                MR::clearTextBoxMessageRecursive(this, "Subtext");
+                return;
+            }
+
+            MR::InlineVector< TextRunPos, 3 > begins;
+            MR::InlineVector< TextRunPos, 3 > ends;
+            MR::splitRuns(runs, u'\n', &begins, &ends);
+
+            if (begins.size() > 0) {
+                TextRunBuffer mainBuf;
+                mainBuf.addRuns(runs, begins[0], ends[0]);
+                MR::setTextBoxMessageRecursive(this, "Text", mainBuf.view());
+            } else {
+                MR::clearTextBoxMessageRecursive(this, "Text");
+            }
+
+            if (begins.size() > 1) {
+                TextRunBuffer subBuf;
+                subBuf.addRuns(runs, begins[1], ends[1]);
+                MR::setTextBoxMessageRecursive(this, "Subtext", subBuf.view());
+            } else {
+                MR::clearTextBoxMessageRecursive(this, "Subtext");
+            }
+        }
+
+        s32 mChapterNo;
+        ButtonPaneController* mButtonCtrl;
+    };
 };  // namespace
+
+class PictureBookButtonsLayout : public LayoutActor {
+public:
+    explicit PictureBookButtonsLayout(s32 buttonCount) : LayoutActor("絵本ボタン群", true), mButtonCount(buttonCount) {
+        for (s32 i = 0; i < 10; i++) {
+            mButtons[i] = nullptr;
+        }
+    }
+
+    virtual void init(const TableIter& /*rIter*/) override {
+        initLayoutManager("PictureBookButtons", 1);
+        MR::connectToSceneLayout(this);
+        MR::setInfluencedAlphaToChild(this);
+        for (s32 i = 0; i < mButtonCount && i < 10; i++) {
+            mButtons[i] = new PictureBookButtonLayout(i + 1);
+            mButtons[i]->initWithoutIter();
+        }
+        syncPositions();
+    }
+
+    virtual void appear() override {
+        LayoutActor::appear();
+        MR::requestMovementOn(this);
+        syncPositions();
+    }
+
+    virtual void control() override {
+        syncPositions();
+    }
+
+    void appearButtons(s32 activeCount) {
+        syncPositions();
+        for (s32 i = 0; i < mButtonCount && i < 10; i++) {
+            if (mButtons[i] == nullptr) {
+                continue;
+            }
+            if (i < activeCount) {
+                mButtons[i]->appear();
+            } else {
+                mButtons[i]->forceToHide();
+            }
+        }
+    }
+
+    void hideAll() {
+        for (s32 i = 0; i < mButtonCount && i < 10; i++) {
+            if (mButtons[i] != nullptr) {
+                mButtons[i]->forceToHide();
+            }
+        }
+        kill();
+    }
+
+    void setButtonsAlpha(f32 alpha) {
+        MR::setLayoutAlphaFloat(this, alpha);
+        for (s32 i = 0; i < mButtonCount && i < 10; i++) {
+            if (mButtons[i] != nullptr && !MR::isDead(mButtons[i])) {
+                MR::setLayoutAlphaFloat(mButtons[i], alpha);
+            }
+        }
+    }
+
+    ButtonPaneController* getButtonCtrl(s32 idx) const {
+        return (idx >= 0 && idx < mButtonCount && idx < 10 && mButtons[idx] != nullptr) ? mButtons[idx]->getButtonCtrl() : nullptr;
+    }
+
+    s32 getDecideAnimFrameMax(s32 idx) const {
+        if (idx >= 0 && idx < mButtonCount && idx < 10 && mButtons[idx] != nullptr) {
+            return static_cast< s32 >(MR::getPaneAnimFrameMax(mButtons[idx], "PictureBookButto", 0));
+        }
+        return 0;
+    }
+
+private:
+    void syncPositions() {
+        for (s32 i = 0; i < mButtonCount && i < 10; i++) {
+            if (mButtons[i] != nullptr) {
+                const MR::FormattedName paneName("PictureBookBut%02d", i);
+                MR::setLayoutPosAtPaneTrans(mButtons[i], this, paneName.c_str());
+            }
+        }
+    }
+
+    s32 mButtonCount;
+    PictureBookButtonLayout* mButtons[10];
+};
 
 namespace NrvPictureBookLayout {
     NEW_NERVE(PictureBookLayoutNrvOpen, PictureBookLayout, Open);
@@ -90,16 +295,21 @@ namespace NrvPictureBookLayout {
 PictureBookLayout::PictureBookLayout(s32 chapterMin, s32 chapterMax, bool isRosettaReading)
     : LayoutActor("絵本レイアウト", true), mChapterMin(chapterMin), mChapterMax(chapterMax), mChapterRosettaMax(chapterMax), mChapterNo(1), mPageNo(),
       mTextIndex(), mNotReadedChapterNo(-1), mNotReadedPageNo(-1), mNotReadedTextIndex(-1), mTexMaps(), mChapterTexMaps(), mTitleTexMap(), mCoverFrontTexMap(),
-      mCoverBackTexMap(), mNextItemDir(1), mIsNextItemFast(), mIconAButton(), mContentsButtonPaneController(), mCloseButton() {
+      mCoverBackTexMap(), mNextItemDir(1), mIsNextItemFast(), mIconAButton(), mContentsButtonPaneController(), mCloseButton(),
+      mSwitchButtonsLayout(nullptr), mContentsButtonCount(0), mIsCh10StreamStarted(false) {
     lumacore::setClass(this, lumacore::kClassId< PictureBookLayout >);
     if (!isRosettaReading) {
-        mContentsButtonPaneController = new ButtonPaneController*[getChapterMax()];
+        mContentsButtonPaneController = new ButtonPaneController*[getChapterMax()]();
     }
 }
 
 void PictureBookLayout::init(const TableIter& /*rIter*/) {
     initLayoutManagerWithTextBoxBufferLength("PictureBook", 512, 1);
-    MR::createAndAddPaneCtrl(this, "AButtonPosition", 1);
+    const bool useSwitchButtons =
+        mContentsButtonPaneController != nullptr && MR::isExistLayoutArchive("PictureBookButtons") && MR::isExistLayoutArchive("PictureBookButton");
+    if (!useSwitchButtons && MR::getPane(this, "AButtonPosition") != nullptr) {
+        MR::createAndAddPaneCtrl(this, "AButtonPosition", 1);
+    }
     MR::createAndAddPaneCtrl(this, "Text", 1);
     MR::connectToSceneLayout(this);
     initTexture();
@@ -108,6 +318,9 @@ void PictureBookLayout::init(const TableIter& /*rIter*/) {
 
     if (mContentsButtonPaneController != nullptr) {
         initContentsButton();
+        if (mSwitchButtonsLayout != nullptr) {
+            mIconAButton->setFollowActorPane(mSwitchButtonsLayout, "ButtonIcon");
+        }
 
         mCloseButton = new PictureBookCloseButton(true);
         mCloseButton->initWithoutIter();
@@ -128,9 +341,12 @@ void PictureBookLayout::appear() {
     mNotReadedTextIndex = -1;
     mNextItemDir = 1;
     mIsNextItemFast = false;
+    mIsCh10StreamStarted = false;
 
     if (mContentsButtonPaneController == nullptr) {
-        MR::hidePaneRecursive(this, "Contents");
+        if (MR::getPane(this, "Contents") != nullptr) {
+            MR::hidePaneRecursive(this, "Contents");
+        }
     } else {
         hideContents();
     }
@@ -153,26 +369,33 @@ void PictureBookLayout::kill() {
     LayoutActor::kill();
     mIconAButton->kill();
 
+    if (mSwitchButtonsLayout != nullptr) {
+        mSwitchButtonsLayout->hideAll();
+    }
+
     if (mContentsButtonPaneController != nullptr) {
         mCloseButton->kill();
     }
 
+    OstStreamPlayer::stopStream(0);
+    mIsCh10StreamStarted = false;
     MR::startCurrentStageBGM();
     MR::pauseOffCameraDirector();
     MR::activateGameSceneDraw3D();
 }
 
 s32 PictureBookLayout::getChapterMax() {
-    return 9;
+    return 10;
 }
 
 void PictureBookLayout::control() {
     NebulaFrameGen::noteFullscreenUi();
-    if (mContentsButtonPaneController == nullptr) {
+    OstStreamPlayer::updateFade();
+    if (mContentsButtonPaneController == nullptr || mSwitchButtonsLayout != nullptr) {
         return;
     }
 
-    for (s32 i = 0; i < getChapterMax(); i++) {
+    for (s32 i = 0; i < mContentsButtonCount; i++) {
         mContentsButtonPaneController[i]->update();
     }
 }
@@ -184,18 +407,35 @@ void PictureBookLayout::initTexture() {
         textureNum += ::getTextureNum(c);
     }
 
-    mTexMaps = new Ui::TexMap*[textureNum];
+    mTexMaps = new Ui::TexMap*[textureNum > 0 ? textureNum : 1]();
 
     s32 textureIndex = 0;
 
     for (s32 c = mChapterMin; c <= mChapterMax; c++) {
-        const MR::FormattedName chapterArcName("PictureBookChapter%d", c);
+        const s32 count = ::getTextureNum(c);
+        if (c >= 10) {
+            LayoutHolder* const pHolder = count > 0 ? MR::createAndAddLayoutHolder("PictureBookChapter10") : nullptr;
+            for (s32 p = 0; p < count; p++) {
+                const MR::FormattedName pageTexName("chapter%dpage%d.tpl", c, p + 1);
+                u32 bytes = 0;
+                const void* const pFile = pHolder != nullptr ? pHolder->GetResource(0x74696D67, pageTexName.c_str(), &bytes) : nullptr;
+                const void* const pChecked = pFile != nullptr ? Ui::TexMap::CheckFile(pFile, bytes, pageTexName.c_str()) : nullptr;
+                Ui::TexMap* const pMap = new Ui::TexMap();
+                if (pChecked != nullptr) {
+                    pMap->ReplaceImage(pChecked, 0);
+                }
+                mTexMaps[textureIndex] = pMap;
+                textureIndex++;
+            }
+        } else {
+            const MR::FormattedName chapterArcName("PictureBookChapter%d", c);
 
-        for (s32 p = 0; p < ::getTextureNum(c); p++) {
-            const MR::FormattedName pageTexName("Chapter%dPage%d.bti", c, p + 1);
+            for (s32 p = 0; p < count; p++) {
+                const MR::FormattedName pageTexName("Chapter%dPage%d.bti", c, p + 1);
 
-            mTexMaps[textureIndex] = MR::createLytTexMap(chapterArcName.c_str(), pageTexName.c_str());
-            textureIndex++;
+                mTexMaps[textureIndex] = MR::createLytTexMap(chapterArcName.c_str(), pageTexName.c_str());
+                textureIndex++;
+            }
         }
     }
 
@@ -205,13 +445,24 @@ void PictureBookLayout::initTexture() {
 }
 
 void PictureBookLayout::initContentsButton() {
-    MR::FormattedName messageId;
+    if (MR::isExistLayoutArchive("PictureBookButtons") && MR::isExistLayoutArchive("PictureBookButton")) {
+        mContentsButtonCount = getChapterMax();
+        mSwitchButtonsLayout = new PictureBookButtonsLayout(mContentsButtonCount);
+        mSwitchButtonsLayout->initWithoutIter();
+        for (s32 i = 0; i < mContentsButtonCount; i++) {
+            mContentsButtonPaneController[i] = mSwitchButtonsLayout->getButtonCtrl(i);
+        }
+        return;
+    }
 
-    for (s32 i = 0; i < getChapterMax(); i++) {
+    MR::FormattedName messageId;
+    mContentsButtonCount = 9;
+
+    for (s32 i = 0; i < mContentsButtonCount; i++) {
         mContentsButtonPaneController[i] = new ButtonPaneController(this, ::cContentsPaneName[i], ::cContentsPointingPaneName[i], 0, false);
         mContentsButtonPaneController[i]->invalidateAppearance();
 
-        messageId.format("PictureBookChapter%d_Title", i + 1);
+        ::formatChapterTitleId(messageId, i + 1);
 
         MR::setTextBoxGameMessageRecursive(this, ::cContentsPaneName[i], messageId.c_str());
     }
@@ -219,15 +470,14 @@ void PictureBookLayout::initContentsButton() {
 
 namespace {
     inline void setChapterTitle(LayoutActor* pActor, const char* pPaneName, s32 chapter) {
-        const MR::FormattedName messageId("PictureBookChapter%d_Title", chapter);
+        MR::FormattedName messageId;
+        ::formatChapterTitleId(messageId, chapter);
         MR::setTextBoxGameMessageRecursive(pActor, pPaneName, messageId.c_str());
     }
 };  // namespace
 namespace {
     inline bool setPageText(LayoutActor* pActor, MR::FormattedName& rMessageId, const s32& rChapter, const s32& rPage, const s32& rTextIndex) {
-        rMessageId.format("PictureBookChapter%d_Page%d_%03d", rChapter, rPage, rTextIndex);
-
-        if (MR::isExistGameMessage(rMessageId.c_str())) {
+        if (::formatPageMessageId(rMessageId, rChapter, rPage, rTextIndex)) {
             MR::setTextBoxGameMessageRecursive(pActor, "Text", rMessageId.c_str());
             MR::fitReplacedTextRecursive(pActor, "Text");
 
@@ -258,14 +508,14 @@ void PictureBookLayout::updateTexture() {
         pageNo = mPageNo;
     }
 
-    if (pageNo == 0) {
+    if (pageNo == 0 || textureNum == 0) {
         Ui::TexMap* pTexMap = mTitleTexMap;
 
         MR::replacePaneTexture(this, "PicLeftPage", pTexMap, 0);
         MR::replacePaneTexture(this, "PicTurnRightPage", pTexMap, 0);
     } else {
         s32 texMapIndex = textureNum + pageNo - 1;
-        s32 ind = (textureNum != 0 ? texMapIndex % textureNum : texMapIndex) + 1;
+        s32 ind = texMapIndex % textureNum + 1;
         Ui::TexMap* pTexMap = mChapterTexMaps[ind - 1];
 
         MR::replacePaneTexture(this, "PicLeftPage", pTexMap, 0);
@@ -278,14 +528,14 @@ void PictureBookLayout::updateTexture() {
         pageNo = mPageNo + 1;
     }
 
-    if (pageNo == 0) {
+    if (pageNo == 0 || textureNum == 0) {
         Ui::TexMap* pTexMap = mTitleTexMap;
 
         MR::replacePaneTexture(this, "PicRightPage", pTexMap, 0);
         MR::replacePaneTexture(this, "PicTurnLeftPage", pTexMap, 0);
     } else {
         s32 texMapIndex = textureNum + pageNo - 1;
-        s32 ind = (textureNum != 0 ? texMapIndex % textureNum : texMapIndex) + 1;
+        s32 ind = texMapIndex % textureNum + 1;
         Ui::TexMap* pTexMap = mChapterTexMaps[ind - 1];
 
         MR::replacePaneTexture(this, "PicRightPage", pTexMap, 0);
@@ -375,23 +625,7 @@ s32 PictureBookLayout::getReadSpeed() const {
 }
 
 bool PictureBookLayout::isBookEndCurrentText() const {
-    bool r31 = false;
-    bool r30 = false;
-
-    const s32 lastChapter = MR::isExistGameMessage("PictureBookChapter10_Title") ? 10 : 9;
-    if (mChapterNo == lastChapter) {
-        if (mPageNo == ::getPageNum(mChapterNo)) {
-            r30 = true;
-        }
-    }
-
-    if (r30) {
-        if (getCurrentMaxTextIndex() == mTextIndex) {
-            r31 = true;
-        }
-    }
-
-    return r31;
+    return mChapterNo >= 9 && mPageNo == ::getPageNum(mChapterNo) && getCurrentMaxTextIndex() == mTextIndex;
 }
 
 void PictureBookLayout::setTextAlpha(f32 alpha) {
@@ -405,9 +639,9 @@ s32 PictureBookLayout::getChapterNumberMax() const {
         return mChapterRosettaMax;
     }
 
-    // A save that counts chapters the book lacks (or fewer than none) is held to the book's nine.
+    const s32 cap = (mSwitchButtonsLayout != nullptr || (::getTextureNum(10) > 0 && ::getPageNum(10) > 0)) ? getChapterMax() : 9;
     const s32 chapters = MR::getPictureBookChapterAlreadyRead();
-    return chapters > getChapterMax() ? getChapterMax() : (chapters < 0 ? 0 : chapters);
+    return chapters > cap ? cap : (chapters < 0 ? 0 : chapters);
 }
 
 bool PictureBookLayout::isValidCloseButton() const {
@@ -433,10 +667,9 @@ s32 PictureBookLayout::getCurrentMaxTextIndex() const {
 
     // The page's lines: up to the first missing (P-208).
     s32 i = 0;
+    MR::FormattedName messageId;
     for (;; i++) {
-        const MR::FormattedName messageId("PictureBookChapter%d_Page%d_%03d", chapterNo, pageNo, i);
-
-        if (!MR::isExistGameMessage(messageId.c_str())) {
+        if (!::formatPageMessageId(messageId, chapterNo, pageNo, i)) {
             break;
         }
     }
@@ -461,12 +694,20 @@ void PictureBookLayout::exeOpen() {
         MR::replacePaneTexture(this, "PicTurnLeftPage", pTexMap, 0);
         MR::startAnim(this, "Appear", 0);
         MR::setAnimFrameAndStop(this, 0.0f, 0);
+        if (mSwitchButtonsLayout != nullptr) {
+            mSwitchButtonsLayout->appear();
+            MR::startAnim(mSwitchButtonsLayout, "Appear", 0);
+            MR::setAnimFrameAndStop(mSwitchButtonsLayout, 0.0f, 0);
+        }
         MR::openWipeFade(::cFadeFrame);
         MR::startStageBGM("STM_PROLOGUE_01", false);
     }
 
     if (MR::isStep(this, ::cBookOpenFrame)) {
         MR::setAnimRate(this, 1.0f, 0);
+        if (mSwitchButtonsLayout != nullptr) {
+            MR::setAnimRate(mSwitchButtonsLayout, 1.0f, 0);
+        }
     }
 
     if (MR::isStep(this, 140)) {
@@ -478,15 +719,23 @@ void PictureBookLayout::exeOpen() {
     s32 stepMax = stepMin + ::cFadeTextFrame;
 
     if (MR::isStep(this, stepMin)) {
-        for (s32 i = 0; i < mChapterMax; i++) {
-            mContentsButtonPaneController[i]->appear();
+        if (mSwitchButtonsLayout != nullptr) {
+            mSwitchButtonsLayout->appearButtons(mChapterMax);
+        } else {
+            for (s32 i = 0; i < mChapterMax && i < mContentsButtonCount; i++) {
+                mContentsButtonPaneController[i]->appear();
+            }
         }
 
         mCloseButton->appear();
     }
 
     if (MR::isGreaterEqualStep(this, stepMin)) {
-        setTextAlpha(MR::calcNerveRate(this, stepMin, stepMax));
+        const f32 alpha = MR::calcNerveRate(this, stepMin, stepMax);
+        setTextAlpha(alpha);
+        if (mSwitchButtonsLayout != nullptr) {
+            mSwitchButtonsLayout->setButtonsAlpha(alpha);
+        }
 
         if (isValidCloseButton()) {
             MR::requestStarPointerModePictureBook(this);
@@ -504,7 +753,7 @@ void PictureBookLayout::exeContentsSelect() {
     if (mCloseButton->trySelect()) {
         setNerve(GET_NERVE(PictureBookLayout, PictureBookLayoutNrvContentsFadeOut));
     } else {
-        for (s32 i = 0; i < mChapterMax; i++) {
+        for (s32 i = 0; i < mChapterMax && i < mContentsButtonCount; i++) {
             if (mContentsButtonPaneController[i]->isPointingTrigger()) {
                 MR::startSystemSE("SE_SY_PICBOOK_CONTENTS_CUR");
             }
@@ -512,6 +761,9 @@ void PictureBookLayout::exeContentsSelect() {
             if (mContentsButtonPaneController[i]->trySelect()) {
                 MR::startSystemSE("SE_SY_TALK_OK");
                 mChapterNo = i + 1;
+                if (mChapterNo == 10) {
+                    MR::stopStageBGM(120);
+                }
                 mCloseButton->disappear();
                 setNerve(GET_NERVE(PictureBookLayout, PictureBookLayoutNrvContentsFadeOut));
                 break;
@@ -521,11 +773,22 @@ void PictureBookLayout::exeContentsSelect() {
 }
 
 void PictureBookLayout::exeContentsFadeOut() {
-    s32 stepMin = MR::getPaneAnimFrameMax(this, ::cContentsPaneName[mChapterNo - 1], 0);
+    s32 stepMin = isSelectedCloseButton()
+                      ? 0
+                      : (mSwitchButtonsLayout != nullptr ? mSwitchButtonsLayout->getDecideAnimFrameMax(mChapterNo - 1)
+                                                         : MR::getPaneAnimFrameMax(this, ::cContentsPaneName[mChapterNo - 1], 0));
     s32 stepMax = stepMin + ::cFadeTextFrame;
 
+    if (MR::isStep(this, stepMin) && mSwitchButtonsLayout != nullptr) {
+        MR::startAnim(mSwitchButtonsLayout, "End", 0);
+    }
+
     if (MR::isGreaterEqualStep(this, stepMin)) {
-        setTextAlpha(1.0f - MR::calcNerveRate(this, stepMin, stepMax));
+        const f32 alpha = 1.0f - MR::calcNerveRate(this, stepMin, stepMax);
+        setTextAlpha(alpha);
+        if (mSwitchButtonsLayout != nullptr) {
+            mSwitchButtonsLayout->setButtonsAlpha(alpha);
+        }
     }
 
     if (MR::isLessStep(this, stepMax)) {
@@ -585,7 +848,7 @@ void PictureBookLayout::exeFadeIn() {
         MR::setAnimFrameAndStop(this, animFrame, 0);
         MR::openWipeFade(::cFadeFrame / getReadSpeed());
 
-        if (mContentsButtonPaneController == nullptr) {
+        if (mContentsButtonPaneController == nullptr && mChapterNo != 10) {
             MR::startStageBGM("STM_PROLOGUE_01", false);
         }
     }
@@ -641,8 +904,30 @@ void PictureBookLayout::exeFadeInText() {
                     MR::startStageBGM("STM_PROLOGUE_01_B", false);
                 }
             }
-        } else if (MR::isStopOrFadeoutBgmName("STM_PROLOGUE_01")) {
-            MR::startStageBGM("STM_PROLOGUE_01", 0);
+        } else if (mChapterNo == 10) {
+            if (mPageNo == 0) {
+                if (mIsCh10StreamStarted || OstStreamPlayer::isPlaying()) {
+                    OstStreamPlayer::stopStream(60);
+                    mIsCh10StreamStarted = false;
+                }
+                if (!MR::isStopOrFadeoutBgmName("STM_PROLOGUE_01")) {
+                    MR::stopStageBGM(60);
+                }
+            } else if (mPageNo == 1 && !mIsCh10StreamStarted) {
+                if (!MR::isStopOrFadeoutBgmName("STM_PROLOGUE_01")) {
+                    MR::stopStageBGM(60);
+                }
+                OstStreamPlayer::startStream("/OST/SMG_ev_prolo01_c_strm32.ast", 0.25f, 0);
+                mIsCh10StreamStarted = true;
+            }
+        } else {
+            if (mIsCh10StreamStarted || OstStreamPlayer::isPlaying()) {
+                OstStreamPlayer::stopStream(60);
+                mIsCh10StreamStarted = false;
+            }
+            if (MR::isStopOrFadeoutBgmName("STM_PROLOGUE_01")) {
+                MR::startStageBGM("STM_PROLOGUE_01", 0);
+            }
         }
 
         if (isBookEndCurrentText()) {
@@ -806,6 +1091,10 @@ void PictureBookLayout::exeFadeOut() {
 
         if (mContentsButtonPaneController == nullptr) {
             MR::stopStageBGM(::cFadeFrame / getReadSpeed());
+            if (mIsCh10StreamStarted || OstStreamPlayer::isPlaying()) {
+                OstStreamPlayer::stopStream(::cFadeFrame / getReadSpeed());
+                mIsCh10StreamStarted = false;
+            }
         }
     }
 
@@ -829,7 +1118,7 @@ void PictureBookLayout::exeClose() {
         MR::hidePaneRecursive(this, "PicToneDown");
         MR::startAnim(this, "End", 0);
 
-        if (isSelectedCloseButton()) {
+        if (isSelectedCloseButton() || mPageNo < 2 || ::getTextureNum(mChapterNo) == 0) {
             pTexMap = mTitleTexMap;
 
             MR::replacePaneTexture(this, "PicLeftPage", pTexMap, 0);
@@ -852,6 +1141,10 @@ void PictureBookLayout::exeClose() {
     if (MR::isStep(this, step)) {
         MR::closeWipeFade(::cFadeFrame);
         MR::stopStageBGM(::cFadeFrame);
+        if (mIsCh10StreamStarted || OstStreamPlayer::isPlaying()) {
+            OstStreamPlayer::stopStream(::cFadeFrame);
+            mIsCh10StreamStarted = false;
+        }
     }
 
     if (MR::isStep(this, NebulaFrameClock::stepsOfMilliseconds(2500))) {
@@ -866,7 +1159,12 @@ void PictureBookLayout::exeClose() {
 }
 
 void PictureBookLayout::hideContents() {
-    for (s32 i = 0; i < getChapterMax(); i++) {
+    if (mSwitchButtonsLayout != nullptr) {
+        mSwitchButtonsLayout->hideAll();
+        return;
+    }
+
+    for (s32 i = 0; i < mContentsButtonCount; i++) {
         mContentsButtonPaneController[i]->forceToHide();
     }
 }

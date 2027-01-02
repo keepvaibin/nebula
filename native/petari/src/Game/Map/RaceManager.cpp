@@ -19,6 +19,7 @@
 #include "Game/Util/StringUtil.hpp"
 #include <algorithm>
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/PlayOptions.hpp"
 
 namespace {
     const s32 sBgmStartStep = 166;
@@ -314,8 +315,12 @@ void RaceManager::exeRace() {
     }
 
     s32 maxTime = ::getRaceStructData(mCurrentRace).mMaxTime;
+    s32 maxSteps = NebulaFrameClock::stepsOfSeconds(maxTime);
+    if (PlayOptionsOf::now().mAssistMode && MR::isEqualString(::getRaceStructData(mCurrentRace).mGalaxyName, "PhantomGalaxy")) {
+        maxSteps = NebulaFrameClock::stepsOfSeconds(maxTime * 4 / 3);
+    }
     MR::updateClearTimeTextBox(mLayout, "TimeCounter", getNerveStep());
-    if (maxTime > 0 && getNerveStep() >= NebulaFrameClock::stepsOfSeconds(maxTime)) {
+    if (maxTime > 0 && getNerveStep() >= maxSteps) {
         mRank = 0;
         renewTime();
         setNerve(GET_NERVE(RaceManager, RaceManagerNrvDemo));
@@ -486,6 +491,10 @@ void RaceManager::entry(AbstractRacer* pRacer) {
 void RaceManager::entry(PlayerRacer* pRacer) {
     MR::getRailArg0WithInit(pRacer, &mCurrentRace);
     mBestTime = MR::getRaceBestTime(mCurrentRace);
+    if (PlayOptionsOf::now().mAssistMode && mCurrentRace == RaceID_TeresaPhantom &&
+        mBestTime == static_cast< u32 >(NebulaFrameClock::stepsOfSeconds(90))) {
+        mBestTime = static_cast< u32 >(NebulaFrameClock::stepsOfSeconds(120));
+    }
     mPlayerRacer = pRacer;
     Vec3f endDir, endPos;
     MR::calcRailEndPointPosAndDirection(&endPos, &endDir, pRacer);

@@ -78,8 +78,9 @@ fn convert(path: &Path, folder: &Path, with_movies: bool, room: u64, report: &mu
     let movies_bytes = if with_movies { dump.movie_bytes() } else { 0 };
     let ost_bytes = dump.ost_bytes();
     let lang_bytes = dump.extra_language_bytes();
+    let msg_bytes = dump.switch_message_bytes();
     let layout_bytes = dump.switch_layout_bytes();
-    let total = textures + movies_bytes + ost_bytes + lang_bytes + layout_bytes;
+    let total = textures + movies_bytes + ost_bytes + lang_bytes + msg_bytes + layout_bytes;
     if total > room {
         anyhow::bail!("NO ROOM");
     }
@@ -115,6 +116,19 @@ fn convert(path: &Path, folder: &Path, with_movies: bool, room: u64, report: &mu
         let langs = folder.join("languages");
         for (rel, src) in &dump.extra_language_files {
             let dst = langs.join(rel);
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let size = copy(src, &dst, &mut |done| progress(before + done, total))?;
+            before += size;
+            report.files += 1;
+            report.bytes += size;
+        }
+    }
+    if !dump.switch_message_files.is_empty() {
+        let messages = folder.join("switch_messages");
+        for (rel, src) in &dump.switch_message_files {
+            let dst = messages.join(rel);
             if let Some(parent) = dst.parent() {
                 fs::create_dir_all(parent)?;
             }

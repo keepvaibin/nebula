@@ -1,4 +1,5 @@
 #include "Game/Player/Mario.hpp"
+#include "Game/Map/CollisionCode.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Animation/XanimeCore.hpp"
 #include "Game/Enemy/KarikariDirector.hpp"
@@ -1565,7 +1566,20 @@ void Mario::update() {
     mHitStates.ceilingNear = mCeilDist < 160.0f;
 
     if (mHitStates.ceilingNear && mCeilPolygon->isValid()) {
+        if (!mMovementStates.invincible) {
+            const u32 ceilCode = mFloorCodeReader->getCode(mCeilPolygon);
+            if ((ceilCode == 0x81 || ceilCode == CollisionFloorCode_DamageFire || ceilCode == CollisionFloorCode_Death) &&
+                mActor->tryAssistFallRecover()) {
+                writeBackPhyisicalVector();
+                return;
+            }
+        }
+
         damagePolygonCheck(mCeilPolygon);
+        if (mActor->mAssistBubbleTimer > 0) {
+            writeBackPhyisicalVector();
+            return;
+        }
     }
 
     if (mActor->getClingingKarikariNum() != 0) {
@@ -1584,6 +1598,16 @@ void Mario::update() {
     updateGroundInfo();
 
     if (getMovementStates().onGround && !(mMovementStates.jumping && !mMovementStates.hipDrop)) {
+        if (!mMovementStates.invincible &&
+            ((mFloorCode == 0x81 && checkCurrentFloorCodeSevere(0x81)) ||
+             (mFloorCode == CollisionFloorCode_DamageFire && checkCurrentFloorCodeSevere(CollisionFloorCode_DamageFire)) ||
+             mFloorCode == CollisionFloorCode_Death)) {
+            if (mActor->tryAssistFallRecover()) {
+                writeBackPhyisicalVector();
+                return;
+            }
+        }
+
         if (damageFloorCheck()) {
             writeBackPhyisicalVector();
             return;
@@ -1603,6 +1627,16 @@ void Mario::update() {
     }
 
     mDrawStates.wallDamageCheck = true;
+
+    if (!mMovementStates.invincible &&
+        (checkWallFloorCode(CollisionFloorCode_Death) || checkWallFloorCode(CollisionFloorCode_DamageFire) ||
+         checkWallFloorCode(0x81))) {
+        if (mActor->tryAssistFallRecover()) {
+            mDrawStates.wallDamageCheck = false;
+            writeBackPhyisicalVector();
+            return;
+        }
+    }
 
     if (damageWallCheck()) {
         return;

@@ -402,6 +402,12 @@ native_test(native_main_camera_cut_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/main
 native_test(native_luma_table_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/luma_table_tests.cpp")
 # A mod's text read as code points by the draw and ui services (Game/System/LumaTextPoints.hpp, header only; P-374).
 native_test(native_luma_text_points_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/luma_text_points_tests.cpp")
+# Switch RomFS extras (R1-R4): Assist Mode, Picture Book Chapter 10, OST Soundtrack table, and Help / Action Guide.
+native_test(native_assist_mode_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/assist_mode_tests.cpp")
+native_test(native_picture_book_ch10_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/picture_book_ch10_tests.cpp")
+native_test(native_ost_table_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/ost_table_tests.cpp"
+    "${game_src}/Screen/SoundtrackTable.cpp")
+native_test(native_action_guide_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/action_guide_tests.cpp")
 
 # The actors that draw for themselves (P-194): each file defining draw() const classed, each class's row fixed
 # (tools/verify/self_draw_inventory.py), and the check's own planted faults refused.

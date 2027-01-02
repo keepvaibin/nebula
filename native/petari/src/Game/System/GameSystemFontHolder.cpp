@@ -26,8 +26,14 @@ Ui::Font* GameSystemFontHolder::getMessageFont() const {
 }
 
 void GameSystemFontHolder::createFontFromEmbeddedData() {
+    if (!MR::isFileExist("ErrorMessageArchive", false)) {
+        return;
+    }
     AssetFolder* pArchive = MR::getArchive("ErrorMessageArchive");
     NebulaArena* pArena = MR::getArchiveArena("ErrorMessageArchive");
+    if (pArchive == nullptr || pArena == nullptr) {
+        return;
+    }
 
     // The Korean release keeps the font in the language's own folder of the archive, the others beside its layouts.
     char embeddedFontPath[64];
@@ -35,16 +41,27 @@ void GameSystemFontHolder::createFontFromEmbeddedData() {
     if (pArchive->findFolder(embeddedFontPath) < 0) {
         nebula_snprintf(embeddedFontPath, sizeof(embeddedFontPath), "/LayoutData/EmbeddedFont");
     }
+    if (pArchive->findFolder(embeddedFontPath) < 0) {
+        return;
+    }
 
     mEmbeddedFontFolder = pArchive->getSubFolder(embeddedFontPath, pArena);
+    void* const pRes = mEmbeddedFontFolder != nullptr ? mEmbeddedFontFolder->getResource("MessageFont26.brfnt") : nullptr;
+    if (pRes == nullptr) {
+        return;
+    }
     mEmbeddedMessageFont = new (pArena, 4) Ui::ResFont();
-    mEmbeddedMessageFont->SetResource(mEmbeddedFontFolder->getResource("MessageFont26.brfnt"));
+    mEmbeddedMessageFont->SetResource(pRes);
 }
 
 namespace {
     inline Ui::ResFont* createFont(AssetFolder* pArchive, const char* pName) {
+        void* const pRes = pArchive != nullptr ? pArchive->getResource(pName) : nullptr;
+        if (pRes == nullptr) {
+            return nullptr;
+        }
         Ui::ResFont* pFont = new Ui::ResFont();
-        pFont->SetResource(pArchive->getResource(pName));
+        pFont->SetResource(pRes);
         return pFont;
     }
 };  // namespace
@@ -62,16 +79,28 @@ void GameSystemFontHolder::createFontFromFile() {
 
     mCinemaFont = createFont(pArchive, "/CinemaFont26.brfnt");
 
-    mMessageFont->SetAlternateChar('?');
-    mPictureFont->SetAlternateChar('?');
-    mMenuFont->SetAlternateChar('?');
-    mNumberFont->SetAlternateChar('?');
-    mCinemaFont->SetAlternateChar('?');
+    if (mMessageFont != nullptr) {
+        mMessageFont->SetAlternateChar('?');
+    }
+    if (mPictureFont != nullptr) {
+        mPictureFont->SetAlternateChar('?');
+    }
+    if (mMenuFont != nullptr) {
+        mMenuFont->SetAlternateChar('?');
+    }
+    if (mNumberFont != nullptr) {
+        mNumberFont->SetAlternateChar('?');
+    }
+    if (mCinemaFont != nullptr) {
+        mCinemaFont->SetAlternateChar('?');
+    }
 
     // The Korean release's font for Mii names, whose letters its message font has not all of.
     if (GameAssets::find("/LayoutData/MiiFont/MiiFont26.brfnt") >= 0) {
         mMiiFont = createFont(MR::getArchive("/LayoutData/MiiFont"), "/MiiFont26.brfnt");
-        mMiiFont->SetAlternateChar('?');
+        if (mMiiFont != nullptr) {
+            mMiiFont->SetAlternateChar('?');
+        }
     }
 
     if (mEmbeddedMessageFont != nullptr) {

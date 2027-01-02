@@ -1,10 +1,17 @@
 #include "Game/Screen/TitleSequenceProduct.hpp"
+#include "Game/Screen/LayoutCoreUtil.hpp"
 #include "Game/Screen/LayoutManager.hpp"
 #include "Game/Screen/NebulaAchievementToast.hpp"
 #include "Game/Screen/NebulaLauncher.hpp"
+#include "Game/Screen/NebulaMenuFocus.hpp"
 #include "Game/Screen/NebulaPaneKit.hpp"
 #include "Game/Screen/NebulaUi.hpp"
+#include "Game/Screen/OpenSoundtrack.hpp"
+#include "Game/Screen/SoundtrackMenu.hpp"
+#include "Game/Sound/OstStreamPlayer.hpp"
 #include "Game/System/NebulaText.hpp"
+#include "Game/Ui/PaneUnits.hpp"
+#include "Game/Util/FileUtil.hpp"
 #include "Game/Util/MessageTag.hpp"
 #include "Game/Util/TextRunBuffer.hpp"
 #include "Game/Util/TextString.hpp"
@@ -52,6 +59,19 @@ namespace {
             pTextBox->GrowTextRoom(length);
         }
     }
+
+    void syncOpenSoundtrackPos(OpenSoundtrack* pOpenSoundtrack, const LayoutActor* pLogoLayout) {
+        if (pOpenSoundtrack == nullptr) {
+            return;
+        }
+        if (pLogoLayout != nullptr && MR::getPane(pLogoLayout, "OpenSoundtrack") != nullptr) {
+            MR::setLayoutPosAtPaneTrans(pOpenSoundtrack, pLogoLayout, "OpenSoundtrack");
+        } else {
+            Vec2f screenPos;
+            MR::convertLayoutPosToScreenPos(&screenPos, Vec2f(-336.0f * Ui::cAuthoredToSquare, 165.0f));
+            pOpenSoundtrack->setTrans(screenPos);
+        }
+    }
 };  // namespace
 
 namespace TitleSequenceProductSub {
@@ -87,6 +107,7 @@ namespace {
     NEW_NERVE(TitleSequenceProductLogoFadein, TitleSequenceProduct, LogoFadein);
     NEW_NERVE(TitleSequenceProductLogoWait, TitleSequenceProduct, LogoWait);
     NEW_NERVE(TitleSequenceProductLogoDisplay, TitleSequenceProduct, LogoDisplay);
+    NEW_NERVE(TitleSequenceProductSoundtrack, TitleSequenceProduct, Soundtrack);
     NEW_NERVE(TitleSequenceProductUpdateNotice, TitleSequenceProduct, UpdateNotice);
     NEW_NERVE(TitleSequenceProductDecide, TitleSequenceProduct, Decide);
     NEW_NERVE(TitleSequenceProductDead, TitleSequenceProduct, Dead);
@@ -95,7 +116,7 @@ namespace {
 TitleSequenceProduct::TitleSequenceProduct()
     : NerveExecutor(""), mLogoLayout(nullptr), mPressStartLayout(nullptr), mAButtonChecker(nullptr),
       mBButtonChecker(nullptr), mVersionLayout(nullptr), mVersionKit(nullptr), mVersionRoot(nullptr), mVersionText(nullptr),
-      mVersionAlpha(0.0f), mVersionBadge(0) {
+      mVersionAlpha(0.0f), mVersionBadge(0), mOpenSoundtrack(nullptr), mSoundtrackMenu(nullptr) {
     initNerve(GET_NERVE_ANON(TitleSequenceProductBgmPrepare));
 
     mLogoLayout = new TitleSequenceProductSub::LogoLayout();
@@ -125,6 +146,13 @@ TitleSequenceProduct::TitleSequenceProduct()
     }
     mAButtonChecker = new TriggerChecker();
     mBButtonChecker = new TriggerChecker();
+    if (MR::isExistLayoutArchive("OpenSoundtrack") && MR::isExistLayoutArchive("SoundtrackMenu") &&
+        MR::isExistLayoutArchive("SoundtrackItem")) {
+        mOpenSoundtrack = new OpenSoundtrack("OpenSoundtrack");
+        mOpenSoundtrack->initWithoutIter();
+        mSoundtrackMenu = new SoundtrackMenu("SoundtrackMenu");
+        mSoundtrackMenu->initWithoutIter();
+    }
     initVersion();
 }
 
@@ -265,6 +293,10 @@ void TitleSequenceProduct::exeLogoDisplay() {
     if (MR::isFirstStep(this)) {
         mPressStartLayout->appear();
         MR::startAnim(mPressStartLayout, "Appear", 0);
+        if (mOpenSoundtrack != nullptr) {
+            mOpenSoundtrack->appear();
+            ::syncOpenSoundtrackPos(mOpenSoundtrack, mLogoLayout);
+        }
     }
     stepVersion(1.0f);
 
@@ -272,10 +304,36 @@ void TitleSequenceProduct::exeLogoDisplay() {
         MR::startAnim(mPressStartLayout, "Wait", 0);
     }
 
+    if (mOpenSoundtrack != nullptr) {
+        ::syncOpenSoundtrackPos(mOpenSoundtrack, mLogoLayout);
+        if (const Ui::Pane* pPressPane = MR::getPane(mPressStartLayout, "PressAB")) {
+            NebulaMenuFocus::offerPane(mPressStartLayout, pPressPane);
+        }
+        if (mOpenSoundtrack->isSelected() && MR::isDead(mOpenSoundtrack)) {
+            MR::stopStageBGM(15);
+            MR::startAnim(mPressStartLayout, "End", 0);
+            mLogoLayout->kill();
+            mSoundtrackMenu->appear();
+            setNerve(GET_NERVE_ANON(TitleSequenceProductSoundtrack));
+            return;
+        }
+        if (mOpenSoundtrack->isSelected() || mOpenSoundtrack->isPointing()) {
+            mAButtonChecker->update(false);
+            mBButtonChecker->update(false);
+            return;
+        }
+    }
+
     mAButtonChecker->update(MR::isHeldJump(PLAYER_1));
     mBButtonChecker->update(MR::isHeldFire(PLAYER_1));
 
-    const bool isStart = ::hasTouchScreen() ? mAButtonChecker->getLevel() || mBButtonChecker->getLevel() : MR::isHeldAnyWithoutHome(PLAYER_1);
+    const bool dpadOnly = (MR::isHeldUp(PLAYER_1) || MR::isHeldDown(PLAYER_1) || MR::isHeldLeft(PLAYER_1) ||
+                           MR::isHeldRight(PLAYER_1)) &&
+                          !(MR::isHeldJump(PLAYER_1) || MR::isHeldFire(PLAYER_1) || MR::isHeldPause(PLAYER_1) ||
+                            MR::isHeldMap(PLAYER_1) || MR::isHeldCamera(PLAYER_1) || MR::isHeldCrouch(PLAYER_1));
+    const bool padStart = mOpenSoundtrack != nullptr ? (MR::isHeldAnyWithoutHome(PLAYER_1) && !dpadOnly)
+                                                     : MR::isHeldAnyWithoutHome(PLAYER_1);
+    const bool isStart = ::hasTouchScreen() ? mAButtonChecker->getLevel() || mBButtonChecker->getLevel() : padStart;
     if (isStart) {
         // An update the start's check found (Check for updates at start): its notice first, once a session.
         if (NebulaLauncher::openNotice()) {
@@ -287,6 +345,19 @@ void TitleSequenceProduct::exeLogoDisplay() {
         updateButtonReaction(mAButtonChecker, "ReactionA");
         updateButtonReaction(mBButtonChecker, "ReactionB");
         updatePressStartReaction();
+    }
+}
+
+void TitleSequenceProduct::exeSoundtrack() {
+    stepVersion(0.0f);
+    if (!MR::isDead(mPressStartLayout) && MR::isAnimStopped(mPressStartLayout, 0)) {
+        mPressStartLayout->kill();
+    }
+    if (mSoundtrackMenu == nullptr || MR::isDead(mSoundtrackMenu)) {
+        mLogoLayout->appear();
+        MR::startAnim(mLogoLayout, "Wait", 0);
+        MR::startStageBGM("STM_TITLE", false);
+        setNerve(GET_NERVE_ANON(TitleSequenceProductLogoDisplay));
     }
 }
 
@@ -314,6 +385,9 @@ void TitleSequenceProduct::exeDecide() {
         MR::startAnim(mLogoLayout, "Decide", 0);
         MR::deleteEffectAll(mLogoLayout);
         MR::startAnim(mPressStartLayout, "End", 0);
+        if (mOpenSoundtrack != nullptr) {
+            mOpenSoundtrack->disappear();
+        }
     }
 
     if (MR::isAnimStopped(mLogoLayout, 0) && MR::isAnimStopped(mPressStartLayout, 0)) {
@@ -325,6 +399,15 @@ void TitleSequenceProduct::exeDead() {
     if (MR::isFirstStep(this)) {
         mLogoLayout->kill();
         mPressStartLayout->kill();
+        if (mOpenSoundtrack != nullptr) {
+            mOpenSoundtrack->kill();
+        }
+        if (mSoundtrackMenu != nullptr) {
+            if (!MR::isDead(mSoundtrackMenu)) {
+                OstStreamPlayer::stopStream(0);
+            }
+            mSoundtrackMenu->kill();
+        }
         mVersionAlpha = 0.0f;
         stepVersion(0.0f);
 

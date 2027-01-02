@@ -13,11 +13,13 @@
 #include "Game/System/Arenas.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/NebulaHost.hpp"
+#include <nebula_format.h>
 #include <nebula_module.h>
 
 namespace {
     const char* const cSystemMessageArc = "/Memory/SystemMessage";
     const char* const cMessageArc = "/MessageData/Message";
+    const char* const cSwitchMessageArc = "/MessageData/SwitchMessage";
 }  // namespace
 
 bool MessageData::getMessageDirect(TalkMessageInfo* pMessageInfo, const char* pMessage) const {
@@ -54,6 +56,34 @@ bool MessageData::getMessageDirect(TalkMessageInfo* pMessageInfo, const char* pM
 
     if (messageIndex >= 0) {
         return getMessage(pMessageInfo, messageIndex);
+    }
+
+    char zzzKey[256];
+    const char* pZzz = SwitchMessages::makeZzzKey(pMessage, zzzKey, sizeof(zzzKey));
+    if (pZzz != nullptr) {
+        const s32 zzzIndex = findMessageIndex(pZzz);
+        if (zzzIndex >= 0) {
+            return getMessage(pMessageInfo, zzzIndex);
+        }
+    }
+
+    if (mSwitchOverlay != nullptr) {
+        const s32 overlayIndex = mSwitchOverlay->findMessageIndex(pMessage);
+        if (overlayIndex >= 0) {
+            return mSwitchOverlay->getMessage(pMessageInfo, static_cast< u32 >(overlayIndex));
+        }
+        if (pZzz != nullptr) {
+            const s32 overlayZzzIndex = mSwitchOverlay->findMessageIndex(pZzz);
+            if (overlayZzzIndex >= 0) {
+                return mSwitchOverlay->getMessage(pMessageInfo, static_cast< u32 >(overlayZzzIndex));
+            }
+        }
+    }
+
+    if (const TextRuns fallback = SwitchMessages::findFallbackWithZzz(pMessage); !fallback.isNone()) {
+        *pMessageInfo = TalkMessageInfo();
+        pMessageInfo->mText = NebulaTextReplace::shown(fallback);
+        return true;
     }
 
     return false;
@@ -120,6 +150,10 @@ void MessageHolder::reloadIfAsked() {
         NebulaArena::CurrentScope scope(Arenas::permanent());
         if (MR::reloadArchive(::cMessageArc, Arenas::permanent()) != nullptr) {
             mGameMessageData = new MessageData(::cMessageArc);
+            if (MR::isFileExist(::cSwitchMessageArc, true)) {
+                (void)MR::reloadArchive(::cSwitchMessageArc, Arenas::permanent());
+                mGameMessageData->mSwitchOverlay = new MessageData(::cSwitchMessageArc);
+            }
             nebula_log("messages: read again (Dev Mode)\n");
         }
     }
@@ -152,7 +186,7 @@ MessageData* MessageSystem::getSceneMessageData() {
 }
 
 MessageData::MessageData(const char* pArchiveName)
-    : mIDTable(nullptr), mFile(), mIndex(), mNebulaTalkIndex(-1) {
+    : mIDTable(nullptr), mFile(), mIndex(), mNebulaTalkIndex(-1), mSwitchOverlay(nullptr) {
     AssetFolder* pArchive = MR::getArchive(pArchiveName);
 
     AssetFolder::Resource message;
@@ -211,4 +245,7 @@ void MessageHolder::initSystemData() {
 
 void MessageHolder::initGameData() {
     mGameMessageData = new MessageData(::cMessageArc);
+    if (MR::isFileExist(::cSwitchMessageArc, true)) {
+        mGameMessageData->mSwitchOverlay = new MessageData(::cSwitchMessageArc);
+    }
 }

@@ -52,6 +52,11 @@
 #include "Game/System/PlayOptions.hpp"
 #include "Game/System/LumaCore.hpp"
 #include "Game/System/LumaDrawView.hpp"
+#include "Game/AreaObj/AssistAreaCube.hpp"
+#include "Game/Map/CollisionCode.hpp"
+#include "Game/Player/MarioDamage.hpp"
+#include <algorithm>
+#include <cmath>
 
 namespace {
     // The air the player has under water (8).
@@ -73,10 +78,18 @@ MarioActor::MarioActor(const char* pName, bool extra) : LiveActor(pName), mFlash
     mExtraHomeRotate.zero();
     mAssistSafePos.zero();
     mAssistSafeValid = false;
+    mAssistSafeUp.set(0.0f, 1.0f, 0.0f);
+    mAssistBubbleAllowed = true;
     mAssistBubbleStartPos.zero();
     mAssistBubbleTargetPos.zero();
     mAssistBubbleUp.set(0.0f, 1.0f, 0.0f);
     mAssistBubbleTimer = 0;
+    mAssistBubbleDuration = 0;
+    mAssistBubblePeakLift = 0.0f;
+    mAssistBubblePhase = 0;
+    mAssistBubbleNeedsWipe = false;
+    mAssistBubbleWiped = false;
+    mAssistRegenTimer = 0;
     mMario = new Mario(this);
     mRushSensorCount = 0;
     mTakeCount = 0;
@@ -992,6 +1005,9 @@ void MarioActor::controlMain() {
 
 void MarioActor::updateBehavior() {
     updateLife();
+    if (mAssistBubbleTimer > 0) {
+        return;
+    }
     updatePlayerMode();
     mFrameCount++;
     if (mSwingInhibitTimer) {
@@ -1477,6 +1493,12 @@ void MarioActor::decLife(u16 amt) {
 
     mLifeDamageQueue = 0;
     // A Life Up's extra health gone, the most falls back to what the player starts with.
+    // Switch Assist Mode (0x25ffa0..0x25ffec): shrink max health from 6 to 3 once health drops below 4.
+    if (PlayOptionsOf::now().mAssistMode && !mExtra && !(MR::isGalaxyDarkCometAppearInCurrentStage() && ::cDarkCometOneHealth)) {
+        mMaxHealth = AssistModeUtil::assistAdjustedHealthMaxOnDec(mHealth, mMaxHealth, true);
+        return;
+    }
+
     const u32 startingHealth = static_cast< u32 >(GameRules::playerHealth());
     if (mMaxHealth <= startingHealth || mHealth > startingHealth) {
         return;
@@ -1501,13 +1523,50 @@ void MarioActor::resetWaterLife() {
     mWaterLife = ::cWaterAir;
 }
 
+void MarioActor::updateAssistRegen(bool isIdle) {
+    const bool eligible = PlayOptionsOf::now().mAssistMode && !mExtra &&
+                          !(MR::isGalaxyDarkCometAppearInCurrentStage() && ::cDarkCometOneHealth) &&
+                          mAssistBubbleTimer == 0 && mHealth > 0 && mHealth < mMaxHealth && !mMario->isDamaging() &&
+                          !mInRush && !mInDemo;
+    if (AssistModeUtil::stepAssistRegenTimer(mAssistRegenTimer, eligible, isIdle)) {
+        incLife(1);
+    }
+}
+
+void MarioActor::resetAssistRegen() {
+    mAssistRegenTimer = 0;
+}
+
 void MarioActor::updateLife() {
     if (mAssistBubbleTimer > 0) {
+        mBindOn = false;
+        if (mAssistBubblePhase == 1) {
+            mVelocity.zero();
+            mLastMove.zero();
+            mControlVelocity.zero();
+            mPosition.set(mAssistBubbleStartPos);
+            mMario->mPosition = mAssistBubbleStartPos;
+            mPrevControlPos = mAssistBubbleStartPos;
+            mBaseMtxSet = true;
+            mCameraTrans = mAssistBubbleStartPos;
+            MR::updateHitSensorsAll(this);
+            if (--mAssistBubbleTimer <= 0) {
+                mAssistBubblePhase = 2;
+                mAssistBubbleTimer = mAssistBubbleDuration > 0 ? mAssistBubbleDuration : 120;
+                mMario->playSound("引き戻し基本");
+                mMario->playSound("引き戻し浮遊");
+                if (mAssistBubbleNeedsWipe) {
+                    MR::closeWipeFade(15);
+                    mAssistBubbleWiped = true;
+                }
+            }
+            return;
+        }
+
         mAssistBubbleTimer--;
-        const f32 t = 1.0f - static_cast< f32 >(mAssistBubbleTimer) / 60.0f;
-        const f32 s = t * t * (3.0f - 2.0f * t);
-        const f32 lift = sinf(t * 3.14159265f) * 180.0f;
-        const Vec3f pos = mAssistBubbleStartPos * (1.0f - s) + mAssistBubbleTargetPos * s + mAssistBubbleUp * lift;
+        const Vec3f pos = AssistModeUtil::evalAssistBubblePosition(mAssistBubbleStartPos, mAssistBubbleTargetPos,
+                                                                   mAssistBubbleUp, mAssistBubbleTimer,
+                                                                   mAssistBubbleDuration, mAssistBubblePeakLift);
         mVelocity.zero();
         mLastMove.zero();
         mControlVelocity.zero();
@@ -1516,33 +1575,67 @@ void MarioActor::updateLife() {
         mPrevControlPos = pos;
         mBaseMtxSet = true;
         mCameraTrans = pos;
-        mDamageFlashTimer = 120;
         MR::updateHitSensorsAll(this);
+        if (mAssistBubbleWiped && !MR::isWipeActive() && mAssistBubbleTimer <= 20) {
+            MR::resetCameraMan();
+            MR::openWipeFade(15);
+            mAssistBubbleWiped = false;
+        }
+        if (mAssistBubbleTimer == 0) {
+            mAssistBubblePhase = 0;
+            mBindOn = true;
+            MR::onBind(this);
+            if (mAssistBubbleWiped) {
+                MR::resetCameraMan();
+                MR::openWipeFade(15);
+                mAssistBubbleWiped = false;
+            }
+            mMario->playSound("引き戻し泡破裂");
+            mMario->mDamage->mAfterTimer = 120;
+        }
         return;
     }
 
     if (PlayOptionsOf::now().mAssistMode && !mExtra && !(MR::isGalaxyDarkCometAppearInCurrentStage() && ::cDarkCometOneHealth)) {
-        if (!getMovementStates().jumping && !mMario->isDamaging() && !mInRush && mHealth > 0) {
-            mAssistSafePos = mPosition;
-            mAssistSafeValid = true;
+        const AreaObj* pTreatSafe = MR::getAreaObj("AssistTreatSafeAreaCube", mPosition);
+        const AreaObj* pAntiBubble = MR::getAreaObj("AssistAntiBubbleAreaCube", mPosition);
+        if (pTreatSafe != nullptr) {
+            mAssistBubbleAllowed = true;
+            Vec3f up = !mMario->mAirGravityVec.isZero() ? -mMario->mAirGravityVec : mMario->mHeadVec;
+            if (AssistModeUtil::shouldUpdateAssistSafeUp(up)) {
+                up.normalize();
+                mAssistSafeUp = up;
+            }
+        } else if (pAntiBubble != nullptr) {
+            mAssistBubbleAllowed = false;
         }
+
+        if (MR::getAreaObj("AssistBubbleNoReturnAreaCube", mPosition) == nullptr) {
+            const bool isGroundedSafe = getMovementStates().onGround && !mMario->isSwimming() &&
+                                        !getMovementStates().jumping && !mMario->isDamaging() && !mInRush &&
+                                        mHealth > 0 && AssistModeUtil::isAssistSafeFloorCode(mMario->mFloorCode);
+            if (pTreatSafe != nullptr || isGroundedSafe) {
+                mAssistSafePos = mPosition;
+                mAssistSafeValid = true;
+                if (pAntiBubble == nullptr) {
+                    mAssistBubbleAllowed = true;
+                }
+                Vec3f up = !mMario->mAirGravityVec.isZero() ? -mMario->mAirGravityVec : mMario->mHeadVec;
+                if (AssistModeUtil::shouldUpdateAssistSafeUp(up)) {
+                    up.normalize();
+                    mAssistSafeUp = up;
+                }
+            }
+        }
+
         const u32 assistMax = static_cast< u32 >(GameRules::playerHealth());
-        if (mMaxHealth < assistMax) {
+        if (mMaxHealth < 3) {
             if (mHealth == mMaxHealth) {
                 mHealth = assistMax;
             }
             mMaxHealth = assistMax;
-        }
-        static u32 sAssistIdleSteps = 0;
-        const bool isStillOnGround = !getMovementStates().jumping && !mMario->isDamaging() && mHealth > 0 && mHealth < mMaxHealth &&
-                                     mVelocity.squared() < 1.0f;
-        if (isStillOnGround) {
-            if (++sAssistIdleSteps >= 180u) {
-                incLife(1);
-                sAssistIdleSteps = 90u;
-            }
-        } else {
-            sAssistIdleSteps = 0u;
+        } else if (mHealth >= 4 && mMaxHealth < assistMax) {
+            mMaxHealth = assistMax;
         }
     }
 
@@ -1564,6 +1657,9 @@ void MarioActor::updateLife() {
 void MarioActor::incLife(u32 amt) {
     if (isEnableNerveChange() && !mLifeGainBlocked) {
         const u32 health = getHealth();
+        const bool assistEligible =
+            PlayOptionsOf::now().mAssistMode && !mExtra && !(MR::isGalaxyDarkCometAppearInCurrentStage() && ::cDarkCometOneHealth);
+        mMaxHealth = AssistModeUtil::assistAdjustedHealthMaxOnInc(mHealth, mMaxHealth, assistEligible);
         if (mHealth != mMaxHealth) {
             mMario->playSound("ライフ回復");
         }
@@ -2865,6 +2961,10 @@ void MarioActor::forceGameOverSink() {
     }
 
     if (!isEnableNerveChange()) {
+        return;
+    }
+
+    if (tryAssistFallRecover()) {
         return;
     }
 

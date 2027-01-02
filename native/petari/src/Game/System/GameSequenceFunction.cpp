@@ -14,6 +14,7 @@
 #include "Game/System/SaveDataHandleSequence.hpp"
 #include "Game/System/StorySequenceExecutor.hpp"
 #include "Game/System/UserFile.hpp"
+#include "Game/Util/EventUtil.hpp"
 #include "Game/Util/SingletonHolder.hpp"
 #include "Game/Util/StringUtil.hpp"
 
@@ -269,6 +270,9 @@ namespace GameSequenceFunction {
     void updateGameDataAndSequenceAfterStageResultSequence() {
         if (!isPowerStarAtResultSequence("KoopaBattleVs3Galaxy", 1)) {
             GameDataFunction::setGameFlagPowerStarSuccess(getClearedStageName(), getClearedPowerStarId(), true);
+            if (MR::isOnGameEventFlagViewNormalEnding()) {
+                GameDataFunction::onGameEventFlag("CompleteStageAfterEnding");
+            }
         }
 
         ::getGameSequenceProgress()->getGalaxyCometScheduler()->syncWithFlags();

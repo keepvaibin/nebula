@@ -183,6 +183,8 @@ namespace {
         {"PictureBookG", GameEventFlag::Type_EventFlag, 1, {0}, {0}, 0, {"StarNumPictureBookG"}, {"LibraryOpenRequirement"}},
         {"PictureBookH", GameEventFlag::Type_SpecialStar, 1, {1}, {0}, 0, {"KoopaBattleVs3Galaxy"}, {0}},
         {"PictureBookI", GameEventFlag::Type_SpecialStar, 1, {1}, {0}, 0, {"KoopaBattleVs3Galaxy"}, {0}},
+        {"PictureBookJ", GameEventFlag::Type_EventFlag, 1, {0}, {0}, 0, {"ViewNormalEnding"}, {"CompleteStageAfterEnding"}},
+        {"CompleteStageAfterEnding", GameEventFlag::Type_None, 0, {0}, {0}, 0, {0}, {0}},
         {"SpecialStarLuigiRescued", GameEventFlag::Type_SpecialStar, 1, {1}, {0}, 0, {"PhantomGalaxy"}, {0}},
         {"LuigiTalkAfterRescued", GameEventFlag::Type_EventFlag, 0, {0}, {0}, 0, {"SpecialStarLuigiRescued"}, {0}},
         {"SpecialStarFindingLuigi1", GameEventFlag::Type_SpecialStar, 1, {6}, {0}, 0, {"EggStarGalaxy"}, {0}},

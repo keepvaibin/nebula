@@ -143,6 +143,8 @@ public:
     // false, nothing done.
     bool respawnExtra();
     bool tryAssistFallRecover();
+    void updateAssistRegen(bool isIdle);
+    void resetAssistRegen();
     // The player service's remove: what it holds is let go, its states end, and it is killed.
     void endExtra();
     void declarePlayerCameras();
@@ -964,10 +966,18 @@ public:
     Vec3f mExtraHomeRotate;  // and its turn there
     Vec3f mAssistSafePos;    // last safe grounded position for Switch Assist Mode fall recovery
     bool mAssistSafeValid;
+    Vec3f mAssistSafeUp;
+    bool mAssistBubbleAllowed;
     Vec3f mAssistBubbleStartPos;
     Vec3f mAssistBubbleTargetPos;
     Vec3f mAssistBubbleUp;
     s32 mAssistBubbleTimer;
+    s32 mAssistBubbleDuration;
+    f32 mAssistBubblePeakLift;
+    u8 mAssistBubblePhase;
+    bool mAssistBubbleNeedsWipe;
+    bool mAssistBubbleWiped;
+    u32 mAssistRegenTimer;
 };
 
 // header defined since these actually get defined in CamHeliEffector

@@ -576,6 +576,23 @@ fn cook_one_files(change: &Change, bytes: Vec<u8>, waves: &BTreeMap<String, Vec<
     Ok(cooked)
 }
 
+fn switch_ost_right_source(change: &Change) -> Option<PathBuf> {
+    let virt = change.path.trim_start_matches('/').to_ascii_lowercase();
+    if !virt.starts_with("ost/") || !virt.ends_with(".ast") {
+        return None;
+    }
+    let name = change.source.file_name()?.to_str()?;
+    if name.len() <= 6 || !name[name.len() - 6..].eq_ignore_ascii_case("_l.ast") {
+        return None;
+    }
+    let r_char = if &name[name.len() - 5..name.len() - 4] == "L" { "R" } else { "r" };
+    let mut right_name = String::with_capacity(name.len());
+    right_name.push_str(&name[..name.len() - 5]);
+    right_name.push_str(r_char);
+    right_name.push_str(&name[name.len() - 4..]);
+    Some(change.source.with_file_name(right_name))
+}
+
 /// One file of a mod as store items, cooked as the game's own are: by its name (`cooks`) or, whatever its name, by
 /// what its bytes are (cook_file), as a member of an archive is at import. A mod's file can be one member
 /// (`X.arc/jmp/placement/common/objinfo`, `X.arc/x.kcl`, `X.arc/blyt/x.brlyt`), so the name alone does not decide. A
@@ -592,6 +609,13 @@ fn cook_change(change: &Change, bytes: Vec<u8>, waves: &BTreeMap<String, Vec<aud
         if !archive::is_archive(&expanded) {
             return Err(refuse("Cook.NotArchive", &file()));
         }
+    }
+    if let Some(right_path) = switch_ost_right_source(change) {
+        let right = super::budget::read(&right_path)
+            .with_context(|| format!("missing right channel {} for Switch OST {}", right_path.display(), change.path))?;
+        let cooked = audio_data::switch_ast_pair(&bytes, &right)
+            .with_context(|| format!("{}: Switch OST stereo pair", change.path))?;
+        return Ok(vec![StoreItem { path: String::new(), order: 0, bytes: Some(cooked) }]);
     }
     if cooks(&change.path) || archive::is_compressed(&bytes) || super::sound::is_sequence_path(&change.path) {
         return cook_entry(&change.path, bytes, stats);
@@ -2505,5 +2529,20 @@ mod tests {
         assert!(lines.contains("why=P:Cook.Effect.TableNoFirst") && lines.contains("where=T:/add/0/EffectName"), "{lines}");
         let after = super::super::table::TableIr::from_ntbl(&store::read_file(&output, EFFECT_TABLE).unwrap()).unwrap();
         assert_eq!(after.rows.len(), 2);
+    }
+
+    #[test]
+    fn switch_ost_right_source_pairs_left_and_right_channels() {
+        let change = |path: &str, src: &str| Change { path: path.into(), source: PathBuf::from(src), merge: false };
+        assert_eq!(
+            switch_ost_right_source(&change("OST/01_SMG_CD1.ast", r"C:\mod\ost\01_SMG_CD1_l.ast")),
+            Some(PathBuf::from(r"C:\mod\ost\01_SMG_CD1_r.ast"))
+        );
+        assert_eq!(
+            switch_ost_right_source(&change("/OST/SMG_ev_prolo01_c_strm32.ast", "/mod/ost/SMG_ev_prolo01_c_strm32_L.ast")),
+            Some(PathBuf::from("/mod/ost/SMG_ev_prolo01_c_strm32_R.ast"))
+        );
+        assert_eq!(switch_ost_right_source(&change("AudioRes/Stream/bgm.ast", r"C:\mod\bgm_l.ast")), None);
+        assert_eq!(switch_ost_right_source(&change("OST/custom.ast", r"C:\mod\ost\custom.ast")), None);
     }
 }

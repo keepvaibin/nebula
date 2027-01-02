@@ -2,6 +2,7 @@
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/Player/MarioActor.hpp"
 #include "Game/System/NebulaMods.hpp"
+#include "Game/System/PlayOptions.hpp"
 #include "Game/Player/MarioConst.hpp"
 #include "Game/Player/MarioParts.hpp"
 #include "Game/Player/MarioState.hpp"
@@ -81,14 +82,16 @@ void MarioActor::setPlayerMode(u16 playerMode, bool withMorph) {
         }
 
         if (playerMode == 3) {
-            mPlayerModeTimer = mConst->getTable()->mIceModeTime;
+            const f32 scale = PlayOptionsOf::now().mAssistMode ? 1.5f : 1.0f;
+            mPlayerModeTimer = static_cast< u16 >(static_cast< f32 >(mConst->getTable()->mIceModeTime) * scale);
             if (!mExtra) {
                 MR::startSubBGM("BGM_ICE_A", false);
             }
         }
 
         if (playerMode == 2) {
-            mPlayerModeTimer = mConst->getTable()->mFireModeTime;
+            const f32 scale = PlayOptionsOf::now().mAssistMode ? 1.5f : 1.0f;
+            mPlayerModeTimer = static_cast< u16 >(static_cast< f32 >(mConst->getTable()->mFireModeTime) * scale);
             if (!mExtra) {
                 MR::startSubBGM("BGM_FIRE_A", false);
             }
@@ -305,7 +308,8 @@ void MarioActor::setPlayerMode(u16 playerMode, bool withMorph) {
             MR::startSubBGM("BGM_FIRE_A", false);
         }
 
-        mPlayerModeTimer = mConst->getTable()->mFireModeTime;
+        mPlayerModeTimer = static_cast< u16 >(static_cast< f32 >(mConst->getTable()->mFireModeTime) *
+                                                (PlayOptionsOf::now().mAssistMode ? 1.5f : 1.0f));
         break;
 
     case 3:
@@ -317,7 +321,8 @@ void MarioActor::setPlayerMode(u16 playerMode, bool withMorph) {
 
         changeHandMaterial();
 
-        mPlayerModeTimer = mConst->getTable()->mIceModeTime;
+        mPlayerModeTimer = static_cast< u16 >(static_cast< f32 >(mConst->getTable()->mIceModeTime) *
+                                                (PlayOptionsOf::now().mAssistMode ? 1.5f : 1.0f));
         break;
 
     case 4:

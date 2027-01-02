@@ -8,6 +8,7 @@ namespace Ui {
 
 class ButtonPaneController;
 class IconAButton;
+class PictureBookButtonsLayout;
 class PictureBookCloseButton;
 
 class PictureBookLayout : public LayoutActor {
@@ -75,4 +76,7 @@ private:
     IconAButton* mIconAButton;
     ButtonPaneController** mContentsButtonPaneController;
     PictureBookCloseButton* mCloseButton;
+    PictureBookButtonsLayout* mSwitchButtonsLayout;
+    s32 mContentsButtonCount;
+    bool mIsCh10StreamStarted;
 };

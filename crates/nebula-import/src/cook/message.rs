@@ -40,8 +40,12 @@ pub const RUN_TAG: u32 = 1;
 /// The unit that starts a tag in the disc's text.
 const TAG: u16 = 0x1A;
 /// The groups (and the tag) whose tags name a string (CustomTagProcessor: exeSoundGroup, exeFontGroup,
-/// exeSystemGroupRuby).
+/// exeSystemGroupRuby) or need endian conversion from Switch 1TAD tag parameters.
+pub const GROUP_DISPLAY: u8 = 1;
 pub const GROUP_SOUND: u8 = 2;
+pub const GROUP_LOCALIZE: u8 = 5;
+pub const GROUP_NUMBER: u8 = 6;
+pub const GROUP_STRING: u8 = 7;
 pub const GROUP_FONT: u8 = 10;
 pub const GROUP_SYSTEM: u8 = 255;
 pub const SYSTEM_RUBY: u16 = 2;
@@ -267,21 +271,76 @@ fn le32(bytes: &[u8], at: usize) -> Result<u32> {
     Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
-/// A disc BMG's blocks: (magic, start, end), the last block's end clipped to the file (its size may count padding the
-/// archive does not store).
-fn blocks(bytes: &[u8]) -> Result<Vec<([u8; 4], usize, usize)>> {
-    if bytes.len() < 0x20 || !bytes.starts_with(b"MESGbmg1") {
+fn u16_at(bytes: &[u8], at: usize, le: bool) -> Result<u16> {
+    if le { le16(bytes, at) } else { be16(bytes, at) }
+}
+
+fn u32_at(bytes: &[u8], at: usize, le: bool) -> Result<u32> {
+    if le { le32(bytes, at) } else { be32(bytes, at) }
+}
+
+fn decode_disc_tag_units(group: u8, tag: u16, raw_params: &[u8], le: bool) -> Result<Vec<u16>> {
+    if raw_params.len() % 2 != 0 {
+        bail!("DAT1: tag group {group} tag {tag} has odd parameter bytes ({})", raw_params.len());
+    }
+    if !le {
+        return Ok(raw_params.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect());
+    }
+    match (group, tag) {
+        // Switch 1TAD stores sound names in UTF-16BE and byte-0 tags (color, localize) at offset 0 for getParam8(0) (value >> 8).
+        (GROUP_SOUND, _) | (GROUP_SYSTEM, 0) | (GROUP_LOCALIZE, 0) => {
+            Ok(raw_params.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect())
+        }
+        // Switch 1TAD ruby: [base_count (u8), utf16le_units..., pad (u8)] -> Wii byte-pair BE u16 layout.
+        (GROUP_SYSTEM, SYSTEM_RUBY) if raw_params.len() >= 4 => {
+            let mut normalized = Vec::with_capacity(raw_params.len());
+            normalized.push(raw_params[0]);
+            for ch in raw_params[1..raw_params.len() - 1].chunks_exact(2) {
+                normalized.push(ch[1]);
+                normalized.push(ch[0]);
+            }
+            normalized.push(*raw_params.last().unwrap());
+            Ok(normalized.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect())
+        }
+        // Switch 1TAD number/string arg indices are LE u32s -> NMSG (hi, lo) u16 words.
+        (GROUP_NUMBER, _) | (GROUP_STRING, _) => {
+            let mut out = Vec::with_capacity(raw_params.len() / 2);
+            let mut at = 0;
+            while at + 4 <= raw_params.len() {
+                let w = u32::from_le_bytes([raw_params[at], raw_params[at + 1], raw_params[at + 2], raw_params[at + 3]]);
+                out.push((w >> 16) as u16);
+                out.push(w as u16);
+                at += 4;
+            }
+            while at + 2 <= raw_params.len() {
+                out.push(u16::from_le_bytes([raw_params[at], raw_params[at + 1]]));
+                at += 2;
+            }
+            Ok(out)
+        }
+        _ => Ok(raw_params.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect()),
+    }
+}
+
+/// A disc BMG's blocks: (little-endian, vec of (normalized magic, start, end)), the last block's end clipped to the
+/// file (its size may count padding the archive does not store).
+fn blocks(bytes: &[u8]) -> Result<(bool, Vec<([u8; 4], usize, usize)>)> {
+    let le = bytes.len() >= 0x20 && bytes.starts_with(b"GSEM1gmb");
+    if bytes.len() < 0x20 || (!le && !bytes.starts_with(b"MESGbmg1")) {
         bail!("not a message file");
     }
     if bytes[0x10] != 2 {
         bail!("a message file in encoding {} (only UTF-16 is read)", bytes[0x10]);
     }
-    let count = be32(bytes, 0xC)?;
+    let count = u32_at(bytes, 0xC, le)?;
     let mut at = 0x20usize;
     let mut out = Vec::new();
     for block in 0..count {
-        let magic: [u8; 4] = bytes.get(at..at + 4).context("a block past the file's end")?.try_into().unwrap();
-        let size = be32(bytes, at + 4)? as usize;
+        let mut magic: [u8; 4] = bytes.get(at..at + 4).context("a block past the file's end")?.try_into().unwrap();
+        if le {
+            magic.reverse();
+        }
+        let size = u32_at(bytes, at + 4, le)? as usize;
         if size < 8 || (at + size > bytes.len() && block + 1 != count) {
             bail!("block {} at {at:#x}: size {size:#x} outside the file", String::from_utf8_lossy(&magic));
         }
@@ -289,56 +348,57 @@ fn blocks(bytes: &[u8]) -> Result<Vec<([u8; 4], usize, usize)>> {
         out.push((magic, at, end));
         at = end;
     }
-    Ok(out)
+    Ok((le, out))
 }
 
 impl Nmsg {
     pub fn from_disc(bytes: &[u8]) -> Result<Nmsg> {
+        let (le, blocks) = blocks(bytes)?;
         let mut nmsg = Nmsg::default();
-        for (magic, at, end) in blocks(bytes)? {
+        for (magic, at, end) in blocks {
             match &magic {
                 b"INF1" => {
-                    let count = be16(bytes, at + 8)? as usize;
-                    let item = be16(bytes, at + 10)? as usize;
+                    let count = u16_at(bytes, at + 8, le)? as usize;
+                    let item = u16_at(bytes, at + 10, le)? as usize;
                     if item < 12 || at + 16 + count * item > end {
                         bail!("INF1: {count} items of {item} bytes");
                     }
                     for i in 0..count {
                         let entry = at + 16 + i * item;
-                        let offset = be32(bytes, entry)?;
+                        let offset = u32_at(bytes, entry, le)?;
                         if offset % 2 != 0 {
                             bail!("INF1: message {i}'s text at odd byte {offset}");
                         }
                         let settings = bytes.get(entry + 6..entry + 12).context("INF1: an entry past the end")?;
-                        nmsg.messages.push(Message::from_disc(offset / 2, be16(bytes, entry + 4)?, settings));
+                        nmsg.messages.push(Message::from_disc(offset / 2, u16_at(bytes, entry + 4, le)?, settings));
                     }
                 }
                 b"DAT1" => {
-                    // Every unit big-endian, except the unit after a 0x1A, which holds two bytes.
+                    // Every unit in disc order, except the unit after a 0x1A, which holds two bytes (length, group).
                     let mut p = at + 8;
                     while p + 2 <= end {
-                        let unit = be16(bytes, p)?;
+                        let unit = u16_at(bytes, p, le)?;
                         nmsg.text.push(unit);
                         p += 2;
                         if unit != 0x1A || p + 2 > end {
                             continue;
                         }
                         let tag_end = (p - 2 + bytes[p] as usize).min(end);
-                        if tag_end < p + 2 || bytes[p] % 2 != 0 {
+                        if tag_end < p + 4 || bytes[p] % 2 != 0 {
                             bail!("DAT1: a tag at {:#x} of {} bytes", p - 2, bytes[p]);
                         }
-                        nmsg.text.push(u16::from_le_bytes([bytes[p], bytes[p + 1]]));
-                        p += 2;
-                        while p + 2 <= tag_end {
-                            nmsg.text.push(be16(bytes, p)?);
-                            p += 2;
-                        }
+                        let group = bytes[p + 1];
+                        nmsg.text.push(u16::from_le_bytes([bytes[p], group]));
+                        let tag = u16_at(bytes, p + 2, le)?;
+                        nmsg.text.push(tag);
+                        let raw_params = &bytes[p + 4..tag_end];
+                        nmsg.text.extend(decode_disc_tag_units(group, tag, raw_params, le)?);
                         p = tag_end;
                     }
                 }
                 b"FLW1" => {
-                    let nodes = be16(bytes, at + 8)? as usize;
-                    let branches = be16(bytes, at + 10)? as usize;
+                    let nodes = u16_at(bytes, at + 8, le)? as usize;
+                    let branches = u16_at(bytes, at + 10, le)? as usize;
                     if at + 16 + nodes * 8 + branches * 2 > end {
                         bail!("FLW1: {nodes} nodes and {branches} branches");
                     }
@@ -346,16 +406,16 @@ impl Nmsg {
                         let n = at + 16 + i * 8;
                         let kind = bytes[n];
                         let (next, next_group) = if kind == 3 {
-                            (be32(bytes, n + 4)?, 0)
+                            (u32_at(bytes, n + 4, le)?, 0)
                         } else {
-                            let next = be16(bytes, n + 4)?;
+                            let next = u16_at(bytes, n + 4, le)?;
                             let next = if kind == 1 && next == 0xFFFF { NONE } else { u32::from(next) };
-                            (next, u32::from(be16(bytes, n + 6)?))
+                            (next, u32::from(u16_at(bytes, n + 6, le)?))
                         };
-                        nmsg.nodes.push(Node { kind, group: bytes[n + 1], index: u32::from(be16(bytes, n + 2)?), next, next_group });
+                        nmsg.nodes.push(Node { kind, group: bytes[n + 1], index: u32::from(u16_at(bytes, n + 2, le)?), next, next_group });
                     }
                     for b in 0..branches {
-                        let node = be16(bytes, at + 16 + nodes * 8 + b * 2)?;
+                        let node = u16_at(bytes, at + 16 + nodes * 8 + b * 2, le)?;
                         nmsg.branches.push(if node == 0xFFFF { NONE } else { u32::from(node) });
                     }
                 }
@@ -664,59 +724,68 @@ pub mod proof {
                 }
             }
         }
-        let blocks = blocks(bytes)?;
+        let (le, blocks) = blocks(bytes)?;
         let block = |magic: &[u8; 4]| blocks.iter().find(|b| &b.0 == magic).map(|b| b.1);
         let mut reads = 0u64;
         if let (Some(inf), Some(dat)) = (block(b"INF1"), block(b"DAT1")) {
-            let item = be16(bytes, inf + 10)? as usize;
+            let item = u16_at(bytes, inf + 10, le)? as usize;
             for (i, m) in nmsg.messages.iter().enumerate() {
                 let entry = inf + 16 + i * item;
-                if m.disc_form() != Some((be16(bytes, entry + 4)?, bytes[entry + 6..entry + 12].try_into().unwrap())) {
+                if m.disc_form() != Some((u16_at(bytes, entry + 4, le)?, bytes[entry + 6..entry + 12].try_into().unwrap())) {
                     bail!("message {i}: attributes differ");
                 }
                 // The text to its 0: the units as the game read them (a tag's second unit as bytes).
-                let mut p = dat + 8 + be32(bytes, entry)? as usize;
+                let mut p = dat + 8 + u32_at(bytes, entry, le)? as usize;
                 let mut u = m.text as usize;
-                let mut tag_end = 0usize; // past a tag's last byte while in one
                 loop {
-                    let in_tag = p < tag_end;
-                    let old = be16(bytes, p)?;
+                    let old = u16_at(bytes, p, le)?;
                     let new = *nmsg.text.get(u).context("text past its end")?;
                     if old != new {
                         bail!("message {i}: unit {u} reads {old:#x} on the disc, {new:#x} in NMSG");
                     }
                     reads += 1;
-                    if !in_tag && old == 0 {
+                    if old == 0 {
                         break;
                     }
                     p += 2;
                     u += 1;
-                    if !in_tag && old == 0x1A {
+                    if old == 0x1A {
                         // The tag's length and group: two bytes, read as bytes.
                         let unit = u16::from_le_bytes([bytes[p], bytes[p + 1]]);
                         if nmsg.text.get(u) != Some(&unit) {
                             bail!("message {i}: tag header at unit {u} differs");
                         }
                         reads += 1;
-                        tag_end = p - 2 + bytes[p] as usize;
-                        p += 2;
-                        u += 1;
+                        let tag_end = (p - 2 + bytes[p] as usize).min(bytes.len());
+                        let tag = u16_at(bytes, p + 2, le)?;
+                        if nmsg.text.get(u + 1) != Some(&tag) {
+                            bail!("message {i}: tag id at unit {} differs", u + 1);
+                        }
+                        reads += 1;
+                        let expected_params = decode_disc_tag_units(bytes[p + 1], tag, &bytes[p + 4..tag_end], le)?;
+                        let got_params = nmsg.text.get(u + 2..u + 2 + expected_params.len()).context("tag params past end")?;
+                        if got_params != expected_params.as_slice() {
+                            bail!("message {i}: tag params at unit {} differ", u + 2);
+                        }
+                        reads += expected_params.len() as u64;
+                        u += 2 + expected_params.len();
+                        p = tag_end;
                     }
                 }
             }
         }
         if let Some(flw) = block(b"FLW1") {
-            let count = be16(bytes, flw + 8)? as usize;
+            let count = u16_at(bytes, flw + 8, le)? as usize;
             for (i, n) in nmsg.nodes.iter().enumerate() {
                 let at = flw + 16 + i * 8;
-                let index = u32::from(be16(bytes, at + 2)?);
+                let index = u32::from(u16_at(bytes, at + 2, le)?);
                 let ok = n.kind == bytes[at]
                     && n.group == bytes[at + 1]
                     && n.index == index
                     && match n.kind {
-                        3 => n.next == be32(bytes, at + 4)?,
-                        1 if be16(bytes, at + 4)? == 0xFFFF => n.next == NONE && n.next_group == u32::from(be16(bytes, at + 6)?),
-                        _ => n.next == u32::from(be16(bytes, at + 4)?) && n.next_group == u32::from(be16(bytes, at + 6)?),
+                        3 => n.next == u32_at(bytes, at + 4, le)?,
+                        1 if u16_at(bytes, at + 4, le)? == 0xFFFF => n.next == NONE && n.next_group == u32::from(u16_at(bytes, at + 6, le)?),
+                        _ => n.next == u32::from(u16_at(bytes, at + 4, le)?) && n.next_group == u32::from(u16_at(bytes, at + 6, le)?),
                     };
                 if !ok {
                     bail!("node {i}: {n:?} against the disc's");
@@ -724,7 +793,7 @@ pub mod proof {
                 reads += 1;
             }
             for (b, node) in nmsg.branches.iter().enumerate() {
-                let old = be16(bytes, flw + 16 + count * 8 + 2 * b)?;
+                let old = u16_at(bytes, flw + 16 + count * 8 + 2 * b, le)?;
                 if (old == 0xFFFF && *node != NONE) || (old != 0xFFFF && *node != u32::from(old)) {
                     bail!("branch {b}: {old:#x} on the disc, {node:#x} in NMSG");
                 }
@@ -1014,5 +1083,100 @@ mod tests {
         let messages_at = le32(&runs, 12).unwrap() as usize;
         runs[messages_at + 4..messages_at + 8].copy_from_slice(&100u32.to_le_bytes());
         assert!(read_runs(&runs).is_err());
+    }
+
+    #[test]
+    fn a_switch_little_endian_message_file_cooks_to_nmsg() {
+        let mut out = b"GSEM1gmb".to_vec();
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(&3u32.to_le_bytes());
+        out.push(2);
+        out.resize(0x20, 0);
+        let inf: Vec<u8> = [b"1FNI".to_vec(), 40u32.to_le_bytes().to_vec(), 2u16.to_le_bytes().to_vec(), 12u16.to_le_bytes().to_vec(), vec![0; 4]]
+            .concat()
+            .into_iter()
+            .chain([0, 0, 0, 0, 7, 0, 1, 2, 3, 4, 5, 6])
+            .chain([4, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0])
+            .collect();
+        out.extend_from_slice(&inf);
+        let dat: Vec<u8> = [b"1TAD".to_vec(), 24u32.to_le_bytes().to_vec(), vec![b'A', 0, 0, 0, 0x1A, 0, 6, 1, 3, 2, 0, 0, 0, 0, 0, 0]].concat();
+        out.extend_from_slice(&dat);
+        let flw: Vec<u8> = [
+            b"1WLF".to_vec(),
+            36u32.to_le_bytes().to_vec(),
+            2u16.to_le_bytes().to_vec(),
+            2u16.to_le_bytes().to_vec(),
+            vec![0; 4],
+            vec![1, 0, 1, 0, 0xFF, 0xFF, 0, 0],
+            vec![3, 5, 1, 0, 0x78, 0x56, 0x34, 0x12],
+            vec![0, 0, 0xFF, 0xFF],
+        ]
+        .concat();
+        out.extend_from_slice(&flw);
+        let cooked = cook(&out).unwrap();
+        let back = Nmsg::from_nmsg(&cooked).unwrap();
+        assert_eq!(back.messages[0], Message::from_disc(0, 7, &[1, 2, 3, 4, 5, 6]));
+        assert_eq!(back.nodes[1], Node { kind: 3, group: 5, index: 1, next: 0x1234_5678, next_group: 0 });
+        let tag = TagRecord { group: 1, tag: 0x0203, params: vec![], string: vec![] };
+        assert_eq!(read_runs(&cooked).unwrap(), [vec![Run::Text(vec![0x41])], vec![Run::Tag(tag)]]);
+    }
+
+    #[test]
+    fn switch_1tad_tag_parameters_match_game_readers() {
+        let mut dat_body: Vec<u8> = Vec::new();
+        let push_tag = |buf: &mut Vec<u8>, group: u8, tag: u16, params: &[u8]| {
+            let len = (6 + params.len()) as u8;
+            buf.extend_from_slice(&0x001Au16.to_le_bytes());
+            buf.push(len);
+            buf.push(group);
+            buf.extend_from_slice(&tag.to_le_bytes());
+            buf.extend_from_slice(params);
+        };
+        // 1. Display Wait (grp=1, tag=0, LE u16 0x001E = 30 frames)
+        push_tag(&mut dat_body, 1, 0, &[0x1E, 0x00]);
+        // 2. System Color (grp=255, tag=0, offset 0 = 0x01) -> NMSG 0x0100 so getParam8(0) == 1
+        push_tag(&mut dat_body, 255, 0, &[0x01, 0x00]);
+        // 3. Localize (grp=5, tag=0, offset 0 = 0x02) -> NMSG 0x0200 so getParam8(0) == 2
+        push_tag(&mut dat_body, 5, 0, &[0x02, 0x00]);
+        // 4. Sound (grp=2, tag=0, UTF-16BE "SE") -> NMSG [0x0053, 0x0045] -> string "SE"
+        push_tag(&mut dat_body, 2, 0, &[0x00, b'S', 0x00, b'E']);
+        // 5. System Ruby (grp=255, tag=2, [base=1, 0x3067 LE = 67 30, pad=0x00]) -> NMSG [0x0130, 0x6700]
+        push_tag(&mut dat_body, 255, 2, &[0x01, 0x67, 0x30, 0x00]);
+        // 6. Number (grp=6, tag=5, val=0, argIndex=1 LE) -> NMSG [0, 0, 0, 1] so (pParams[2]<<16)|pParams[3] == 1
+        push_tag(&mut dat_body, 6, 5, &[0, 0, 0, 0, 1, 0, 0, 0]);
+        // 7. String (grp=7, tag=1, val=0, argIndex=2 LE) -> NMSG [0, 0, 0, 2]
+        push_tag(&mut dat_body, 7, 1, &[0, 0, 0, 0, 2, 0, 0, 0]);
+        dat_body.extend_from_slice(&[0x41, 0x00, 0x00, 0x00]); // "A\0"
+
+        let mut bmg = b"GSEM1gmb".to_vec();
+        bmg.extend_from_slice(&[0; 4]);
+        bmg.extend_from_slice(&2u32.to_le_bytes());
+        bmg.push(2);
+        bmg.resize(0x20, 0);
+        bmg.extend_from_slice(b"1FNI");
+        bmg.extend_from_slice(&28u32.to_le_bytes());
+        bmg.extend_from_slice(&1u16.to_le_bytes());
+        bmg.extend_from_slice(&12u16.to_le_bytes());
+        bmg.extend_from_slice(&[0; 4]);
+        bmg.extend_from_slice(&[0; 12]);
+        bmg.extend_from_slice(b"1TAD");
+        bmg.extend_from_slice(&((8 + dat_body.len()) as u32).to_le_bytes());
+        bmg.extend_from_slice(&dat_body);
+
+        let cooked = cook(&bmg).unwrap();
+        let runs = read_runs(&cooked).unwrap();
+        assert_eq!(runs.len(), 1);
+        let tags: Vec<&TagRecord> = runs[0]
+            .iter()
+            .filter_map(|r| if let Run::Tag(t) = r { Some(t) } else { None })
+            .collect();
+        assert_eq!(tags.len(), 7);
+        assert_eq!(tags[0], &TagRecord { group: 1, tag: 0, params: vec![30], string: vec![] });
+        assert_eq!(tags[1], &TagRecord { group: 255, tag: 0, params: vec![0x0100], string: vec![] });
+        assert_eq!(tags[2], &TagRecord { group: 5, tag: 0, params: vec![0x0200], string: vec![] });
+        assert_eq!(tags[3], &TagRecord { group: 2, tag: 0, params: vec![0x0053, 0x0045], string: vec![0x53, 0x45] });
+        assert_eq!(tags[4], &TagRecord { group: 255, tag: 2, params: vec![0x0130, 0x6700], string: vec![0x3067] });
+        assert_eq!(tags[5], &TagRecord { group: 6, tag: 5, params: vec![0, 0, 0, 1], string: vec![] });
+        assert_eq!(tags[6], &TagRecord { group: 7, tag: 1, params: vec![0, 0, 0, 2], string: vec![] });
     }
 }

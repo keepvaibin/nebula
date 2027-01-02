@@ -16,6 +16,7 @@
 #include "Game/Util/MtxUtil.hpp"
 #include "Game/Util/SceneUtil.hpp"
 #include "Game/Util/SoundUtil.hpp"
+#include "Game/System/PlayOptions.hpp"
 
 namespace {
     static f32 cFrontAcc[] = {-0.2f, -0.2f, -0.2f, -0.1f, -0.1f, -0.1f, -0.1f, -0.1f, -0.0f, -0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
@@ -1141,6 +1142,13 @@ bool MarioSwim::update() {
     updateTilt();
     jet();
     pushedByWaterWall();
+
+    const bool isSwimIdle = !checkLvlA() && !checkLvlZ() && mActionLockTimer == 0 && mKnockbackTimer == 0 &&
+                            mDashTimer == 0 && mZSinkTimer == 0 && mSinkTimer == 0 && mJetTimer == 0 &&
+                            !isSpinning() && mForwardSpeed < 1.0f && MR::isNearZero(getStickP(), 0.1f) &&
+                            !getPlayer()->isDamaging();
+    mActor->updateAssistRegen(isSwimIdle);
+
     return true;
 }
 
@@ -1628,6 +1636,7 @@ bool MarioSwim::notice() {
 }
 
 bool MarioSwim::close() {
+    mActor->resetAssistRegen();
     if (mIsOnSurface) {
         mIsOnSurface = false;
     }
@@ -2885,7 +2894,7 @@ void MarioSwim::incOxygen() {
 }
 
 void MarioSwim::decOxygen(u16 amount) {
-    if (mOxygen == 0) {
+    if (mOxygen == 0 || PlayOptionsOf::now().mAssistMode) {
         return;
     }
 

@@ -2,6 +2,8 @@
 
 #include "Game/Util/NameIndex.hpp"
 #include "Game/Util/TextRuns.hpp"
+#include <cstdio>
+#include <cstring>
 
 class Table;
 class TalkMessageInfo;
@@ -197,6 +199,8 @@ public:
     MR::NameIndex mIndex;
     // The Observatory Luma's talk that Nebula's own talk takes its settings from, or -1.
     s32 mNebulaTalkIndex;
+    // Optional Switch ZZZ_* message overlay (/MessageData/SwitchMessage), mounted when present.
+    MessageData* mSwitchOverlay;
 };
 
 class MessageHolder {
@@ -226,3 +230,258 @@ public:
     static bool getLayoutMessageDirect(TalkMessageInfo*, const char*);
     static MessageData* getSceneMessageData();
 };
+
+namespace SwitchMessages {
+    struct FallbackEntry {
+        const char* mKey;
+        const char32_t* mCodes;
+        MessageRun mRun;
+    };
+
+#define NEBULA_SWITCH_FALLBACK(key, text)                                                                                    \
+    {                                                                                                                        \
+        key, U##text, { MessageRunKind_Text, 0, static_cast< u32 >((sizeof(U##text) / sizeof(char32_t)) - 1) }               \
+    }
+
+    // Sorted in ASCII order by mKey for binary search.
+    inline const FallbackEntry cFallbacks[] = {
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Action_01", "Ground Pound"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Action_02", "Spin Jump"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Action_03", "Triple Jump"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Action_04", "Backward Somersault"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Action_05", "Wall Jump"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Action_06", "Side Somersault"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Action_07", "Long Jump"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Action_08", "Hold/Throw"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Action_09", "Flutter Kick"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Action_10", "Dive"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Action_11", "Skate"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Action_12", "Stop an Enemy (Player 2)"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Action_13", "Make Mario Jump (Player 2)"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Action_14", "Super Jump (Player 2)"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Instruction_01", "In the air, press ZL"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Instruction_02", "In the air, shake Controller or press Y"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Instruction_03", "While running, press A > A > A"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Instruction_04", "Press ZL > A"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Instruction_05", "Jump toward a wall and press A on contact"),
+        NEBULA_SWITCH_FALLBACK(
+            "ZZZ_Layout_ActionGuideItem_Instruction_06", "While running, tilt L-Stick in the opposite direction and press A"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Instruction_07", "While running, press ZL + A"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Instruction_08", "Shake Controller or press Y"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Instruction_09", "In water, hold A"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Instruction_10", "Press ZL on the water's surface"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Instruction_11", "While on ice, shake Controller or press Y"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Instruction_12", "Point at an enemy and press A/B"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ActionGuideItem_Instruction_13", "Point at Mario and press A/B"),
+        NEBULA_SWITCH_FALLBACK(
+            "ZZZ_Layout_ActionGuideItem_Instruction_14", "Point at Mario and press A/B in sync with Player 1"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_AssistNotificationTxtAm", "Assist Mode"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_ButtonSetting_Help", "Help"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpAB", "B/A"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpAim", "Controller"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpAim_00", "Pointer (aim)"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpAim_01", "Aim with Pointer"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpCam_00", "Change Camera View"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpCam_01", "Change Camera View"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpCrouch", "Crouch"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpDL", "Left"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpDRD", "A/B/Down"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpDU", "Up"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpJumpSwim", "Jump, Swim"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpL", "L"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpMinus", "-"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpMove_00", "Move Mario"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpMove_01", "Move"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpPause", "Pause Menu"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpPlus", "+"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpPoint", "Pointer"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpR", "R"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpReCamera", "Camera Reset"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpRePoint", "Reset Pointer"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpSL", "SL"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpSR", "SR"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpShoot", "Shoot a Star Bit"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpSpin", "Controller"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpSpin_00", "Spin"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpSpin_01", "Spin (shake)"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpStick", "Stick"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpStickD", "D-Pad"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpStickDU", "Up+Stick"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpStickL", "L-Stick"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpStickR", "R-Stick"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpStop", "Stop an Enemy"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpTxtNoti", "Shown with Joy-Con (R) for P1 and Joy-Con (L) for P2."),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpXY", "X/Y"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpZL", "ZL"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_HelpZR", "ZR"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Help_1P", "Solo Mode"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Help_2P", "Co-Star Mode"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Help_ActionGuide", "Actions"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_OpenSoundtrackTxtOpen", "-"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_SoundtrackMenuSubtitle", ""),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_SoundtrackMenuTitle", "Super Mario Galaxy\nOriginal Soundtrack"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_01", "Overture"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_02", "The Star Festival"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_03", "Attack of the Airships"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_04", "Catastrophe"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_05", "Peach's Castle Stolen"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_06", "Enter the Galaxy"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_07", "Egg Planet"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_08", "Rosalina in the Observatory 1"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_09", "The Honeyhive"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_10", "Space Junk Road"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_11", "Battlerock Galaxy"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_12", "Beach Bowl Galaxy"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_13", "Rosalina in the Observatory 2"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_14", "Enter Bowser Jr.!"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_15", "Waltz of the Boos"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_16", "Buoy Base Galaxy"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_17", "Gusty Garden Galaxy"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_18", "Rosalina in the Observatory 3"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_19", "King Bowser"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_20", "Melty Molten Galaxy"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_21", "The Galaxy Reactor"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_22", "Final Battle with Bowser"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_23", "Daybreak - A New Dawn"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_24", "Birth"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_25", "Super Mario Galaxy"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_26", "Purple Comet"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_27", "Blue Sky Athletic"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_28", "Super Mario 2007"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_29", "File Select"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_30", "Luma"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_31", "Gateway Galaxy"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_32", "Stolen Grand Star"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_33", "To the Observatory Grounds 1"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_34", "Observation Dome"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_35", "Course Select"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_36", "Dino Piranha"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_37", "A Chance to Grab a Star!"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_38", "A Tense Moment"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_39", "Big Bad Bugaboom"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_40", "King Kaliente"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_41", "The Toad Brigade"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_42", "Airship Armada"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_43", "Aquatic Race"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_44", "Space Fantasy"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_45", "Megaleg"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_46", "To the Observatory Grounds 2"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_47", "Space Athletic"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_48", "Speedy Comet"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_49", "Beach Bowl Galaxy - Undersea"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_50", "Interlude"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_51", "Bowser's Stronghold Appears"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_52", "The Fiery Stronghold"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_53", "The Big Staircase"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_54", "Bowser Appears"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_55", "Star Ball"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_56", "The Library"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_57", "Buoy Base Galaxy - Undersea"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_58", "Rainbow Mario"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_59", "Chase the Bunnies!"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_60", "Help!"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_61", "Major Burrows"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_62", "Pipe Interior"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_63", "Cosmic Comet"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_64", "Drip Drop Galaxy"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_65", "Kingfin"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_66", "Boo Race"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_67", "Ice Mountain"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_68", "Ice Mario"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_69", "Lava Path"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_70", "Fire Mario"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_71", "Dusty Dune Galaxy"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_72", "Heavy Metal Mecha-Bowser"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_73", "A-wa-wa-wa!"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_74", "Deep Dark Galaxy"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_75", "Kamella"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_76", "Star Ball 2"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_77", "Sad Girl"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_78", "Flying Mario"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_79", "Star Child"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_80", "A Wish"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_81", "Family"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_Layout_Soundtrack_82", "Good Night"),
+        NEBULA_SWITCH_FALLBACK(
+            "ZZZ_PictureBookChapter10_Page1_000",
+            "Though it was time to sleep, the\nLumas were so excited that even\na bedtime story couldn't calm\nthem down.\n\n"
+            "\"What's this new world gonna be like?\"\n\"I hope it's wilder than the last!\"\n\"Mama, I'm scared! Can I sleep\nin your bed?\""),
+        NEBULA_SWITCH_FALLBACK(
+            "ZZZ_PictureBookChapter10_Page2_000",
+            "The girl picked up her guitar, sat on\nthe bed, and began plucking out a\nlullaby. The Lumas surrounded her,\n"
+            "jostling for the best spots to hear\nher play.\n\nThe calming tones of the music\nechoed through the bedroom and\nbeckoned them to sleep."),
+        NEBULA_SWITCH_FALLBACK(
+            "ZZZ_PictureBookChapter10_Page3_000",
+            "\"Good night, my dears.\" But the\nonce-noisy Lumas had already\nslipped into the world of dreams.\n\n"
+            "The girl placed the guitar\nnear her pillow and then\nlay down on the bed."),
+        NEBULA_SWITCH_FALLBACK(
+            "ZZZ_PictureBookChapter10_Page4_000",
+            "The girl would soon join the Lumas\nin their slumber as their comet traveled\ntoward planets on journeys all their own.\n\n"
+            "When next they woke, they would continue\ntheir search for the birthplace of the Lumas."),
+        NEBULA_SWITCH_FALLBACK(
+            "ZZZ_PictureBookChapter10_Page5_000",
+            "As the girl drifted off to sleep, she\nthought, \"It's so exciting to meet\nnew people. It can be a little scary,\n"
+            "but that's part of what makes it fun.\n\n\"Greeting old friends can be just\nas exciting.\""),
+        NEBULA_SWITCH_FALLBACK("ZZZ_PictureBookChapter10_Page6_000", "\"Maybe next time, I'll visit an\nentirely new world.\""),
+        NEBULA_SWITCH_FALLBACK(
+            "ZZZ_PictureBookChapter10_Page7_000",
+            "\"Goodbye to those we met on this\njourney. I will cherish the memories\nforever.\n\n"
+            "\"And to those we will meet on the next\njourney, hello.\""),
+        NEBULA_SWITCH_FALLBACK("ZZZ_PictureBookChapter10_Page8_000", "\"May the stars shine down on you...\n\n\"Good night.\""),
+        NEBULA_SWITCH_FALLBACK(
+            "ZZZ_PictureBookChapter10_Page9_000",
+            "With the Lumas and the girl onboard,\nthe comet hurtled through the starry\nskies, chasing the light to a new\njourney."),
+        NEBULA_SWITCH_FALLBACK("ZZZ_PictureBookChapter10_Page9_001", "-The End-"),
+        NEBULA_SWITCH_FALLBACK("ZZZ_PictureBookChapter10_Title", "Epilogue\n-Good Night-"),
+    };
+
+#undef NEBULA_SWITCH_FALLBACK
+
+    inline u32 fallbackCount() {
+        return static_cast< u32 >(sizeof(cFallbacks) / sizeof(cFallbacks[0]));
+    }
+
+    inline const char* makeZzzKey(const char* pKey, char* pBuf, u32 bufSize) {
+        if (pKey == nullptr || pBuf == nullptr || bufSize == 0) {
+            return nullptr;
+        }
+        if (std::strncmp(pKey, "ZZZ_", 4) == 0) {
+            return nullptr;
+        }
+        std::snprintf(pBuf, bufSize, "ZZZ_%s", pKey);
+        return pBuf;
+    }
+
+    inline TextRuns findFallback(const char* pKey) {
+        if (pKey == nullptr) {
+            return TextRuns::none();
+        }
+        u32 low = 0;
+        u32 high = fallbackCount();
+        while (low < high) {
+            const u32 mid = low + (high - low) / 2;
+            const int cmp = std::strcmp(pKey, cFallbacks[mid].mKey);
+            if (cmp == 0) {
+                const FallbackEntry& rEntry = cFallbacks[mid];
+                return TextRuns{&rEntry.mRun, rEntry.mRun.mCount != 0 ? 1u : 0u, rEntry.mCodes, nullptr, nullptr, nullptr};
+            }
+            if (cmp < 0) {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        return TextRuns::none();
+    }
+
+    inline TextRuns findFallbackWithZzz(const char* pKey) {
+        if (const TextRuns exact = findFallback(pKey); !exact.isNone()) {
+            return exact;
+        }
+        char zzzKey[256];
+        if (const char* pZzz = makeZzzKey(pKey, zzzKey, sizeof(zzzKey))) {
+            return findFallback(pZzz);
+        }
+        return TextRuns::none();
+    }
+}  // namespace

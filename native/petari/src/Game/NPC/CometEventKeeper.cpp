@@ -7,7 +7,9 @@
 #include "Game/Util/EventUtil.hpp"
 #include "Game/Util/SceneUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/AreaObj/AssistAreaCube.hpp"
 #include "Game/System/NebulaMods.hpp"
+#include "Game/System/PlayOptions.hpp"
 
 struct GalaxyTimeLimitInfo {
     const char* mGalaxyName;
@@ -79,7 +81,13 @@ u32 CometEventKeeper::getTimeLimitFromTable(const GalaxyTimeLimitInfo* pTable, i
             continue;
         }
 
-        return NebulaFrameClock::stepsOfSeconds(pInfo->mTimeLimit);
+        u32 steps = NebulaFrameClock::stepsOfSeconds(pInfo->mTimeLimit);
+        if (PlayOptionsOf::now().mAssistMode) {
+            steps += AssistModeUtil::assistCometBonusSteps(pInfo->mGalaxyName, pInfo->mScenarioNo,
+                                                           NebulaFrameClock::stepsOfSeconds(15),
+                                                           NebulaFrameClock::stepsOfSeconds(30));
+        }
+        return steps;
     }
 
     return 0;

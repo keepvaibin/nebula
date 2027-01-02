@@ -40,6 +40,14 @@ fn be32(bytes: &[u8], at: usize) -> Result<u32> {
     Ok(u32::from_be_bytes(bytes.get(at..at + 4).context("a field past the data's end")?.try_into().unwrap()))
 }
 
+fn le16(bytes: &[u8], at: usize) -> Result<u16> {
+    Ok(u16::from_le_bytes(bytes.get(at..at + 2).context("a field past the data's end")?.try_into().unwrap()))
+}
+
+fn le32(bytes: &[u8], at: usize) -> Result<u32> {
+    Ok(u32::from_le_bytes(bytes.get(at..at + 4).context("a field past the data's end")?.try_into().unwrap()))
+}
+
 /// 16-bit samples turned in place.
 fn turn_samples(samples: &mut [u8]) {
     for s in samples.chunks_exact_mut(2) {
@@ -165,6 +173,114 @@ pub fn ast(bytes: &[u8]) -> Result<Vec<u8>> {
         written = (written + produced).min(samples * 2);
         at = data + size * (channels - 1) + per_channel;
     }
+    Ok(out)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SwitchAstHeader {
+    format: u8,
+    rate: u32,
+    samples: usize,
+    loop_flag: u32,
+    loop_start: u32,
+    loop_end: u32,
+    volume: u8,
+}
+
+fn parse_switch_mono_header(bytes: &[u8]) -> Result<SwitchAstHeader> {
+    if bytes.len() < AST_HEADER || &bytes[..4] != b"MRTS" {
+        bail!("not a Switch MRTS stream");
+    }
+    let format_u16 = le16(bytes, 8)?;
+    if format_u16 != u16::from(FORMAT_PCM16) && format_u16 != u16::from(FORMAT_AFC) {
+        bail!("Switch stream format {format_u16}");
+    }
+    let format = format_u16 as u8;
+    let channels = le16(bytes, 0xC)?;
+    if channels != 1 {
+        bail!("expected mono Switch stream, got {channels} channels");
+    }
+    let loop_flag = u32::from(le16(bytes, 0xE)? != 0);
+    let rate = le32(bytes, 0x10)?;
+    let samples = le32(bytes, 0x14)? as usize;
+    let loop_start = le32(bytes, 0x18)?;
+    let loop_end = le32(bytes, 0x1C)?;
+    if loop_end as usize > samples || loop_start > loop_end {
+        bail!("a loop past the stream's samples");
+    }
+    let bytes_per_16_samples = if format == FORMAT_AFC { AFC_FRAME_BYTES as u64 } else { 32 };
+    if samples as u64 / 16 * bytes_per_16_samples > bytes.len() as u64 * 2 {
+        bail!("{samples} samples in a Switch stream of {} bytes", bytes.len());
+    }
+    Ok(SwitchAstHeader {
+        format,
+        rate,
+        samples,
+        loop_flag,
+        loop_start,
+        loop_end,
+        volume: bytes[0x28],
+    })
+}
+
+fn decode_switch_mono_blocks(bytes: &[u8], header: SwitchAstHeader, out: &mut [u8]) -> Result<()> {
+    let mut written = 0usize;
+    let mut history = (0i32, 0i32);
+    let mut at = AST_HEADER;
+    while at < bytes.len() {
+        if bytes.get(at..at + 4) != Some(b"KCLB".as_slice()) {
+            bail!("no KCLB block at {at:#x}");
+        }
+        let size = le32(bytes, at + 4)? as usize;
+        let data = at + AST_BLOCK_HEADER;
+        let mut per_channel = size;
+        if data + size > bytes.len() {
+            if data + size - bytes.len() > 32 {
+                bail!("a KCLB block at {at:#x} past the stream's end");
+            }
+            per_channel = bytes.len().saturating_sub(data);
+        }
+        let source = bytes.get(data..data + per_channel).with_context(|| format!("a KCLB block at {at:#x} past the stream's end"))?;
+        let produced = if header.format == FORMAT_AFC { per_channel / AFC_FRAME_BYTES * AFC_FRAME_SAMPLES * 2 } else { per_channel };
+        let take = produced.min((header.samples * 2).saturating_sub(written));
+        if take > 0 {
+            if header.format == FORMAT_AFC {
+                decode_afc(source, &mut history, &mut out[written..written + take]);
+            } else {
+                out[written..written + take].copy_from_slice(&source[..take]);
+            }
+        }
+        written = (written + produced).min(header.samples * 2);
+        at = data + per_channel;
+    }
+    Ok(())
+}
+
+/// Pair Switch mono L/R `MRTS`/`KCLB` `.ast` streams into one stereo 2-channel `NSTR` stream.
+pub fn switch_ast_pair(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
+    let l = parse_switch_mono_header(left).context("left Switch AST header")?;
+    let r = parse_switch_mono_header(right).context("right Switch AST header")?;
+    if l != r {
+        bail!("mismatched Switch L/R stream metadata");
+    }
+    let channels = 2usize;
+    let header: [u32; 8] = [
+        u32::from_be_bytes(*b"NSTR"),
+        channels as u32,
+        l.rate,
+        l.samples as u32,
+        l.loop_flag,
+        l.loop_start,
+        l.loop_end,
+        l.volume as u32,
+    ];
+    let channel_bytes = l.samples * 2;
+    let mut out = vec![0u8; STREAM_HEADER + channel_bytes * channels];
+    for (i, value) in header.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    decode_switch_mono_blocks(left, l, &mut out[STREAM_HEADER..STREAM_HEADER + channel_bytes]).context("left Switch AST blocks")?;
+    decode_switch_mono_blocks(right, r, &mut out[STREAM_HEADER + channel_bytes..]).context("right Switch AST blocks")?;
     Ok(out)
 }
 
@@ -514,5 +630,85 @@ mod tests {
         let cooked = wave_archive(&block, &[place(0, 5, WAVE_ADPCM2, 16, 0)]).unwrap();
         assert_eq!(i16::from_le_bytes([cooked[0], cooked[1]]), 2048);
         assert_eq!(cooked[2..], [0u8; 30]);
+    }
+
+    fn make_switch_mono_ast(format: u8, loop_flag: u16, rate: u32, samples: u32, loop_start: u32, loop_end: u32, volume: u8, payload: &[u8]) -> Vec<u8> {
+        let mut s = vec![0u8; AST_HEADER + AST_BLOCK_HEADER + payload.len()];
+        s[..4].copy_from_slice(b"MRTS");
+        s[8..10].copy_from_slice(&u16::from(format).to_le_bytes());
+        s[0xA..0xC].copy_from_slice(&16u16.to_le_bytes());
+        s[0xC..0xE].copy_from_slice(&1u16.to_le_bytes());
+        s[0xE..0x10].copy_from_slice(&loop_flag.to_le_bytes());
+        s[0x10..0x14].copy_from_slice(&rate.to_le_bytes());
+        s[0x14..0x18].copy_from_slice(&samples.to_le_bytes());
+        s[0x18..0x1C].copy_from_slice(&loop_start.to_le_bytes());
+        s[0x1C..0x20].copy_from_slice(&loop_end.to_le_bytes());
+        s[0x20..0x24].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+        s[0x28] = volume;
+        s[AST_HEADER..AST_HEADER + 4].copy_from_slice(b"KCLB");
+        s[AST_HEADER + 4..AST_HEADER + 8].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+        s[AST_HEADER + AST_BLOCK_HEADER..].copy_from_slice(payload);
+        s
+    }
+
+    #[test]
+    fn switch_ast_pair_combines_mono_afc_and_normalizes_loop_flag() {
+        let mut frame_l = [0u8; AFC_FRAME_BYTES];
+        frame_l[0] = 0xB0;
+        frame_l[1] = 0x10;
+        let mut frame_r = [0u8; AFC_FRAME_BYTES];
+        frame_r[0] = 0xB0;
+        frame_r[1] = 0xF0;
+
+        let left = make_switch_mono_ast(FORMAT_AFC, 0xFFFF, 44100, 16, 4, 16, 127, &frame_l);
+        let right = make_switch_mono_ast(FORMAT_AFC, 0xFFFF, 44100, 16, 4, 16, 127, &frame_r);
+        let cooked = switch_ast_pair(&left, &right).unwrap();
+        let hdr: Vec<u32> = cooked[..STREAM_HEADER]
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(hdr, [u32::from_be_bytes(*b"NSTR"), 2, 44100, 16, 1, 4, 16, 127]);
+        assert_eq!(cooked.len(), STREAM_HEADER + 16 * 2 * 2);
+        assert_eq!(i16::from_le_bytes([cooked[STREAM_HEADER], cooked[STREAM_HEADER + 1]]), 2048);
+        assert_eq!(i16::from_le_bytes([cooked[STREAM_HEADER + 32], cooked[STREAM_HEADER + 33]]), -2048);
+    }
+
+    #[test]
+    fn switch_ast_pair_rejects_mismatched_lr_or_bad_header() {
+        let frame = [0u8; AFC_FRAME_BYTES];
+        let left = make_switch_mono_ast(FORMAT_AFC, 0, 32000, 16, 0, 16, 127, &frame);
+        let right_diff_rate = make_switch_mono_ast(FORMAT_AFC, 0, 44100, 16, 0, 16, 127, &frame);
+        assert!(switch_ast_pair(&left, &right_diff_rate).is_err());
+
+        let right_diff_loop = make_switch_mono_ast(FORMAT_AFC, 0xFFFF, 32000, 16, 0, 16, 127, &frame);
+        assert!(switch_ast_pair(&left, &right_diff_loop).is_err());
+
+        let mut stereo_left = left.clone();
+        stereo_left[0xC..0xE].copy_from_slice(&2u16.to_le_bytes());
+        assert!(switch_ast_pair(&stereo_left, &left).is_err());
+    }
+
+    #[test]
+    fn switch_ast_pair_matches_real_romfs_ost_samples() {
+        let ost_dir = std::path::Path::new(r"C:\Users\User\Downloads\Super Mario Galaxy (XCI)\romfs\OST");
+        if !ost_dir.exists() {
+            return;
+        }
+        for (stem, expected_rate, expected_loop) in [("01_SMG_CD1", 44100u32, 0u32), ("SMG_ev_prolo01_c_strm32", 32000u32, 1u32)] {
+            let left = std::fs::read(ost_dir.join(format!("{stem}_l.ast"))).unwrap();
+            let right = std::fs::read(ost_dir.join(format!("{stem}_r.ast"))).unwrap();
+            let cooked = switch_ast_pair(&left, &right).unwrap();
+            let hdr: Vec<u32> = cooked[..STREAM_HEADER]
+                .chunks_exact(4)
+                .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                .collect();
+            assert_eq!(hdr[0], u32::from_be_bytes(*b"NSTR"));
+            assert_eq!(hdr[1], 2);
+            assert_eq!(hdr[2], expected_rate);
+            assert!(hdr[3] > 0);
+            assert_eq!(hdr[4], expected_loop);
+            assert_eq!(hdr[7], 127);
+            assert_eq!(cooked.len(), STREAM_HEADER + hdr[3] as usize * 4);
+        }
     }
 }

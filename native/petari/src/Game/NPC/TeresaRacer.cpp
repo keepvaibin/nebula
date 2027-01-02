@@ -18,6 +18,7 @@
 #include "Game/Util/RailUtil.hpp"
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/PlayOptions.hpp"
 
 namespace {
     const f32 sSpeed = 20.0f;
@@ -83,7 +84,7 @@ void TeresaRacer::init(const TableIter& rIter) {
         mParam.setTalkAction("WaitOpenTalk", "WaitOpenTalk");
         setTalkAction("Chase");
         mParam.mTurnSpeed = 1.5f;
-        mRailSpeed = ::sSpeed;
+        mRailSpeed = ::sSpeed * (PlayOptionsOf::now().mAssistMode ? 0.75f : 1.0f);
         mRailAccel = ::sAccele;
         mRailPoseRate = 0.05f;
         mParam.mNearDistance = 3000.0f;
@@ -192,7 +193,9 @@ void TeresaRacer::exeMove() {
     if (MR::isRailReachedNearGoal(this, ::sNearGoalDist) || !MR::isRailGoingToEnd(this)) {
         setNerve(GET_NERVE(TeresaRacer, TeresaRacerNrvGoal));
     } else {
-        MR::getCurrentRailPointArg0NoInit(this, &mRailSpeed);  // speed
+        if (MR::getCurrentRailPointArg0NoInit(this, &mRailSpeed) && PlayOptionsOf::now().mAssistMode) {
+            mRailSpeed *= 0.75f;
+        }
         Vec3f up;
         MR::extractMtxYDir(getBaseMtx(), &up);
         MR::adjustmentRailCoordSpeed(this, mRailSpeed, mRailAccel);

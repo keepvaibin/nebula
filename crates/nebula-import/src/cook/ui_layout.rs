@@ -81,22 +81,24 @@ const MATERIAL_ALPHA_COMPARE: u8 = 4;
 const MATERIAL_BLEND: u8 = 8;
 const MATERIAL_STAGES: u8 = 16;
 
-fn be16(b: &[u8], at: usize) -> Result<u16> {
-    Ok(u16::from_be_bytes(b.get(at..at + 2).context("a field past the file's end")?.try_into()?))
+fn u16_at(b: &[u8], at: usize, le: bool) -> Result<u16> {
+    let raw: [u8; 2] = b.get(at..at + 2).context("a field past the file's end")?.try_into()?;
+    Ok(if le { u16::from_le_bytes(raw) } else { u16::from_be_bytes(raw) })
 }
 
-fn be32(b: &[u8], at: usize) -> Result<u32> {
-    Ok(u32::from_be_bytes(b.get(at..at + 4).context("a field past the file's end")?.try_into()?))
+fn u32_at(b: &[u8], at: usize, le: bool) -> Result<u32> {
+    let raw: [u8; 4] = b.get(at..at + 4).context("a field past the file's end")?.try_into()?;
+    Ok(if le { u32::from_le_bytes(raw) } else { u32::from_be_bytes(raw) })
 }
 
-fn bef32(b: &[u8], at: usize) -> Result<f32> {
-    Ok(f32::from_bits(be32(b, at)?))
+fn f32_at(b: &[u8], at: usize, le: bool) -> Result<f32> {
+    Ok(f32::from_bits(u32_at(b, at, le)?))
 }
 
-fn floats<const N: usize>(b: &[u8], at: usize) -> Result<[f32; N]> {
+fn floats_at<const N: usize>(b: &[u8], at: usize, le: bool) -> Result<[f32; N]> {
     let mut v = [0.0f32; N];
     for (i, x) in v.iter_mut().enumerate() {
-        *x = bef32(b, at + 4 * i)?;
+        *x = f32_at(b, at + 4 * i, le)?;
     }
     Ok(v)
 }
@@ -232,26 +234,26 @@ pub struct UiLayoutIr {
 }
 
 /// A string table block (txl1, fnl1): a count, then per entry a name offset (from the entries' start) and a type.
-fn name_table(block: &[u8]) -> Result<Vec<String>> {
-    let count = be16(block, 8)? as usize;
+fn name_table(block: &[u8], le: bool) -> Result<Vec<String>> {
+    let count = u16_at(block, 8, le)? as usize;
     let base = 12;
-    (0..count).map(|i| c_string(block, base + be32(block, base + 8 * i)? as usize)).collect()
+    (0..count).map(|i| c_string(block, base + u32_at(block, base + 8 * i, le)? as usize)).collect()
 }
 
-fn read_material(block: &[u8], at: usize) -> Result<UiMaterial> {
+fn read_material(block: &[u8], at: usize, le: bool) -> Result<UiMaterial> {
     let m = block.get(at..).context("a material past its block")?;
     let name = name_field(m, 0, 20)?;
     let mut registers = [[0i16; 4]; 3];
     for (r, reg) in registers.iter_mut().enumerate() {
         for (c, v) in reg.iter_mut().enumerate() {
-            *v = be16(m, 20 + r * 8 + c * 2)? as i16;
+            *v = u16_at(m, 20 + r * 8 + c * 2, le)? as i16;
         }
     }
     let mut constants = [[0u8; 4]; 4];
     for (k, c) in constants.iter_mut().enumerate() {
         *c = bytes4(m, 44 + k * 4)?;
     }
-    let bits = be32(m, 60)?;
+    let bits = u32_at(m, 60, le)?;
     let map_count = (bits & 15) as usize;
     let srt_count = ((bits >> 4) & 15) as usize;
     let generator_count = ((bits >> 8) & 15) as usize;
@@ -272,7 +274,7 @@ fn read_material(block: &[u8], at: usize) -> Result<UiMaterial> {
         let wrap_t_filter = *m.get(t + 3).context("a texture map past its material")?;
         // res::TexMap: wrap in bits 0-1; min filter (bits 2-4) and mag filter (bit 2) stored minus one.
         maps.push(UiMap {
-            texture: be16(m, t)?,
+            texture: u16_at(m, t, le)?,
             wrap_s: wrap_s_filter & 3,
             wrap_t: wrap_t_filter & 3,
             min_filter: (((wrap_s_filter >> 2) & 7) + 1) & 7,
@@ -280,7 +282,7 @@ fn read_material(block: &[u8], at: usize) -> Result<UiMaterial> {
         });
     }
     o += 4 * map_count;
-    let srts = (0..srt_count).map(|i| floats::<5>(m, o + 20 * i)).collect::<Result<Vec<_>>>()?;
+    let srts = (0..srt_count).map(|i| floats_at::<5>(m, o + 20 * i, le)).collect::<Result<Vec<_>>>()?;
     o += 20 * srt_count;
     let generators = (0..generator_count)
         .map(|i| -> Result<[u8; 3]> { Ok(m.get(o + 4 * i..o + 4 * i + 3).context("a generator past its material")?.try_into()?) })
@@ -303,7 +305,7 @@ fn read_material(block: &[u8], at: usize) -> Result<UiMaterial> {
     if has_swaps {
         o += 4;
     }
-    let indirect_srts = (0..indirect_srt_count).map(|i| floats::<5>(m, o + 20 * i)).collect::<Result<Vec<_>>>()?;
+    let indirect_srts = (0..indirect_srt_count).map(|i| floats_at::<5>(m, o + 20 * i, le)).collect::<Result<Vec<_>>>()?;
     o += 20 * indirect_srt_count + 4 * indirect_stage_count + 16 * stage_count;
     let alpha_compare = if has_alpha {
         let a = bytes4(m, o)?;
@@ -314,12 +316,22 @@ fn read_material(block: &[u8], at: usize) -> Result<UiMaterial> {
     };
     let blend = if has_blend { Some(bytes4(m, o)?) } else { None };
 
-    let source = &m[..material_layout::source_size(m)?];
-    let forms = material_layout::programs(source)?
+    let mut swapped_buf;
+    let mat_for_layout = if le {
+        let mut head = m.get(..64).context("a material past its block")?.to_vec();
+        head[60..64].copy_from_slice(&bits.to_be_bytes());
+        let size = material_layout::source_size(&head)?;
+        swapped_buf = m.get(..size).context("a material past its block")?.to_vec();
+        swapped_buf[60..64].copy_from_slice(&bits.to_be_bytes());
+        &swapped_buf[..]
+    } else {
+        &m[..material_layout::source_size(m)?]
+    };
+    let forms = material_layout::programs(mat_for_layout)?
         .iter()
         .map(material_layout::form)
         .collect::<Result<Vec<_>>>()?;
-    let (coord_map, has_stages) = material_layout::coord_map(source)?;
+    let (coord_map, has_stages) = material_layout::coord_map(mat_for_layout)?;
     Ok(UiMaterial {
         name,
         registers,
@@ -340,17 +352,17 @@ fn read_material(block: &[u8], at: usize) -> Result<UiMaterial> {
 
 /// Vertex colours (four RGBA words), a material index and coordinate sets, as res::Picture and res::WindowContent
 /// hold them from `at`; the sets follow the record.
-fn read_picture(b: &[u8], at: usize) -> Result<(UiPicture, usize)> {
+fn read_picture(b: &[u8], at: usize, le: bool) -> Result<(UiPicture, usize)> {
     let mut vertex_colors = [[0u8; 4]; 4];
     for (i, c) in vertex_colors.iter_mut().enumerate() {
         *c = bytes4(b, at + 4 * i)?;
     }
-    let material = be16(b, at + 16)?;
+    let material = u16_at(b, at + 16, le)?;
     let count = *b.get(at + 18).context("a coordinate count past its block")? as usize;
     let mut o = at + 20;
     let mut coords = Vec::with_capacity(count);
     for _ in 0..count {
-        let f = floats::<8>(b, o)?;
+        let f = floats_at::<8>(b, o, le)?;
         coords.push([[f[0], f[1]], [f[2], f[3]], [f[4], f[5]], [f[6], f[7]]]);
         o += 32;
     }
@@ -359,11 +371,11 @@ fn read_picture(b: &[u8], at: usize) -> Result<(UiPicture, usize)> {
 
 /// A text box's UTF-16 text, each unit in host order. A layout's text is plain: a 0x1A unit (a message tag in a
 /// message's text) is refused.
-fn read_text(b: &[u8], at: usize, end: usize) -> Result<Vec<u16>> {
+fn read_text(b: &[u8], at: usize, end: usize, le: bool) -> Result<Vec<u16>> {
     let bytes = b.get(at..end).context("text past its block")?;
     let mut out = Vec::with_capacity(bytes.len() / 2);
     for (i, pair) in bytes.chunks_exact(2).enumerate() {
-        let unit = u16::from_be_bytes([pair[0], pair[1]]);
+        let unit = if le { u16::from_le_bytes([pair[0], pair[1]]) } else { u16::from_be_bytes([pair[0], pair[1]]) };
         if unit == 0x1A {
             bail!("text: a message tag at {:#x} (a layout's text is plain)", at + 2 * i);
         }
@@ -372,7 +384,7 @@ fn read_text(b: &[u8], at: usize, end: usize) -> Result<Vec<u16>> {
     Ok(out)
 }
 
-fn read_pane(block: &[u8], kind: &[u8; 4], parent: Option<usize>) -> Result<UiPane> {
+fn read_pane(block: &[u8], kind: &[u8; 4], parent: Option<usize>, le: bool) -> Result<UiPane> {
     let flag = *block.get(8).context("a short pane")?;
     let mut pane = UiPane {
         parent,
@@ -383,45 +395,45 @@ fn read_pane(block: &[u8], kind: &[u8; 4], parent: Option<usize>) -> Result<UiPa
         alpha: block[10],
         name: name_field(block, 12, 16)?,
         user_data: user_data(block.get(28..36).context("a short pane")?),
-        translate: floats::<3>(block, 0x24)?,
-        rotate: floats::<3>(block, 0x30)?,
-        scale: floats::<2>(block, 0x3C)?,
-        size: floats::<2>(block, 0x44)?,
+        translate: floats_at::<3>(block, 0x24, le)?,
+        rotate: floats_at::<3>(block, 0x30, le)?,
+        scale: floats_at::<2>(block, 0x3C, le)?,
+        size: floats_at::<2>(block, 0x44, le)?,
         payload: UiPayload::Pane,
     };
     const BODY: usize = 0x4C;
     pane.payload = match kind {
         b"pan1" => UiPayload::Pane,
         b"bnd1" => UiPayload::Bounding,
-        b"pic1" => UiPayload::Picture(read_picture(block, BODY)?.0),
+        b"pic1" => UiPayload::Picture(read_picture(block, BODY, le)?.0),
         b"txt1" => {
-            let text_bytes = be16(block, BODY + 2)?;
-            let text_at = be32(block, BODY + 12)? as usize;
-            let text = read_text(block, text_at, text_at + text_bytes as usize)?;
+            let text_bytes = u16_at(block, BODY + 2, le)?;
+            let text_at = u32_at(block, BODY + 12, le)? as usize;
+            let text = read_text(block, text_at, text_at + text_bytes as usize, le)?;
             UiPayload::TextBox(UiTextBox {
-                buffer_bytes: be16(block, BODY)?,
+                buffer_bytes: u16_at(block, BODY, le)?,
                 text_bytes,
-                material: be16(block, BODY + 4)?,
-                font: be16(block, BODY + 6)?,
+                material: u16_at(block, BODY + 4, le)?,
+                font: u16_at(block, BODY + 6, le)?,
                 position: block[BODY + 8],
                 alignment: block[BODY + 9],
                 text,
                 colors: [bytes4(block, BODY + 16)?, bytes4(block, BODY + 20)?],
-                font_size: floats::<2>(block, BODY + 24)?,
-                char_space: bef32(block, BODY + 32)?,
-                line_space: bef32(block, BODY + 36)?,
+                font_size: floats_at::<2>(block, BODY + 24, le)?,
+                char_space: f32_at(block, BODY + 32, le)?,
+                line_space: f32_at(block, BODY + 36, le)?,
             })
         }
         b"wnd1" => {
-            let inflation = floats::<4>(block, BODY)?;
+            let inflation = floats_at::<4>(block, BODY, le)?;
             let frame_count = *block.get(BODY + 16).context("a short window")? as usize;
-            let content_at = be32(block, BODY + 20)? as usize;
-            let table_at = be32(block, BODY + 24)? as usize;
-            let content = read_picture(block, content_at)?.0;
+            let content_at = u32_at(block, BODY + 20, le)? as usize;
+            let table_at = u32_at(block, BODY + 24, le)? as usize;
+            let content = read_picture(block, content_at, le)?.0;
             let frames = (0..frame_count)
                 .map(|i| -> Result<(u16, u8)> {
-                    let f = be32(block, table_at + 4 * i)? as usize;
-                    Ok((be16(block, f)?, *block.get(f + 2).context("a short window frame")?))
+                    let f = u32_at(block, table_at + 4 * i, le)? as usize;
+                    Ok((u16_at(block, f, le)?, *block.get(f + 2).context("a short window frame")?))
                 })
                 .collect::<Result<Vec<_>>>()?;
             UiPayload::Window(UiWindow { inflation, content, frames })
@@ -443,13 +455,17 @@ fn find_pane(panes: &[UiPane], name: &str) -> Option<usize> {
     panes.iter().position(|p| p.name == name)
 }
 
-/// A source layout as the game's loader reads it.
+/// A source layout as the game's loader reads it (BE `RLYT` or Switch LE `TYLR`).
 pub fn read_layout(bytes: &[u8]) -> Result<UiLayoutIr> {
-    if bytes.len() < 16 || !bytes.starts_with(b"RLYT") || bytes[4..6] != [0xFE, 0xFF] {
+    let le = if bytes.len() >= 16 && bytes.starts_with(b"RLYT") && bytes[4..6] == [0xFE, 0xFF] {
+        false
+    } else if bytes.len() >= 16 && bytes.starts_with(b"TYLR") && bytes[4..6] == [0xFF, 0xFE] {
+        true
+    } else {
         bail!("not a source layout");
-    }
-    let header = be16(bytes, 0xC)? as usize;
-    let blocks = be16(bytes, 0xE)? as usize;
+    };
+    let header = u16_at(bytes, 0xC, le)? as usize;
+    let blocks = u16_at(bytes, 0xE, le)? as usize;
     let mut ir = UiLayoutIr::default();
     let mut parent: Option<usize> = None;
     let mut last: Option<usize> = None;
@@ -458,27 +474,30 @@ pub fn read_layout(bytes: &[u8]) -> Result<UiLayoutIr> {
     // Layout::Build: panes appended to the parent the last pas1 opened; the first pane is the root.
     let mut at = header;
     for _ in 0..blocks {
-        let kind: [u8; 4] = bytes.get(at..at + 4).context("a block past the file's end")?.try_into()?;
-        let size = be32(bytes, at + 4)? as usize;
+        let mut kind: [u8; 4] = bytes.get(at..at + 4).context("a block past the file's end")?.try_into()?;
+        if le {
+            kind.reverse();
+        }
+        let size = u32_at(bytes, at + 4, le)? as usize;
         let block = bytes.get(at..at + size).context("a block past the file's end")?;
         match &kind {
             b"lyt1" => {
                 ir.centered = block[8] != 0;
-                ir.size = floats::<2>(block, 12)?;
+                ir.size = floats_at::<2>(block, 12, le)?;
             }
-            b"txl1" => ir.textures = name_table(block)?,
-            b"fnl1" => ir.fonts = name_table(block)?,
+            b"txl1" => ir.textures = name_table(block, le)?,
+            b"fnl1" => ir.fonts = name_table(block, le)?,
             b"mat1" => {
-                let count = be16(block, 8)? as usize;
+                let count = u16_at(block, 8, le)? as usize;
                 for i in 0..count {
-                    ir.materials.push(read_material(block, be32(block, 12 + 4 * i)? as usize)?);
+                    ir.materials.push(read_material(block, u32_at(block, 12 + 4 * i, le)? as usize, le)?);
                 }
             }
             b"pan1" | b"pic1" | b"txt1" | b"wnd1" | b"bnd1" => {
                 if !ir.panes.is_empty() && parent.is_none() {
                     bail!("a second root pane");
                 }
-                ir.panes.push(read_pane(block, &kind, parent)?);
+                ir.panes.push(read_pane(block, &kind, parent, le)?);
                 last = Some(ir.panes.len() - 1);
             }
             b"pas1" => parent = last,
@@ -492,7 +511,7 @@ pub fn read_layout(bytes: &[u8]) -> Result<UiLayoutIr> {
                     ir.has_group_container = true;
                 } else if group_level == 1 {
                     let name = name_field(block, 8, 16)?;
-                    let count = be16(block, 24)? as usize;
+                    let count = u16_at(block, 24, le)? as usize;
                     let panes = (0..count)
                         .map(|i| name_field(block, 28 + 16 * i, 16))
                         .collect::<Result<Vec<_>>>()?
@@ -1020,54 +1039,67 @@ fn is_step(kind: &[u8; 4]) -> bool {
     kind == b"RLVI" || kind == b"RLTP"
 }
 
-/// A source layout animation's animation block (pai1), as AnimTransformBasic reads it.
+/// A source layout animation's animation block (pai1), as AnimTransformBasic reads it (BE `RLAN` or Switch LE `NALR`).
 pub fn read_animation(bytes: &[u8]) -> Result<UiAnimationIr> {
-    if bytes.len() < 16 || !bytes.starts_with(b"RLAN") || bytes[4..6] != [0xFE, 0xFF] {
+    let le = if bytes.len() >= 16 && bytes.starts_with(b"RLAN") && bytes[4..6] == [0xFE, 0xFF] {
+        false
+    } else if bytes.len() >= 16 && bytes.starts_with(b"NALR") && bytes[4..6] == [0xFF, 0xFE] {
+        true
+    } else {
         bail!("not a source layout animation");
-    }
-    let header = be16(bytes, 0xC)? as usize;
-    let blocks = be16(bytes, 0xE)? as usize;
+    };
+    let header = u16_at(bytes, 0xC, le)? as usize;
+    let blocks = u16_at(bytes, 0xE, le)? as usize;
     let mut at = header;
     for _ in 0..blocks {
-        let size = be32(bytes, at + 4)? as usize;
+        let mut block_kind: [u8; 4] = bytes.get(at..at + 4).context("a block past the file's end")?.try_into()?;
+        if le {
+            block_kind.reverse();
+        }
+        let size = u32_at(bytes, at + 4, le)? as usize;
         let block = bytes.get(at..at + size).context("a block past the file's end")?;
-        if block.starts_with(b"pai1") {
-            let frame_size = be16(block, 8)?;
+        if &block_kind == b"pai1" {
+            let frame_size = u16_at(block, 8, le)?;
             let looped = block[10] != 0;
-            let file_count = be16(block, 12)? as usize;
-            let content_count = be16(block, 14)? as usize;
-            let contents_at = be32(block, 16)? as usize;
+            let file_count = u16_at(block, 12, le)? as usize;
+            let content_count = u16_at(block, 14, le)? as usize;
+            let contents_at = u32_at(block, 16, le)? as usize;
             // The file names: offsets from the table that follows the block header (detail::GetStrTableStr).
             let table = 20;
             let files = (0..file_count)
-                .map(|i| c_string(block, table + be32(block, table + 4 * i)? as usize))
+                .map(|i| c_string(block, table + u32_at(block, table + 4 * i, le)? as usize))
                 .collect::<Result<Vec<_>>>()?;
             let mut contents = Vec::with_capacity(content_count);
             for c in 0..content_count {
-                let ca = be32(block, contents_at + 4 * c)? as usize;
+                let ca = u32_at(block, contents_at + 4 * c, le)? as usize;
                 let name = name_field(block, ca, 20)?;
                 let info_count = *block.get(ca + 20).context("a short animation content")? as usize;
                 let material = block[ca + 21] != 0;
                 let mut infos = Vec::with_capacity(info_count);
                 for k in 0..info_count {
-                    let ia = ca + be32(block, ca + 24 + 4 * k)? as usize;
-                    let kind: [u8; 4] = bytes4(block, ia)?;
+                    let ia = ca + u32_at(block, ca + 24 + 4 * k, le)? as usize;
+                    let mut kind: [u8; 4] = bytes4(block, ia)?;
+                    if le {
+                        kind.reverse();
+                    }
                     let target_count = *block.get(ia + 4).context("a short animation info")? as usize;
                     let mut targets = Vec::with_capacity(target_count);
                     for t in 0..target_count {
-                        let ta = ia + be32(block, ia + 8 + 4 * t)? as usize;
-                        let key_count = be16(block, ta + 4)? as usize;
+                        let ta = ia + u32_at(block, ia + 8 + 4 * t, le)? as usize;
+                        let key_count = u16_at(block, ta + 4, le)? as usize;
                         // Offsets may all name one record (M-157): each target read, and its keys, is charged.
                         super::budget::items(key_count as u64 + 1)?;
-                        let keys_at = ta + be32(block, ta + 8)? as usize;
+                        let keys_at = ta + u32_at(block, ta + 8, le)? as usize;
                         let keys = if is_step(&kind) {
                             UiKeys::Step(
                                 (0..key_count)
-                                    .map(|i| -> Result<(f32, u16)> { Ok((bef32(block, keys_at + 8 * i)?, be16(block, keys_at + 8 * i + 4)?)) })
+                                    .map(|i| -> Result<(f32, u16)> {
+                                        Ok((f32_at(block, keys_at + 8 * i, le)?, u16_at(block, keys_at + 8 * i + 4, le)?))
+                                    })
                                     .collect::<Result<Vec<_>>>()?,
                             )
                         } else {
-                            UiKeys::Hermite((0..key_count).map(|i| floats::<3>(block, keys_at + 12 * i)).collect::<Result<Vec<_>>>()?)
+                            UiKeys::Hermite((0..key_count).map(|i| floats_at::<3>(block, keys_at + 12 * i, le)).collect::<Result<Vec<_>>>()?)
                         };
                         if key_count == 0 {
                             bail!("{name}: a curve with no keys");
@@ -1204,5 +1236,34 @@ mod tests {
     fn name_hash_is_fnv1a() {
         assert_eq!(name_hash(""), 0x811C_9DC5);
         assert_eq!(name_hash("a"), 0xE40C_292C);
+    }
+
+    #[test]
+    fn switch_tylr_and_nalr_cook_to_nlyt_and_nlan() {
+        let romfs = std::path::Path::new(r"C:\Users\User\Downloads\Super Mario Galaxy (XCI)\romfs");
+        if !romfs.exists() {
+            return;
+        }
+        for rel in [
+            "LayoutData/PictureBookChapter10.arc",
+            "LayoutData/PictureBook.arc",
+            "LayoutData/PictureBookButtons.arc",
+            "LayoutData/PictureBookButton.arc",
+        ] {
+            let expanded = crate::cook::archive::expand(&std::fs::read(romfs.join(rel)).unwrap()).unwrap();
+            let members = crate::cook::archive::members(&expanded).unwrap();
+            for m in members {
+                if m.bytes.starts_with(b"TYLR") {
+                    let ir = read_layout(&m.bytes).unwrap();
+                    assert!(!ir.panes.is_empty(), "{rel}/{}", m.path);
+                    let nlyt = write_layout(&ir).unwrap();
+                    assert_eq!(&nlyt[..4], b"NLYT", "{rel}/{}", m.path);
+                } else if m.bytes.starts_with(b"NALR") {
+                    let ir = read_animation(&m.bytes).unwrap();
+                    let nlan = write_animation(&ir).unwrap();
+                    assert_eq!(&nlan[..4], b"NLAN", "{rel}/{}", m.path);
+                }
+            }
+        }
     }
 }

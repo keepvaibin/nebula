@@ -15,6 +15,7 @@
 #include "Game/Util/PlayerUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/SoundUtil.hpp"
+#include "Game/AreaObj/AssistAreaCube.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
 
 bool MarioActor::respawnExtra() {
@@ -84,7 +85,7 @@ bool MarioActor::tryAssistFallRecover() {
     if (mAssistBubbleTimer > 0) {
         return true;
     }
-    if (!PlayOptionsOf::now().mAssistMode || mExtra || !mAssistSafeValid || mHealth <= 1 ||
+    if (!PlayOptionsOf::now().mAssistMode || mExtra || !mAssistSafeValid || !mAssistBubbleAllowed || mHealth <= 1 ||
         MR::isGalaxyDarkCometAppearInCurrentStage()) {
         return false;
     }
@@ -101,6 +102,9 @@ bool MarioActor::tryAssistFallRecover() {
     }
 
     decLife(0);
+    mAssistRegenTimer = 0;
+    mMario->startPadVib(2);
+    mMario->playSound("ダメージ");
     mMario->closeStatus(nullptr);
     mMario->stopJump();
     mVelocity.zero();
@@ -108,11 +112,28 @@ bool MarioActor::tryAssistFallRecover() {
     mControlVelocity.zero();
 
     mAssistBubbleStartPos = mPosition;
-    mAssistBubbleUp = mMario->mHeadVec;
-    mAssistBubbleTargetPos = mAssistSafePos + mAssistBubbleUp * 80.0f;
-    mAssistBubbleTimer = 60;
-    mDamageFlashTimer = 120;
-    mMario->playSound("ライフ回復");
+    Vec3f up = mAssistSafeUp;
+    if (!AssistModeUtil::shouldUpdateAssistSafeUp(up)) {
+        up = mMario->mHeadVec;
+    }
+    if (AssistModeUtil::shouldUpdateAssistSafeUp(up)) {
+        up.normalize();
+    } else {
+        up.set(0.0f, 1.0f, 0.0f);
+    }
+    mAssistBubbleUp = up;
+    mAssistBubbleTargetPos = mAssistSafePos + mAssistBubbleUp * 160.0f;
+
+    const f32 dist = (mAssistBubbleTargetPos - mAssistBubbleStartPos).length();
+    mAssistBubbleDuration = AssistModeUtil::calcAssistBubbleFlightFrames(dist);
+    mAssistBubblePeakLift = AssistModeUtil::calcAssistBubblePeakLift(dist);
+    mAssistBubbleNeedsWipe = dist > 2500.0f;
+    mAssistBubbleWiped = false;
+    mAssistBubblePhase = 1;
+    mAssistBubbleTimer = 40;
+    mBindOn = false;
+    MR::offBind(this);
+    mMario->playSound("引き戻し泡");
     setNerve(GET_NERVE(MarioActor, MarioActorNrvWait));
     return true;
 }
@@ -131,8 +152,8 @@ void MarioActor::forceKill(u32 type) {
         return;
     }
 
-    // Switch Assist Mode: falling into an abyss recovers Mario back to his last safe spot for 1 HP.
-    if (type == 0 && tryAssistFallRecover()) {
+    // Switch Assist Mode: abyss (0), death floor (3), or dark matter (4) recovers Mario back to his last safe spot.
+    if ((type == 0 || type == 3 || type == 4) && tryAssistFallRecover()) {
         return;
     }
 

@@ -92,6 +92,24 @@ fn le32(bytes: &[u8], at: usize) -> Result<u32> {
     Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
+fn le16(bytes: &[u8], at: usize) -> Result<u16> {
+    let b = bytes.get(at..at + 2).context("past the table's end")?;
+    Ok(u16::from_le_bytes([b[0], b[1]]))
+}
+
+fn u16_at(bytes: &[u8], at: usize, le: bool) -> Result<u16> {
+    if le {
+        le16(bytes, at)
+    } else {
+        let b = bytes.get(at..at + 2).context("past the table's end")?;
+        Ok(u16::from_be_bytes([b[0], b[1]]))
+    }
+}
+
+fn u32_at(bytes: &[u8], at: usize, le: bool) -> Result<u32> {
+    if le { le32(bytes, at) } else { be32(bytes, at) }
+}
+
 /// The bytes a BCSV field of `kind` occupies.
 fn bcsv_width(kind: u8) -> Option<usize> {
     match kind {
@@ -103,15 +121,15 @@ fn bcsv_width(kind: u8) -> Option<usize> {
     }
 }
 
-/// A big-endian BCSV's layout (entries, fields, data offset, entry size) when every part lies in the file.
-fn bcsv_layout(bytes: &[u8]) -> Option<(usize, usize, usize, usize)> {
+/// A BCSV's layout (entries, fields, data offset, entry size, little-endian) when every part lies in the file.
+fn bcsv_layout_endian(bytes: &[u8], le: bool) -> Option<(usize, usize, usize, usize)> {
     if bytes.len() < 16 {
         return None;
     }
-    let entries = be32(bytes, 0).ok()? as i32;
-    let fields = be32(bytes, 4).ok()? as usize;
-    let data = be32(bytes, 8).ok()? as usize;
-    let size = be32(bytes, 12).ok()? as usize;
+    let entries = u32_at(bytes, 0, le).ok()? as i32;
+    let fields = u32_at(bytes, 4, le).ok()? as usize;
+    let data = u32_at(bytes, 8, le).ok()? as usize;
+    let size = u32_at(bytes, 12, le).ok()? as usize;
     // An empty table (no fields, no entries) is a header alone.
     let empty = fields == 0 && entries == 0;
     if entries < 0 || fields > 1024 || data != 16 + 12 * fields || size > 0x10000 || (!empty && (fields == 0 || size == 0)) {
@@ -124,7 +142,7 @@ fn bcsv_layout(bytes: &[u8]) -> Option<(usize, usize, usize, usize)> {
     let strings = bytes.len() - end;
     for f in 0..fields {
         let at = 16 + 12 * f;
-        let offset = u16::from_be_bytes([bytes[at + 8], bytes[at + 9]]) as usize;
+        let offset = u16_at(bytes, at + 8, le).ok()? as usize;
         let kind = bytes[at + 11];
         let width = bcsv_width(kind)?;
         if bytes[at + 10] >= 32 || offset + width.min(4) > size {
@@ -132,13 +150,20 @@ fn bcsv_layout(bytes: &[u8]) -> Option<(usize, usize, usize, usize)> {
         }
         if kind == 6 {
             for e in 0..entries as usize {
-                if be32(bytes, data + e * size + offset).ok()? as usize >= strings.max(1) {
+                if u32_at(bytes, data + e * size + offset, le).ok()? as usize >= strings.max(1) {
                     return None;
                 }
             }
         }
     }
     Some((entries as usize, fields, data, size))
+}
+
+fn bcsv_layout(bytes: &[u8]) -> Option<(usize, usize, usize, usize, bool)> {
+    if let Some((e, f, d, s)) = bcsv_layout_endian(bytes, false) {
+        return Some((e, f, d, s, false));
+    }
+    bcsv_layout_endian(bytes, true).map(|(e, f, d, s)| (e, f, d, s, true))
 }
 
 /// Words of the disc's tables and recordings, Shift-JIS (ASCII for most), as UTF-8. A byte no Shift-JIS character
@@ -183,10 +208,17 @@ fn nul_terminated(bytes: &[u8]) -> &[u8] {
     &bytes[..bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len())]
 }
 
+fn decode_bcsv_text(bytes: &[u8], le: bool) -> Vec<u8> {
+    if le && std::str::from_utf8(bytes).is_ok() {
+        return bytes.to_vec();
+    }
+    decode_text(bytes)
+}
+
 impl TableIr {
-    /// A disc table (big-endian BCSV); None when the bytes are not one.
+    /// A disc table (big-endian or little-endian BCSV); None when the bytes are not one.
     pub fn from_bcsv(bytes: &[u8]) -> Result<Option<TableIr>> {
-        let Some((entries, fields, data, size)) = bcsv_layout(bytes) else {
+        let Some((entries, fields, data, size, le)) = bcsv_layout(bytes) else {
             return Ok(None);
         };
         let strings = data + entries * size;
@@ -194,9 +226,9 @@ impl TableIr {
         let mut columns = Vec::with_capacity(fields);
         for f in 0..fields {
             let at = 16 + 12 * f;
-            let hash = be32(bytes, at)?;
-            let mask = be32(bytes, at + 4)?;
-            let offset = u16::from_be_bytes([bytes[at + 8], bytes[at + 9]]) as usize;
+            let hash = u32_at(bytes, at, le)?;
+            let mask = u32_at(bytes, at + 4, le)?;
+            let offset = u16_at(bytes, at + 8, le)? as usize;
             let shift = u32::from(bytes[at + 10]);
             let source = bytes[at + 11];
             let full = match source {
@@ -215,7 +247,7 @@ impl TableIr {
                 _ => u32::MAX,
             };
             columns.push(Column { hash, mask, kind, width });
-            sources.push((offset, shift, source, be32(bytes, at + 4)?));
+            sources.push((offset, shift, source, u32_at(bytes, at + 4, le)?));
         }
         let mut rows = Vec::with_capacity(entries);
         for e in 0..entries {
@@ -225,17 +257,17 @@ impl TableIr {
                 let place = entry + offset;
                 let cell = match source {
                     6 => {
-                        let at = strings + be32(bytes, place)? as usize;
-                        Cell::Text(decode_text(nul_terminated(&bytes[at..])))
+                        let at = strings + u32_at(bytes, place, le)? as usize;
+                        Cell::Text(decode_bcsv_text(nul_terminated(&bytes[at..]), le))
                     }
                     1 => {
                         let end = (place + 32).min(entry + size);
-                        Cell::Text(decode_text(nul_terminated(bytes.get(place..end).context("an embedded string past the row")?)))
+                        Cell::Text(decode_bcsv_text(nul_terminated(bytes.get(place..end).context("an embedded string past the row")?), le))
                     }
-                    2 => Cell::Bits(be32(bytes, place)?),
-                    4 => Cell::Bits((u32::from(u16::from_be_bytes([bytes[place], bytes[place + 1]])) & mask) >> shift),
+                    2 => Cell::Bits(u32_at(bytes, place, le)?),
+                    4 => Cell::Bits((u32::from(u16_at(bytes, place, le)?) & mask) >> shift),
                     5 => Cell::Bits((u32::from(bytes[place]) & mask) >> shift),
-                    _ => Cell::Bits((be32(bytes, place)? & mask) >> shift),
+                    _ => Cell::Bits((u32_at(bytes, place, le)? & mask) >> shift),
                 };
                 row.push(cell);
             }
@@ -599,10 +631,10 @@ pub mod proof {
         text: Option<Vec<u8>>,
     }
 
-    fn old_reads(bytes: &[u8], data: usize, size: usize, entries: usize, row: usize, column: usize) -> Result<Reads> {
+    fn old_reads(bytes: &[u8], data: usize, size: usize, entries: usize, row: usize, column: usize, le: bool) -> Result<Reads> {
         let at = 16 + 12 * column;
-        let mask = be32(bytes, at + 4)?;
-        let offset = u16::from_be_bytes([bytes[at + 8], bytes[at + 9]]) as usize;
+        let mask = u32_at(bytes, at + 4, le)?;
+        let offset = u16_at(bytes, at + 8, le)? as usize;
         let shift = u32::from(bytes[at + 10]);
         let kind = bytes[at + 11];
         let place = data + row * size + offset;
@@ -611,17 +643,17 @@ pub mod proof {
             for (i, slot) in b.iter_mut().enumerate() {
                 *slot = *bytes.get(p + i).unwrap_or(&0);
             }
-            u32::from_be_bytes(b)
+            if le { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) }
         };
         let raw = match kind {
             0 | 3 => Some(raw4(place)),
-            4 => Some(u32::from(u16::from_be_bytes([bytes[place], bytes[place + 1]]))),
+            4 => Some(u32::from(u16_at(bytes, place, le)?)),
             5 => Some(u32::from(bytes[place])),
             _ => None,
         };
         let s32 = match kind {
             0 if shift == 0 && mask == u32::MAX => Some(raw4(place) as i32),
-            4 if shift == 0 && mask == 0xFFFF => Some(i32::from(u16::from_be_bytes([bytes[place], bytes[place + 1]]) as i16)),
+            4 if shift == 0 && mask == 0xFFFF => Some(i32::from(u16_at(bytes, place, le)? as i16)),
             5 if shift == 0 && mask == 0xFF => Some(i32::from(bytes[place] as i8)),
             _ => None,
         };
@@ -629,15 +661,15 @@ pub mod proof {
             6 => {
                 let pool = data + entries * size;
                 let at = pool + raw4(place) as usize;
-                Some(decode_text(nul_terminated(&bytes[at..])))
+                Some(decode_bcsv_text(nul_terminated(&bytes[at..]), le))
             }
-            1 => Some(decode_text(nul_terminated(&bytes[place..(place + 32).min(data + row * size + size)]))),
+            1 => Some(decode_bcsv_text(nul_terminated(&bytes[place..(place + 32).min(data + row * size + size)]), le)),
             _ => None,
         };
         // The game read a field's bool from 4 bytes at its offset, host order: the cooker swapped a short or a byte
         // in place, so the masked bits are the value's.
         let bool_bits = match kind {
-            4 => u32::from(u16::from_be_bytes([bytes[place], bytes[place + 1]])),
+            4 => u32::from(u16_at(bytes, place, le)?),
             5 => u32::from(bytes[place]),
             _ => raw4(place),
         };
@@ -671,13 +703,13 @@ pub mod proof {
         })
     }
 
-    /// Every read of `bcsv` (big-endian) and its cooked `ntbl` agrees. f32 reads are compared on float columns and bool
-    /// reads on non-text columns only: the game makes no other.
+    /// Every read of `bcsv` (big- or little-endian) and its cooked `ntbl` agrees. f32 reads are compared on float
+    /// columns and bool reads on non-text columns only: the game makes no other.
     pub fn reads_agree(bcsv: &[u8], ntbl: &[u8]) -> Result<()> {
-        let (entries, fields, data, size) = bcsv_layout(bcsv).context("not a table")?;
+        let (entries, fields, data, size, le) = bcsv_layout(bcsv).context("not a table")?;
         for row in 0..entries {
             for column in 0..fields {
-                let old = old_reads(bcsv, data, size, entries, row, column)?;
+                let old = old_reads(bcsv, data, size, entries, row, column, le)?;
                 let new = new_reads(ntbl, row, column)?;
                 if old != new {
                     bail!("row {row} column {column}: BCSV reads {old:?}, NTBL reads {new:?}");
@@ -807,5 +839,38 @@ mod tests {
         assert_eq!(hashed.rows[0][0], Cell::Text(b"Normal".to_vec()));
         assert_eq!(hashed.columns[1].hash, column_hash("Material"));
         assert!(TableIr::from_json(br#"{ "rows": [ { "0xnothex": 1 } ] }"#).is_err());
+    }
+
+    #[test]
+    fn a_switch_little_endian_bcsv_cooks_to_ntbl() {
+        let mut out = Vec::new();
+        for word in [2u32, 3, 16 + 12 * 3, 12] {
+            out.extend_from_slice(&word.to_le_bytes());
+        }
+        let mut col = |hash: u32, mask: u32, offset: u16, shift: u8, kind: u8| {
+            out.extend_from_slice(&hash.to_le_bytes());
+            out.extend_from_slice(&mask.to_le_bytes());
+            out.extend_from_slice(&offset.to_le_bytes());
+            out.extend_from_slice(&[shift, kind]);
+        };
+        col(column_hash("Index"), u32::MAX, 0, 0, 0);
+        col(column_hash("MessageId"), u32::MAX, 4, 0, 6);
+        col(column_hash("Flag"), 0xFFFF, 8, 0, 4);
+        for (idx, msg, flag) in [(1984u32, 0u32, 0xFFFEu16), (2245, 34, 7)] {
+            out.extend_from_slice(&idx.to_le_bytes());
+            out.extend_from_slice(&msg.to_le_bytes());
+            out.extend_from_slice(&flag.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+        }
+        out.extend_from_slice(b"ZZZ_Layout_ActionGuideItem_Action\0");
+        out.extend_from_slice(b"ZZZ_PictureBookChapter10_Title\0");
+        assert!(is_bcsv(&out));
+        let cooked = cook(&out, true).unwrap().unwrap();
+        let ir = TableIr::from_ntbl(&cooked).unwrap();
+        assert_eq!(ir.rows.len(), 2);
+        assert_eq!(ir.rows[0][0], Cell::Bits(1984));
+        assert_eq!(ir.rows[0][1], Cell::Text(b"ZZZ_Layout_ActionGuideItem_Action".to_vec()));
+        assert_eq!(ir.rows[1][1], Cell::Text(b"ZZZ_PictureBookChapter10_Title".to_vec()));
+        assert_eq!(ir.rows[1][2], Cell::Bits(7));
     }
 }
