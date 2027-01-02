@@ -2,6 +2,7 @@
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Screen/MovieDraw.hpp"
 #include "Game/Screen/MovieStream.hpp"
+#include "Game/System/NebulaHost.hpp"
 #include "Game/System/GameSystem.hpp"
 #include "Game/System/GameSystemFunction.hpp"
 #include "Game/Util/DrawUtil.hpp"
@@ -56,7 +57,9 @@ void MoviePlayerSimple::draw() const {
     const f32 screenWidth = MR::getScreenWidth();
     const f32 screenHeight = MR::getScreenHeight();
     const f32 screenAspect = MR::getScreenAspect();
-    const f32 movieAspect = mStream->getDisplayAspect();
+    const u32 repSize = NebulaHost::option(NEBULA_OPTION_MOVIE_ASPECT);
+    const f32 movieAspect = repSize != 0u ? static_cast< f32 >(repSize >> 16) / static_cast< f32 >(repSize & 0xFFFFu)
+                                          : mStream->getDisplayAspect();
     f32 width = screenWidth;
     f32 height = screenHeight;
     if (movieAspect > screenAspect) {

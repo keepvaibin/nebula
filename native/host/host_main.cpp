@@ -125,6 +125,7 @@
 #include <Xinput.h>
 #endif
 #include "galaxy/render_api.h"
+#include "galaxy/render/movie_playback.h"
 #include "galaxy/native_audio.h"
 #include "galaxy/game_paths.h"
 #include "galaxy/native_input.h"
@@ -5057,6 +5058,12 @@ uint32_t svc_option(void*, uint32_t what) {
     case NEBULA_OPTION_CONSOLE_DISTANCE:
 #if defined(NEBULA_HOST_RENDERER)
         return galaxy::render::console_draw_distance(galaxy::render::get_render_config()) ? 1u : 0u;
+#else
+        return 0u;
+#endif
+    case NEBULA_OPTION_MOVIE_ASPECT:
+#if defined(NEBULA_HOST_RENDERER)
+        return galaxy::render::replacement_movie_size();
 #else
         return 0u;
 #endif

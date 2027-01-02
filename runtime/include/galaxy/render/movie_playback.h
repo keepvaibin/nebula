@@ -147,6 +147,8 @@ struct CookedMovieIndex {
 [[nodiscard]] bool movie_av1_starts_at(const std::uint8_t* unit, std::size_t size) noexcept;
 // Whether this build decodes AV1 movies (built with dav1d).
 [[nodiscard]] bool movie_av1_supported() noexcept;
+// Active replacement movie dimensions (width << 16 | height), or 0 when playing the disc's own movie.
+[[nodiscard]] std::uint32_t replacement_movie_size() noexcept;
 [[nodiscard]] CookedMovieIndex index_cooked_movie(const std::uint8_t* data, std::uint64_t size);
 
 // Ends `last` in a job given to `post`, and nowhere else: the job alone holds it. A copy kept here until `post` came back made the

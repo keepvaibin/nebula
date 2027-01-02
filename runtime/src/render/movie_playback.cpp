@@ -52,6 +52,8 @@ constexpr std::size_t kAhead = 8;
 constexpr std::size_t kPoolLimit = 16;    // upload buffers a movie may hold (ahead, shown, in flight)
 constexpr const char* kExtensions[] = {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv"};
 
+std::atomic<std::uint32_t> g_replacement_movie_size{0u};
+
 std::string ascii_lower(std::string text) {
     for (char& c : text) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
@@ -654,6 +656,7 @@ private:
             std::lock_guard<std::mutex> lock(mutex_);
             file_rate_ = file_rate;
         }
+        g_replacement_movie_size.store(((width & 0xFFFFu) << 16) | (height & 0xFFFFu), std::memory_order_release);
         std::cerr << "[movie] " << galaxy::path_text(file_.filename()) << " " << width << "x" << height
                   << (nv12 ? " nv12" : " rgb32") << " at " << file_rate << " fps\n";
         std::array<std::uint64_t, 3> offsets{};
@@ -1507,6 +1510,7 @@ void MoviePlayback::retire(std::unique_ptr<D> decoder) noexcept {
 }
 
 void MoviePlayback::close() noexcept {
+    g_replacement_movie_size.store(0u, std::memory_order_release);
     if (decoder_) decoder_->add_stats(retired_);
     if (cooked_) cooked_->add_stats(retired_);
     if (loose_) loose_->add_stats(retired_);
@@ -1529,6 +1533,10 @@ void MoviePlayback::close() noexcept {
     clock_.close();
     current_name_.clear();
     current_missing_ = false;
+}
+
+std::uint32_t replacement_movie_size() noexcept {
+    return g_replacement_movie_size.load(std::memory_order_acquire);
 }
 
 std::filesystem::path MoviePlayback::find(const char* disc_path) const {

@@ -535,6 +535,9 @@ enum {
     /* 1: draw no further than the console did (the DRAW DISTANCE setting's Original, without ray tracing): an actor past
        its distance is not kept drawn, nothing is flagged NEBULA_ITEM_FAR. Read once a step (ClippingJudge::movement). */
     NEBULA_OPTION_CONSOLE_DISTANCE,
+    /* A replacement movie's picture size when one is playing (high 16 bits width, low 16 bits height), or 0 when
+       playing the disc's own cooked THP (MoviePlayerSimple::draw). */
+    NEBULA_OPTION_MOVIE_ASPECT,
 };
 
 /* NEBULA_OPTION_HUD's shapes: the corner displays at the picture's edges, or as far apart as on a 16:9 or 21:9 picture. */
