@@ -200,7 +200,9 @@ void FileSelectInfo::reflectInfo() {
         MR::hidePane(this, "Complete2");
     }
 
-    bool bVar1 = !mIsSelectedMarioPrev || mIsViewCompleteEnding;
+    // Every file can be played with Mario or Luigi (FileSelector::isUserFileAppearLuigi):
+    // always say which one is selected.
+    const bool bVar1 = true;
 
     if (bVar1) {
         MR::showPane(this, "BrosIcon");
