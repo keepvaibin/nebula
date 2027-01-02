@@ -349,6 +349,7 @@ unit/game	native_come_back_rules_self_test
 unit/game	native_cpu_level_tests
 unit/game	native_cut_hold_tests
 unit/game	native_cutscene_skip_bound_tests
+unit/game	native_cutscene_skip_hold_tests
 unit/game	native_display_shape_tests
 unit/game	native_drawn_parts_tests
 unit/game	native_view_clipping_tests
