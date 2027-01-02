@@ -85,10 +85,10 @@ void OpenSoundtrack::control() {
 
     const f32 targetScale = mIsPointing ? 1.1f : 1.0f;
     if (MR::getPane(this, "Button") != nullptr) {
-        MR::setPaneScale(this, targetScale, targetScale, "Button");
+        MR::setPaneScale(this, targetScale * 0.75f, targetScale, "Button");
     }
 
-    if (mIsPointing && MR::testPointerMenuPadDecideTrigger()) {
+    if (MR::isPressedMap(PLAYER_1) || (mIsPointing && MR::testPointerMenuPadDecideTrigger())) {
         mIsSelected = true;
         MR::startSystemSE("SE_SY_GALAXY_SELECTED");
         setNerve(GET_NERVE_ANON(OpenSoundtrackNrvPress));

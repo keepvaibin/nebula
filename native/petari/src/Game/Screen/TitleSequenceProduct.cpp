@@ -318,7 +318,7 @@ void TitleSequenceProduct::exeLogoDisplay() {
             setNerve(GET_NERVE_ANON(TitleSequenceProductSoundtrack));
             return;
         }
-        if (mOpenSoundtrack->isSelected() || mOpenSoundtrack->isPointing()) {
+        if (mOpenSoundtrack->isSelected() || mOpenSoundtrack->isPointing() || MR::isHeldMap(PLAYER_1) || MR::isPressedMap(PLAYER_1)) {
             mAButtonChecker->update(false);
             mBButtonChecker->update(false);
             return;
@@ -332,7 +332,7 @@ void TitleSequenceProduct::exeLogoDisplay() {
                            MR::isHeldRight(PLAYER_1)) &&
                           !(MR::isHeldJump(PLAYER_1) || MR::isHeldFire(PLAYER_1) || MR::isHeldPause(PLAYER_1) ||
                             MR::isHeldMap(PLAYER_1) || MR::isHeldCamera(PLAYER_1) || MR::isHeldCrouch(PLAYER_1));
-    const bool padStart = mOpenSoundtrack != nullptr ? (MR::isHeldAnyWithoutHome(PLAYER_1) && !dpadOnly)
+    const bool padStart = mOpenSoundtrack != nullptr ? (MR::isHeldAnyWithoutHome(PLAYER_1) && !dpadOnly && !MR::isHeldMap(PLAYER_1))
                                                      : MR::isHeldAnyWithoutHome(PLAYER_1);
     const bool isStart = ::hasTouchScreen() ? mAButtonChecker->getLevel() || mBButtonChecker->getLevel() : padStart;
     if (isStart) {
