@@ -54,7 +54,9 @@ HOST_NOT_SHOWN = {'SSAO', 'GTAO', 'SB4', 'SB5', '(BLUETOOTH)', '(BT)', '-OPTIONS
                   # the mods: unavailable buttons, hex digits, the game's id, the head of "ON (1 OF 2)"
                   '-ABOUT', '-DETAILS', '-PICK', '-REMOVE', '-BLOCK', '0123456789ABCDEF', 'RMG', 'ON (',
                   # HDR CALIBRATION's button while the picture is not HDR (the CALIBRATE row is its text)
-                  '-CALIBRATE'}
+                  '-CALIBRATE',
+                  # Switch OST overlay path prefix in mods.cpp (not user-facing text)
+                  '/OST/'}
 
 
 def unescape(cell):
